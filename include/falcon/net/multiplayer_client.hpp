@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "falcon/net/connection.hpp"
 #include "falcon/net/last_seen.hpp"
@@ -383,6 +383,7 @@ private:
         std::uint8_t secret[16] = {};
     } exchange_;
     std::future<std::string> joinResult_;  // "" when the session server took the join, else why not
+    std::chrono::steady_clock::time_point loginDeadline_{};  // the join must reach the world before this, or it is reported instead of hanging
     struct KeysResult {
         bool ok = false;
         ChatKeys keys;

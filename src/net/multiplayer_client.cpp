@@ -1,4 +1,4 @@
-#include "falcon/net/multiplayer_client.hpp"
+﻿#include "falcon/net/multiplayer_client.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/util/log.hpp"
 
@@ -180,6 +180,7 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
     connection_.send(0, login.data);
     phase_ = Phase::Login;
     encryptionStarted_ = false;
+    loginDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);  // (an online-mode join waits on Mojang; past this it is reported, not hung on)
     loginFinished_ = false;
     return true;
 }
@@ -221,6 +222,12 @@ void MultiplayerClient::sendClientInformation(int target) {
 
 void MultiplayerClient::pump(RemoteHandler& h) {
     if (phase_ != Phase::Closed && joinResult_.valid() && joinResult_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) finishEncryption(h);
+    // A join that never finishes used to leave the loading screen up for ever: the session server talks on another thread and,
+    // when it is slow or rate limited, nothing said so. Past the deadline the connection ends with the reason instead.
+    if (phase_ != Phase::Closed && phase_ != Phase::Play && loginDeadline_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > loginDeadline_) {
+        fail("the server did not let the game in within 90 seconds (an online-mode join waits for Minecraft\u0027s session server, which may be slow or rate limited; try again in a minute)", &h);
+        return;
+    }
     if (keysResult_.valid() && keysResult_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         KeysResult keys = keysResult_.get();
         if (keys.ok) {
