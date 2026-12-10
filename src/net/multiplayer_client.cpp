@@ -181,6 +181,7 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
     phase_ = Phase::Login;
     encryptionStarted_ = false;
     loginDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);  // (an online-mode join waits on Mojang; past this it is reported, not hung on)
+    lastPacket_ = std::chrono::steady_clock::now();
     loginFinished_ = false;
     return true;
 }
@@ -241,6 +242,7 @@ void MultiplayerClient::pump(RemoteHandler& h) {
     Packet p;
     int budget = 4000;
     while (phase_ != Phase::Closed && budget-- > 0 && connection_.poll(p)) {
+        lastPacket_ = std::chrono::steady_clock::now();
         const Phase before = phase_;
         try {
             switch (phase_) {
@@ -254,6 +256,11 @@ void MultiplayerClient::pump(RemoteHandler& h) {
             std::fprintf(stderr, "[falcon] packet %d of the %s phase threw: %s\n", p.id, where, e.what());
             fail(std::string("Falcon could not deal with a packet from the server (number ") + std::to_string(p.id) + " in the " + where + " phase: " + e.what() + ")", &h);
         }
+    }
+    // The game s own read timeout: a server that stops answering is a closed connection, not a frozen screen.
+    if (phase_ != Phase::Closed && lastPacket_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() - lastPacket_ > std::chrono::seconds(30)) {
+        fail("the server stopped answering (nothing for 30 seconds)", &h);
+        return;
     }
     if (phase_ != Phase::Closed && !connection_.open()) {
         Packet rest;

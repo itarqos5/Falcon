@@ -66,7 +66,51 @@ bool Connection::connect(const std::string& host, int port, std::string& error) 
     for (addrinfo* a = found; a != nullptr; a = a->ai_next) {
         s = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (s == INVALID_SOCKET) continue;
-        if (::connect(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) break;
+        // A plain connect() can wait out the system's own timeout (half a minute or more per address, and there may be
+        // several), which is the first way a join can look hung. The socket is set non-blocking for the connect, given ten
+        // seconds to complete, and then put back to blocking for the reader thread.
+        bool connected = false;
+#ifdef _WIN32
+        u_long nonBlocking = 1;
+        ioctlsocket(s, FIONBIO, &nonBlocking);
+        if (::connect(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) {
+            connected = true;
+        } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+            fd_set writable;
+            FD_ZERO(&writable);
+            FD_SET(s, &writable);
+            timeval wait{10, 0};
+            if (::select(0, nullptr, &writable, nullptr, &wait) > 0) {
+                int soError = 0;
+                int length = sizeof soError;
+                getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soError), &length);
+                connected = soError == 0;
+            }
+        }
+        if (connected) {
+            nonBlocking = 0;
+            ioctlsocket(s, FIONBIO, &nonBlocking);
+        }
+#else
+        const int flags = fcntl(s, F_GETFL, 0);
+        fcntl(s, F_SETFL, flags | O_NONBLOCK);
+        if (::connect(s, a->ai_addr, static_cast<socklen_t>(a->ai_addrlen)) == 0) {
+            connected = true;
+        } else if (errno == EINPROGRESS) {
+            fd_set writable;
+            FD_ZERO(&writable);
+            FD_SET(s, &writable);
+            timeval wait{10, 0};
+            if (::select(s + 1, nullptr, &writable, nullptr, &wait) > 0) {
+                int soError = 0;
+                socklen_t length = sizeof soError;
+                getsockopt(s, SOL_SOCKET, SO_ERROR, &soError, &length);
+                connected = soError == 0;
+            }
+        }
+        fcntl(s, F_SETFL, flags);
+#endif
+        if (connected) break;
         closesocket(s);
         s = INVALID_SOCKET;
     }
@@ -77,6 +121,15 @@ bool Connection::connect(const std::string& host, int port, std::string& error) 
     }
     const int one = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+    // A write must not wait for ever on a peer that has stopped reading (the frame thread sends teleport answers and chat):
+    // five seconds, after which the write fails and the connection closes with a reason.
+#ifdef _WIN32
+    const DWORD sendTimeoutMs = 5000;
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeoutMs), sizeof sendTimeoutMs);
+#else
+    const timeval sendTimeout{5, 0};
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof sendTimeout);
+#endif
 #ifndef _WIN32
 #ifdef SO_NOSIGPIPE
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);  // (a server that hung up must not raise SIGPIPE in a write)

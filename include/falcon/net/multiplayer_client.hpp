@@ -384,6 +384,7 @@ private:
     } exchange_;
     std::future<std::string> joinResult_;  // "" when the session server took the join, else why not
     std::chrono::steady_clock::time_point loginDeadline_{};  // the join must reach the world before this, or it is reported instead of hanging
+    std::chrono::steady_clock::time_point lastPacket_{};     // the read timeout: nothing from the server for thirty seconds ends it, as the game does
     struct KeysResult {
         bool ok = false;
         ChatKeys keys;
