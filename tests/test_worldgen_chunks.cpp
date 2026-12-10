@@ -1,8 +1,9 @@
-// D:/Projects/Falcon/tests/worldgen_chunks tests (the others are in D:/Projects/Falcon/tests/test_worldgen_chunks_*.cpp).
+﻿// D:/Projects/Falcon/tests/worldgen_chunks tests (the others are in D:/Projects/Falcon/tests/test_worldgen_chunks_*.cpp).
 #include "test_worldgen_chunks_support.hpp"
 
 #include "falcon/world/decoration.hpp"
 #include "falcon/worldgen/lod_surface.hpp"
+#include "falcon/worldgen/structure_jigsaw.hpp"
 #include "falcon/worldgen/structure_template.hpp"
 
 // The surface the levels of detail are drawn from (worldgen/lod_surface.hpp), against the chunks the generator really makes: the ground read from whole chunks is the
@@ -154,6 +155,32 @@ void testStructureTemplates(const GameData& gd) {
     }
 }
 
+
+// The game's own village (worldgen/structure_jigsaw.hpp): its structure file, its template pools and its templates, joined
+// through the jigsaw connectors. This is the check that the layout really builds something: a town centre with houses and
+// streets around it, every block a real state, no jigsaw block left visible, and the whole thing in a village's size.
+void testVillageJigsaw(const GameData& gd, const falcon::BlockRegistry& registry) {
+    const auto spec = falcon::worldgen::readJigsawSpec(gd.root.string(), "minecraft:village_plains");
+    CHECK(spec.has_value());
+    if (!spec) return;
+    const falcon::worldgen::JigsawResult placed = falcon::worldgen::assembleJigsaw(*spec, gd.root.string(), registry, 12345, 0, 70, 0);
+    CHECK(placed.started);
+    CHECK(placed.pieces >= 4);  // a town centre and at least a few houses or streets
+    CHECK(!placed.blocks.empty());
+    int minX = 1 << 30, maxX = -(1 << 30), minY = 1 << 30, maxY = -(1 << 30), minZ = 1 << 30, maxZ = -(1 << 30);
+    long jigsaws = 0;
+    for (const falcon::worldgen::PlacedStructureBlock& block : placed.blocks) {
+        minX = std::min(minX, block.x), maxX = std::max(maxX, block.x);
+        minY = std::min(minY, block.y), maxY = std::max(maxY, block.y);
+        minZ = std::min(minZ, block.z), maxZ = std::max(maxZ, block.z);
+        if (registry.type(block.state).name == "jigsaw") ++jigsaws;
+    }
+    CHECK(jigsaws == 0);                             // a jigsaw block is a connector, never part of the building
+    CHECK(maxX - minX > 16 || maxZ - minZ > 16);     // a village is a spread, not one house
+    CHECK(maxY - minY >= 4 && maxY - minY < 60);     // and it is a village's height, not a tower
+    std::printf("  village jigsaw: %d pieces, %zu blocks, %d connectors unfilled, %d x %d blocks wide, y %d..%d\n", placed.pieces, placed.blocks.size(),
+                placed.connectorsLeft, maxX - minX + 1, maxZ - minZ + 1, minY, maxY);
+}
 
 // The carvers and the ores (worldgen/underground.hpp): caves cut into the rock and join across chunk borders, lava lies at the bottom of them, the ores appear in their
 // stone and deepslate variants, and a chunk is the same however often it is made.
@@ -402,6 +429,7 @@ int main() {
                     testLodSurface(gd, *registry);
                     testLodTrees(gd, *registry);
                     testStructureTemplates(gd);
+                    testVillageJigsaw(gd, *registry);
                     performanceReport(gd, *registry);
                 }
             }

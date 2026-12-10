@@ -446,6 +446,7 @@ add_library(falcon_core
     src/worldgen/lod_real.cpp
     src/worldgen/lod_trees.cpp
     src/worldgen/structure_template.cpp
+    src/worldgen/structure_jigsaw.cpp
     src/net/server_pinger.cpp
     src/net/connection.cpp
     src/net/protocol_data.cpp

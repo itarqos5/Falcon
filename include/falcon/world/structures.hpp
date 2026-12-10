@@ -14,12 +14,15 @@ namespace falcon {
 
 // Buildings on the generated terrain: the Overworld's structures, drawn one by one in code.
 //
-// This is this client's own approximation of the game's structures, NOT a port of them: the game builds its villages and temples
-// from template files that live inside the game's jar, which this client does not read, so the buildings here are drawn in code. What
-// IS taken from the game's data is where they go: every structure's `structure_set` file gives the spacing, separation, frequency and
-// salt of the grid it sits on, and its biome tag gives the biomes it may stand in, so a world has about as many of them as the game's
-// does and in the same kinds of place (a witch hut in a swamp, a monument under a deep ocean). Deterministic: the same seed always
-// puts the same buildings in the same spots.
+// Where a structure stands is the game's own rule: every structure's `structure_set` file gives the spacing, separation,
+// frequency and salt of the grid it sits on, and its biome tag gives the biomes it may stand in, so a world has about as
+// many of them as the game's does and in the same kinds of place (a witch hut in a swamp, a monument under a deep ocean).
+// Deterministic: the same seed always puts the same buildings in the same spots.
+//
+// The villages are not drawn in code any more: they are assembled from the game's own structure templates, its template
+// pools, its processors and its jigsaw connectors (worldgen/structure_jigsaw.hpp), so a village here is the village the game
+// builds. The other kinds below are still this client's own approximations of their shape: their placement is the game's,
+// their geometry is not yet.
 //
 // What is here: desert pyramid, igloo, the five villages, witch hut (swamp hut), pillager outpost, desert well, ruined portal (its
 // land variants), woodland mansion, jungle pyramid, trail ruins, abandoned camp, mineshaft, monster room (dungeon), ocean monument,
@@ -102,6 +105,10 @@ private:
     void pyramid(Placer& at) const;
     void igloo(Placer& at) const;
     void village(Placer& at, const std::string& variant) const;
+    // The village from the game's own structure templates (worldgen/structure_jigsaw.hpp); false when the data set has no
+    // templates, and the hand-made village below is drawn instead.
+    bool villageFromTemplates(Placer& at, const std::string& variant) const;
+    void villageApproximation(Placer& at, const std::string& variant) const;
     void swampHut(Placer& at) const;
     void pillagerOutpost(Placer& at) const;
     void desertWell(Placer& at) const;

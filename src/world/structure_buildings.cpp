@@ -1,8 +1,12 @@
 #include "falcon/world/structures.hpp"
 
+#include "falcon/util/log.hpp"
+#include "falcon/worldgen/structure_jigsaw.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <tuple>
 
@@ -111,10 +115,30 @@ void Structures::igloo(Placer& at) const {
     if (!registry_.isAir(chest)) at.put(1, oy - 3, 1, chest);
 }
 
-// A village: a well at the middle, paths out to a few houses, and a farm. The five village kinds differ in their materials, which is
-// what the game's five village structures differ in too (the shape of a house is a template in the game; here it is the same house
-// with the wood of the biome it stands in).
+// A village, from the game's own pieces (worldgen/structure_jigsaw.hpp): the town-centre template that its structure file
+// names, its houses, streets and terminators drawn from the game's template pools and joined through their jigsaw blocks,
+// turned as the game turns them and processed as its processor lists say. The old hand-made village below stays as the
+// fallback for a data set that has no templates at all (a bare install), so a village still appears there.
 void Structures::village(Placer& at, const std::string& variant) const {
+    if (villageFromTemplates(at, variant)) return;
+    villageApproximation(at, variant);
+}
+
+bool Structures::villageFromTemplates(Placer& at, const std::string& variant) const {
+    const std::optional<worldgen::JigsawSpec> spec = worldgen::readJigsawSpec(root_.string(), "minecraft:" + variant);
+    if (!spec) return false;
+    const int ground = at.groundAt(0, 0);
+    // The game's project_start_to_heightmap puts the start piece's corner on the first air above the ground.
+    const worldgen::JigsawResult placed = worldgen::assembleJigsaw(*spec, root_.string(), registry_, static_cast<std::uint64_t>(seed_) ^ std::uint64_t{0x5EED},
+                                                                  at.ox, ground + 1, at.oz);
+    if (!placed.started || placed.blocks.empty()) return false;
+    falcon::log::line("structure: %s from the game's templates: %d pieces, %zu blocks, %d connectors unfilled\n", variant.c_str(), placed.pieces,
+                      placed.blocks.size(), placed.connectorsLeft);
+    for (const worldgen::PlacedStructureBlock& block : placed.blocks) at.put(block.x - at.ox, block.y, block.z - at.oz, block.state);
+    return true;
+}
+
+void Structures::villageApproximation(Placer& at, const std::string& variant) const {
     const bool desert = variant == "village_desert", savanna = variant == "village_savanna";
     const bool snowy = variant == "village_snowy", taiga = variant == "village_taiga";
     const bool conifer = snowy || taiga;
