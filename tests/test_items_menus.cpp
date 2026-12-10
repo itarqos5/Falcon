@@ -986,3 +986,81 @@ void test_recipe_book() {
         CHECK(!big.place(index, grid, inv, nullptr));  // (the ingredients are gone, so the grid is left alone)
     }
 }
+
+// The filter at the top of the page (RecipeBookComponent's filterButton): a recipe the inventory knows but cannot make right now is listed
+// greyed out, and the filter hides it.
+void test_recipe_book_filter() {
+    Inventory inv;
+    inv.item(0) = S("blue_dye", 1);  // magenta dye takes a blue, a red and a pink one: known through the blue, not craftable
+    RecipeBook book(2, 2);
+    book.refresh(inv);
+    CHECK(book.entries().size() == 1 && book.listed().size() == 1 && book.entries()[0].result.item == itemNamed("magenta_dye"));
+    CHECK(book.craftableCount(0, inv) == 0);  // (the button is drawn uncraftable)
+    book.setFilterCraftable(true, inv);
+    CHECK(book.entries().empty() && book.pageCount() == 0 && book.listed().size() == 1);  // hidden, not forgotten
+    book.setFilterCraftable(false, inv);
+    CHECK(book.entries().size() == 1);
+
+    // Twenty planks make ten sticks and five crafting tables; the magenta dye stays listed, greyed out.
+    inv.item(1) = S("oak_planks", 20);
+    book.refresh(inv);
+    CHECK(book.entries().size() == 3 && book.listed().size() == 3);
+    CHECK(book.entries()[0].result.item == itemNamed("stick") && book.craftableCount(0, inv) == 10);
+    CHECK(book.entries()[1].result.item == itemNamed("crafting_table") && book.craftableCount(1, inv) == 5);
+    CHECK(book.entries()[2].result.item == itemNamed("magenta_dye") && book.craftableCount(2, inv) == 0);
+    book.setFilterCraftable(true, inv);
+    CHECK(book.entries().size() == 2 && book.entries()[0].result.item != itemNamed("magenta_dye") &&
+          book.entries()[1].result.item != itemNamed("magenta_dye"));
+    CHECK(book.craftableCount(0, inv) == 10 && book.craftableCount(1, inv) == 5);
+    // The filter is a choice of the player, kept while the book is shut and opened again.
+    book.setOpen(false, inv);
+    book.setOpen(true, inv);
+    CHECK(book.open() && book.filterCraftable() && book.entries().size() == 2);
+    book.toggleFilter(inv);
+    CHECK(!book.filterCraftable() && book.entries().size() == 3);
+    // Only what the inventory holds is listed: the blue dye used up, the magenta dye leaves the page.
+    inv.item(0) = ItemStack();
+    book.refresh(inv);
+    CHECK(book.entries().size() == 2);
+    for (const RecipeBook::Entry& e : book.entries()) CHECK(e.result.item != itemNamed("magenta_dye"));
+}
+
+// A recipe from the page, then a shift-click on the result: the crafted things go into the inventory and the grid is used up (the path the
+// book is for: find it, click it, take everything the grid allows).
+void test_recipe_book_craft_all() {
+    Rig r;
+    r.inventory.item(0) = S("oak_log", 3);
+    RecipeBook book(2, 2);
+    book.refresh(r.inventory);
+    int index = -1;
+    for (std::size_t i = 0; i < book.entries().size(); ++i) {
+        if (book.entries()[i].result.item == itemNamed("oak_planks")) index = static_cast<int>(i);
+    }
+    CHECK(index >= 0);
+    bool changed = false;
+    CHECK(book.place(index, r.menu->craftSlots(), r.inventory, [&] { r.menu->slotsChanged(); changed = true; }));
+    CHECK(changed && r.inventory.countOf(itemNamed("oak_log")) == 2);  // one log out of the inventory into the grid
+    CHECK_SLOT(r, kRes, "oak_planksx4");
+    r.click(kRes, 0, ClickType::QuickMove);
+    CHECK_SLOT(r, kRes, "-");
+    CHECK(r.inventory.countOf(itemNamed("oak_planks")) == 4);  // (nothing was dropped)
+    CHECK(r.inventory.countOf(itemNamed("oak_log")) == 2);
+    CHECK(r.dropped.empty());
+    // A stack in the grid instead: the shift-click crafts all of it. (The page puts one set in; the player then moves the rest of the logs out of
+    // the inventory onto the grid cell, which is what the "craft all" is for.)
+    r.menu->craftSlots().setItem(0, r.inventory.removeItem(0, 2));
+    CHECK_SLOT(r, kRes, "oak_planksx4");
+    r.click(kRes, 0, ClickType::QuickMove);
+    CHECK_SLOT(r, kRes, "-");
+    CHECK(r.inventory.countOf(itemNamed("oak_planks")) == 12);  // 4 + 8, the whole stack of logs used up
+    CHECK(r.dropped.empty());
+    // The book now lists sticks and a crafting table (the planks are held), not the plank recipe any more (the logs are gone).
+    book.refresh(r.inventory);
+    bool planks = false, sticks = false, table = false;
+    for (const RecipeBook::Entry& e : book.entries()) {
+        planks = planks || e.result.item == itemNamed("oak_planks");
+        sticks = sticks || e.result.item == itemNamed("stick");
+        table = table || e.result.item == itemNamed("crafting_table");
+    }
+    CHECK(!planks && sticks && table);
+}

@@ -26,6 +26,8 @@ public:
     static constexpr int kGridX = 11, kGridY = 31, kCell = 25, kItemInset = 4;
     static constexpr int kArrowY = 137, kArrowWidth = 12, kArrowHeight = 17, kBackX = 38, kForwardX = 93;
     static constexpr int kButtonWidth = 20, kButtonHeight = 18;
+    // The filter of the page (RecipeBookComponent.filterButton): 26 x 16 at the top right, hiding what cannot be made.
+    static constexpr int kFilterX = 110, kFilterY = 12, kFilterWidth = 26, kFilterHeight = 16;
     // Narrower than this there is no room for the page beside the window, so it stays shut (AbstractRecipeBookScreen.widthTooNarrow).
     static constexpr int kMinWidth = 379;
 
@@ -46,18 +48,20 @@ public:
     [[nodiscard]] int pageTop(int height) const;
     [[nodiscard]] bool pageShown(int width) const { return visible() && width >= kMinWidth; }
     [[nodiscard]] bool insidePage(int width, int height, double x, double y) const;
+    [[nodiscard]] bool insideFilter(int width, int height, double x, double y) const;
     [[nodiscard]] static bool insideButton(int x, int y, double px, double py) {
         return px >= x && px < x + kButtonWidth && py >= y && py < y + kButtonHeight;
     }
 
     // ---- drawing ----
+    // `advanced` is the F3 + H tooltip of the game: the page names the recipe under the pointer, with the item's own tooltip.
     void drawPage(GuiGraphics& graphics, ItemIcons& icons, const Inventory& inventory, const Language& language, int width, int height,
-                  int mouseX, int mouseY) const;
+                  int mouseX, int mouseY, bool advanced = false) const;
     void drawButton(GuiGraphics& graphics, int x, int y, int mouseX, int mouseY) const;
 
     // ---- the mouse ----
-    // A click on the page: an arrow turns it, a button puts that recipe into `grid` (`changed` tells the menu the grid moved).
-    // False when the point is not on the page, so the screen can go on with it.
+    // A click on the page: the filter hides (or shows again) what cannot be made, an arrow turns the page, a button puts that recipe into `grid`
+    // (`changed` tells the menu the grid moved). False when the point is not on the page, so the screen can go on with it.
     bool clickedPage(double x, double y, int width, int height, SimpleContainer& grid, const std::function<void()>& changed, Inventory& inventory);
     bool scrolledPage(double x, double y, double dy, int width, int height);
 

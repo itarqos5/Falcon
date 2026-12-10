@@ -220,8 +220,9 @@ void CreativeInventory::slotClicked(const SlotView* view, int slotId, int button
                 carried.shrink(1);
             }
         } else {
-            // A click on an item with an empty cursor: one of it, or with shift a full stack.
-            const int count = hasShift ? slotItem.maxStackSize() : slotItem.count;
+            // A click on an item with an empty cursor: the left button takes a full stack, the right one a single item (CreativeModeInventoryScreen:
+            // the grid's slots hold nothing, a click on one puts its item on the cursor).
+            const int count = button == 0 ? slotItem.maxStackSize() : 1;
             menu.setCarried(slotItem.copyWithCount(count));
         }
         return;

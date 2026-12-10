@@ -178,7 +178,7 @@ std::vector<SlotView> RemoteContainerScreen::slotViews() {
 }
 
 void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
-    if (hasRecipeBook()) book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY);
+    if (hasRecipeBook()) book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY, session().advancedTooltips());
     const auto picture = [&](const char* name) { g.blit(g.textures().get(name), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256); };
     switch (menu_.kind()) {
         case RemoteMenuKind::Chest: {  // ContainerScreen: the top (the rows) and the bottom (the inventory) of the same picture

@@ -30,31 +30,65 @@ bool takeOne(Inventory& inventory, Item item) {
     return true;
 }
 
-// What goes in each cell of the grid for a recipe's ingredients: the first item each one accepts that the inventory still has spare (a recipe can
-// ask for the same item in two cells, which takes two). False when one of them cannot be had.
-bool chooseCells(const std::vector<Ingredient>& ingredients, const Inventory& inventory, std::vector<ItemStack>& out) {
+// Which item each ingredient of a recipe would take out of the inventory: of the items the ingredient accepts, the one that the cells chosen so
+// far leave the most of (a recipe can ask for the same item in two cells, which takes two). `taken` counts what the chosen cells use. False
+// when one of the cells cannot be had.
+bool chooseCells(const std::vector<Ingredient>& ingredients, const Inventory& inventory, std::vector<ItemStack>& out, std::map<Item, int>& taken) {
     out.assign(ingredients.size(), ItemStack());
-    std::map<Item, int> taken;  // how many of each item the cells chosen so far take
+    taken.clear();
     for (std::size_t cell = 0; cell < ingredients.size(); ++cell) {
         if (ingredients[cell].empty()) continue;
-        bool chosen = false;
+        int bestLeft = 0;
+        Item best = Item::Air;
         for (const std::uint16_t id : ingredients[cell].items) {
             const Item item = static_cast<Item>(id);
-            if (inventory.countOf(item) <= taken[item]) continue;
-            ++taken[item];
-            out[cell] = ItemStack(item, 1);
-            chosen = true;
-            break;
+            const auto used = taken.find(item);  // (find, not operator[]: an item that was only looked at must not be counted as one of the cells)
+            const int left = inventory.countOf(item) - (used == taken.end() ? 0 : used->second);
+            if (left > bestLeft) {
+                bestLeft = left;
+                best = item;
+            }
         }
-        if (!chosen) return false;
+        if (best == Item::Air) return false;
+        ++taken[best];
+        out[cell] = ItemStack(best, 1);
     }
     return true;
 }
 
-bool buildEntry(const std::vector<Ingredient>& ingredients, const ItemStack& result, const Inventory& inventory, RecipeBook::Entry& entry) {
-    if (result.isEmpty() || ingredients.empty()) return false;
+bool chooseCells(const std::vector<Ingredient>& ingredients, const Inventory& inventory, std::vector<ItemStack>& out) {
+    std::map<Item, int> taken;
+    return chooseCells(ingredients, inventory, out, taken);
+}
+
+// What each cell shows: the first item its ingredient accepts, whether or not the inventory has it.
+std::vector<ItemStack> displayGrid(const std::vector<Ingredient>& ingredients) {
+    std::vector<ItemStack> grid(ingredients.size());
+    for (std::size_t cell = 0; cell < ingredients.size(); ++cell) {
+        if (!ingredients[cell].empty()) grid[cell] = ItemStack(static_cast<Item>(ingredients[cell].items.front()), 1);
+    }
+    return grid;
+}
+
+// The game's "known" set, approximated: the inventory holds at least one of the things the recipe takes.
+bool knownTo(const std::vector<Ingredient>& ingredients, const Inventory& inventory) {
+    for (const Ingredient& ingredient : ingredients) {
+        for (const std::uint16_t id : ingredient.items) {
+            if (inventory.countOf(static_cast<Item>(id)) > 0) return true;
+        }
+    }
+    return false;
+}
+
+bool addEntry(const std::vector<Ingredient>& ingredients, int cells, const ItemStack& result, const Inventory& inventory, std::vector<RecipeBook::Entry>& out) {
+    if (result.isEmpty() || ingredients.empty() || static_cast<int>(ingredients.size()) > cells) return false;
+    if (!knownTo(ingredients, inventory)) return false;
+    RecipeBook::Entry entry;
     entry.result = result;
-    return chooseCells(ingredients, inventory, entry.grid);
+    entry.ingredients = ingredients;
+    entry.grid = displayGrid(ingredients);
+    out.push_back(std::move(entry));
+    return true;
 }
 
 }  // namespace
@@ -67,27 +101,40 @@ void RecipeBook::setOpen(bool open, const Inventory& inventory) {
     if (open) refresh(inventory);
 }
 
-// RecipeManager.getRecipesToDisplay plus what RecipeBookComponent shows: the ones this grid can hold (2 x 2 in the inventory, 3 x 3 at a crafting
-// table) that the inventory has the ingredients for.
-void RecipeBook::refresh(const Inventory& inventory) {
+void RecipeBook::setFilterCraftable(bool on, const Inventory& inventory) {
+    filterCraftable_ = on;
+    applyFilter(inventory);
+}
+
+void RecipeBook::applyFilter(const Inventory& inventory) {
     entries_.clear();
+    for (int i = 0; i < static_cast<int>(all_.size()); ++i) {
+        if (filterCraftable_ && craftableCountIn(all_, i, inventory) <= 0) continue;
+        entries_.push_back(all_[static_cast<std::size_t>(i)]);
+    }
+    page_ = entries_.empty() ? 0 : std::clamp(page_, 0, std::max(0, pageCount() - 1));
+}
+
+// RecipeManager.getRecipesToDisplay plus what RecipeBookComponent shows: the recipes this grid can hold (2 x 2 in the inventory, 3 x 3 at a
+// crafting table) that the inventory knows, greyed out ones included.
+void RecipeBook::refresh(const Inventory& inventory) {
+    all_.clear();
     const RecipeManager* recipes = recipeManager();
     if (recipes == nullptr) {
+        entries_.clear();
         page_ = 0;
         return;
     }
     for (const ShapedRecipe& recipe : recipes->shaped()) {
         if (recipe.width < 1 || recipe.height < 1 || recipe.width > gridWidth_ || recipe.height > gridHeight_) continue;
-        Entry entry;
-        if (buildEntry(recipe.cells, recipe.result, inventory, entry)) entries_.push_back(std::move(entry));
+        addEntry(recipe.cells, gridWidth_ * gridHeight_, recipe.result, inventory, all_);
     }
     const int cells = gridWidth_ * gridHeight_;
     for (const ShapelessRecipe& recipe : recipes->shapeless()) {
         if (static_cast<int>(recipe.ingredients.size()) > cells) continue;
-        Entry entry;
-        if (buildEntry(recipe.ingredients, recipe.result, inventory, entry)) entries_.push_back(std::move(entry));
+        addEntry(recipe.ingredients, cells, recipe.result, inventory, all_);
     }
-    page_ = std::clamp(page_, 0, std::max(0, pageCount() - 1));
+    applyFilter(inventory);
 }
 
 void RecipeBook::scroll(int steps) {
@@ -96,28 +143,32 @@ void RecipeBook::scroll(int steps) {
     page_ = std::clamp(page_ + steps, 0, pages - 1);
 }
 
-// How many times the recipe could be made with what the inventory holds: of everything it takes, the one that runs out first. The game asks the same question to
-// choose the sprite on the button (a recipe that can be made more than once is drawn differently from one that can be made once).
-int RecipeBook::craftableCount(int index, const Inventory& inventory) const {
-    if (index < 0 || index >= static_cast<int>(entries_.size())) return 0;
-    std::map<Item, int> need;  // a recipe can take the same item in more than one cell
-    for (const ItemStack& stack : entries_[static_cast<std::size_t>(index)].grid) {
-        if (!stack.isEmpty()) ++need[stack.item];
-    }
+// How many times the recipe could be made with what the inventory holds: of everything it takes, the one that runs out first. The game asks the same
+// question to choose the sprite on the button.
+int RecipeBook::craftableCountIn(const std::vector<Entry>& list, int index, const Inventory& inventory) {
+    if (index < 0 || index >= static_cast<int>(list.size())) return 0;
+    std::vector<ItemStack> cells;
+    std::map<Item, int> need;
+    if (!chooseCells(list[static_cast<std::size_t>(index)].ingredients, inventory, cells, need)) return 0;
+    if (need.empty()) return 0;
     int times = -1;
     for (const auto& [item, count] : need) {
+        if (count <= 0) continue;  // (a cell never takes nothing; never divide by it)
         const int possible = inventory.countOf(item) / count;
         times = times < 0 ? possible : std::min(times, possible);
     }
     return std::max(0, times);
 }
 
+int RecipeBook::craftableCount(int index, const Inventory& inventory) const { return craftableCountIn(entries_, index, inventory); }
+
 bool RecipeBook::place(int index, SimpleContainer& grid, Inventory& inventory, const std::function<void()>& changed) const {
     if (index < 0 || index >= static_cast<int>(entries_.size())) return false;
     const Entry& entry = entries_[static_cast<std::size_t>(index)];
-    for (const ItemStack& stack : entry.grid) {
-        if (!stack.isEmpty() && slotOf(inventory, stack.item) < 0) return false;
-    }
+    // Which item of each ingredient to take is worked out again here: the page shows the first item an ingredient accepts, which the inventory
+    // may not have (any plank will do for a stick, not just the oak one the button shows).
+    std::vector<ItemStack> cells;
+    if (!chooseCells(entry.ingredients, inventory, cells)) return false;
     // What the grid held goes back into the inventory first, so the ingredients can be taken out of it.
     for (int slot = 0; slot < grid.size(); ++slot) {
         if (grid.item(slot).isEmpty()) continue;
@@ -125,8 +176,8 @@ bool RecipeBook::place(int index, SimpleContainer& grid, Inventory& inventory, c
         grid.setItem(slot, ItemStack());
         inventory.placeItemBack(std::move(back), [](const ItemStack&) {});
     }
-    for (std::size_t cell = 0; cell < entry.grid.size() && static_cast<int>(cell) < grid.size(); ++cell) {
-        const ItemStack& wanted = entry.grid[cell];
+    for (std::size_t cell = 0; cell < cells.size() && static_cast<int>(cell) < grid.size(); ++cell) {
+        const ItemStack& wanted = cells[cell];
         if (!wanted.isEmpty() && takeOne(inventory, wanted.item)) grid.setItem(static_cast<int>(cell), ItemStack(wanted.item, 1));
     }
     if (changed) changed();  // the result is worked out again

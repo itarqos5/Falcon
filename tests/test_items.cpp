@@ -66,18 +66,16 @@ void test_creative_logic() {
     CreativeRig r;
     CHECK(r.creative->tab().id == "minecraft:building_blocks" && !r.creative->isInventoryTab());
     CHECK(r.palette(0) == "stonex1" && r.palette(1) == "dirtx1" && r.palette(7) == "sandstonex1" && r.palette(8) == "-");
-    // Left click takes one item, shift a full stack; the middle button a full stack too.
+    // A click on a grid item puts it on the cursor: a full stack with the left button, one with the right one.
     r.click(0);
-    CHECK(r.carried() == "stonex1");
-    r.click(0);  // the cursor holds the same item: one more per click
-    CHECK(r.carried() == "stonex2");
-    r.click(0, 1);  // the right button puts one back
-    CHECK(r.carried() == "stonex1");
-    r.click(0, 0, ClickType::QuickMove);  // shift: a full stack
+    CHECK(r.carried() == "stonex64");
+    r.click(0, 1);  // the right button takes one off the cursor stack
+    CHECK(r.carried() == "stonex63");
+    r.click(0, 0);  // the left button fills it up again
     CHECK(r.carried() == "stonex64");
     r.click(1);  // another item of the grid: the cursor stack is put away (deleted)
     CHECK(r.carried() == "-");
-    r.click(2, 0, ClickType::QuickMove);
+    r.click(2, 0, ClickType::QuickMove);  // shift-click: a full stack too
     CHECK(r.carried() == "cobblestonex64");
     r.click(1, 1);  // the right button on another item takes one off the cursor stack
     CHECK(r.carried() == "cobblestonex63");
@@ -504,6 +502,8 @@ test_menu_click_hook();
     test_remote_menu();
     test_local_containers();
     test_recipe_book();
+    test_recipe_book_filter();
+    test_recipe_book_craft_all();
     test_recipes_minimal();
     test_hotbar_highlight();
     test_creative_logic();

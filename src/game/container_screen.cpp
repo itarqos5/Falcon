@@ -212,7 +212,7 @@ bool ContainerScreen::mouseClicked(double x, double y, int button) {
                     } else if (id == kOutsideSlot) {
                         type = ClickType::Throw;
                     }
-                    slotClicked(slot, id, button == 1 ? 1 : 0, type);
+                    slotClicked(slot, id, button, type);
                 }
                 skipNextRelease_ = true;
             } else {
@@ -269,7 +269,7 @@ void ContainerScreen::mouseReleased(double x, double y, int button) {
             } else {
                 const bool shift = id != kOutsideSlot && navigator_.isShiftDown();
                 if (shift) lastQuickMoved_ = slot != nullptr && slot->slot->hasItem() ? slot->slot->getItem() : ItemStack();
-                slotClicked(slot, id, button == 1 ? 1 : 0, shift ? ClickType::QuickMove : ClickType::Pickup);
+                slotClicked(slot, id, button, shift ? ClickType::QuickMove : ClickType::Pickup);
             }
         }
     }

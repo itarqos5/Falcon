@@ -40,6 +40,13 @@ bool RecipeBookPanel::insidePage(int width, int height, double x, double y) cons
     return x >= px && x < px + kPageWidth && y >= py && y < py + kPageHeight;
 }
 
+// The filter at the top right of the page (RecipeBookComponent: a 26 x 16 button there, its own sprites for either state).
+bool RecipeBookPanel::insideFilter(int width, int height, double x, double y) const {
+    if (!insidePage(width, height, x, y)) return false;
+    const int px = pageLeft(width) + kFilterX, py = pageTop(height) + kFilterY;
+    return x >= px && x < px + kFilterWidth && y >= py && y < py + kFilterHeight;
+}
+
 int RecipeBookPanel::entryAt(int width, int height, double x, double y) const {
     if (!insidePage(width, height, x, y)) return -1;
     const int px = pageLeft(width), py = pageTop(height);
@@ -54,10 +61,15 @@ int RecipeBookPanel::entryAt(int width, int height, double x, double y) const {
 // four in), then the two arrows that turn it (RecipeBookPage: 12 x 17 at 137 down the page, 38 and 93 along it). The page names the
 // recipe under the pointer.
 void RecipeBookPanel::drawPage(GuiGraphics& g, ItemIcons& icons, const Inventory& inventory, const Language& language, int width, int height,
-                               int mouseX, int mouseY) const {
+                               int mouseX, int mouseY, bool advanced) const {
     if (!pageShown(width)) return;
     const int px = pageLeft(width), py = pageTop(height);
     g.blit(g.textures().get(kPageTexture), px, py, kPageTextureU, kPageTextureV, kPageWidth, kPageHeight, 256, 256);
+    // The filter: lit while it hides what cannot be made, and brighter while the pointer is on it.
+    const bool over = insideFilter(width, height, static_cast<double>(mouseX), static_cast<double>(mouseY));
+    g.blitSprite(book_.filterCraftable() ? (over ? "recipe_book/filter_enabled_highlighted" : "recipe_book/filter_enabled")
+                                         : (over ? "recipe_book/filter_disabled_highlighted" : "recipe_book/filter_disabled"),
+                 px + kFilterX, py + kFilterY, kFilterWidth, kFilterHeight);
     const std::vector<RecipeBook::Entry>& entries = book_.entries();
     const int first = book_.page() * RecipeBook::kPerPage;
     for (int i = 0; i < RecipeBook::kPerPage && first + i < static_cast<int>(entries.size()); ++i) {
@@ -75,7 +87,7 @@ void RecipeBookPanel::drawPage(GuiGraphics& g, ItemIcons& icons, const Inventory
     g.blitSprite(forward ? "recipe_book/page_forward_highlighted" : "recipe_book/page_forward", px + kForwardX, py + kArrowY, kArrowWidth, kArrowHeight);
     if (const int hovered = entryAt(width, height, mouseX, mouseY); hovered >= 0) {
         const ItemStack& stack = entries[static_cast<std::size_t>(hovered)].result;
-        g.setItemTooltip({{itemDisplayName(stack, language), 0xFFFFFFFFu}}, mouseX, mouseY);
+        g.setItemTooltip(itemTooltipLines(stack, language, advanced), mouseX, mouseY);
     }
 }
 
@@ -89,6 +101,10 @@ bool RecipeBookPanel::clickedPage(double x, double y, int width, int height, Sim
                                   Inventory& inventory) {
     if (!insidePage(width, height, x, y)) return false;
     const int px = pageLeft(width), py = pageTop(height);
+    if (insideFilter(width, height, x, y)) {
+        book_.toggleFilter(inventory);  // (the page is worked out again: it may now be shorter)
+        return true;
+    }
     if (book_.pageCount() > 1 && y >= py + kArrowY && y < py + kArrowY + kArrowHeight) {
         const auto over = [&](int arrowX) { return x >= px + arrowX && x < px + arrowX + kArrowWidth; };
         if (over(kBackX)) {

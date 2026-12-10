@@ -129,6 +129,8 @@ void test_menu_click_hook();
 void test_remote_menu();
 void test_local_containers();
 void test_recipe_book();
+void test_recipe_book_filter();
+void test_recipe_book_craft_all();
 std::string craft(const RecipeManager& recipes, int w, int h, const std::vector<ItemStack>& grid);
 void test_recipes_minimal();
 void test_block_support_real(const std::filesystem::path& dataDir, const BlockRegistry& blocks);

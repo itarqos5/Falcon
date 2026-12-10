@@ -46,7 +46,7 @@ void InventoryScreen::init() {
 void InventoryScreen::layout() { leftPos_ = book_.screenLeft(width_, imageWidth_); }
 
 void InventoryScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
-    book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY);
+    book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY, session().advancedTooltips());
     g.blit(g.textures().get("gui/container/inventory.png"), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256);
     session().drawPlayerPreview(g, leftPos_ + 26, topPos_ + 8, leftPos_ + 75, topPos_ + 78, 30.0f, static_cast<float>(mouseX), static_cast<float>(mouseY));  // InventoryScreen: box (26, 8)-(75, 78), scale 30
     book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);
