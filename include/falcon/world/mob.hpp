@@ -92,8 +92,9 @@ struct Mob {
     std::size_t pathIndex = 0;
     std::array<int, 3> pathGoal{0, 0, 0};
     int repathTimer = 0;
-    int stuckTimer = 0;
-    double stuckX = 0.0, stuckZ = 0.0;
+    int stuckTimer = 0;                            // ticks the current path has been followed (the goal gives up on it after a hundred)
+    int stuckCheckTimer = 0;                       // ticks to the next "has it moved?" check (PathNavigation.doStuckDetection)
+    double stuckCheckX = 0.0, stuckCheckZ = 0.0;   // where it stood at the last one
     float moveSpeed = 0.0f;  // the speed modifier of the goal that moves it (0: standing)
     bool wantsJump = false;
     int wanderTimer = 0;
@@ -208,6 +209,8 @@ private:
     void naturalSpawning(const MobTick& in);
     void populateChunks(const MobTick& in);
     void despawn(const MobTick& in);
+    // The chunks in the 17x17 round the player that are loaded and drawn: what the mob caps are counted against.
+    [[nodiscard]] int spawnableChunks(const MobTick& in) const;
     void die(Mob& m);
     int spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, bool monster);
 
@@ -223,9 +226,12 @@ private:
 };
 
 // A path over the blocks (Falcon's own A*, not the game's PathNavigation): the cells a mob of this size can stand on from its feet to near `goal`, the nearest it could get if the goal is
-// out of reach. Empty when it is already there or nothing is walkable. `maxNodes` bounds the search.
+// out of reach. Empty when it is already there or nothing is walkable. `maxNodes` bounds the search. Diagonal steps need both cells beside them open (no walking through a corner);
+// water and the blocks beside lava and fire cost extra, as PathFinder's malus table does, so a mob swims or skirts a hazard only when there is no other way.
 [[nodiscard]] std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array<int, 3>& from, const std::array<int, 3>& goal, float width, float height, int maxNodes,
-                                                          bool canSwim);
+                                                          bool canSwim, int maxFall = 4);
+// How many nodes one search may expand for this species: the game bounds it by the mob's follow range (PathNavigation.maxVisitedNodes).
+[[nodiscard]] int mobPathBudget(const MobSpecies& species);
 // Whether a cell stops a walking mob (a full block) and whether it hurts one (lava, fire, a cactus ...).
 [[nodiscard]] bool mobBlocks(Block b);
 [[nodiscard]] bool mobHazard(Block b);

@@ -210,3 +210,337 @@ void testMobFloats() {
     std::printf("  and after another 5 s: y = %.2f\n", mobs.find(id)->y);
     LCHECK(mobs.find(id)->y > 1.6);  // (it stays up there, bobbing)
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The rules of the natural spawner (world/mob_spawn.cpp) and of despawning, on a flat world whose light the test decides.
+
+namespace {
+
+// `radius` chunks around the origin, ground `ground` up to y = -1, its top layer `top` (a mob stands in the cells at y = 0).
+Level groundWorld(Block ground, Block top, int radius) {
+    Level level;
+    for (int cz = -radius; cz <= radius; ++cz) {
+        for (int cx = -radius; cx <= radius; ++cx) {
+            auto chunk = std::make_shared<Chunk>();
+            for (int s = 0; s < 3; ++s) chunk->sections[static_cast<std::size_t>(s)] = uniformSection(ground);
+            if (top == ground) {
+                chunk->sections[3] = uniformSection(ground);
+            } else {
+                SectionBuilder builder;
+                builder.fill(ground);
+                builder.fillLayers(15, 16, top);  // (a section's top layer is y = -1)
+                chunk->sections[3] = builder.build();
+            }
+            level.putChunk({cx, cz}, chunk);
+        }
+    }
+    return level;
+}
+
+// What the world tells a mob: the same light everywhere (`sky`, `block`), and a surface at y = -1.
+MobsHost lightHost(int sky, int block) {
+    MobsHost host;
+    host.surfaceY = [](int, int) { return -1; };
+    host.light = [sky, block](int, int, int, int& s, int& b) {
+        s = sky;
+        b = block;
+    };
+    return host;
+}
+
+MobTick standingTick(const Level& level, bool monsters) {
+    MobTick in;
+    in.level = &level;
+    in.player = {0.5, 0.0, 0.5};
+    in.playerEyeY = 1.62;
+    in.playerTargetable = true;
+    in.difficulty = 2;
+    in.dayTime = 18000;  // the middle of the night
+    in.darkSteps = 11.0f;
+    in.spawnMobs = true;
+    in.spawnMonsters = monsters;
+    in.daylightBurns = false;
+    in.renderDistance = 12;
+    return in;
+}
+
+}  // namespace
+
+// NaturalSpawner: monsters in the dark and never in the light, and no more than the cap the spawnable chunks allow (70 to a 17x17 area, so 70 * 25 / 289 = 6 for the five by
+// five chunks here); animals in daylight on grass, one pass in four hundred ticks, capped at ten to an area.
+void testMobSpawning() {
+    installBlockRegistry(BlockRegistry::makeMinimal());
+    const auto stone = blockRegistry().find("stone");
+    const auto grass = blockRegistry().find("grass_block");
+    LCHECK(stone.has_value() && grass.has_value());
+    if (!stone || !grass) return;
+    // A dark night: monsters come, and stop coming at the cap.
+    {
+        Level level = groundWorld(*stone, *stone, 2);
+        Mobs mobs(lightHost(0, 0), 4242);
+        const MobTick in = standingTick(level, true);
+        int most = 0;
+        for (int t = 0; t < 1200; ++t) {
+            mobs.tick(in);
+            most = std::max(most, mobs.count(MobKind::Hostile));
+        }
+        std::printf("  a dark night over 25 chunks: %d monsters at most (the cap is 6, a pack can overshoot it)\n", most);
+        LCHECK(most >= 4);
+        LCHECK(most <= 6 + 3);
+    }
+    // Noon with the sky at 15: none at all (Monster.isDarkEnoughToSpawn: the sky light has to be under what the night leaves).
+    {
+        Level level = groundWorld(*stone, *stone, 2);
+        Mobs mobs(lightHost(15, 0), 4242);
+        MobTick in = standingTick(level, true);
+        in.darkSteps = 0.0f;
+        in.dayTime = 6000;
+        for (int t = 0; t < 1200; ++t) mobs.tick(in);
+        LCHECK(mobs.count(MobKind::Hostile) == 0);
+    }
+    // A torch: block light 1 is one too many.
+    {
+        Level level = groundWorld(*stone, *stone, 2);
+        Mobs mobs(lightHost(0, 1), 4242);
+        const MobTick in = standingTick(level, true);
+        for (int t = 0; t < 1200; ++t) mobs.tick(in);
+        LCHECK(mobs.count(MobKind::Hostile) == 0);
+    }
+    // Animals: the slow pass brings a few in, and the animal cap holds them (10 to a 17x17 area).
+    {
+        Level level = groundWorld(*stone, *grass, 8);
+        Mobs mobs(lightHost(15, 0), 99);
+        MobTick in = standingTick(level, false);
+        in.darkSteps = 0.0f;
+        in.dayTime = 6000;
+        int most = 0;
+        for (int t = 0; t < 8000; ++t) {
+            mobs.tick(in);
+            most = std::max(most, mobs.count(MobKind::Passive));
+        }
+        std::printf("  a day over 289 chunks of grass: %d animals at most (the cap is 10, a herd can overshoot it)\n", most);
+        LCHECK(most >= 1);
+        LCHECK(most <= 10 + 3);
+    }
+}
+
+// Mob.checkDespawn: beyond 128 blocks a monster is gone at once; between 32 and 128 it stays while its no-action count is under 600, and after that one tick in 800 sends it away.
+void testMobDespawn() {
+    installBlockRegistry(BlockRegistry::makeMinimal());
+    const auto stone = blockRegistry().find("stone");
+    LCHECK(stone.has_value());
+    if (!stone) return;
+    const Level level = flatWorld(*stone);
+    MobTick in;
+    in.level = &level;
+    in.player = {0.5, 0.0, 0.5};
+    in.playerEyeY = 1.62;
+    in.playerTargetable = false;  // (nothing to hunt: it does not come looking for the player)
+    in.difficulty = 2;
+    in.dayTime = 18000;
+    in.spawnMobs = false;
+    in.spawnMonsters = false;
+    in.darkSteps = 11.0f;
+    {  // 200 blocks off: gone on the next tick
+        Mobs mobs(lightHost(0, 0), 77);
+        Mob* far = mobs.spawn("zombie", 200.5, 0.0, 0.5, false);
+        LCHECK(far != nullptr);
+        if (far == nullptr) return;
+        const int id = far->id;
+        mobs.tick(in);
+        std::printf("  a zombie 200 blocks off: %s\n", mobs.find(id) == nullptr ? "gone" : "still there");
+        LCHECK(mobs.find(id) == nullptr);
+    }
+    {  // 100 blocks off: it waits out its 600 ticks, then the 1-in-800 rule takes it
+        Mobs mobs(lightHost(0, 0), 77);
+        Mob* away = mobs.spawn("zombie", 100.5, 0.0, 0.5, false);
+        LCHECK(away != nullptr);
+        if (away == nullptr) return;
+        const int id = away->id;
+        for (int t = 0; t < 600; ++t) mobs.tick(in);
+        LCHECK(mobs.find(id) != nullptr);
+        int gone = -1;
+        for (int t = 600; t < 12000 && gone < 0; ++t) {
+            mobs.tick(in);
+            if (mobs.find(id) == nullptr) gone = t;
+        }
+        std::printf("  a zombie 100 blocks off went away on tick %d\n", gone);
+        LCHECK(gone > 0);
+    }
+    {  // a named (persistent) one never goes
+        Mobs mobs(lightHost(0, 0), 77);
+        Mob* named = mobs.spawn("zombie", 100.5, 0.0, 0.5, true);
+        LCHECK(named != nullptr);
+        if (named == nullptr) return;
+        const int id = named->id;
+        for (int t = 0; t < 3000; ++t) mobs.tick(in);
+        LCHECK(mobs.find(id) != nullptr);
+    }
+}
+
+// What the path finder keeps out of: lava and fire (a walk through them is never worth it), water when there is dry ground, a corner with a block in it, and no more than four
+// blocks of a drop. Plus the one way it is better than it was: it walks diagonally where both cells beside the diagonal are open.
+void testMobPathRules() {
+    installBlockRegistry(BlockRegistry::makeMinimal());
+    const auto stone = blockRegistry().find("stone");
+    const auto water = blockRegistry().find("water");
+    const auto lava = blockRegistry().find("lava");
+    LCHECK(stone.has_value() && water.has_value() && lava.has_value());
+    if (!stone || !water || !lava) return;
+    // A diagonal where the ground is open: the path cuts across it.
+    {
+        Level level = flatWorld(*stone);
+        const auto path = findMobPath(level, {0, 0, 0}, {6, 0, 4}, 0.6f, 1.8f, 300, false);
+        LCHECK(!path.empty());
+        LCHECK(std::abs(path.back()[0] - 6) <= 1 && std::abs(path.back()[2] - 4) <= 1);
+        int diagonals = 0;
+        std::array<int, 3> prev = {0, 0, 0};
+        for (const auto& c : path) {
+            if (c[0] != prev[0] && c[2] != prev[2]) ++diagonals;
+            prev = c;
+        }
+        LCHECK(diagonals > 0);
+    }
+    // Never through a corner: every diagonal step of the path has both cells beside it open.
+    {
+        Level level = flatWorld(*stone);
+        for (int z = -4; z <= 4; ++z) {
+            for (int y = 0; y <= 1; ++y) level.setBlock(3, y, z, *stone);
+        }
+        const auto path = findMobPath(level, {0, 0, 0}, {6, 0, 3}, 0.6f, 1.8f, 800, false);
+        LCHECK(!path.empty());
+        LCHECK(std::abs(path.back()[0] - 6) <= 1 && std::abs(path.back()[2] - 3) <= 1);
+        std::array<int, 3> prev = {0, 0, 0};
+        for (const auto& c : path) {
+            const int ddx = c[0] - prev[0], ddz = c[2] - prev[2];
+            if (ddx != 0 && ddz != 0 && c[1] == prev[1]) {
+                LCHECK(!mobBlocks(level.block(prev[0] + ddx, prev[1], prev[2])));
+                LCHECK(!mobBlocks(level.block(prev[0], prev[1], prev[2] + ddz)));
+            }
+            prev = c;
+        }
+    }
+    // A pool of lava across the way: it goes round it, never through it.
+    {
+        Level level = flatWorld(*stone);
+        for (int z = -6; z <= 6; ++z) {
+            for (int x = 3; x <= 5; ++x) level.setBlock(x, 0, z, *lava);
+        }
+        const auto path = findMobPath(level, {0, 0, 0}, {8, 0, 0}, 0.6f, 1.8f, 900, false);
+        LCHECK(!path.empty());
+        LCHECK(std::abs(path.back()[0] - 8) <= 1);
+        for (const auto& c : path) LCHECK(!mobHazard(level.block(c[0], c[1], c[2])));  // (mobHazard: lava, fire, magma, cactus and the like)
+    }
+    // Shallow water: a mob swims only when there is no dry way round it (PathFinder's malus: eight a cell of water).
+    {
+        Level level = flatWorld(*stone);
+        for (int z = -3; z <= 3; ++z) {
+            for (int x = 3; x <= 6; ++x) level.setBlock(x, 0, z, *water);
+        }
+        const auto path = findMobPath(level, {0, 0, 0}, {10, 0, 0}, 0.6f, 1.8f, 1200, false);
+        LCHECK(!path.empty());
+        LCHECK(std::abs(path.back()[0] - 10) <= 1);
+        int wet = 0;
+        for (const auto& c : path) {
+            if (blockRegistry().state(level.block(c[0], c[1], c[2])).has(kStateWater)) ++wet;
+        }
+        std::printf("  a pool four wide between it and the goal: %d wet cells in the path\n", wet);
+        LCHECK(wet == 0);
+    }
+    // Four blocks down a cliff: a mob drops four.
+    {
+        Level level = flatWorld(*stone);
+        for (int x = 3; x <= 12; ++x) {
+            for (int z = -6; z <= 6; ++z) {
+                for (int y = -4; y <= -1; ++y) level.setBlock(x, y, z, Block::Air);
+            }
+        }
+        const auto path = findMobPath(level, {0, 0, 0}, {8, -4, 0}, 0.6f, 1.8f, 900, false);
+        LCHECK(!path.empty());
+        std::printf("  down a cliff of four: the path ends at y = %d\n", path.empty() ? 99 : path.back()[1]);
+        LCHECK(!path.empty() && path.back()[1] == -4);
+    }
+}
+
+// A creeper within three blocks swells: thirty ticks (a second and a half) of fuse, then the blast — once, and it is gone. The blast hurts the player as Explosion does.
+void testMobCreeper() {
+    installBlockRegistry(BlockRegistry::makeMinimal());
+    const auto stone = blockRegistry().find("stone");
+    LCHECK(stone.has_value());
+    if (!stone) return;
+    const Level level = flatWorld(*stone);
+    auto blasts = std::make_shared<int>(0);
+    auto hurt = std::make_shared<float>(0.0f);
+    MobsHost host;
+    host.explode = [blasts](double, double, double, float) { ++*blasts; };
+    host.hurtPlayer = [hurt](float amount, double, double, float) { *hurt = amount; };
+    Mobs mobs(std::move(host), 3);
+    Mob* creeper = mobs.spawn("creeper", 0.5, 0.0, 0.5, false);
+    LCHECK(creeper != nullptr);
+    if (creeper == nullptr) return;
+    const int id = creeper->id;
+    MobTick in;
+    in.level = &level;
+    in.player = {3.0, 0.0, 0.5};  // two and a half blocks: inside the three the fuse needs
+    in.playerEyeY = 1.62;
+    in.playerTargetable = true;
+    in.difficulty = 2;
+    in.dayTime = 18000;
+    in.spawnMobs = false;
+    in.spawnMonsters = false;
+    int wentOff = -1;
+    for (int t = 1; t <= 40; ++t) {
+        mobs.tick(in);
+        if (*blasts > 0) {
+            wentOff = t;
+            break;
+        }
+        LCHECK(mobs.find(id) != nullptr);
+    }
+    std::printf("  a creeper two and a half blocks off went off on tick %d, for %.1f\n", wentOff, static_cast<double>(*hurt));
+    LCHECK(wentOff == 30);  // (the fuse starts at 0 and goes off as it reaches 30)
+    LCHECK(*hurt > 5.0f);
+    LCHECK(mobs.find(id) == nullptr);  // (gone at once: no drops, no death animation)
+    for (int t = 0; t < 20; ++t) mobs.tick(in);
+    LCHECK(*blasts == 1);
+}
+
+// A zombie after a player who stands on a one-block ledge: it walks to the step, jumps it (a step of 0.6 cannot climb a whole block) and strikes when it is in reach.
+void testMobChase() {
+    installBlockRegistry(BlockRegistry::makeMinimal());
+    const auto stone = blockRegistry().find("stone");
+    LCHECK(stone.has_value());
+    if (!stone) return;
+    Level level = flatWorld(*stone);
+    for (int z = -6; z <= 6; ++z) {
+        for (int x = 3; x <= 12; ++x) level.setBlock(x, 0, z, *stone);
+    }
+    auto hits = std::make_shared<int>(0);
+    MobsHost host;
+    host.hurtPlayer = [hits](float, double, double, float) { ++*hits; };
+    Mobs mobs(std::move(host), 5);
+    Mob* zombie = mobs.spawn("zombie", 0.5, 0.0, 0.5, false);
+    LCHECK(zombie != nullptr);
+    if (zombie == nullptr) return;
+    const int id = zombie->id;
+    MobTick in;
+    in.level = &level;
+    in.player = {8.5, 1.0, 0.5};
+    in.playerEyeY = 2.62;
+    in.playerTargetable = true;
+    in.difficulty = 2;
+    in.dayTime = 18000;
+    in.spawnMobs = false;
+    in.spawnMonsters = false;
+    int climbed = -1;
+    for (int t = 1; t <= 400; ++t) {
+        mobs.tick(in);
+        const Mob* m = mobs.find(id);
+        if (m == nullptr) break;
+        if (climbed < 0 && m->y > 0.9) climbed = t;
+        if (*hits > 0) break;
+    }
+    std::printf("  a zombie climbed the ledge on tick %d and hit the player %d time(s)\n", climbed, *hits);
+    LCHECK(climbed > 0);
+    LCHECK(*hits > 0);
+}

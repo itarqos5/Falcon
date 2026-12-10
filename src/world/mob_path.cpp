@@ -78,9 +78,23 @@ bool groundBelow(const Level& level, int x, int y, int z, bool canSwim) {
     return !s.has(kStateAir) && !s.has(kStateReplaceable) && !s.has(kStateLiquid) && !mobHazard(below);  // slabs, stairs, fences and the like
 }
 
+// The extra the search adds for a cell that is walkable but unpleasant (PathFinder.getPathTypeMalus): a mob swims only when it must, and passes
+// next to lava or fire only when there is no other way. Vanilla's malus table: water 8, "danger other" 8, fire 16.
+float discomfort(const Level& level, int x, int y, int z) {
+    const BlockRegistry& registry = blockRegistry();
+    float malus = registry.state(level.block(x, y, z)).has(kStateWater) ? 8.0f : 0.0f;
+    static const int around[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (const auto& d : around) {
+        const Block beside = level.block(x + d[0], y, z + d[1]);
+        if (mobHazard(beside)) malus += registry.state(beside).has(kStateLava) ? 16.0f : 8.0f;
+    }
+    return malus;
+}
+
 }  // namespace
 
-std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array<int, 3>& from, const std::array<int, 3>& goal, float width, float height, int maxNodes, bool canSwim) {
+std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array<int, 3>& from, const std::array<int, 3>& goal, float width, float height, int maxNodes, bool canSwim,
+                                            int maxFall) {
     const int rows = std::max(2, static_cast<int>(std::ceil(static_cast<double>(height) - 1.0e-6)));
     (void)width;  // (a mob wider than a block is treated as one block wide: it still has to get through a one-block gap here)
     const auto heuristic = [&](const Key& k) {
@@ -120,10 +134,17 @@ std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array
             end = n.key;
             break;
         }
-        static const int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        // Eight ways on, but never through a corner: a diagonal step needs both cells beside it open and standable at the same height.
+        static const int dirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
         for (const auto& d : dirs) {
+            const bool diagonal = d[0] != 0 && d[1] != 0;
             const int nx = n.key.x + d[0], nz = n.key.z + d[1];
             if (!level.isLoaded(nx, nz)) continue;
+            if (diagonal) {
+                // The two cells the corner is cut through: (nx, z) and (x, nz).
+                if (!roomFor(level, nx, n.key.y, n.key.z, rows, canSwim) || !roomFor(level, n.key.x, n.key.y, nz, rows, canSwim)) continue;
+                if (!groundBelow(level, nx, n.key.y, n.key.z, canSwim) || !groundBelow(level, n.key.x, n.key.y, nz, canSwim)) continue;
+            }
             const auto consider = [&](int ny, float cost) {
                 const Key k{nx, ny, nz};
                 if (closed.count(k) != 0) return;
@@ -139,23 +160,23 @@ std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array
                 next.hasParent = true;
                 open.push(next);
             };
+            const float step = diagonal ? 1.41421f : 1.0f;
             // Level: the cell beside is open with ground under it.
             if (roomFor(level, nx, n.key.y, nz, rows, canSwim)) {
                 if (groundBelow(level, nx, n.key.y, nz, canSwim)) {
-                    const bool wet = blockRegistry().state(level.block(nx, n.key.y, nz)).has(kStateWater);
-                    consider(n.key.y, wet ? 3.0f : 1.0f);
-                } else {  // nothing to stand on: it would fall, up to three blocks
-                    for (int drop = 1; drop <= 3; ++drop) {
+                    consider(n.key.y, step + discomfort(level, nx, n.key.y, nz));
+                } else {  // nothing to stand on: it would fall (a mob drops at most four blocks, WalkNodeEvaluator.getMaxFallDistance)
+                    for (int drop = 1; drop <= std::max(1, maxFall); ++drop) {
                         const int ny = n.key.y - drop;
                         if (!roomFor(level, nx, ny, nz, rows, canSwim)) break;
                         if (groundBelow(level, nx, ny, nz, canSwim)) {
-                            consider(ny, 1.0f + static_cast<float>(drop) * 0.6f);
+                            consider(ny, step + static_cast<float>(drop) * 0.6f);
                             break;
                         }
                     }
                 }
             } else if (roomFor(level, n.key.x, n.key.y + rows, n.key.z, 1, canSwim) && roomFor(level, nx, n.key.y + 1, nz, rows, canSwim) && groundBelow(level, nx, n.key.y + 1, nz, canSwim)) {
-                consider(n.key.y + 1, 1.8f);  // a step up of one block (it jumps)
+                consider(n.key.y + 1, step + 0.8f);  // a step up of one block (it jumps)
             }
         }
     }
@@ -171,6 +192,12 @@ std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array
     std::reverse(path.begin(), path.end());
     if (!path.empty()) path.erase(path.begin());  // (the cell it stands in)
     return path;
+}
+
+// A search is worth as much as the mob can walk: the game scales its node budget with the follow range (PathNavigation.maxVisitedNodes), so a zombie that notices a player 35 blocks
+// off may look further than a cow that notices one 16 blocks off. The multiplier and the caps are Falcon's, chosen to keep a search at a few hundred nodes.
+int mobPathBudget(const MobSpecies& species) {
+    return std::clamp(static_cast<int>(species.follow) * 12, 160, 800);
 }
 
 }  // namespace falcon

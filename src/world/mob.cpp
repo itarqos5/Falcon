@@ -349,6 +349,16 @@ struct MobBrain {
         m.path.clear();
     }
 
+    // A path was found: the walk starts from here, and the stuck check starts counting from here too.
+    void takePath(std::vector<std::array<int, 3>> path, const std::array<int, 3>& goal) {
+        m.path = std::move(path);
+        m.pathIndex = 0;
+        m.pathGoal = goal;
+        m.stuckCheckTimer = 0;
+        m.stuckCheckX = m.x;
+        m.stuckCheckZ = m.z;
+    }
+
     // Walks towards a cell with a path, found again now and then (a path takes some time to make: only a few are made each tick).
     void walkTo(double tx, double ty, double tz, float speed) {
         const std::array<int, 3> goal{fl(tx), fl(ty), fl(tz)};
@@ -357,9 +367,7 @@ struct MobBrain {
         if (--m.repathTimer <= 0 || (done && goalMoved > 0) || goalMoved > 3) {
             if (mobs.pathBudget_ > 0) {
                 --mobs.pathBudget_;
-                m.path = findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, 260, false);
-                m.pathIndex = 0;
-                m.pathGoal = goal;
+                takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
                 m.repathTimer = 10 + mobs.randomInt(10);
             } else {
                 m.repathTimer = 1;
@@ -378,6 +386,19 @@ struct MobBrain {
     }
 
     void follow(float speed) {
+        // PathNavigation.doStuckDetection: every five seconds, a mob that has not got a block and a half away from where it was has its path thrown away and thinks again
+        // (it is pushing against something the path did not know about).
+        if (++m.stuckCheckTimer > 100) {
+            const double sx = m.x - m.stuckCheckX, sz = m.z - m.stuckCheckZ;
+            m.stuckCheckTimer = 0;
+            m.stuckCheckX = m.x;
+            m.stuckCheckZ = m.z;
+            if (sx * sx + sz * sz < 2.25) {
+                stop();
+                m.repathTimer = 0;
+                return;
+            }
+        }
         while (m.pathIndex < m.path.size()) {
             const auto& node = m.path[m.pathIndex];
             const double nx = node[0] + 0.5, nz = node[2] + 0.5;
@@ -388,7 +409,9 @@ struct MobBrain {
             }
             m.moveSpeed = speed;
             turnBody(yawTo(ddx, ddz), 90.0f);
-            if ((node[1] > m.y + 0.5 && m.onGround) || (m.horizontalCollision && m.onGround)) m.wantsJump = true;
+            // Jump when a wall stops it, or when the next cell is a block higher and it is nearly there (a mob climbs one block; a step of 0.6 needs no jump).
+            const bool stepUp = node[1] > m.y + 0.5;
+            if (m.onGround && (m.horizontalCollision || (stepUp && ddx * ddx + ddz * ddz < 2.25))) m.wantsJump = true;
             return;
         }
     }
@@ -434,9 +457,8 @@ struct MobBrain {
                 const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
                 if (level.isLoaded(tx, tz)) {
                     --mobs.pathBudget_;
-                    m.path = findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, {tx, fl(m.y), tz}, m.width, m.height, 200, false);
-                    m.pathIndex = 0;
-                    m.pathGoal = {tx, fl(m.y), tz};
+                    const std::array<int, 3> goal{tx, fl(m.y), tz};
+                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
                 }
             }
         }
@@ -531,12 +553,19 @@ struct MobBrain {
                 const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
                 if (level.isLoaded(tx, tz)) {
                     --mobs.pathBudget_;
-                    m.path = findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, {tx, fl(m.y), tz}, m.width, m.height, 200, false);
-                    m.pathIndex = 0;
+                    const std::array<int, 3> goal{tx, fl(m.y), tz};
+                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
                 }
             }
         }
-        lookAhead();
+        // LookAtPlayerGoal: a hostile one that is not hunting still turns its head to a player within eight blocks for two seconds.
+        if (distSq < 64.0 && in.playerTargetable && mobs.randomInt(50) < 3) m.flyTimer = 40;
+        if (m.flyTimer > 0) {
+            --m.flyTimer;
+            lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        } else {
+            lookAhead();
+        }
     }
 
     void creeper(double dist) {
@@ -568,7 +597,7 @@ struct MobBrain {
         }
         if (m.shootCooldown > 0) --m.shootCooldown;
         if (sees && dist < 15.0 && m.shootCooldown <= 0) {
-            m.shootCooldown = in.difficulty >= 3 ? 20 : 40;
+            m.shootCooldown = 20;  // (RangedBowAttackGoal: one arrow a second at every difficulty; the difficulty only spoils the aim)
             const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
             const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
             const double horizontal = std::sqrt(ax * ax + az * az);
@@ -796,26 +825,36 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
         else brain.hostile();
-        // Creeper: the fuse swells or calms; at 30 it goes off.
+        // Creeper: the fuse swells or calms; at 30 (a second and a half) it goes off. Creeper.explodeCreeper: power 3, and Explosion's hurt for the player and the mobs alike
+        // ((impact² + impact) / 2 * 7 * power + 1 at the middle of the blast, nothing past six blocks); only the blocks themselves are held back by mobGriefing.
         if ((sp.traits & kMobCreeper) != 0) {
             m.fuse = std::clamp(m.fuse + m.fuseDir, 0, 30);
             if (m.fuse >= 30) {
-                const float power = 3.0f;
+                constexpr float kPower = 3.0f;
+                constexpr double kReach = 6.0;
                 const double ex = m.x, ey = m.y + static_cast<double>(m.height) / 2.0, ez = m.z;
                 m.health = 0.0f;
                 m.deathTime = 100;  // (gone at once)
-                if (host_.explode && in.mobGriefing) host_.explode(ex, ey, ez, power);
-                else if (host_.hurtPlayer) {
-                    const double dist = std::sqrt((in.player[0] - ex) * (in.player[0] - ex) + (in.player[1] - ey) * (in.player[1] - ey) + (in.player[2] - ez) * (in.player[2] - ez));
-                    if (dist < 6.0) host_.hurtPlayer(static_cast<float>((1.0 - dist / 6.0) * 14.0), ex, ez, 0.4f);
+                if (host_.explode && in.mobGriefing) host_.explode(ex, ey, ez, kPower);
+                const auto blast = [&](double cx, double cy, double cz) {
+                    const double bx = cx - ex, by = cy - ey, bz = cz - ez;
+                    const double dist = std::sqrt(bx * bx + by * by + bz * bz);
+                    if (dist >= kReach) return 0.0f;
+                    const double impact = 1.0 - dist / kReach;
+                    return static_cast<float>((impact * impact + impact) / 2.0 * 7.0 * static_cast<double>(kPower) + 1.0);
+                };
+                if (in.playerTargetable && host_.hurtPlayer) {
+                    const float amount = blast(in.player[0], in.player[1] + static_cast<double>(in.playerHeight) / 2.0, in.player[2]);
+                    if (amount > 0.0f) host_.hurtPlayer(amount, ex, ez, 0.4f);
                 }
                 for (Mob& other : mobs_) {  // the others near it feel it too (Explosion.hurtEntities)
                     if (&other == &m || other.dead()) continue;
-                    const double dist = std::sqrt((other.x - ex) * (other.x - ex) + (other.y + static_cast<double>(other.height) / 2.0 - ey) * (other.y + static_cast<double>(other.height) / 2.0 - ey) + (other.z - ez) * (other.z - ez));
-                    if (dist >= 6.0) continue;
-                    const float impact = static_cast<float>(1.0 - dist / 6.0);
+                    const float amount = blast(other.x, other.y + static_cast<double>(other.height) / 2.0, other.z);
+                    if (amount <= 0.0f) continue;
+                    const double bx = other.x - ex, bz = other.z - ez;
+                    const float impact = static_cast<float>(std::max(0.0, 1.0 - std::sqrt(bx * bx + bz * bz) / kReach));
                     other.invulnerable = 0;
-                    hurt(other.id, (impact * impact + impact) / 2.0f * 7.0f * 6.0f + 1.0f, ex, ez, impact * 1.5f, false);
+                    hurt(other.id, amount, ex, ez, impact * 1.5f, false);
                 }
                 return;
             }
@@ -931,16 +970,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vx *= friction;
             m.vz *= friction;
         }
-        // Stuck on the way (a wall the path did not know): think again.
-        if (m.moveSpeed > 0.0f && !m.path.empty() && m.age % 20 == 0) {
-            const double moved = std::abs(m.x - m.stuckX) + std::abs(m.z - m.stuckZ);
-            if (moved < 0.2) {
-                m.path.clear();
-                m.repathTimer = 0;
-            }
-            m.stuckX = m.x;
-            m.stuckZ = m.z;
-        }
+        // (A path the mob cannot walk — a wall it did not know about — is given up in follow(), as PathNavigation.doStuckDetection does.)
     }
 
     // ---- looks ----

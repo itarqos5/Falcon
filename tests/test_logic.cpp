@@ -8,6 +8,11 @@ int main() {
     testMobPath();
     testMobMovement();
     testMobFloats();
+    testMobSpawning();
+    testMobDespawn();
+    testMobPathRules();
+    testMobCreeper();
+    testMobChase();
     testEndSpikes();
     testLegacyRandom();
     if (g_logicFailures != 0) {
