@@ -53,6 +53,7 @@ int main() {
     test_base64();
     test_server_address();
     test_styled_text();
+    test_chat();
     test_server_list();
     test_server_ping();
     test_multiplayer_layout();

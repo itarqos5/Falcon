@@ -2,10 +2,14 @@
 #include "falcon/game/chat_screen.hpp"
 
 #include "falcon/game/game_session.hpp"
+#include "falcon/platform/clipboard.hpp"
+#include "falcon/platform/dialog.hpp"
 #include "falcon/text/styled_text.hpp"
+#include "falcon/ui/gui_graphics.hpp"
 #include "falcon/util/text_util.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 namespace falcon {
 namespace {
@@ -15,6 +19,14 @@ constexpr int kSuggestionLines = 10;      // the most the list shows at once (au
 constexpr int kRowHeight = 12;
 constexpr std::uint32_t kListBackground = 0xD0000000u, kSelectedColor = 0xFFFFFF00u, kListColor = 0xFFAAAAAAu, kGhostColor = 0xFF808080u;
 constexpr const char* kSection = "\xC2\xA7";
+
+bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) {
+    if (text.size() < prefix.size()) return false;
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(text[i])) != std::tolower(static_cast<unsigned char>(prefix[i]))) return false;
+    }
+    return true;
+}
 }  // namespace
 
 ChatScreen::ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std::string initial)
@@ -22,6 +34,9 @@ ChatScreen::ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std
     for (const char32_t cp : decodeUtf8(initial)) input_.push_back(cp);
     cursor_ = highlight_ = input_.size();
     draft_ = initial;
+    // Tab completes a name in a line of chat: the one this client knows is its own (the server's players would come from the
+    // tab list, which GameSession keeps to itself).
+    playerNames_ = {services_.playerName};
     refreshCommand();
 }
 
@@ -68,7 +83,7 @@ void ChatScreen::setFromHistory(int delta) {
 }
 
 // CommandSuggestions.updateCommandInfo: for a text that starts with "/", the suggestions at the caret, and when there are none the usage of what could come
-// next (or the mistake, when what is typed cannot be a command).
+// next (or the mistake, when what is typed cannot be a command). A line of chat text completes a word from the players' names instead.
 void ChatScreen::refreshCommand() {
     suggestions_ = CommandSuggestions();
     usage_.clear();
@@ -76,7 +91,26 @@ void ChatScreen::refreshCommand() {
     selected_ = 0;
     firstShown_ = 0;
     hidden_ = false;
-    if (services_.session == nullptr || input_.empty() || input_[0] != U'/') return;
+    if (services_.session == nullptr || input_.empty()) return;
+    if (input_[0] != U'/') {
+        // Chat text: the game completes the word before the caret from the names of the players in the world. Only the name
+        // this client knows is here: the others are the server's tab list, which the session does not hand out yet.
+        std::size_t start = cursor_;
+        while (start > 0 && input_[start - 1] != U' ') --start;
+        const std::string prefix = encodeUtf8(input_.substr(start, cursor_ - start));
+        std::vector<std::string> names;
+        for (const std::string& name : playerNames_) {
+            if (startsWithIgnoreCase(name, prefix)) names.push_back(name);
+        }
+        if (names.empty() || (names.size() == 1 && names[0] == prefix)) return;
+        std::sort(names.begin(), names.end());
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+        suggestions_.start = start;
+        suggestions_.list = std::move(names);
+        suggestionBase_ = 0;
+        return;
+    }
+    suggestionBase_ = 1;
     const CommandTree* tree = services_.session->commandTree();
     if (tree == nullptr) return;
     const CommandContext context = services_.session->commandContext();
@@ -106,7 +140,7 @@ void ChatScreen::cycleSuggestion(int delta) {
 void ChatScreen::applySuggestion() {
     if (suggestions_.list.empty() || hidden_) return;
     const std::string& chosen = suggestions_.list[static_cast<std::size_t>(selected_)];
-    const std::size_t from = std::min(1 + suggestions_.start, input_.size());
+    const std::size_t from = std::min(static_cast<std::size_t>(suggestionBase_) + suggestions_.start, input_.size());
     input_.erase(from, cursor_ > from ? cursor_ - from : 0);
     const std::vector<char32_t> decoded = decodeUtf8(chosen);
     const std::u32string text(decoded.begin(), decoded.end());
@@ -145,7 +179,6 @@ bool ChatScreen::keyPressed(int key, int mods) {
         case kEscape:
             if (listShown) {  // the first Escape only puts the list away
                 hidden_ = true;
-                return true;
             }
             return true;
         case kArrowUp:
@@ -213,8 +246,24 @@ std::string ChatScreen::coloredInput() const {
     return out;
 }
 
-void ChatScreen::render(GuiGraphics& g, int /*mouseX*/, int /*mouseY*/, const FrameTime& time) {
-    if (services_.session != nullptr) services_.session->renderHud(g, width_, height_, /*chatFocused=*/true);
+void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime& time) {
+    font_ = &g.font();
+    if (services_.session != nullptr) {
+        services_.session->renderHud(g, width_, height_, /*chatFocused=*/true);
+        // A piece of the log that a server made clickable: the pointing hand over it, and its show_text tooltip, drawn in the
+        // game's own tooltip box at the end of the frame.
+        const ChatComponent& chat = services_.session->chat();
+        if (font_ != nullptr) {
+            const TextMeasure measure = [this](std::string_view text, bool bold) { return font_->width(text, bold); };
+            const StyledText hover = chat.hoverAt(mouseX, mouseY, height_, services_.options, measure);
+            if (!hover.empty()) {
+                std::vector<TooltipLine> lines;
+                for (const StyledText& wrapped : wrapStyledText(*font_, hover, 170, 8)) lines.push_back(TooltipLine{"", kWhite, wrapped});
+                if (!lines.empty()) g.setItemTooltip(std::move(lines), mouseX, mouseY);
+            }
+            if (chat.clickAt(mouseX, mouseY, height_, services_.options, measure).any()) g.requestCursor(CursorType::PointingHand);
+        }
+    }
 
     // The input box across the bottom, with the typed text and a blinking caret.
     const int boxTop = height_ - 14;
@@ -237,8 +286,9 @@ void ChatScreen::render(GuiGraphics& g, int /*mouseX*/, int /*mouseY*/, const Fr
     const int caretX = 4 + g.textWidth(before);
     // The first suggestion's rest, as grey text after the caret (only when what is typed so far is a start of it).
     const bool listShown = !suggestions_.list.empty() && !hidden_;
+    const std::size_t typedFrom = std::min(static_cast<std::size_t>(suggestionBase_) + suggestions_.start, input_.size());
     if (listShown && cursor_ == input_.size()) {
-        const std::string typed = encodeUtf8(input_.substr(std::min(1 + suggestions_.start, input_.size())));
+        const std::string typed = encodeUtf8(input_.substr(typedFrom));
         const std::string& chosen = suggestions_.list[static_cast<std::size_t>(selected_)];
         if (chosen.size() > typed.size() && chosen.compare(0, typed.size(), typed) == 0) g.text(chosen.substr(typed.size()), static_cast<float>(caretX), textY, kGhostColor);
     }
@@ -252,7 +302,7 @@ void ChatScreen::render(GuiGraphics& g, int /*mouseX*/, int /*mouseY*/, const Fr
     }
 
     // Above the box: the list of suggestions, or what could come next, or the mistake.
-    const int listX = std::max(0, 4 + g.textWidth(encodeUtf8(input_.substr(0, std::min(1 + suggestions_.start, input_.size())))));
+    const int listX = std::max(0, 4 + g.textWidth(encodeUtf8(input_.substr(0, typedFrom))));
     if (listShown) {
         const int count = std::min(static_cast<int>(suggestions_.list.size()), kSuggestionLines);
         int widest = 0;
@@ -275,6 +325,52 @@ void ChatScreen::render(GuiGraphics& g, int /*mouseX*/, int /*mouseY*/, const Fr
         const int bottom = height_ - 15, top = bottom - static_cast<int>(lines.size()) * kRowHeight;
         g.fill(x - 1, top, x + widest + 1, bottom, kListBackground);
         for (std::size_t i = 0; i < lines.size(); ++i) g.text(lines[i].first, static_cast<float>(x), static_cast<float>(top + static_cast<int>(i) * kRowHeight + 2), lines[i].second);
+    }
+    g.renderTooltip();  // a hovered piece of the log asked for one (the screens that draw their own widgets do it in Screen::render)
+}
+
+// A click in the log: the piece of text under the mouse says what to do with it (ContainerEventHandler / Style.clickEvent).
+bool ChatScreen::mouseClicked(double x, double y, int button) {
+    if (button != 0 || services_.session == nullptr) return Screen::mouseClicked(x, y, button);
+    const Font& guiFont = font_ != nullptr ? *font_ : font();
+    const TextMeasure measure = [&guiFont](std::string_view text, bool bold) { return guiFont.width(text, bold); };
+    const ChatClick click = services_.session->chat().clickAt(static_cast<int>(x), static_cast<int>(y), height_, services_.options, measure);
+    if (!click.any()) return Screen::mouseClicked(x, y, button);
+    runClick(click);
+    return true;
+}
+
+void ChatScreen::runClick(const ChatClick& click) {
+    switch (click.action) {
+        case ChatClickAction::OpenUrl:
+            // (the Chat Links option: with it off a link is not followed at all; the game's "are you sure" box is not shown here)
+            if (services_.options.chatLinks) openWebAddress(click.value);
+            return;
+        case ChatClickAction::RunCommand: {  // typed into the chat and sent, as the game runs what a run_command event says
+            std::string command = click.value;
+            if (command.empty() || command[0] != '/') command.insert(command.begin(), '/');
+            input_.clear();
+            for (const char32_t cp : decodeUtf8(command)) input_.push_back(cp);
+            cursor_ = highlight_ = input_.size();
+            send();
+            return;
+        }
+        case ChatClickAction::SuggestCommand: {  // put in the chat box, not sent
+            std::string command = click.value;
+            if (command.empty() || command[0] != '/') command.insert(command.begin(), '/');
+            input_.clear();
+            for (const char32_t cp : decodeUtf8(command)) input_.push_back(cp);
+            cursor_ = highlight_ = input_.size();
+            historyPos_ = -1;
+            refreshCommand();
+            return;
+        }
+        case ChatClickAction::CopyToClipboard:
+            setClipboardText(click.value);
+            return;
+        case ChatClickAction::ChangePage:  // a book's page: the chat has no pages
+        case ChatClickAction::None:
+            return;
     }
 }
 

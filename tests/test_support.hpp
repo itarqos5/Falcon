@@ -260,6 +260,7 @@ void test_new_world();
 void test_base64();
 void test_server_address();
 void test_styled_text();
+void test_chat();
 void test_server_list();
 void test_server_ping();
 void test_multiplayer_layout();
