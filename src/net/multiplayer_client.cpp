@@ -38,6 +38,28 @@ std::uint32_t formattingColor(int index) {
     return kColors[index & 15];
 }
 
+// A number format (NumberFormat): its kind, and the style or the text it carries. Whether there is one at all is a flag of the packet, read before this.
+NumberFormat readNumberFormat(Reader& r) {
+    NumberFormat format;
+    format.kind = r.varint();
+    if (format.kind == 1) format.style = readNetworkNbt(r);  // the style compound: "color", "bold", ...
+    else if (format.kind == 2) format.text = readComponent(r);  // a fixed text
+    return format;
+}
+
+// Compares names the way the game's CASE_INSENSITIVE_ORDER does, and by the plain bytes when they differ only in case.
+int compareNamesIgnoringCase(const std::string& a, const std::string& b) {
+    const std::size_t n = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const int ca = std::tolower(static_cast<unsigned char>(a[i]));
+        const int cb = std::tolower(static_cast<unsigned char>(b[i]));
+        if (ca != cb) return ca < cb ? -1 : 1;
+    }
+    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+    if (a == b) return 0;
+    return a < b ? -1 : 1;
+}
+
 struct PositionMoveRotation {
     double x = 0, y = 0, z = 0, dx = 0, dy = 0, dz = 0;
     float yaw = 0, pitch = 0;
@@ -478,6 +500,33 @@ std::vector<TabEntry> MultiplayerClient::tabList(std::size_t limit) const {
     return out;
 }
 
+TabList MultiplayerClient::tabListState(std::size_t limit) const {
+    TabList list;
+    list.header = tabHeader_;
+    list.footer = tabFooter_;
+    list.entries = tabList(limit);
+    return list;
+}
+
+const std::string* MultiplayerClient::displayObjective(int slot) const {
+    const auto it = displaySlots_.find(slot);
+    return it == displaySlots_.end() || it->second.empty() ? nullptr : &it->second;
+}
+
+// The sidebar's own order (Gui.displayScoreboardSidebar): the highest score at the top, and a tie by the owner's name.
+std::vector<ScoreEntry> MultiplayerClient::sidebarScores() const {
+    std::vector<ScoreEntry> out;
+    const auto objective = objectives_.find(sidebar_);
+    if (objective == objectives_.end()) return out;
+    out.reserve(objective->second.scores.size());
+    for (const auto& [owner, score] : objective->second.scores) out.push_back(score);
+    std::sort(out.begin(), out.end(), [](const ScoreEntry& a, const ScoreEntry& b) {
+        if (a.value != b.value) return a.value > b.value;
+        return compareNamesIgnoringCase(a.owner, b.owner) < 0;
+    });
+    return out;
+}
+
 const TabEntry* MultiplayerClient::tabEntry(const Uuid& id) const {
     const auto it = tab_.find(id);
     return it == tab_.end() ? nullptr : &it->second;
@@ -538,6 +587,16 @@ void MultiplayerClient::clearWorld(RemoteHandler& h) {
     passengers_.clear();
     vehicle_ = -1;
     controlledEntity_ = -1;
+    // The scoreboard and the teams are part of the level, so another world has neither (ClientLevel makes a new scoreboard); a boss bar
+    // belongs to the screen and stays until the server removes it (BossHealthOverlay is not reset by a respawn).
+    objectives_.clear();
+    teams_.clear();
+    memberIndex_.clear();
+    memberIndexDirty_ = true;
+    displaySlots_.clear();
+    sidebar_.clear();
+    title_ = TitleState{};
+    actionBar_ = ActionBar{};
     if (h.newWorld) h.newWorld();
 }
 
@@ -549,7 +608,7 @@ void MultiplayerClient::injectPlayPacket(int id, const Bytes& body, RemoteHandle
     handlePlay(p, h);
 }
 
-void MultiplayerClient::tickPlayers() {
+void MultiplayerClient::tick() {
     for (auto& [id, item] : items_) {
         item.xo = item.x;
         item.yo = item.y;
@@ -717,7 +776,19 @@ void MultiplayerClient::tickPlayers() {
         e.yaw = static_cast<float>(std::atan2(e.vx, e.vz) * 57.29577951308232);
         e.pitch = static_cast<float>(std::atan2(e.vy, horizontal) * 57.29577951308232);
     }
+    // The big text is drawn while its animation runs; afterwards the game has no title and no subtitle (Gui.tick).
+    if (title_.ticksLeft > 0) {
+        ++title_.elapsed;
+        if (--title_.ticksLeft == 0) {
+            title_.title.clear();
+            title_.subtitle.clear();
+        }
+    }
+    // An action bar line is shown for sixty ticks; the game keeps the text but stops drawing it (Gui.tick / Gui.setOverlayMessage).
+    if (actionBar_.ticksLeft > 0) --actionBar_.ticksLeft;
 }
+
+void MultiplayerClient::tickPlayers() { tick(); }
 
 void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
     static const bool logPackets = std::getenv("FALCON_PACKET_LOG") != nullptr;  // (a test aid: which packets a server sends, and how big)
@@ -849,6 +920,51 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             unpackBlockPos(r.i64(), x, y, z);
             const int state = r.varint();
             if (r.ok && h.block) h.block(x, y, z, static_cast<Block>(state));
+            break;
+        }
+        case 9: {  // boss_event: the uuid, then an action that says what the rest of the packet is
+            const Uuid id = r.uuid();
+            const int action = r.varint();
+            const auto find = [this, &id]() -> BossBar* {
+                for (BossBar& bar : bossBars_) {
+                    if (bar.id == id) return &bar;
+                }
+                return nullptr;
+            };
+            if (action == 0) {  // add: a bar with this id again replaces the one there (the order stays)
+                BossBar bar;
+                bar.id = id;
+                bar.name = readComponent(r);
+                bar.progress = r.f32();
+                bar.color = r.varint();
+                bar.overlay = r.varint();
+                bar.flags = r.u8();
+                if (!r.ok) break;
+                if (BossBar* there = find()) *there = std::move(bar);
+                else bossBars_.push_back(std::move(bar));
+                break;
+            }
+            BossBar* bar = find();
+            if (action == 1) {  // remove
+                bossBars_.erase(std::remove_if(bossBars_.begin(), bossBars_.end(), [&id](const BossBar& b) { return b.id == id; }), bossBars_.end());
+            } else if (bar == nullptr) {
+                break;  // (a bar the server never added: nothing to change)
+            } else if (action == 2) {  // update_progress
+                const float progress = r.f32();
+                if (r.ok) bar->progress = progress;
+            } else if (action == 3) {  // update_name
+                StyledText name = readComponent(r);
+                if (r.ok) bar->name = std::move(name);
+            } else if (action == 4) {  // update_style: the colour and the notches
+                const int color = r.varint(), overlay = r.varint();
+                if (r.ok) {
+                    bar->color = color;
+                    bar->overlay = overlay;
+                }
+            } else if (action == 5) {  // update_properties: darken the sky, the dragon's music, fog
+                const int flags = r.u8();
+                if (r.ok) bar->flags = flags;
+            }
             break;
         }
         case 86: {  // section_blocks_update
@@ -1078,7 +1194,19 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
         case 124: {     // system_chat
             const StyledText text = readComponent(r);
             const bool overlay = r.boolean();
-            if (h.chat) h.chat(text, overlay);
+            if (r.ok && overlay) {  // (an overlay message is the action bar: Gui.setOverlayMessage)
+                actionBar_.component = text;
+                actionBar_.ticksLeft = 60;
+            }
+            if (r.ok && h.chat) h.chat(text, overlay);
+            break;
+        }
+        case 89: {  // set_action_bar_text: the line above the hotbar, shown for sixty ticks
+            const StyledText text = readComponent(r);
+            if (!r.ok) break;
+            actionBar_.component = text;
+            actionBar_.ticksLeft = 60;
+            if (h.chat) h.chat(text, true);  // (what the client shows for an overlay message now)
             break;
         }
         case 33: {  // disguised_chat: the message and who it is from
@@ -1154,6 +1282,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int n = r.varint();
             for (int i = 0; i < n && r.ok; ++i) {
                 const Uuid id = r.uuid();
+                if (actions & 1) tab_[id] = TabEntry{};  // (an add makes a new entry, as ClientPacketListener.new PlayerInfo does)
                 TabEntry& e = tab_[id];
                 e.id = id;
                 if (actions & 1) {  // add player: name and properties
@@ -1201,27 +1330,45 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             break;
         }
         // The scoreboard: what a server's sidebar, its hearts and numbers
-        // and its per-player scores are made of. Everything after the part that is shown (the criteria, the render type, a number format) is left unread.
+        // and its per-player scores are made of.
         case 108: {  // set_objective: the name, then the method (0 add, 2 change, 1 remove)
             const std::string name = r.string();
             const int method = r.u8();
             if (method == 1) {
                 objectives_.erase(name);
                 if (sidebar_ == name) sidebar_.clear();
+                for (auto it = displaySlots_.begin(); it != displaySlots_.end();) {
+                    if (it->second == name) it = displaySlots_.erase(it);
+                    else ++it;
+                }
                 break;
             }
+            if (!r.ok || (method != 0 && method != 2)) break;
             ObjectiveInfo& objective = objectives_[name];
+            if (method == 0) objective = ObjectiveInfo{};  // (a new objective of that name starts with no scores)
             objective.display = readComponent(r);
+            objective.type = r.varint();  // 0 an integer, 1 hearts
+            NumberFormat format;
+            if (r.boolean()) format = readNumberFormat(r);  // (the format its scores use when they have none)
+            objective.numberFormat = std::move(format);
             break;
         }
-        case 112: {  // set_score: the owner, the objective, the value
+        case 112: {  // set_score: the owner, the objective, the value, and what may be shown instead of them
             const std::string owner = r.string();
             const std::string objective = r.string();
             const long value = r.varint();
+            const bool hasName = r.boolean();
+            StyledText displayName;
+            if (hasName) displayName = readComponent(r);
+            NumberFormat format;
+            if (r.ok && r.boolean()) format = readNumberFormat(r);
             if (!r.ok) break;
             ScoreEntry& score = objectives_[objective].scores[owner];
             score.owner = owner;
             score.value = value;
+            score.hasDisplayName = hasName;
+            score.displayName = std::move(displayName);
+            score.numberFormat = std::move(format);
             break;
         }
         case 80: {  // reset_score: the owner, then one objective or (no objective) all of them
@@ -1233,48 +1380,84 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
-        case 100: {  // set_display_objective: the slot (1 is the sidebar), then the objective in it
+        case 100: {  // set_display_objective: the slot (0 the list, 1 the sidebar, 2 below the name, 3-18 a team's sidebar), then the objective in it
             const int slot = r.varint();
             const std::string name = r.string();
-            if (slot == 1) sidebar_ = name;  // (the list, below-name and above-name slots are not drawn)
+            if (!r.ok) break;
+            displaySlots_[slot] = name;
+            if (slot == 1) sidebar_ = name;  // (the game's sidebar; the other slots are kept for the tab list and the name tags)
             break;
         }
-        case 116: if (h.title) h.title(readComponent(r), false); break;  // set_title_text
-        case 114: if (h.title) h.title(readComponent(r), true); break;   // set_subtitle_text
+        case 116: {  // set_title_text: a new title restarts the animation, and puts the times back to the game's own (Gui.setTitle)
+            title_.title = readComponent(r);
+            if (!r.ok) break;
+            title_.fadeIn = 10;
+            title_.stay = 70;
+            title_.fadeOut = 20;
+            title_.elapsed = 0;
+            title_.ticksLeft = title_.fadeIn + title_.stay + title_.fadeOut;
+            if (h.title) h.title(title_.title, false);
+            break;
+        }
+        case 114: {  // set_subtitle_text: (a subtitle does not restart the animation)
+            title_.subtitle = readComponent(r);
+            if (r.ok && h.title) h.title(title_.subtitle, true);
+            break;
+        }
         case 117: {  // set_titles_animation: the fade in, the stay and the fade out, in ticks
             const int fadeIn = r.i32(), stay = r.i32(), fadeOut = r.i32();
-            if (r.ok && h.titleTimes) h.titleTimes(fadeIn, stay, fadeOut);
+            if (!r.ok) break;
+            title_.fadeIn = std::max(0, fadeIn);
+            title_.stay = std::max(0, stay);
+            title_.fadeOut = std::max(0, fadeOut);
+            if (title_.ticksLeft > 0) {  // (a title already running keeps the time it has spent)
+                title_.ticksLeft = std::max(0, title_.fadeIn + title_.stay + title_.fadeOut - title_.elapsed);
+            }
+            if (h.titleTimes) h.titleTimes(fadeIn, stay, fadeOut);
             break;
         }
         case 14: {  // clear_titles: reset says whether they go at once or fade out
             const bool reset = r.boolean();
-            if (r.ok && h.clearTitles) h.clearTitles(reset);
+            if (!r.ok) break;
+            if (reset) {
+                title_.title.clear();
+                title_.subtitle.clear();
+                title_.elapsed = 0;
+                title_.ticksLeft = 0;
+            } else {  // from here on it is the fade out that runs
+                title_.elapsed = std::max(title_.elapsed, title_.fadeIn + title_.stay);
+                title_.ticksLeft = std::max(0, title_.fadeIn + title_.stay + title_.fadeOut - title_.elapsed);
+            }
+            if (h.clearTitles) h.clearTitles(reset);
             break;
         }
         case 111: {  // set_player_team
             memberIndexDirty_ = true;
             const std::string name = r.string();
             const int method = r.u8();
-            TeamInfo& t = teams_[name];
-            t.name = name;
             if (method == 1) {
                 teams_.erase(name);
                 break;
             }
+            if (!r.ok || (method != 0 && method != 2 && method != 3 && method != 4)) break;
+            TeamInfo& t = teams_[name];
+            if (method == 0) t = TeamInfo{};  // (a create replaces every part of a team of that name)
+            t.name = name;
             if (method == 0 || method == 2) {
                 // The parameters, in the order of the 26.3 codec: the display name, the prefix and the suffix, how the name tags show and how bodies collide (both by
-                // number), the colour (there or not), and the flags.
-                (void)readComponent(r);
+                // number), the colour (a ChatFormatting number, -1 for none) and the flags.
+                t.displayName = readComponent(r);
                 t.prefix = readComponent(r);
                 t.suffix = readComponent(r);
                 static const char* const kVisibility[4] = {"always", "never", "hideForOtherTeams", "hideForOwnTeam"};
                 const int visibility = r.varint();
                 t.nameTagVisibility = visibility >= 0 && visibility < 4 ? kVisibility[visibility] : "always";
-                r.varint();  // collision rule
-                const bool hasColor = r.boolean();
-                const int color = hasColor ? r.varint() : -1;
+                static const char* const kCollision[4] = {"always", "never", "pushOtherTeams", "pushOwnTeam"};
+                const int collision = r.varint();
+                t.collisionRule = collision >= 0 && collision < 4 ? kCollision[collision] : "always";
+                const int color = r.varint();  // (a plain ChatFormatting number, as the protocol writes it)
                 t.color = color >= 0 && color < 16 ? color : -1;
-                r.u8();  // friendly fire flags
+                t.friendlyFlags = r.u8();  // bit 0 friendly fire, bit 1 teammates who are invisible can be seen
             }
             if (method == 0 || method == 3 || method == 4) {
                 const int n = r.varint();

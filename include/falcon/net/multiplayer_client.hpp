@@ -50,6 +50,44 @@ struct TabEntry {
     bool hat = true;     // the hat layer of the skin is shown
 };
 
+// The player list the tab key shows: the server's header and footer, and its players in the game's order.
+struct TabList {
+    StyledText header, footer;
+    std::vector<TabEntry> entries;
+};
+
+// A boss bar the server draws (ClientboundBossEventPacket): the bars stack from the top in the order the server added them.
+struct BossBar {
+    Uuid id{};
+    StyledText name;
+    float progress = 0.0f;  // 0 to 1
+    int color = 0;          // BossBarColor: 0 pink, 1 blue, 2 red, 3 green, 4 yellow, 5 purple, 6 white
+    int overlay = 0;        // BossBarOverlay: 0 the bar itself, 1 six notches, 2 ten, 3 twelve, 4 twenty
+    int flags = 0;          // bit 0 darkens the sky, bit 1 is the dragon's bar (its music), bit 2 adds fog
+};
+
+// How a scoreboard number is written (NumberFormat on the network).
+struct NumberFormat {
+    int kind = -1;     // -1 none (the objective's own format, or the default), 0 nothing, 1 a style, 2 a fixed text
+    StyledText text;   // kind 2: the text shown instead of the number
+    NbtTag style;      // kind 1: the style compound of the number ("color", "bold", ...)
+};
+
+// The big text in the middle of the screen (Gui's title and subtitle), and where its animation is. A new title puts the times back to
+// the game's own 10, 70 and 20 ticks; set_titles_animation changes them for the title that follows.
+struct TitleState {
+    StyledText title, subtitle;
+    int fadeIn = 10, stay = 70, fadeOut = 20;  // ticks
+    int elapsed = 0;                           // ticks since the title was set
+    int ticksLeft = 0;                         // ticks of the animation still to run (0: nothing is shown)
+};
+
+// The line above the hotbar. The game shows one for 60 ticks, and a new one replaces the last.
+struct ActionBar {
+    StyledText component;
+    int ticksLeft = 0;
+};
+
 // Another player that the server tells us about.
 struct RemotePlayer {
     int entityId = 0;
@@ -134,25 +172,33 @@ struct PaintingVariantInfo {
     int height = 1;
 };
 
-// One score of an objective (PlayerScoreEntry): whose it is and what it is worth. A score that carries a display name or a number format of its own
-// is shown by the name and the plain number anyway.
+// One score of an objective (PlayerScoreEntry): whose it is and what it is worth, with the name and the number format the server may give
+// it of its own (ClientboundSetScorePacket); without them the game shows the owner's decorated name and the objective's format.
 struct ScoreEntry {
     std::string owner;
     long value = 0;
+    bool hasDisplayName = false;
+    StyledText displayName;
+    NumberFormat numberFormat;
 };
 
 // An objective of the server's scoreboard: what its name is shown as and the scores in it, by owner.
 struct ObjectiveInfo {
     StyledText display;
+    int type = 0;  // 0 an integer, 1 hearts
+    NumberFormat numberFormat;
     std::map<std::string, ScoreEntry> scores;
 };
 
 // A scoreboard team: its prefix, suffix and colour go round the names of its members (the name tags and the player list).
 struct TeamInfo {
     std::string name;
+    StyledText displayName;  // the name the team is shown as
     StyledText prefix, suffix;
-    int color = -1;  // ChatFormatting index 0..15, or -1
+    int color = -1;          // ChatFormatting index 0..15, or -1
+    int friendlyFlags = 0;   // bit 0 friendly fire is allowed, bit 1 teammates who are invisible can be seen
     std::string nameTagVisibility = "always";
+    std::string collisionRule = "always";
     std::set<std::string> members;
 };
 
@@ -298,10 +344,18 @@ public:
     [[nodiscard]] std::vector<SkinFetcher::Done> takeSkins() { return skins_.takeFinished(); }
     // The listed entries in the order the game shows them (list order, spectators last, team, name), the first `limit` of them (the game shows 80).
     [[nodiscard]] std::vector<TabEntry> tabList(std::size_t limit = 80) const;
+    // The whole of what the tab key draws: the header and the footer, and the same list.
+    [[nodiscard]] TabList tabListState(std::size_t limit = 80) const;
     // The team a player is in by their name, or null (looked up in an index that is rebuilt when the teams change, so thousands of players cost nothing).
     [[nodiscard]] const TeamInfo* teamOfPlayer(const std::string& name) const;
+    [[nodiscard]] const std::map<std::string, TeamInfo>& teams() const { return teams_; }
     [[nodiscard]] const StyledText& tabHeader() const { return tabHeader_; }
     [[nodiscard]] const StyledText& tabFooter() const { return tabFooter_; }
+    // The boss bars the server draws, in the order it added them (the first one is at the top of the screen).
+    [[nodiscard]] const std::vector<BossBar>& bossBars() const { return bossBars_; }
+    // The big text in the middle of the screen and its animation, and the line above the hotbar: what the server last set, and how long is left.
+    [[nodiscard]] const TitleState& title() const { return title_; }
+    [[nodiscard]] const ActionBar& actionBar() const { return actionBar_; }
     // The name of a player as it hangs over the head or stands in the list: the team's prefix and suffix round it, in the team's colour.
     [[nodiscard]] StyledText decoratedName(const Uuid& id) const;
     // The same for a name that is not a listed player (the owner of a score): the team's prefix and suffix round it, in the team's colour.
@@ -309,9 +363,15 @@ public:
     // The scoreboard's objectives by name, and the one the server puts on the sidebar (empty when there is none).
     [[nodiscard]] const std::map<std::string, ObjectiveInfo>& objectives() const { return objectives_; }
     [[nodiscard]] const std::string& sidebarObjective() const { return sidebar_; }
+    // The objective in a display slot (DisplaySlot: 0 the list, 1 the sidebar, 2 below the name), or null when the slot is empty.
+    [[nodiscard]] const std::string* displayObjective(int slot) const;
+    // The sidebar's scores in the order the game lists them: higher first, and a tie by name (ignoring case), as the game compares them.
+    [[nodiscard]] std::vector<ScoreEntry> sidebarScores() const;
     [[nodiscard]] const TabEntry* tabEntry(const Uuid& id) const;
     [[nodiscard]] bool nameTagVisible(const Uuid& id) const;
-    // One game tick of the other players: they glide to where they were told to be and their limbs swing.
+    // One game tick of what this client keeps for itself: the other players, the countdown of a title and of an action bar line. tickPlayers
+    // is the name the game loop has always called, so it is the same tick.
+    void tick();
     void tickPlayers();
     // For tests: deals with a packet of the play phase as if the server had sent it (without a connection).
     void injectPlayPacket(int id, const Bytes& body, RemoteHandler& h);
@@ -416,8 +476,12 @@ private:
     mutable std::unordered_map<std::string, const TeamInfo*> memberIndex_;
     mutable bool memberIndexDirty_ = true;
     StyledText tabHeader_, tabFooter_;
+    std::vector<BossBar> bossBars_;  // in the order the server added them
+    TitleState title_;
+    ActionBar actionBar_;
     std::map<std::string, ObjectiveInfo> objectives_;
     std::string sidebar_;  // the objective in the sidebar slot (DisplaySlot.SIDEBAR is 1)
+    std::map<int, std::string> displaySlots_;  // the objective in each display slot the server set (0 the list, 1 the sidebar, 2 below the name)
     bool chunkBatchOpen_ = false;
 };
 
