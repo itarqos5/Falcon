@@ -180,6 +180,19 @@ void testVillageJigsaw(const GameData& gd, const falcon::BlockRegistry& registry
     CHECK(maxY - minY >= 4 && maxY - minY < 60);     // and it is a village's height, not a tower
     std::printf("  village jigsaw: %d pieces, %zu blocks, %d connectors unfilled, %d x %d blocks wide, y %d..%d\n", placed.pieces, placed.blocks.size(),
                 placed.connectorsLeft, maxX - minX + 1, maxZ - minZ + 1, minY, maxY);
+
+    // The other four village kinds are the same machine with other pools: each has to build too (a broken pool name or a
+    // missing template would show here and nowhere else).
+    for (const char* kind : {"minecraft:village_desert", "minecraft:village_savanna", "minecraft:village_snowy", "minecraft:village_taiga"}) {
+        const auto other = falcon::worldgen::readJigsawSpec(gd.root.string(), kind);
+        CHECK(other.has_value());
+        if (!other) continue;
+        const falcon::worldgen::JigsawResult village = falcon::worldgen::assembleJigsaw(*other, gd.root.string(), registry, 4242, 512, 70, -512);
+        CHECK(village.started);
+        CHECK(village.pieces >= 4);
+        CHECK(!village.blocks.empty());
+        std::printf("  %s: %d pieces, %zu blocks\n", kind + 10, village.pieces, village.blocks.size());
+    }
 }
 
 // The carvers and the ores (worldgen/underground.hpp): caves cut into the rock and join across chunk borders, lava lies at the bottom of them, the ores appear in their
