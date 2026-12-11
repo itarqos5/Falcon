@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 // stb_image_write.h compiles its zlib compressor into image.cpp with external linkage; it is declared here to be used.
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);
@@ -195,6 +197,24 @@ NbtTag real(NbtTag::Type type, double value) {
 NbtTag dbl(double v) { return real(NbtTag::Type::Double, v); }
 NbtTag flt(double v) { return real(NbtTag::Type::Float, v); }
 NbtTag integer(std::int64_t v) { return NbtTag::ofInteger(NbtTag::Type::Int, v); }
+
+// A fixed run of floats (a model part's pivot, rotation, size and the rest), as a list of Float tags, and back.
+template <std::size_t N>
+NbtTag floatList(const std::array<float, N>& values) {
+    std::vector<NbtTag> items;
+    items.reserve(N);
+    for (const float v : values) items.push_back(flt(static_cast<double>(v)));
+    return NbtTag::ofList(std::move(items));
+}
+template <std::size_t N>
+void readFloatList(const NbtTag* tag, std::array<float, N>& out) {
+    if (tag == nullptr || tag->type != NbtTag::Type::List) return;
+    const std::size_t count = std::min(N, tag->items.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const NbtTag& item = tag->items[i];
+        out[i] = item.isInteger() ? static_cast<float>(item.integer) : static_cast<float>(item.real);
+    }
+}
 
 std::uint32_t pack(int x, int y, int z) {
     return static_cast<std::uint32_t>(x & 15) | (static_cast<std::uint32_t>(z & 15) << 4) | (static_cast<std::uint32_t>(y - kMinY) << 8);
@@ -480,6 +500,74 @@ ItemStack stackFromNbt(const NbtTag& tag) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The mods' own data for a world
+
+const std::string* ModWorldStore::get(const std::string& mod, const std::string& key) const {
+    const auto found = data_.find(mod);
+    if (found == data_.end()) return nullptr;
+    const auto entry = found->second.find(key);
+    return entry == found->second.end() ? nullptr : &entry->second;
+}
+
+std::string ModWorldStore::value(const std::string& mod, const std::string& key, std::string fallback) const {
+    const std::string* stored = get(mod, key);
+    return stored != nullptr ? *stored : std::move(fallback);
+}
+
+std::size_t ModWorldStore::bytes(const std::string& mod) const {
+    const auto found = data_.find(mod);
+    if (found == data_.end()) return 0;
+    std::size_t total = 0;
+    for (const auto& [key, value] : found->second) total += key.size() + value.size();
+    return total;
+}
+
+ModWorldStore::Result ModWorldStore::set(const std::string& mod, const std::string& key, std::string value) {
+    if (mod.empty() || key.empty() || mod.size() > kMaxModDataModIdBytes || key.size() > kMaxModDataKeyBytes || value.size() > kMaxModDataValueBytes) {
+        return Result::Refused;
+    }
+    if (data_.find(mod) == data_.end() && data_.size() >= kMaxModDataMods) return Result::Full;
+    // The bytes a key already takes do not count against the cap: replacing a value with one of the same size always goes in.
+    const std::string* previous = get(mod, key);
+    const std::size_t before = previous != nullptr ? key.size() + previous->size() : 0;
+    if (bytes(mod) - before + key.size() + value.size() > kMaxModDataBytes) return Result::Full;
+    if (previous == nullptr && size(mod) >= kMaxModDataKeys) return Result::Full;
+    data_[mod][key] = std::move(value);  // (the mod is made by this line: one that could not store anything is not left behind as an empty entry)
+    return Result::Ok;
+}
+
+bool ModWorldStore::remove(const std::string& mod, const std::string& key) {
+    const auto found = data_.find(mod);
+    if (found == data_.end()) return false;
+    if (found->second.erase(key) == 0) return false;
+    if (found->second.empty()) data_.erase(found);  // (a mod with nothing kept is not in the file)
+    return true;
+}
+
+void ModWorldStore::clear(const std::string& mod) { data_.erase(mod); }
+
+std::vector<std::string> ModWorldStore::keys(const std::string& mod) const {
+    std::vector<std::string> out;
+    const auto found = data_.find(mod);
+    if (found == data_.end()) return out;
+    out.reserve(found->second.size());
+    for (const auto& entry : found->second) out.push_back(entry.first);
+    return out;
+}
+
+std::size_t ModWorldStore::size(const std::string& mod) const {
+    const auto found = data_.find(mod);
+    return found == data_.end() ? 0 : found->second.size();
+}
+
+void ModWorldStore::load(const ModWorldData& data) {
+    data_.clear();
+    for (const auto& [mod, entries] : data) {
+        for (const auto& [key, value] : entries) set(mod, key, value);  // (a Result other than Ok: the cap was hit, and what does not fit is left out)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The file
 
 namespace {
@@ -574,6 +662,47 @@ NbtTag saveToNbt(const WorldSave& save) {
         }
         root.put("hangings", NbtTag::ofList(std::move(hangings)));
     }
+    {
+        // The mod entities that asked to be saved (world/mod_entity.hpp): whose they are, what they show, where they stand, how hurt they are, and
+        // the mod's own state, carried as the block it was given (a mod's own format, which this file never looks inside).
+        std::vector<NbtTag> modEntities;
+        for (const SavedModEntity& e : save.modEntities) {
+            NbtTag t = NbtTag::compound();
+            t.put("mod", NbtTag::ofString(e.modId)).put("type", NbtTag::ofString(e.type)).put("tag", integer(e.tag));
+            t.put("x", dbl(e.x)).put("y", dbl(e.y)).put("z", dbl(e.z)).put("vx", dbl(e.vx)).put("vy", dbl(e.vy)).put("vz", dbl(e.vz));
+            t.put("yaw", flt(e.yaw)).put("pitch", flt(e.pitch));
+            t.put("width", flt(e.width)).put("height", flt(e.height)).put("scale", flt(e.scale));
+            t.put("gravity", flt(e.gravity)).put("drag", flt(e.drag));
+            t.put("health", flt(e.health)).put("maxHealth", flt(e.maxHealth));
+            t.put("age", integer(e.age)).put("lifetime", integer(e.lifetime));
+            t.put("glowing", NbtTag::ofBool(e.glowing)).put("noGravity", NbtTag::ofBool(e.noGravity)).put("noCollision", NbtTag::ofBool(e.noCollision));
+            const char* model = e.modelKind == ModEntityModelKind::Item    ? "item"
+                                : e.modelKind == ModEntityModelKind::Block ? "block"
+                                : e.modelKind == ModEntityModelKind::Custom ? "custom"
+                                                                            : "none";
+            t.put("model", NbtTag::ofString(model));
+            if (!e.modelName.empty()) t.put("modelName", NbtTag::ofString(e.modelName));
+            if (e.modelKind == ModEntityModelKind::Custom) {
+                NbtTag shape = NbtTag::compound();
+                shape.put("texture", NbtTag::ofString(e.model.texture));
+                std::vector<NbtTag> parts;
+                for (const ModModelPart& part : e.model.parts) {
+                    NbtTag p = NbtTag::compound();
+                    p.put("name", NbtTag::ofString(part.name));
+                    p.put("pivot", floatList(part.pivot)).put("rotation", floatList(part.rotation));
+                    p.put("origin", floatList(part.origin)).put("size", floatList(part.size));
+                    p.put("texture", NbtTag::ofString(part.texture)).put("tint", floatList(part.tint));
+                    p.put("uv", floatList(part.uv)).put("textureSize", floatList(part.textureSize));
+                    parts.push_back(std::move(p));
+                }
+                shape.put("parts", NbtTag::ofList(std::move(parts)));
+                t.put("modelData", std::move(shape));
+            }
+            if (e.state.type != NbtTag::Type::End) t.put("state", e.state);
+            modEntities.push_back(std::move(t));
+        }
+        root.put("modEntities", NbtTag::ofList(std::move(modEntities)));
+    }
     if (save.containers.type == NbtTag::Type::List) root.put("containers", save.containers);
     {
         std::vector<NbtTag> ender;
@@ -595,6 +724,20 @@ NbtTag saveToNbt(const WorldSave& save) {
         NbtTag done = NbtTag::compound();
         for (const std::string& id : save.advancements) done.put(id, integer(1));
         root.put("advancements", std::move(done));
+        // What the mods keep for this world (falcon/game/mod_player.hpp): by mod id a small key/value store, with the shape it is written in, so that a
+        // later Falcon can read it differently and a save from before any of it reads as a world where no mod has kept anything.
+        {
+            NbtTag mods = NbtTag::compound();
+            for (const auto& [mod, entries] : save.modData) {
+                if (entries.empty()) continue;
+                NbtTag values = NbtTag::compound();
+                for (const auto& [key, value] : entries) values.put(key, NbtTag::ofString(value));
+                mods.put(mod, std::move(values));
+            }
+            NbtTag data = NbtTag::compound();
+            data.put("version", integer(kModDataVersion)).put("mods", std::move(mods));
+            root.put("modData", std::move(data));
+        }
         if (save.mobs.type == NbtTag::Type::Compound) root.put("mobs", save.mobs);
         root.put("dayTime", NbtTag::ofInteger(NbtTag::Type::Long, save.dayTime));
         root.put("dimension", integer(save.dimension));
@@ -659,6 +802,24 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
     }
     if (const NbtTag* done = root.get("advancements"); done != nullptr && done->type == NbtTag::Type::Compound) {
         for (const auto& field : done->fields) loaded.advancements.push_back(field.first);
+    }
+    if (const NbtTag* data = root.get("modData"); data != nullptr && data->type == NbtTag::Type::Compound) {
+        const auto version = data->getInt("version", 0);
+        if (version > kModDataVersion) {
+            falcon::log::line("the mod data of this world was written by a newer Falcon (shape %lld): it is left out\n", static_cast<long long>(version));
+        } else if (const NbtTag* mods = data->get("mods"); mods != nullptr && mods->type == NbtTag::Type::Compound) {
+            // In through the store, so that a file that carries more than a mod may (a hand-edited one, or one from a build with wider caps) is cut down
+            // to the same caps as it is written with, instead of being loaded whole.
+            ModWorldStore store;
+            for (const auto& [mod, values] : mods->fields) {
+                if (values.type != NbtTag::Type::Compound) continue;
+                for (const auto& [key, value] : values.fields) {
+                    if (value.type != NbtTag::Type::String) continue;
+                    store.set(mod, key, value.text);
+                }
+            }
+            loaded.modData = store.data();
+        }
     }
     loaded.dayTime = root.getInt("dayTime", -1);
     loaded.dimension = static_cast<int>(root.getInt("dimension", 0));
@@ -751,6 +912,61 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
             h.rotation = static_cast<int>(t.getInt("rotation", 0)) & 7;
             h.item = stackFromNbt(t);  // (the frame's item sits in the same compound)
             loaded.hangings.push_back(std::move(h));
+        }
+    }
+    if (const NbtTag* modEntities = root.get("modEntities"); modEntities != nullptr && modEntities->type == NbtTag::Type::List) {
+        for (const NbtTag& t : modEntities->items) {
+            SavedModEntity e;
+            e.modId = t.getString("mod");
+            if (e.modId.empty()) continue;  // (an entity no mod owns is nobody's to put back)
+            e.type = t.getString("type");
+            e.tag = static_cast<int>(t.getInt("tag", 0));
+            e.x = t.getDouble("x");
+            e.y = t.getDouble("y");
+            e.z = t.getDouble("z");
+            e.vx = t.getDouble("vx");
+            e.vy = t.getDouble("vy");
+            e.vz = t.getDouble("vz");
+            e.yaw = static_cast<float>(t.getDouble("yaw"));
+            e.pitch = static_cast<float>(t.getDouble("pitch"));
+            e.width = static_cast<float>(t.getDouble("width", 0.6));
+            e.height = static_cast<float>(t.getDouble("height", 1.8));
+            e.scale = static_cast<float>(t.getDouble("scale", 1.0));
+            e.gravity = static_cast<float>(t.getDouble("gravity", 0.08));
+            e.drag = static_cast<float>(t.getDouble("drag", 0.91));
+            e.health = static_cast<float>(t.getDouble("health", 20.0));
+            e.maxHealth = static_cast<float>(t.getDouble("maxHealth", 20.0));
+            e.age = static_cast<int>(t.getInt("age", 0));
+            e.lifetime = static_cast<int>(t.getInt("lifetime", -1));
+            e.glowing = t.getBool("glowing", false);
+            e.noGravity = t.getBool("noGravity", false);
+            e.noCollision = t.getBool("noCollision", false);
+            const std::string model = t.getString("model", "none");
+            e.modelKind = model == "item" ? ModEntityModelKind::Item : model == "block" ? ModEntityModelKind::Block : model == "custom" ? ModEntityModelKind::Custom : ModEntityModelKind::None;
+            e.modelName = t.getString("modelName");
+            if (e.modelKind == ModEntityModelKind::Custom) {
+                if (const NbtTag* shape = t.get("modelData"); shape != nullptr && shape->type == NbtTag::Type::Compound) {
+                    e.model.texture = shape->getString("texture");
+                    if (const NbtTag* parts = shape->get("parts"); parts != nullptr && parts->type == NbtTag::Type::List) {
+                        for (const NbtTag& p : parts->items) {
+                            ModModelPart part;
+                            part.name = p.getString("name");
+                            readFloatList(p.get("pivot"), part.pivot);
+                            readFloatList(p.get("rotation"), part.rotation);
+                            readFloatList(p.get("origin"), part.origin);
+                            readFloatList(p.get("size"), part.size);
+                            part.texture = p.getString("texture");
+                            readFloatList(p.get("tint"), part.tint);
+                            readFloatList(p.get("uv"), part.uv);
+                            readFloatList(p.get("textureSize"), part.textureSize);
+                            e.model.parts.push_back(std::move(part));
+                        }
+                    }
+                }
+                if (e.model.parts.empty()) e.modelKind = ModEntityModelKind::None;  // (nothing to draw: no model at all)
+            }
+            if (const NbtTag* state = t.get("state"); state != nullptr) e.state = *state;
+            loaded.modEntities.push_back(std::move(e));
         }
     }
     if (const NbtTag* c = root.get("containers"); c != nullptr && c->type == NbtTag::Type::List) loaded.containers = *c;

@@ -5,9 +5,11 @@
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/mod_entity.hpp"
 #include "falcon/world/xp_orb.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -122,11 +124,61 @@ struct SavedMinecart {
     double vx = 0.0, vy = 0.0, vz = 0.0;
 };
 
+// A mod's own data for a world (falcon/game/mod_player.hpp is the player's half of the mod API): by mod id, a small key/value store of strings. It is
+// saved with the world, in the file of the dimension it belongs to, so that what a mod has put down or how far it has got survives a reload. What a mod
+// keeps between runs is not this: that stays in <game dir>/config/<modid>.json.
+using ModWorldData = std::map<std::string, std::map<std::string, std::string>>;
+
+// The shape a save writes the mod data in, so that a later Falcon can read it differently: 1 is a compound of mod ids, each a compound of key -> string.
+// A save from before any of it has no "modData" at all, which reads as "nothing kept".
+inline constexpr int kModDataVersion = 1;
+
+// The caps on that data, so that one mod cannot make a world's save big: how many mods may keep data in one world, how long a mod id, a key and a value
+// may be, how many keys one mod may hold and how many bytes of keys and values together. A store never grows past them, and what a file carries past
+// them is left out as it is read.
+inline constexpr std::size_t kMaxModDataMods = 64;
+inline constexpr std::size_t kMaxModDataModIdBytes = 64;
+inline constexpr std::size_t kMaxModDataKeys = 256;
+inline constexpr std::size_t kMaxModDataKeyBytes = 96;
+inline constexpr std::size_t kMaxModDataValueBytes = 2048;
+inline constexpr std::size_t kMaxModDataBytes = 16 * 1024;
+
+// One world's mod data while the world is open: what a mod writes to (through a host function) and what the save reads. The caps above are enforced
+// here, so a mod that writes in a loop cannot grow a save without end.
+class ModWorldStore {
+public:
+    // What set() did: a host function turns it into its own answer (ok, a refused value, a cap that was hit).
+    enum class Result : std::uint8_t { Ok, Refused, Full };
+
+    [[nodiscard]] const ModWorldData& data() const { return data_; }
+    // A mod's value for a key; null when it has kept none.
+    [[nodiscard]] const std::string* get(const std::string& mod, const std::string& key) const;
+    [[nodiscard]] std::string value(const std::string& mod, const std::string& key, std::string fallback = {}) const;
+    // Stores a value, replacing the one there was: Refused for an empty or too long mod id, key or value, Full for a mod that is already as big as it
+    // may be (or for one more mod than a world holds).
+    Result set(const std::string& mod, const std::string& key, std::string value);
+    bool remove(const std::string& mod, const std::string& key);  // true if there was one
+    // Everything one mod kept: a mod that starts the world over.
+    void clear(const std::string& mod);
+    [[nodiscard]] std::vector<std::string> keys(const std::string& mod) const;  // in order
+    [[nodiscard]] std::size_t size(const std::string& mod) const;               // how many keys it has
+    [[nodiscard]] std::size_t bytes(const std::string& mod) const;              // what its keys and values take
+    [[nodiscard]] bool empty() const { return data_.empty(); }
+
+    // The save's own form, and back: the store a dimension keeps when the player travels away from it, and the one a save is read into. What comes
+    // back is put in through set(), so a file with more than a mod may hold is cut down to the caps rather than loaded whole.
+    void load(const ModWorldData& data);
+
+private:
+    ModWorldData data_;
+};
+
 // One world's own save, <world folder>/falcon_save.dat: the player, the items lying about and the rest of it as NBT, and the block edits in the region
 // files of editsDirectory. Version 1 kept everything in this one file; such a save is ported to the new form as it is loaded.
 struct WorldSave {
-    // 5: the experience orbs; 4: the minecarts; 3: the paintings and item frames ("hangings"); a save from before one simply has none
-    static constexpr int kVersion = 5;
+    // 6: the mods' own data for the world, and the mod entities a mod asked to keep; 5: the experience orbs; 4: the minecarts; 3: the paintings
+    // and item frames ("hangings"). A save from before one simply has none of it.
+    static constexpr int kVersion = 6;
     bool hasPlayer = false;
     SavedPlayer player;
     std::vector<ItemEntity> items;
@@ -138,6 +190,8 @@ struct WorldSave {
     int difficulty = -1;                           // -1: not stored
     std::map<std::string, std::int64_t> stats;     // the statistics ("custom/jump", "mined/stone", ...)
     std::vector<std::string> advancements;         // the advancements that are done ("story/mine_stone")
+    ModWorldData modData;                          // what the mods keep for this dimension (a mod that generates a structure, or tracks its own progress)
+    std::vector<SavedModEntity> modEntities;       // the mod entities that asked to be saved (world/mod_entity.hpp), in this dimension
     NbtTag mobs;                                   // the mobs and the chunks that had their animals (Mobs::toNbt); type End: none stored
     int dragonState = 0;                           // 0 the Ender Dragon has not been met, 1 it is in the End, 2 it was killed
     int dimension = 0;                             // the dimension the player is in: 0 Overworld, 1 Nether, 2 End
