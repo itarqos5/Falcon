@@ -25,6 +25,11 @@ static int maxOfProperty(const BlockType& type, const char* property) {
 
 void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
     const StateInfo& st = registry_.state(b);
+    // A block a mod registered does the one growable thing it declared (it has no class of its own to ask).
+    if (const ModBlockBehaviour* mod = behaviours_->modBlock(static_cast<int>(st.block)); mod != nullptr && mod->randomTick != ModGrowKind::None) {
+        modGrowthRandomTick(x, y, z, b, *mod);
+        return;
+    }
     const BlockType& type = registry_.type(static_cast<int>(st.block));
     const std::string& name = type.name;
     const auto sky = [&](int px, int py, int pz) {
@@ -63,25 +68,7 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         return;
     }
     if (endsWith(name, "_leaves")) {  // LeavesBlock.randomTick: no log within six blocks (through the leaves) and it rots away
-        if (registry_.get(b, "persistent") == "true") return;
-        std::vector<std::array<int, 4>> open{{x, y, z, 0}};
-        std::set<std::array<int, 3>> seen{{x, y, z}};
-        for (std::size_t i = 0; i < open.size() && i < 2400; ++i) {
-            const auto [cx, cy, cz, d] = std::array<int, 4>(open[i]);
-            static constexpr int kDir[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-            for (const auto& dir : kDir) {
-                const int nx = cx + dir[0], ny = cy + dir[1], nz = cz + dir[2];
-                if (!seen.insert({nx, ny, nz}).second) continue;
-                const Block n = block(nx, ny, nz);
-                const std::string& nn = registry_.type(static_cast<int>(registry_.state(n).block)).name;
-                if (endsWith(nn, "_log") || endsWith(nn, "_wood") || endsWith(nn, "_stem") || endsWith(nn, "_hyphae")) return;  // (a trunk is near: it stays)
-                if (endsWith(nn, "_leaves") && d + 1 < 6) open.push_back({nx, ny, nz, d + 1});
-            }
-        }
-        if (host_.drops) {
-            for (const ItemStack& stack : host_.drops(b)) items_.spawn(stack, x + 0.5, y + 0.5, z + 0.5, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
-        }
-        put(x, y, z, Block::Air);
+        decayLeaves(x, y, z, b);
         return;
     }
     if (name == "wheat" || name == "carrots" || name == "potatoes" || name == "beetroots" || name == "nether_wart") {  // CropBlock.randomTick
@@ -156,13 +143,18 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
 }
 
 // SaplingBlock.growTree (through its TreeGrower): four to six logs with a cap of leaves, if the room is free. Shared by the
-// random tick above and by bone meal (boneMeal), which grows the tree a sapling holds at once.
+// random tick above and by bone meal (boneMeal), which grows the tree a sapling holds at once. A mod block that grows a tree names
+// the species it grows instead of having it in its name.
 void BlockPhysics::growSaplingTree(int x, int y, int z, Block b) {
     const std::string& name = registry_.type(static_cast<int>(registry_.state(b).block)).name;
+    growTree(x, y, z, name.substr(0, name.size() - 8));  // ("oak_sapling" -> "oak")
+}
+
+void BlockPhysics::growTree(int x, int y, int z, const std::string& species) {
     const auto put = [this](int px, int py, int pz, Block block) {
         if (host_.setBlock) host_.setBlock(px, py, pz, block);
     };
-    const std::string species = name.substr(0, name.size() - 8);  // ("oak_sapling" -> "oak")
+    if (species.empty()) return;
     const auto log = registry_.find(species + "_log"), leaves = registry_.find(species + "_leaves");
     if (!log || !leaves) return;
     const int height = 4 + nextInt(3);
@@ -180,6 +172,29 @@ void BlockPhysics::growSaplingTree(int x, int y, int z, Block b) {
         }
     }
     for (int k = 0; k < height; ++k) put(x, y + k, z, *log);
+}
+
+// LeavesBlock.randomTick: no log within six blocks, reached through the leaves around it, and it rots away, giving what the world's drop hook says.
+void BlockPhysics::decayLeaves(int x, int y, int z, Block b) {
+    if (registry_.get(b, "persistent") == "true") return;
+    std::vector<std::array<int, 4>> open{{x, y, z, 0}};
+    std::set<std::array<int, 3>> seen{{x, y, z}};
+    for (std::size_t i = 0; i < open.size() && i < 2400; ++i) {
+        const auto [cx, cy, cz, d] = std::array<int, 4>(open[i]);
+        static constexpr int kDir[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (const auto& dir : kDir) {
+            const int nx = cx + dir[0], ny = cy + dir[1], nz = cz + dir[2];
+            if (!seen.insert({nx, ny, nz}).second) continue;
+            const Block n = block(nx, ny, nz);
+            const std::string& nn = registry_.type(static_cast<int>(registry_.state(n).block)).name;
+            if (endsWith(nn, "_log") || endsWith(nn, "_wood") || endsWith(nn, "_stem") || endsWith(nn, "_hyphae")) return;  // (a trunk is near: it stays)
+            if (endsWith(nn, "_leaves") && d + 1 < 6) open.push_back({nx, ny, nz, d + 1});
+        }
+    }
+    if (host_.drops) {
+        for (const ItemStack& stack : host_.drops(b)) items_.spawn(stack, x + 0.5, y + 0.5, z + 0.5, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
+    }
+    if (host_.setBlock) host_.setBlock(x, y, z, Block::Air);
 }
 
 // BoneMealItem: the blocks a piece of bone meal works on. A crop (CropBlock) and nether wart grow a stage or more; a sapling
@@ -223,6 +238,53 @@ bool BlockPhysics::boneMeal(int x, int y, int z) {
     const int grown = name == "nether_wart" ? age + 1 : std::min(maxAge, age + 2 + nextInt(4));
     if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(std::min(maxAge, grown))));
     return true;
+}
+
+// A random tick of a block a mod registered: the one growable kind it declared, done by the game's own rules for that kind. A mod block has a single state
+// today (no age to ripen), so a crop and farmland are not among them.
+void BlockPhysics::modGrowthRandomTick(int x, int y, int z, Block b, const ModBlockBehaviour& mod) {
+    const auto put = [this](int px, int py, int pz, Block block) {
+        if (host_.setBlock) host_.setBlock(px, py, pz, block);
+    };
+    const auto light = [this](int px, int py, int pz) {
+        int sky = 0, block = 0;
+        if (host_.light) host_.light(px, py, pz, sky, block);
+        else sky = 15;
+        return std::max(sky, block);
+    };
+    const int index = registry_.state(b).block;
+    const Block self = registry_.defaultState(index);
+    switch (mod.randomTick) {
+        case ModGrowKind::Cane: {  // SugarCaneBlock.randomTick: one of itself above, up to three high, when its turn comes round (no age to ripen with)
+            if (!registry_.isAir(block(x, y + 1, z))) return;
+            int height = 1;
+            while (height < 3 && registry_.state(block(x, y - height, z)).block == index) ++height;
+            if (height >= 3 || nextInt(16) != 0) return;
+            put(x, y + 1, z, self);
+            return;
+        }
+        case ModGrowKind::Spread: {  // SpreadingSnowyDirtBlock: in the light, the blocks round it that are `spreadTo` become it
+            const auto target = registry_.findBlock(mod.spreadTo);
+            if (!target || *target == index) return;
+            if (light(x, y + 1, z) < 9) return;
+            for (int i = 0; i < 4; ++i) {
+                const int bx = x + nextInt(3) - 1, by = y + nextInt(5) - 3, bz = z + nextInt(3) - 1;
+                if (registry_.state(block(bx, by, bz)).block != *target) continue;
+                if (light(bx, by + 1, bz) < 4) continue;
+                put(bx, by, bz, self);
+            }
+            return;
+        }
+        case ModGrowKind::Tree: {  // SaplingBlock.randomTick: in the light, one tick in seven it becomes the tree of its species
+            if (light(x, y + 1, z) < 9 || nextInt(7) != 0) return;
+            growTree(x, y, z, mod.treeSpecies);
+            return;
+        }
+        case ModGrowKind::Leaves:  // LeavesBlock.randomTick: a leaf with no trunk near it rots away
+            decayLeaves(x, y, z, b);
+            return;
+        case ModGrowKind::None: return;
+    }
 }
 
 }  // namespace falcon

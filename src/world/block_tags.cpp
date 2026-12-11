@@ -48,8 +48,31 @@ bool BlockTags::contains(std::string_view tag, std::size_t blockIndex) const {
     std::string name(tag);
     if (!name.empty() && name[0] == '#') name.erase(0, 1);
     name = withoutNamespace(std::move(name));
+    // A mod block answers for itself (its tool class and tier), before any file is read: a mod block is in no tag file.
+    if (behaviours_) {
+        const int answer = behaviours_->modTagAnswer(static_cast<int>(blockIndex), name);
+        if (answer >= 0) return answer == 1;
+    }
     const std::vector<std::uint8_t>& set = members(name);
     return blockIndex < set.size() && set[blockIndex] != 0;
+}
+
+void BlockTags::define(std::string_view tag, const std::vector<std::string>& blocks) {
+    std::string name(tag);
+    if (!name.empty() && name[0] == '#') name.erase(0, 1);
+    name = withoutNamespace(std::move(name));
+    // The game's own members first: the cache holds them after this, and the mod's are added to the same list.
+    std::vector<std::uint8_t> set = members(name);
+    bool changed = false;
+    for (const std::string& block : blocks) {
+        const auto index = registry_.findBlock(block);
+        if (!index) continue;
+        const auto i = static_cast<std::size_t>(*index);
+        if (i >= set.size() || set[i] != 0) continue;
+        set[i] = 1;
+        changed = true;
+    }
+    if (changed) cache_[name] = std::move(set);
 }
 
 }  // namespace falcon

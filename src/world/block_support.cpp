@@ -49,7 +49,8 @@ std::vector<std::uint8_t> tagBlocks(const fs::path& tagDir, const BlockRegistry&
 
 }  // namespace
 
-std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::path& dir, const BlockRegistry& registry, std::string& error) {
+std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::path& dir, const BlockRegistry& registry, std::string& error,
+                                                                 std::shared_ptr<const BlockBehaviours> behaviours) {
     std::ifstream in(dir / "block-behaviours.json", std::ios::binary);
     if (!in) {
         error = "block-behaviours.json is not in " + dir.string();
@@ -59,6 +60,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
 
     auto out = std::shared_ptr<BlockSupport>(new BlockSupport());
     out->registry_ = &registry;
+    out->behaviours_ = std::move(behaviours);
     const std::size_t n = registry.blocks().size();
     out->soil_.assign(n, Soil::None);
     out->halfProperty_.assign(n, 0);
@@ -138,10 +140,10 @@ bool BlockSupport::canSurvive(Block block, int x, int y, int z, const Reader& at
             dx = facing == "east" ? -1 : facing == "west" ? 1 : 0;
             dz = facing == "south" ? -1 : facing == "north" ? 1 : 0;
         }
-        return registry_->state(at(x + dx, y + dy, z + dz)).has(kStateFullCollision);
+        return isSupport(at(x + dx, y + dy, z + dz));
     }
     if (partProperty_[index] != 0) {  // A bed rests on a block that can hold it
-        return registry_->state(at(x, y - 1, z)).has(kStateFullCollision);
+        return isSupport(at(x, y - 1, z));
     }
     if (soil == Soil::None) return true;
     const std::size_t under = static_cast<std::size_t>(registry_->state(at(x, y - 1, z)).block);
@@ -186,6 +188,16 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
 
 bool BlockSupport::isTorch(Block block) const { return torchKind_[static_cast<std::size_t>(registry_->state(block).block)] != 0; }
 
+// A full block holds a torch, the other half of a bed and anything hanging under it; a mod block says whether it does (a leaf-like block does not, even
+// though it is drawn as a cube). A block of the game's is asked exactly what it was asked before: its full collision box.
+bool BlockSupport::isSupport(Block block) const {
+    const std::size_t index = static_cast<std::size_t>(registry_->state(block).block);
+    if (behaviours_) {
+        if (const ModBlockBehaviour* mod = behaviours_->modBlock(static_cast<int>(index)); mod != nullptr) return mod->supportsAttachments;
+    }
+    return registry_->state(block).has(kStateFullCollision);
+}
+
 // A bar reaches for the block beside it when that is another bar or has a solid face there, so a run of them draws joined and a bar
 // put against stone meets it; nothing beside it leaves that side open. (Walls are in the same family in the game; Falcon follows the
 // bars, whose model is exactly these four sides.)
@@ -201,7 +213,7 @@ Block BlockSupport::connectedState(Block block, int x, int y, int z, const Reade
         const StateInfo& neighbour = registry_->state(at(x + side.dx, y, z + side.dz));
         const auto other = static_cast<std::size_t>(neighbour.block);
         const bool joined = neighbour.block >= 0 && other < bars_.size() && bars_[other] != 0;
-        out = registry_->with(out, side.name, (joined || neighbour.has(kStateFullCollision)) ? "true" : "false");
+        out = registry_->with(out, side.name, (joined || isSupport(at(x + side.dx, y, z + side.dz))) ? "true" : "false");
     }
     return out;
 }

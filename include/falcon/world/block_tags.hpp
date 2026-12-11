@@ -1,9 +1,11 @@
 #pragma once
 
+#include "falcon/world/block_behaviours.hpp"
 #include "falcon/world/block_registry.hpp"
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -12,19 +14,25 @@
 namespace falcon {
 
 // The game's block tags (data/minecraft/tags/block/**/*.json), read when first asked for and kept: "which blocks does #minecraft:mineable/pickaxe hold?".
-// A tag may name blocks and other tags; both are followed. Main thread only.
+// A tag may name blocks and other tags; both are followed. A block a mod registered answers for itself first: from the tool class and tier it declared in its
+// behaviour (BlockBehaviours::modTagAnswer), or from a tag it was put in by define(). Main thread only.
 class BlockTags {
 public:
-    BlockTags(std::filesystem::path tagDirectory, const BlockRegistry& registry) : dir_(std::move(tagDirectory)), registry_(registry) {}
+    BlockTags(std::filesystem::path tagDirectory, const BlockRegistry& registry, std::shared_ptr<const BlockBehaviours> behaviours = nullptr)
+        : dir_(std::move(tagDirectory)), registry_(registry), behaviours_(std::move(behaviours)) {}
 
     // `tag` is "#minecraft:mineable/pickaxe" (or without the # or the namespace); `blockIndex` an index into BlockRegistry::blocks().
     [[nodiscard]] bool contains(std::string_view tag, std::size_t blockIndex) const;
+    // Puts blocks into a tag before anything asks for it: a mod's block in "minecraft:mineable/pickaxe", so that the game's own pickaxes are fast on it and it
+    // needs one to drop. The tag's own file (if the game has one) is read first and the blocks are added to it; a name the registry does not have is ignored.
+    void define(std::string_view tag, const std::vector<std::string>& blocks);
 
 private:
     const std::vector<std::uint8_t>& members(const std::string& tag) const;
 
     std::filesystem::path dir_;
     const BlockRegistry& registry_;
+    std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks and define() answer
     mutable std::unordered_map<std::string, std::vector<std::uint8_t>> cache_;
 };
 

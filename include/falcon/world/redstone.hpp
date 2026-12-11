@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/world/block_behaviours.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/collision_shapes.hpp"
@@ -29,7 +30,7 @@ public:
         std::function<void(int, int, int)> dispense;                                          // a dispenser or dropper whose four-tick tick has come: fire it
     };
 
-    Redstone(const Level& level, Host host, std::uint32_t seed);
+    Redstone(const Level& level, Host host, std::uint32_t seed, std::shared_ptr<const BlockBehaviours> behaviours = nullptr);
 
     // One game tick: the delayed parts (torches, repeaters, buttons, lamps ...) and the pressure plates.
     void tick();
@@ -75,6 +76,7 @@ private:
 
     const Level& level_;
     const BlockRegistry& registry_;
+    std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks answer
     Host host_;
     std::mt19937 rng_;
     std::vector<Kind> kinds_;

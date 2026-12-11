@@ -1,6 +1,8 @@
 #pragma once
 
 #include "falcon/assets/nbt.hpp"
+#include "falcon/world/block_behaviours.hpp"
+#include "falcon/world/block_registry.hpp"
 #include "falcon/world/inventory.hpp"
 #include "falcon/world/recipes.hpp"
 
@@ -15,10 +17,14 @@
 namespace falcon {
 
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand };
+// ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
+// The same for a block, with a mod block answered by its behaviour: ModContainer when it declared slots (which are put in `slots`) and the language key of its
+// window (in `titleKey`). A block that holds nothing is None.
+[[nodiscard]] StorageKind storageKindOf(const BlockRegistry& registry, const BlockBehaviours& behaviours, Block block, int* slots = nullptr, std::string* titleKey = nullptr);
 [[nodiscard]] int storageSlotCount(StorageKind kind);
 [[nodiscard]] inline bool isFurnaceKind(StorageKind kind) { return kind == StorageKind::Furnace || kind == StorageKind::BlastFurnace || kind == StorageKind::Smoker; }
 // What a furnace of this kind cooks (RecipeType.SMELTING / BLASTING / SMOKING).
@@ -62,6 +68,8 @@ struct BrewingState {
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
+    // A mod's container: the slot count is the block's own (BlockBehaviours: containerSlots), not a kind's.
+    BlockStorage(StorageKind k, int slots) : kind(k), items(slots) {}
     StorageKind kind;
     SimpleContainer items;  // a furnace: 0 what is cooked, 1 the fuel, 2 the output; a brewing stand: 0-2 the bottles, 3 the ingredient, 4 the powder
     FurnaceState furnace;
@@ -74,6 +82,8 @@ public:
     using Pos = std::array<int, 3>;
     // The storage of the block at `pos`, made empty if there is none yet (or if the block there is another kind now).
     BlockStorage& ensure(const Pos& pos, StorageKind kind);
+    // The same with the slot count the block's behaviour declared (a mod container), which the kind alone cannot say.
+    BlockStorage& ensure(const Pos& pos, StorageKind kind, int slots);
     [[nodiscard]] BlockStorage* find(const Pos& pos);
     // Takes it out (a broken block); null if there is none.
     std::unique_ptr<BlockStorage> take(const Pos& pos);

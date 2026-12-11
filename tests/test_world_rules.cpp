@@ -6,6 +6,7 @@
 #include "falcon/world/block_behaviours.hpp"
 #include "falcon/world/block_physics.hpp"
 #include "falcon/world/block_registry.hpp"
+#include "falcon/world/block_support.hpp"
 #include "falcon/world/block_tags.hpp"
 #include "falcon/world/item_registry.hpp"
 #include "falcon/world/loot.hpp"
@@ -594,6 +595,121 @@ void test_minecart_real(const BlockRegistry& blocks) {
     CHECK(seat.damage == 9.0f && seat.hurtTime == 9);
 }
 
+// Blocks a mod registered, on the game's own tags and tools: what mines them and with what, what they drop, how they burn, and whether something can rest on
+// them. The behaviour (BlockBehaviours::withModBlocks) is added to the game's own tables, so the game's tools work on a mod block with no table of their own:
+// its tool class puts it in #minecraft:mineable/pickaxe and its tier in #minecraft:incorrect_for_<material>_tool.
+void test_mod_blocks_real(const std::filesystem::path& dataDir, const BlockRegistry& blocks, const ItemRegistry& items) {
+    const auto extraBlock = [](const char* name, float hardness, bool requiresTool, const char* sound) {
+        ExtraBlock block;
+        block.name = name;
+        block.hardness = hardness;
+        block.resistance = hardness;
+        block.requiresTool = requiresTool;
+        block.sound = sound;
+        return block;
+    };
+    const std::vector<ExtraBlock> extra = {
+        extraBlock("examplemod:gem_ore", 3.0f, true, "stone"),
+        extraBlock("examplemod:soft", 0.5f, false, "dirt"),
+        extraBlock("examplemod:cloud", 0.2f, false, "wool"),
+    };
+    const auto extended = BlockRegistry::extended(blocks, extra);
+    std::string error;
+    const auto base = BlockBehaviours::loadFromGameData(dataDir, *extended, error);
+    CHECK(base != nullptr);
+    if (!base) return;
+    std::vector<ModBlockBehaviour> defs;
+    {
+        ModBlockBehaviour gem;
+        gem.name = "examplemod:gem_ore";
+        gem.tool = ModToolClass::Pickaxe;
+        gem.tier = ModToolTier::Iron;
+        gem.dropKind = ModDropKind::Table;
+        gem.drops.push_back(ModBlockDrop{"minecraft:diamond", 1, 2, 1.0f});
+        gem.flammable = true;  // (no odds given: it catches and burns like planks)
+        defs.push_back(std::move(gem));
+    }
+    {
+        ModBlockBehaviour soft;  // (the defaults: nothing special, and it drops itself)
+        soft.name = "examplemod:soft";
+        defs.push_back(std::move(soft));
+    }
+    {
+        ModBlockBehaviour cloud;
+        cloud.name = "examplemod:cloud";
+        cloud.supportsAttachments = false;
+        defs.push_back(std::move(cloud));
+    }
+    const auto behaviours = BlockBehaviours::withModBlocks(base, *extended, defs);
+    const auto index = [&](const char* name) { return extended->findBlock(name).value(); };
+    // The game's own tables survived the copy, and the mod's block burns like planks.
+    CHECK(behaviours->isFallable(index("sand")) && behaviours->isTnt(index("tnt")) && behaviours->igniteOdds(index("oak_planks")) == 5);
+    CHECK(behaviours->igniteOdds(index("examplemod:gem_ore")) == 5 && behaviours->burnOdds(index("examplemod:gem_ore")) == 20);
+    CHECK(!behaviours->isFallable(index("examplemod:gem_ore")));
+
+    const BlockTags tags(dataDir / "data" / "minecraft" / "tags" / "block", *extended, behaviours);
+    const MiningRules mining(*extended, tags);
+    const auto stack = [&](const char* name) { return ItemStack(items.find(name).value(), 1); };
+    const ItemStack hand, wooden = stack("wooden_pickaxe"), stone = stack("stone_pickaxe"), iron = stack("iron_pickaxe"), diamond = stack("diamond_pickaxe");
+    const Block gemState = extended->defaultState(index("examplemod:gem_ore"));
+    const auto near = [](float a, float c) { return std::fabs(a - c) < 1.0e-5f * std::max(1.0f, std::fabs(c)); };
+    // What mines it: a pickaxe, and only iron or better gets drops (the game's incorrect_for_<material>_tool tags, answered by the tier).
+    CHECK(!mining.correctForDrops(hand, gemState));
+    CHECK(!mining.correctForDrops(wooden, gemState));
+    CHECK(!mining.correctForDrops(stone, gemState));
+    CHECK(!mining.correctForDrops(stack("wooden_axe"), gemState));
+    CHECK(mining.correctForDrops(iron, gemState) && mining.correctForDrops(diamond, gemState));
+    // How fast: the tool's own speed from its mineable/pickaxe rule, and the hardness of the block, as for any block of the game's.
+    CHECK(near(mining.toolSpeed(wooden, gemState), 2.0f) && near(mining.toolSpeed(stone, gemState), 4.0f) && near(mining.toolSpeed(iron, gemState), 6.0f) &&
+          near(mining.toolSpeed(diamond, gemState), 8.0f));
+    CHECK(near(mining.progressPerTick(iron, gemState, true, false), 6.0f / 3.0f / 30.0f));
+    CHECK(near(mining.progressPerTick(stone, gemState, true, false), 4.0f / 3.0f / 100.0f));  // (a stone pickaxe is not good enough for it: the wrong-tool divisor of 100)
+    CHECK(near(mining.progressPerTick(hand, gemState, true, false), 1.0f / 3.0f / 100.0f));  // (by hand: the wrong-tool rule of 100)
+    CHECK(mining.progressPerTick(hand, gemState, true, false) * 300.0f > 0.99f && mining.progressPerTick(hand, gemState, true, false) * 300.0f < 1.01f);  // (15 s by hand)
+    // A block that needs no tool is dug by hand and drops at once.
+    const Block softState = extended->defaultState(index("examplemod:soft"));
+    CHECK(mining.correctForDrops(hand, softState) && near(mining.progressPerTick(hand, softState, true, false), 1.0f / 0.5f / 30.0f));
+
+    // What it drops: the table it named, itself, and a block of the game's whose loot table answers elsewhere.
+    const auto originalItems = currentItemRegistry();
+    const auto extraItem = [](const char* name) {
+        ExtraItem item;
+        item.name = name;
+        item.translationKey = std::string("block.") + name;
+        item.itemModel = name;
+        item.block = name;
+        return item;
+    };
+    const std::vector<ExtraItem> extraItems = {extraItem("examplemod:gem_ore"), extraItem("examplemod:soft")};
+    if (originalItems) installItemRegistry(ItemRegistry::extended(*originalItems, extraItems, extended.get()));
+    std::mt19937 random(3);
+    int low = 0, high = 0;
+    for (int i = 0; i < 40; ++i) {
+        const auto drops = modBlockDrops(*extended, *behaviours, gemState, random);
+        CHECK(drops.size() == 1 && drops[0].item == itemRegistry().find("minecraft:diamond").value());
+        if (drops.size() == 1 && drops[0].count == 1) ++low;
+        if (drops.size() == 1 && drops[0].count == 2) ++high;
+    }
+    CHECK(low > 0 && high > 0);  // (the count is picked between min and max)
+    const auto softDrops = modBlockDrops(*extended, *behaviours, softState, random);
+    CHECK(softDrops.size() == 1 && softDrops[0].item == itemRegistry().find("examplemod:soft").value() && softDrops[0].count == 1);
+    CHECK(modBlockDrops(*extended, *behaviours, extended->defaultState(index("stone")), random).empty());
+    if (originalItems) installItemRegistry(originalItems);
+
+    // Whether something can rest on it: a torch stands on one mod block and not on the other.
+    const auto support = BlockSupport::loadFromGameData(dataDir, *extended, error, behaviours);
+    CHECK(support != nullptr);
+    if (support) {
+        const Block torch = extended->defaultState(index("torch"));
+        const Block cloud = extended->defaultState(index("examplemod:cloud"));
+        const auto below = [](Block under) {
+            return BlockSupport::Reader([under](int, int y, int) { return y == 60 ? under : Block::Air; });
+        };
+        CHECK(support->canSurvive(torch, 3, 61, 3, below(gemState)));
+        CHECK(!support->canSurvive(torch, 3, 61, 3, below(cloud)));
+    }
+}
+
 int main() {
     const auto assets = locateAssets(std::nullopt);
     if (!assets.location) {
@@ -621,6 +737,7 @@ int main() {
     test_commands_real(dataDir, *blocks);
     test_redstone_real(*blocks);
     test_minecart_real(*blocks);
+    test_mod_blocks_real(dataDir, *blocks, *items);
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;

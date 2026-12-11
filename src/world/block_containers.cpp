@@ -30,6 +30,17 @@ StorageKind storageKindOf(std::string_view name) {
     return StorageKind::None;
 }
 
+// A block a mod registered holds what its behaviour said it holds: so many slots, and a window of its own.
+StorageKind storageKindOf(const BlockRegistry& registry, const BlockBehaviours& behaviours, Block block, int* slots, std::string* titleKey) {
+    if (const ModBlockBehaviour* mod = behaviours.modBlock(static_cast<int>(registry.state(block).block)); mod != nullptr && mod->containerSlots > 0) {
+        if (slots != nullptr) *slots = mod->containerSlots;
+        if (titleKey != nullptr) *titleKey = mod->containerTitle;
+        return StorageKind::ModContainer;
+    }
+    if (slots != nullptr) *slots = 0;
+    return storageKindOf(registry.type(block).name);
+}
+
 int storageSlotCount(StorageKind kind) {
     switch (kind) {
         case StorageKind::Chest:
@@ -42,6 +53,7 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::BlastFurnace:
         case StorageKind::Smoker: return 3;
         case StorageKind::BrewingStand: return 5;  // three bottles, the ingredient and the blaze powder
+        case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
     return 0;
@@ -56,6 +68,14 @@ CookingKind cookingKindOf(StorageKind kind) {
 BlockStorage& BlockStorages::ensure(const Pos& pos, StorageKind kind) {
     auto it = storages_.find(pos);
     if (it == storages_.end() || it->second->kind != kind) it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind)).first;
+    return *it->second;
+}
+
+BlockStorage& BlockStorages::ensure(const Pos& pos, StorageKind kind, int slots) {
+    auto it = storages_.find(pos);
+    if (it == storages_.end() || it->second->kind != kind || it->second->items.size() != slots) {
+        it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind, slots)).first;
+    }
     return *it->second;
 }
 
@@ -90,6 +110,7 @@ NbtTag BlockStorages::toNbt() const {
         NbtTag t = NbtTag::compound();
         t.put("x", integer(pos[0])).put("y", integer(pos[1])).put("z", integer(pos[2])).put("kind", integer(static_cast<int>(storage->kind)));
         t.put("items", NbtTag::ofList(std::move(slots)));
+        if (storage->kind == StorageKind::ModContainer) t.put("slots", integer(storage->items.size()));  // (the block's own count: the kind cannot say it)
         if (isFurnaceKind(storage->kind)) {
             const FurnaceState& f = storage->furnace;
             t.put("lit", integer(f.litTimeRemaining)).put("litTotal", integer(f.litTotalTime)).put("cook", integer(f.cookingProgress)).put("cookTotal", integer(f.cookingTotalTime));
@@ -110,10 +131,11 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::BrewingStand)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::ModContainer)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
-        BlockStorage& storage = ensure(pos, kind);
+        // A mod container was written with its own slot count; every other kind has one.
+        BlockStorage& storage = kind == StorageKind::ModContainer ? ensure(pos, kind, static_cast<int>(t.getInt("slots", 9))) : ensure(pos, kind);
         if (const NbtTag* slots = t.get("items"); slots != nullptr) {
             for (const NbtTag& s : slots->items) {
                 ItemStack stack = stackFromNbt(s);

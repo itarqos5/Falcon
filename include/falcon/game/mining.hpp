@@ -15,6 +15,10 @@ namespace falcon {
 //   stone (1.5) by hand                    150 ticks, 7.5 s (a pickaxe is the right tool); with a wooden pickaxe 23 ticks, 1.15 s
 //   obsidian (50), diamond pickaxe         188 ticks, 9.4 s
 //   bedrock, -1                             never
+//
+// A block a mod registered is answered by these same rules: BlockTags reports it as a member of the tool class's tag (mineable/pickaxe) and of the
+// incorrect_for_<material>_tool tags below the tier it declared (BlockBehaviours::modTagAnswer), so the game's own tools dig it at their own speeds and only
+// the right one gets drops from it. What it then drops is modBlockDrops (world/block_behaviours.hpp).
 class MiningRules {
 public:
     MiningRules(const BlockRegistry& registry, const BlockTags& tags) : registry_(registry), tags_(tags) {}

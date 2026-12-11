@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/world/block_behaviours.hpp"
 #include "falcon/world/block_registry.hpp"
 
 #include <cstdint>
@@ -19,12 +20,12 @@ namespace falcon {
 //   * a block with a `half` of lower/upper (tall grass, large ferns, sunflowers, lilacs, roses, peonies, tall seagrass, doors) is
 //     two blocks: when one half is gone the other half goes too.
 // The block classes come from the game's `block-behaviours.json`, the tags from `data/minecraft/tags/block`. A block this does not
-// know is left alone.
+// know is left alone. A block a mod registered answers for itself whether something may rest on it or hang under it.
 class BlockSupport {
 public:
-    // Null (and `error`) if the game's files are not there.
+    // Null (and `error`) if the game's files are not there. `behaviours` may be null (only the game's blocks answer).
     [[nodiscard]] static std::shared_ptr<const BlockSupport> loadFromGameData(const std::filesystem::path& gameDataDir, const BlockRegistry& registry,
-                                                                              std::string& error);
+                                                                              std::string& error, std::shared_ptr<const BlockBehaviours> behaviours = nullptr);
 
     // `block` is a state that is about to be, or is, at (x, y, z); `at(x, y, z)` reads the world. True if it may stay there.
     using Reader = std::function<Block(int, int, int)>;
@@ -39,6 +40,9 @@ public:
     [[nodiscard]] bool needsSoil(Block block) const;
     // A torch (standing or on a wall), which needs a full block to rest against.
     [[nodiscard]] bool isTorch(Block block) const;
+    // Somewhere something can rest: a torch stands on it and the other half of a bed or a hanging block rests against it. A full block is one, unless a
+    // mod block said it cannot hold attachments.
+    [[nodiscard]] bool isSupport(Block block) const;
     // A bar block (iron and copper bars): `block` with its north/south/east/west sides set to what they meet — another bar or a
     // block with a solid face — so a run of them draws joined and one beside stone reaches it. Any other block comes back as it is.
     [[nodiscard]] Block connectedState(Block block, int x, int y, int z, const Reader& at) const;
@@ -46,6 +50,7 @@ public:
 private:
     enum class Soil : std::uint8_t { None, Vegetation, Crops, Dry };
     const BlockRegistry* registry_ = nullptr;
+    std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks answer
     std::vector<Soil> soil_;                  // per block index
     std::vector<std::uint8_t> halfProperty_;  // per block index: 1 if it has a half = lower/upper
     std::vector<std::uint8_t> partProperty_;  // per block index: 1 if it has a part = head/foot (a bed, whose two halves stand beside each other)

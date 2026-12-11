@@ -40,7 +40,8 @@ std::string openSound(const std::string& name, const char* what, bool open) {
 
 }  // namespace
 
-Redstone::Redstone(const Level& level, Host host, std::uint32_t seed) : level_(level), registry_(blockRegistry()), host_(std::move(host)), rng_(seed) {
+Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::shared_ptr<const BlockBehaviours> behaviours)
+    : level_(level), registry_(blockRegistry()), behaviours_(std::move(behaviours)), host_(std::move(host)), rng_(seed) {
     kinds_.assign(registry_.blocks().size(), kNone);
     for (std::size_t i = 0; i < kinds_.size(); ++i) {
         const std::string& n = registry_.blocks()[i].name;
@@ -82,12 +83,20 @@ int Redstone::faceOf(Block b, const char* property) const {
 }
 
 bool Redstone::sturdy(Block b) const {
+    // A block a mod registered says whether anything may rest on it (a leaf-like block does not, though it is a cube).
+    if (behaviours_) {
+        if (const ModBlockBehaviour* mod = behaviours_->modBlock(registry_.state(b).block); mod != nullptr) return mod->supportsAttachments;
+    }
     const StateInfo& s = registry_.state(b);
     return s.has(kStateFullCollision) || s.has(kStateOpaqueCube);
 }
 
 // A solid block (not the block of redstone, not a machine part) carries power through itself.
 bool Redstone::conductor(Block b) const {
+    // A block a mod registered says whether power runs through it (a machine may not, or may).
+    if (behaviours_) {
+        if (const ModBlockBehaviour* mod = behaviours_->modBlock(registry_.state(b).block); mod != nullptr) return mod->conductsRedstone;
+    }
     const Kind k = kindOf(b);
     return registry_.state(b).has(kStateOpaqueCube) && k != kRedstoneBlock && k != kObserver;
 }
