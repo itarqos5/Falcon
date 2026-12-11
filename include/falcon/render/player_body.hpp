@@ -34,6 +34,8 @@ struct BodyPose {
     bool hasBed = false;
     int bedStepX = 0, bedStepZ = 0;
     bool crouching = false;
+    // The invisibility effect: the game draws no body at all for an invisible player, and the items in the hands are still drawn.
+    bool invisible = false;
     // The skin: -1 is the plain Steve (wide arms); 0-8 are the nine default skins with slim arms and 9-17 the same with wide arms, in the order of the game's own
     // PlayerSkin.DEFAULT_SKINS (alex, ari, efe, kai, makena, noor, steve, sunny, zuri), which is how a player without a skin of their own gets one.
     int skin = -1;

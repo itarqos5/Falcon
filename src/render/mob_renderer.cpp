@@ -2,6 +2,7 @@
 
 #include "falcon/assets/image.hpp"
 #include "falcon/assets/resource_manager.hpp"
+#include "falcon/util/log.hpp"
 
 #include "entity_draw.hpp"
 
@@ -230,18 +231,28 @@ MobRenderer::~MobRenderer() {
     if (vbo_ != 0) gl::DeleteBuffers(1, &vbo_);
 }
 
-// The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable).
-MobRenderer::Loaded& MobRenderer::load(const std::string& type) {
-    const auto found = loaded_.find(type);
+// The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
+// model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
+// is drawn at half the size.
+MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
+    const std::string key = baby ? type + "#baby" : type;
+    const auto found = loaded_.find(key);
     if (found != loaded_.end()) return found->second;
-    Loaded& entry = loaded_[type];
+    Loaded& entry = loaded_[key];
     const MobSpec* spec = specOf(type);
     if (spec == nullptr) return entry;
+    const auto readPicture = [&](const std::string& path) {
+        const auto bytes = resources_->readBytes(ResourceLocation("minecraft", path));
+        return bytes ? decodePng(*bytes) : std::nullopt;
+    };
     std::string error;
-    auto model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
+    std::optional<EntityPart> model;
+    if (baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
+    if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
-    const auto bytes = resources_->readBytes(ResourceLocation("minecraft", std::string("textures/entity/") + spec->texture + ".png"));
-    auto image = bytes ? decodePng(*bytes) : std::nullopt;
+    std::optional<Image> image;
+    if (baby) image = readPicture(std::string("textures/entity/") + spec->texture + "_baby.png");
+    if (!image) image = readPicture(std::string("textures/entity/") + spec->texture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);
     entry.texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
@@ -251,11 +262,15 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type) {
         std::string smallError;
         if (auto small = loadEntityModel(dataDir_, "minecraft:armor_stand_small#main", smallError)) entry.small = std::move(*small);
     }
-    if (type == "sheep") {  // the fleece: a second model with its own (grey) picture, which is coloured by the sheep's dye (white here)
+    if (type == "wolf") {  // a tamed wolf wears its variant's tame picture (entity/wolf/wolf_tame)
+        const std::string tamePath = std::string("textures/entity/wolf/wolf_tame") + (baby ? "_baby" : "") + ".png";
+        if (auto tameImage = readPicture(tamePath); tameImage && !tameImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*tameImage, FilterMode::Nearest);
+    }
+    if (type == "sheep") {  // the fleece: a second model with its own (grey) picture, which is coloured by the sheep's dye
         std::string woolError;
-        const auto woolBytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/sheep/sheep_wool.png"));
-        auto woolImage = woolBytes ? decodePng(*woolBytes) : std::nullopt;
-        if (auto wool = loadEntityModel(dataDir_, "minecraft:sheep#wool", woolError); wool && woolImage && !woolImage->empty()) {
+        const std::string woolPicture = baby ? "textures/entity/sheep/sheep_wool_baby.png" : "textures/entity/sheep/sheep_wool.png";
+        const auto woolImage = readPicture(woolPicture);
+        if (auto wool = loadEntityModel(dataDir_, baby ? "minecraft:sheep_baby#wool" : "minecraft:sheep#wool", woolError); wool && woolImage && !woolImage->empty()) {
             entry.wool = std::move(*wool);
             entry.woolTexture = std::make_unique<Texture2D>(*woolImage, FilterMode::Nearest);
         }
@@ -266,7 +281,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type) {
 
 void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
                          const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
-    Loaded& loaded = load(type);
+    Loaded& loaded = load(type, pose.baby);
     if (!loaded.ok) return;
     EntityPart model = loaded.kind == 'S' && (pose.standFlags & 1) != 0 && loaded.small ? *loaded.small : loaded.model;  // posed on a copy
     if (loaded.kind == 'S') {  // ArmorStandModel.setupAnim: every part turned as the pose says; the sticks follow the body; arms and the base plate only when the flags say so
@@ -364,7 +379,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             }
         }
     }
-    const double k = static_cast<double>(loaded.scale);
+    // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
+    const double k = static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
     Xf entity;
     if (loaded.kind == 'B') {  // BoatRenderer: up by 0.375, turned about Y, rocking where it was hit, the model's y-down mirrored space flipped, and a quarter turn
         entity = mul(scaling({-1.0, -1.0, 1.0}), rotY(90.0 * static_cast<double>(kDegrees)));
@@ -423,13 +439,19 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     };
     // The game's red over a mob that was hit (OverlayTexture: 30% red, as long as its hurt time runs, and while it dies): the shader mixes it into what is lit.
     gl::Uniform1f(uHurt_, pose.hurt > 0.0f ? 1.0f : 0.0f);
-    draw(vertices, *loaded.texture, 1.0f, 1.0f, 1.0f);
-    if (loaded.wool && loaded.woolTexture) {
+    // A tamed wolf wears the tame picture of its variant rather than the wild one.
+    const Texture2D& skin = pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
+    draw(vertices, skin, 1.0f, 1.0f, 1.0f);
+    if (loaded.wool && loaded.woolTexture && !pose.sheared) {  // (a shorn sheep has nothing on its back to draw)
         EntityPart fleece = *loaded.wool;
         copyPose(fleece, model);
         std::vector<Vertex> list;
         collect(fleece, Xf{}, entity, all, list);
-        draw(list, *loaded.woolTexture, 0.976f, 1.0f, 0.996f);  // (white wool: DyeColor.WHITE's 0xF9FFFE)
+        // The fleece is the sheep's dye (DyeColor's diffuse colour; whiteness of an undyed one is 0xF9FFFE).
+        const float red = static_cast<float>((pose.woolColor >> 16) & 0xFFu) / 255.0f;
+        const float green = static_cast<float>((pose.woolColor >> 8) & 0xFFu) / 255.0f;
+        const float blue = static_cast<float>(pose.woolColor & 0xFFu) / 255.0f;
+        draw(list, *loaded.woolTexture, red, green, blue);
     }
     gl::BindVertexArray(0);
 }
@@ -479,7 +501,7 @@ void MobRenderer::loadFrame(FrameModel& frame, bool glow) {
 }
 
 void MobRenderer::renderItemFrame(const Matrix4f& viewProj, const std::array<double, 3>& cam, bool glow, const std::array<double, 3>& position, float yaw, const Texture2D* icon, int rotation,
-                                  const std::array<float, 3>& light) {
+                                  const std::array<float, 3>& light, const std::array<float, 3>* itemLight) {
     FrameModel& frame = glow ? glowFrame_ : plainFrame_;
     if (!frame.tried) loadFrame(frame, glow);
     if (!frame.ok) return;
@@ -532,7 +554,10 @@ void MobRenderer::renderItemFrame(const Matrix4f& viewProj, const std::array<dou
     };
     draw(wood, *frame.wood);
     draw(back, *frame.back);
-    if (icon != nullptr) draw(item, *icon);
+    if (icon != nullptr) {
+        if (itemLight != nullptr) gl::Uniform3f(uLight_, (*itemLight)[0], (*itemLight)[1], (*itemLight)[2]);  // (a glow frame's item: full brightness)
+        draw(item, *icon);
+    }
     gl::BindVertexArray(0);
 }
 
@@ -659,6 +684,162 @@ void MobRenderer::renderFlame(const Matrix4f& viewProj, const std::array<double,
         gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices[i].size() * sizeof(Vertex)), vertices[i].data(), gl::STREAM_DRAW);
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices[i].size()));
     }
+    gl::BindVertexArray(0);
+}
+
+// A fishing hook (FishingHookRenderer): the bobber, a ball a quarter of a block across with the half above its middle white and the
+// half below it red (drawn as two boxes: a box is what this renderer makes, and at that size the difference is a pixel or two), and
+// the line from the rod's tip to it, a thin white strand that sags between them. The shader colours the faces, so the only picture
+// either needs is one white pixel.
+void MobRenderer::renderFishingHook(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<double, 3>& position,
+                                    const std::array<double, 3>& lineFrom, const std::array<float, 3>& light) {
+    if (hookTexture_ == nullptr) {
+        Image white;
+        white.width = white.height = 1;
+        white.rgba = {255, 255, 255, 255};
+        hookTexture_ = std::make_unique<Texture2D>(white, FilterMode::Nearest);
+    }
+    const float cx = static_cast<float>(position[0] - cam[0]), cy = static_cast<float>(position[1] - cam[1]), cz = static_cast<float>(position[2] - cam[2]);
+    constexpr float h = 0.125f;  // (a quarter of a block: the game's bobber)
+    std::vector<Vertex> upper, lower, strand;
+    // A box from y0 to y1 (in the bobber's own space), the faces shaded as the game shades a model's (up 1, down 0.5, ±z 0.8, ±x 0.6).
+    const auto box = [&](std::vector<Vertex>& out, float y0, float y1) {
+        const auto quad = [&](const float a[3], const float b[3], const float c[3], const float d[3], float shade) {
+            for (const float* p : {a, b, c, a, c, d}) out.push_back({cx + p[0], cy + p[1], cz + p[2], 0.5f, 0.5f, shade});
+        };
+        const float x0 = -h, x1 = h, z0 = -h, z1 = h;
+        const float top[4][3] = {{x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}};
+        const float bottom[4][3] = {{x0, y0, z1}, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}};
+        const float north[4][3] = {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}};
+        const float south[4][3] = {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}};
+        const float east[4][3] = {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}};
+        const float west[4][3] = {{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}};
+        quad(top[0], top[1], top[2], top[3], 1.0f);
+        quad(bottom[0], bottom[1], bottom[2], bottom[3], 0.5f);
+        quad(north[0], north[1], north[2], north[3], 0.8f);
+        quad(south[0], south[1], south[2], south[3], 0.8f);
+        quad(east[0], east[1], east[2], east[3], 0.6f);
+        quad(west[0], west[1], west[2], west[3], 0.6f);
+    };
+    box(upper, 0.0f, h);
+    box(lower, -h, 0.0f);
+    // The line, sixteen steps from the rod's tip to the bobber, each a quad across the way it is seen (the game draws it as a strip):
+    // a hundredth of a block wide at the far end and a hair wider at the near one, so it stays a pixel or two wide on the screen.
+    {
+        const double span = std::sqrt((position[0] - lineFrom[0]) * (position[0] - lineFrom[0]) + (position[2] - lineFrom[2]) * (position[2] - lineFrom[2]));
+        const double sag = std::min(0.12, 0.02 * span);  // (the strand hangs a little below the straight run, more the further the cast)
+        const auto at = [&](double u) {
+            return std::array<double, 3>{lineFrom[0] + (position[0] - lineFrom[0]) * u,
+                                         lineFrom[1] + (position[1] - lineFrom[1]) * u - sag * std::sin(u * 3.14159265358979),
+                                         lineFrom[2] + (position[2] - lineFrom[2]) * u};
+        };
+        constexpr int kSteps = 16;
+        for (int i = 0; i < kSteps; ++i) {
+            const std::array<double, 3> a = at(static_cast<double>(i) / kSteps), b = at(static_cast<double>(i + 1) / kSteps);
+            const double pa[3] = {a[0] - cam[0], a[1] - cam[1], a[2] - cam[2]};
+            const double pb[3] = {b[0] - cam[0], b[1] - cam[1], b[2] - cam[2]};
+            const double d[3] = {pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]};
+            const double m[3] = {(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5, (pa[2] + pb[2]) * 0.5};
+            double n[3] = {d[1] * m[2] - d[2] * m[1], d[2] * m[0] - d[0] * m[2], d[0] * m[1] - d[1] * m[0]};  // across the line and the eye
+            const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (length < 1.0e-9) continue;
+            const double halfA = 0.0125, halfB = 0.008;  // the near end a little wider
+            for (double& c : n) c /= length;
+            const auto corner = [&](const double* p, double side, double half_) {
+                strand.push_back({static_cast<float>(p[0] + n[0] * side * half_), static_cast<float>(p[1] + n[1] * side * half_),
+                                  static_cast<float>(p[2] + n[2] * side * half_), 0.5f, 0.5f, 1.0f});
+            };
+            corner(pa, -1.0, halfA);
+            corner(pa, 1.0, halfA);
+            corner(pb, 1.0, halfB);
+            corner(pa, -1.0, halfA);
+            corner(pb, 1.0, halfB);
+            corner(pb, -1.0, halfB);
+        }
+    }
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    shader_.use();
+    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+    gl::Uniform3f(uLight_, light[0], light[1], light[2]);
+    gl::Uniform1i(uSkin_, 0);
+    gl::Uniform1f(uHurt_, 0.0f);
+    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
+    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, 1.0e9f, 1.0e9f);
+    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, 1.0e9f, 1.0e9f);
+    gl::BindVertexArray(vao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    hookTexture_->bind(0);
+    const auto draw = [&](const std::vector<Vertex>& list, float r, float g, float b) {
+        if (list.empty()) return;
+        gl::Uniform3f(uTint_, r, g, b);
+        gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
+        gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
+    };
+    draw(strand, 1.0f, 1.0f, 1.0f);
+    draw(upper, 1.0f, 1.0f, 1.0f);
+    draw(lower, 1.0f, 0.0f, 0.0f);
+    gl::BindVertexArray(0);
+}
+
+// ExperienceOrbRenderer: one picture of the sheets out of sixteen, a third of a block across, a tenth of a block above where the orb is and
+// turned to face the camera about the vertical, at full brightness (an orb is its own light) and brightening and dimming a little as it ages.
+// The texture's own colours are the yellow-green of the orb; the pulse is the shade of its corners, so every orb is one draw call.
+void MobRenderer::renderExperienceOrbs(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::vector<XpOrb>& orbs, double partialTick,
+                                       const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
+    if (orbs.empty()) return;
+    if (!orbTried_) {  // (it is under entity/experience/: the sheet of an orb, as the game keeps it)
+        orbTried_ = true;
+        const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/experience/experience_orb.png"));
+        const auto image = bytes ? decodePng(*bytes) : std::nullopt;
+        if (image && !image->empty()) orbTexture_ = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+        falcon::log::line("xp: orb renderer: %s (%dx%d)\n", orbTexture_ ? "picture loaded" : "NO PICTURE", image ? image->width : 0, image ? image->height : 0);
+    }
+    if (orbTexture_ == nullptr) return;
+    std::vector<Vertex> vertices;
+    for (const XpOrb& orb : orbs) {
+        if (orb.count <= 0) continue;
+        const double x = orb.xo + (orb.x - orb.xo) * partialTick;
+        const double y = orb.yo + (orb.y - orb.yo) * partialTick;
+        const double z = orb.zo + (orb.z - orb.zo) * partialTick;
+        const double dx = x - cam[0], dy = y - cam[1], dz = z - cam[2];
+        if (dx * dx + dy * dy + dz * dz > 48.0 * 48.0) continue;  // (the game draws entities out to the render distance; an orb is a speck)
+        const Xf place = mul(translation({dx, dy + 0.1, dz}), mul(rotY(std::atan2(cam[0] - x, cam[2] - z)), scaling({0.3, 0.3, 0.3})));
+        const int icon = orb.icon();
+        const float u0 = static_cast<float>(icon % 4) / 4.0f, u1 = static_cast<float>(icon % 4 + 1) / 4.0f;
+        const float v0 = static_cast<float>(icon / 4) / 4.0f, v1 = static_cast<float>(icon / 4 + 1) / 4.0f;
+        // The game's own corners: a block across, from a quarter below its middle to three quarters above it.
+        const double corner[4][3] = {{-0.5, -0.25, 0.0}, {0.5, -0.25, 0.0}, {0.5, 0.75, 0.0}, {-0.5, 0.75, 0.0}};
+        const float us[4] = {u0, u1, u1, u0}, vs[4] = {v1, v1, v0, v0};
+        const float pulse = static_cast<float>(0.85 + 0.15 * std::sin((static_cast<double>(orb.age) + partialTick) * 0.6));
+        Vertex v[4];
+        for (int i = 0; i < 4; ++i) {
+            const V3 p = apply(place, {corner[i][0], corner[i][1], corner[i][2]});
+            v[i] = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), us[i], vs[i], pulse};
+        }
+        vertices.insert(vertices.end(), {v[0], v[1], v[2], v[0], v[2], v[3]});
+    }
+    if (vertices.empty()) return;
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);  // (a sprite: it is seen from one side only, and that side is always towards the camera)
+    gl::Disable(gl::BLEND);
+    shader_.use();
+    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+    gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);  // full bright, as the game draws an orb (LightTexture.FULL_BRIGHT)
+    gl::Uniform1i(uSkin_, 0);
+    // The game's sheet is greyscale, and the yellow-green of an orb is the tint of its own renderer (about a third of the blue of the white);
+    // the pulse of its age is the shade of the corners.
+    gl::Uniform3f(uTint_, 1.0f, 1.0f, 0.45f);
+    gl::Uniform1f(uHurt_, 0.0f);
+    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
+    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
+    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
+    gl::BindVertexArray(vao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    orbTexture_->bind(0);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), gl::STREAM_DRAW);
+    gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices.size()));
     gl::BindVertexArray(0);
 }
 

@@ -381,6 +381,8 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         column(mul(root, partTransform(*leftArm)), hands->left);
         hands->valid = true;
     }
+    // An invisible player has no body (the game skips the skin and the armor layers); the hands are still worked out above, so the item in them is drawn.
+    if (pose.invisible) return;
     std::vector<Vertex> vertices;
     vertices.reserve(2048);
     collect(model, Xf{}, entity, pose.parts, vertices);

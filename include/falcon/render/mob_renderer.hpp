@@ -4,8 +4,10 @@
 #include "falcon/gfx/texture.hpp"
 #include "falcon/render/camera.hpp"
 #include "falcon/render/entity_model.hpp"
+#include "falcon/world/xp_orb.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -34,6 +36,12 @@ struct MobPose {
     float hurt = 0.0f;   // 0..1: how red the mob is from a blow (it fades in half a second)
     float death = 0.0f;  // ticks since it died (0: alive): it falls over on its side
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
+    // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
+    bool baby = false;
+    float scale = 1.0f;
+    bool tamed = false;                 // a tamed wolf wears the game's tame picture
+    bool sheared = false;               // a shorn sheep has no fleece to draw
+    std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
     // A boat: how far each paddle has rowed (radians, AbstractBoat.getRowingTime), left then right; 0 for a paddle at rest.
     std::array<float, 2> paddleRowing{};
     // A boat that has just been hit rocks about its length by this many degrees (AbstractBoatRenderer's hurtTime shake).
@@ -63,11 +71,11 @@ public:
     // Draws a mob into the frame that was just drawn; `viewProj` is that frame's view and projection, `cam` where its camera is. Nothing happens for a type that is not supported
     // or whose files are missing.
     void render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
-                const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
-    // An item frame: its wooden frame (the glow one has a different back) with the picture of what is in it, turned by `rotation` eighths of a turn; `position` is where the entity is
-    // (the middle of the frame's plane), `yaw` the way it faces (0 is south). `icon` may be null for an empty frame.
+                const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);    // An item frame: its wooden frame (the glow one has a different back) with the picture of what is in it, turned by `rotation` eighths of a turn; `position` is where the entity is
+    // (the middle of the frame's plane), `yaw` the way it faces (0 is south). `icon` may be null for an empty frame. `itemLight` (null: the frame's own light) is the light the item
+    // is drawn with: a glow item frame draws what it holds at full brightness (ItemFrameRenderer's 0xF000F0).
     void renderItemFrame(const Matrix4f& viewProj, const std::array<double, 3>& cam, bool glow, const std::array<double, 3>& position, float yaw, const Texture2D* icon, int rotation,
-                         const std::array<float, 3>& light);
+                         const std::array<float, 3>& light, const std::array<float, 3>* itemLight = nullptr);
     // A painting: the picture ("kebab": textures/painting/kebab.png) on a square of widthBlocks x heightBlocks, its middle at `position`, facing `yaw` (0 is south).
     void renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position, float yaw,
                         const std::array<float, 3>& light);
@@ -76,6 +84,14 @@ public:
     // Nothing is drawn when the game's fire pictures are missing.
     void renderFlame(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<double, 3>& position, float width, float height, long long worldTick,
                      const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
+    // A fishing hook (FishingHookRenderer): the game's ball a quarter of a block across, white over its middle and red below it, and
+    // the line from the rod's tip (`lineFrom`) to it. `position` is the bobber's middle in the world and `light` the colour where it floats.
+    void renderFishingHook(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<double, 3>& position, const std::array<double, 3>& lineFrom,
+                           const std::array<float, 3>& light);
+    // The experience orbs (ExperienceOrbRenderer): a camera-facing sprite of the game's sixteen-picture sheet, a third of a block across,
+    // drawn at full brightness with the pulse of its age. Positions are drawn between ticks with `partialTick`.
+    void renderExperienceOrbs(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::vector<XpOrb>& orbs, double partialTick,
+                              const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
 
 private:
     MobRenderer() = default;
@@ -85,10 +101,12 @@ private:
         std::optional<EntityPart> wool;  // a sheep's fleece, a second model on top
         std::optional<EntityPart> small;  // an armor stand's small model
         std::unique_ptr<Texture2D> texture, woolTexture;
+        std::unique_ptr<Texture2D> tameTexture;  // a tamed wolf's own picture (its variant's tame asset)
         char kind = 's';
         float scale = 1.0f;
     };
-    Loaded& load(const std::string& type);
+    // The model and picture of a type, or of a baby of it ("<model>_baby", drawn at half the size).
+    Loaded& load(const std::string& type, bool baby);
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;
@@ -107,6 +125,9 @@ private:
     std::map<std::string, std::unique_ptr<Texture2D>> paintingTextures_;  // by file name; null for one the game does not have
     std::array<std::unique_ptr<Texture2D>, 2> fireTextures_;              // the game's two fire pictures (block/fire_0 and block/fire_1): the flames of a burning mob
     bool fireTried_ = false;
+    std::unique_ptr<Texture2D> hookTexture_;  // a white pixel, for the bobber's and the line's faces (they are coloured by uTint, not by a picture)
+    std::unique_ptr<Texture2D> orbTexture_;   // the game's textures/entity/experience/experience_orb.png: sixteen pictures of one orb
+    bool orbTried_ = false;
     ShaderProgram shader_;
     gl::GLint uProj_ = -1, uLight_ = -1, uSkin_ = -1, uTint_ = -1, uHurt_ = -1;
     gl::GLint uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1;

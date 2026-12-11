@@ -3,6 +3,7 @@
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
+#include "falcon/util/log.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -32,6 +33,8 @@ ContainerScreen::ContainerScreen(ScreenNavigator& navigator, ScreenServices& ser
 void ContainerScreen::init() {
     leftPos_ = (width_ - imageWidth_) / 2;
     topPos_ = (height_ - imageHeight_) / 2;
+    // (a test aid: where a scripted run's clicks have to land, in GUI units; --press takes window pixels)
+    falcon::log::line("container window %dx%d at %d,%d in a %dx%d gui\n", imageWidth_, imageHeight_, leftPos_, topPos_, width_, height_);
 }
 
 bool ContainerScreen::bound(const char* action, int key) const {
@@ -62,7 +65,7 @@ bool ContainerScreen::hasClickedOutside(double x, double y) const {
 void ContainerScreen::slotClicked(const SlotView*, int slotId, int button, ClickType type) { menu().clicked(slotId, button, type); }
 
 std::vector<TooltipLine> ContainerScreen::tooltipLines(const SlotView& view) {
-    return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips());
+    return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips(), {}, session().loadedEnchantments());
 }
 
 bool ContainerScreen::shouldAddToQuickCraft(const SlotView& view) const {
@@ -294,7 +297,7 @@ bool ContainerScreen::checkHotbarKeyPressed(int key) {
 
 bool ContainerScreen::keyPressed(int key, int mods) {
     if (Screen::keyPressed(key, mods)) return true;
-    if (bound("key.inventory", key)) {
+    if (bound("key.inventory", key) || key == GLFW_KEY_ESCAPE) {  // (the game closes a container with E or Escape, even while its text field has the keys)
         onClose();
         return true;
     }

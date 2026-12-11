@@ -3,6 +3,7 @@
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
+#include "falcon/world/block_containers.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -195,6 +196,23 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
             picture("gui/container/crafting_table.png");
             if (menu_.localCrafting()) book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);  // CraftingScreen: the book's button under the label
             break;
+        case RemoteMenuKind::BrewingStand: {
+            picture("gui/container/brewing_stand.png");
+            // BrewingStandScreen: how much fuel is left as a bar (18 x 4, filled from its left), and the brew that is going as the
+            // column of bubbles at (97, 16) — the bubbles' bottom part as far as it has got, and the drops above it.
+            const int fuel = std::clamp(menu_.data(1), 0, kBrewingPerPowder);
+            const int filled = std::clamp((18 * fuel + kBrewingPerPowder - 1) / kBrewingPerPowder, 0, 18);
+            if (filled > 0) g.blitSpriteRegion("container/brewing_stand/fuel_length", 0, 0, filled, 4, leftPos_ + 60, topPos_ + 44, filled, 4);
+            const int brew = std::clamp(menu_.data(0), 0, kBrewingTicks);
+            if (brew > 0) {
+                const int height = static_cast<int>(28.0f * (1.0f - static_cast<float>(brew) / static_cast<float>(kBrewingTicks)));
+                if (height > 0) {
+                    g.blitSpriteRegion("container/brewing_stand/bubbles", 0, 29 - height, 12, height, leftPos_ + 97, topPos_ + 16, 12, height);
+                    g.blitSpriteRegion("container/brewing_stand/brew_progress", 0, 0, 9, height, leftPos_ + 97, topPos_ + 16, 9, height);
+                }
+            }
+            break;
+        }
         case RemoteMenuKind::Merchant: {
             g.blit(g.textures().get("gui/container/villager.png"), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 512, 256);
             drawTrades(g, mouseX, mouseY);
