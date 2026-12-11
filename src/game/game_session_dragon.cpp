@@ -1,6 +1,7 @@
 // GameSession: the fight in the End. The first time the player arrives the Ender Dragon is there, with an end crystal on top of each of the ten pillars; the crystals heal it; when it is
 // dead the exit portal opens at the middle of the island, with the dragon egg above it. (the fight in a simpler form: the phases of the dragon are in world/mob.cpp.)
-#include "falcon/game/game_session.hpp"
+#include "game_session_internal.hpp"
+
 #include "falcon/util/log.hpp"
 
 #include "falcon/render/hand_renderer.hpp"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace falcon {
 namespace {
@@ -76,20 +78,38 @@ void GameSession::tickDragonFight() {
     }
 }
 
-// The dragon's health bar at the top of the screen: its name over a strip of 182 pixels, pink, filled as far as its health.
-void GameSession::drawBossBar(GuiGraphics& g, int guiWidth, int) {
-    if (!mobSim_ || dimension_ != 2) return;
-    const Mob* dragon = findDragon(*mobSim_);
-    if (dragon == nullptr || dragon->dead()) return;
-    const int x = (guiWidth - 182) / 2, y = 12;
-    const std::string name = services_.language.get("entity.minecraft.ender_dragon");
-    g.text(name, static_cast<float>((guiWidth - g.textWidth(name)) / 2), static_cast<float>(y - 9), 0xFFFFFFFFu, true);
-    g.blitSprite("boss_bar/pink_background", x, y, 182, 5);
-    const int filled = static_cast<int>(182.0f * std::clamp(dragon->health / dragon->species->health, 0.0f, 1.0f));
-    if (filled > 0) {
-        g.pushScissor(x, y, x + filled, y + 5);
-        g.blitSprite("boss_bar/pink_progress", x, y, 182, 5);
-        g.popScissor();
+// BossHealthOverlay.render: every boss bar, twelve units from the top and nineteen apart, its name centred over it and its fill drawn as far as the
+// progress. The Ender Dragon's own bar is one of them - the game's server adds a boss event for the fight, so there is one drawing for the dragon and for
+// whatever a mod puts up, not two - and it is the first, because the fight started before anything a mod added.
+void GameSession::drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight) {
+    std::vector<BossBar> withDragon;  // (only built when the fight is on: otherwise the list is used as it is)
+    const std::vector<BossBar>* bars = &overlays_.bossBars().bars();
+    const Mob* dragon = mobSim_ != nullptr && dimension_ == 2 ? findDragon(*mobSim_) : nullptr;
+    if (dragon != nullptr && !dragon->dead()) {
+        BossBar bar;
+        bar.id = "falcon:ender_dragon";
+        bar.name = plainStyledText(services_.language.get("entity.minecraft.ender_dragon"));
+        bar.progress = dragon->species->health > 0.0f ? dragon->health / dragon->species->health : 0.0f;
+        bar.color = BossBarColor::Pink;
+        withDragon.push_back(std::move(bar));
+        withDragon.insert(withDragon.end(), bars->begin(), bars->end());
+        bars = &withDragon;
+    }
+    if (bars->empty()) return;
+    const std::vector<BossBarSlot> slots = bossBarSlots(guiWidth, guiHeight, bars->size());
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        const BossBar& bar = (*bars)[i];
+        const BossBarSlot& slot = slots[i];
+        if (!bar.name.empty()) {  // the name, centred over the bar (BossHealthOverlay draws it after the bar, nine above it)
+            drawStyled(g, bar.name, static_cast<float>(guiWidth / 2 - styledWidth(g, bar.name) / 2), static_cast<float>(slot.nameY), 0xFFFFFF, true);
+        }
+        g.blitSprite(bossBarBackgroundSprite(bar.color, bar.style), slot.x, slot.y, slot.width, slot.height);
+        const int filled = bossBarFill(bar.progress);
+        if (filled > 0) {  // only the filled part of the progress picture, cut at the edge rather than squashed into it
+            g.pushScissor(slot.x, slot.y, slot.x + filled, slot.y + slot.height);
+            g.blitSprite(bossBarProgressSprite(bar.color), slot.x, slot.y, slot.width, slot.height);
+            g.popScissor();
+        }
     }
 }
 

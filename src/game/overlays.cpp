@@ -1,0 +1,350 @@
+// The overlays' ticks and places, and the boss bars' list. No drawing and no world: everything here is numbers, so the fade windows and the order of
+// the bars are checked by falcon_logic_tests without a graphics card.
+//
+// The game's own names are given beside each piece: Gui.setTitle/setSubtitle/setTimes/clearTitles/tick and Gui.renderTitle for the big text,
+// Gui.setOverlayMessage and Gui.renderOverlayMessage for the line above the hotbar, and BossHealthOverlay.render for the bars.
+#include "falcon/game/overlays.hpp"
+
+#include "falcon/text/font.hpp"
+#include "game_session_internal.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
+namespace falcon {
+namespace {
+
+int nonNegative(int value) { return value > 0 ? value : 0; }
+
+float clampAlpha(double alpha) {
+    if (!(alpha > 0.0)) return 0.0f;  // (NaN counts as nothing to draw)
+    return alpha >= 1.0 ? 1.0f : static_cast<float>(alpha);
+}
+
+}  // namespace
+
+// ---- the colours and the notches ---------------------------------------------------------------------------------------------------
+
+int bossBarColorNumber(BossBarColor color) {
+    switch (color) {
+        case BossBarColor::Pink: return 0;
+        case BossBarColor::Blue: return 1;
+        case BossBarColor::Red: return 2;
+        case BossBarColor::Green: return 3;
+        case BossBarColor::Yellow: return 4;
+        case BossBarColor::Purple: return 5;
+        case BossBarColor::White: return 6;
+    }
+    return 0;
+}
+
+BossBarColor bossBarColorFromNumber(int number) {
+    static constexpr BossBarColor kOrder[7] = {BossBarColor::Pink, BossBarColor::Blue, BossBarColor::Red, BossBarColor::Green,
+                                               BossBarColor::Yellow, BossBarColor::Purple, BossBarColor::White};
+    return number >= 0 && number < 7 ? kOrder[number] : BossBarColor::Pink;
+}
+
+int bossBarStyleNumber(BossBarStyle style) {
+    switch (style) {
+        case BossBarStyle::Progress: return 0;
+        case BossBarStyle::Notched6: return 1;
+        case BossBarStyle::Notched10: return 2;
+        case BossBarStyle::Notched12: return 3;
+        case BossBarStyle::Notched20: return 4;
+    }
+    return 0;
+}
+
+BossBarStyle bossBarStyleFromNumber(int number) {
+    static constexpr BossBarStyle kOrder[5] = {BossBarStyle::Progress, BossBarStyle::Notched6, BossBarStyle::Notched10, BossBarStyle::Notched12,
+                                               BossBarStyle::Notched20};
+    return number >= 0 && number < 5 ? kOrder[number] : BossBarStyle::Progress;
+}
+
+const char* bossBarColorName(BossBarColor color) {
+    switch (color) {
+        case BossBarColor::Pink: return "pink";
+        case BossBarColor::Blue: return "blue";
+        case BossBarColor::Red: return "red";
+        case BossBarColor::Green: return "green";
+        case BossBarColor::Yellow: return "yellow";
+        case BossBarColor::Purple: return "purple";
+        case BossBarColor::White: return "white";
+    }
+    return "pink";
+}
+
+bool parseBossBarColor(const std::string& name, BossBarColor& out) {
+    static constexpr BossBarColor kOrder[7] = {BossBarColor::Pink, BossBarColor::Blue, BossBarColor::Red, BossBarColor::Green,
+                                               BossBarColor::Yellow, BossBarColor::Purple, BossBarColor::White};
+    for (BossBarColor color : kOrder) {
+        if (name == bossBarColorName(color)) {
+            out = color;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool parseBossBarStyle(const std::string& name, BossBarStyle& out) {
+    static constexpr BossBarStyle kOrder[5] = {BossBarStyle::Progress, BossBarStyle::Notched6, BossBarStyle::Notched10, BossBarStyle::Notched12,
+                                               BossBarStyle::Notched20};
+    static constexpr const char* kNames[5] = {"progress", "notched_6", "notched_10", "notched_12", "notched_20"};
+    for (int i = 0; i < 5; ++i) {
+        if (name == kNames[i]) {
+            out = kOrder[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- the big text -------------------------------------------------------------------------------------------------------------------
+
+int TitleState::totalTicks() const { return nonNegative(fadeIn) + nonNegative(stay) + nonNegative(fadeOut); }
+
+// Gui.setTitle: the new text starts the animation from the beginning. The times are not touched: they stay what they were set to (10, 70 and 20 unless
+// a server's set_titles_animation or a mod changed them), so one animation setting lasts for every title that follows it.
+void TitleState::show(const StyledText& text) {
+    title = text;
+    ticksLeft = totalTicks();
+}
+
+void TitleState::setTimes(int fadeInTicks, int stayTicks, int fadeOutTicks) {
+    fadeIn = nonNegative(fadeInTicks);
+    stay = nonNegative(stayTicks);
+    fadeOut = nonNegative(fadeOutTicks);
+}
+
+void TitleState::clear(bool reset) {
+    if (reset) {  // gone at once: no text and no clock
+        title.clear();
+        subtitle.clear();
+        ticksLeft = 0;
+        return;
+    }
+    // Without reset the text is meant to go out rather than vanish, so it is left where it is and the fade out starts now (a title already further
+    // along keeps what it had left, which is less than a whole fade out anyway).
+    ticksLeft = std::min(ticksLeft, nonNegative(fadeOut));
+}
+
+void TitleState::tick() {
+    if (ticksLeft <= 0) return;
+    if (--ticksLeft <= 0) {  // Gui.tick: when the animation is over the game has no title and no subtitle
+        ticksLeft = 0;
+        title.clear();
+        subtitle.clear();
+    }
+}
+
+float TitleState::alpha(double partialTicks) const { return titleAlpha(static_cast<double>(ticksLeft) - partialTicks, fadeIn, stay, fadeOut); }
+
+// Gui.renderTitle: `g` is the ticks of the animation that are left. While more than the stay and the fade out are left the title is coming up; then it
+// is at full; and the last `fadeOut` ticks take it to nothing. The three times add up to the countdown, so the first frame is at 0 and the last at 0.
+float titleAlpha(double ticksLeft, int fadeIn, int stay, int fadeOut) {
+    if (ticksLeft <= 0.0) return 0.0f;
+    const double out = nonNegative(fadeOut);
+    const double holdEnd = out + nonNegative(stay);  // the ticks left when the fade out has still to begin
+    if (ticksLeft > holdEnd) {
+        const double fade = nonNegative(fadeIn);
+        return fade > 0.0 ? clampAlpha(1.0 - (ticksLeft - holdEnd) / fade) : 1.0f;
+    }
+    if (ticksLeft > out) return 1.0f;  // the stay
+    return out > 0.0 ? clampAlpha(ticksLeft / out) : 0.0f;  // the fade out
+}
+
+// ---- the action bar line --------------------------------------------------------------------------------------------------------------
+
+void ActionBar::show(const StyledText& line) {
+    text = line;
+    ticksLeft = kTicks;
+}
+
+void ActionBar::clear() {
+    text.clear();
+    ticksLeft = 0;
+}
+
+void ActionBar::tick() {
+    if (ticksLeft > 0) --ticksLeft;  // (the game keeps the text; it just stops drawing it, and the next line replaces it)
+}
+
+float ActionBar::alpha(double partialTicks) const { return actionBarAlpha(static_cast<double>(ticksLeft) - partialTicks); }
+
+// Gui.renderOverlayMessage: the alpha is the ticks left times 255 over twenty, cut at 255, so the line is solid until its last second.
+float actionBarAlpha(double ticksLeft) {
+    if (ticksLeft <= 0.0) return 0.0f;
+    return clampAlpha(ticksLeft / static_cast<double>(ActionBar::kFadeTicks));
+}
+
+// ---- the boss bars --------------------------------------------------------------------------------------------------------------------
+
+void BossBarList::add(BossBar bar) {
+    if (BossBar* there = find(bar.id)) {
+        *there = std::move(bar);  // (a bar of that id again keeps the place it had, as the game's map does)
+        return;
+    }
+    bars_.push_back(std::move(bar));
+}
+
+BossBar* BossBarList::find(const std::string& id) {
+    for (BossBar& bar : bars_) {
+        if (bar.id == id) return &bar;
+    }
+    return nullptr;
+}
+
+const BossBar* BossBarList::find(const std::string& id) const {
+    for (const BossBar& bar : bars_) {
+        if (bar.id == id) return &bar;
+    }
+    return nullptr;
+}
+
+bool BossBarList::setProgress(const std::string& id, float progress) {
+    BossBar* bar = find(id);
+    if (bar == nullptr) return false;
+    // (a progress that is not a number would draw nothing at all: it counts as empty)
+    bar->progress = progress > 0.0f ? std::min(progress, 1.0f) : 0.0f;
+    return true;
+}
+
+bool BossBarList::setName(const std::string& id, const StyledText& name) {
+    BossBar* bar = find(id);
+    if (bar == nullptr) return false;
+    bar->name = name;
+    return true;
+}
+
+bool BossBarList::setStyle(const std::string& id, BossBarColor color, BossBarStyle style) {
+    BossBar* bar = find(id);
+    if (bar == nullptr) return false;
+    bar->color = color;
+    bar->style = style;
+    return true;
+}
+
+bool BossBarList::remove(const std::string& id) {
+    for (auto it = bars_.begin(); it != bars_.end(); ++it) {
+        if (it->id == id) {
+            bars_.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<BossBarSlot> bossBarSlots(int guiWidth, int guiHeight, std::size_t count) {
+    std::vector<BossBarSlot> slots;
+    slots.reserve(count);
+    int y = kBossBarTop;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (y >= guiHeight / 3) break;  // (BossHealthOverlay.render: no bar below a third of the screen)
+        BossBarSlot slot;
+        slot.x = guiWidth / 2 - kBossBarWidth / 2;
+        slot.y = y;
+        slot.nameY = y - Font::kLineHeight;  // the name is drawn nine above the bar
+        slots.push_back(slot);
+        y += Font::kLineHeight + 10;
+    }
+    return slots;
+}
+
+const char* bossBarBackgroundSprite(BossBarColor color, BossBarStyle style) {
+    switch (style) {
+        case BossBarStyle::Progress: break;
+        case BossBarStyle::Notched6: return "boss_bar/notched_6_background";
+        case BossBarStyle::Notched10: return "boss_bar/notched_10_background";
+        case BossBarStyle::Notched12: return "boss_bar/notched_12_background";
+        case BossBarStyle::Notched20: return "boss_bar/notched_20_background";
+    }
+    switch (color) {
+        case BossBarColor::Pink: return "boss_bar/pink_background";
+        case BossBarColor::Blue: return "boss_bar/blue_background";
+        case BossBarColor::Red: return "boss_bar/red_background";
+        case BossBarColor::Green: return "boss_bar/green_background";
+        case BossBarColor::Yellow: return "boss_bar/yellow_background";
+        case BossBarColor::Purple: return "boss_bar/purple_background";
+        case BossBarColor::White: return "boss_bar/white_background";
+    }
+    return "boss_bar/pink_background";
+}
+
+// The fill is always the colour's own picture, even under a notched style: in this build's assets boss_bar/notched_<n>_progress is the very same file as
+// boss_bar/notched_<n>_background (a dark strip with the notches cut out of it), so drawing it as the fill would hide the progress it is meant to show.
+// The notched strip is the bar and the colour's picture is what fills it.
+const char* bossBarProgressSprite(BossBarColor color) {
+    switch (color) {
+        case BossBarColor::Pink: return "boss_bar/pink_progress";
+        case BossBarColor::Blue: return "boss_bar/blue_progress";
+        case BossBarColor::Red: return "boss_bar/red_progress";
+        case BossBarColor::Green: return "boss_bar/green_progress";
+        case BossBarColor::Yellow: return "boss_bar/yellow_progress";
+        case BossBarColor::Purple: return "boss_bar/purple_progress";
+        case BossBarColor::White: return "boss_bar/white_progress";
+    }
+    return "boss_bar/pink_progress";
+}
+
+int bossBarFill(float progress) {
+    if (!(progress > 0.0f)) return 0;  // (an unset or broken value fills nothing)
+    return std::min(static_cast<int>(static_cast<float>(kBossBarWidth) * progress), kBossBarWidth);
+}
+
+// ---- everything at once ---------------------------------------------------------------------------------------------------------------
+
+void Overlays::showTitle(const StyledText& headline, const StyledText& subline, int fadeIn, int stay, int fadeOut) {
+    title_.setTimes(fadeIn, stay, fadeOut);
+    title_.show(headline);
+    title_.setSubtitle(subline);
+}
+
+void Overlays::showTitle(const std::string& headline, const std::string& subline, int fadeIn, int stay, int fadeOut) {
+    showTitle(plainStyledText(headline), plainStyledText(subline), fadeIn, stay, fadeOut);
+}
+
+void Overlays::showActionBar(const std::string& text) { actionBar_.show(plainStyledText(text)); }
+
+void Overlays::addBossBar(const std::string& id, const StyledText& name, float progress, BossBarColor color, BossBarStyle style) {
+    BossBar bar;
+    bar.id = id;
+    bar.name = name;
+    bar.color = color;
+    bar.style = style;
+    bossBars_.add(std::move(bar));
+    bossBars_.setProgress(id, progress);  // (clamped the one way, whether it was a new bar or one of that id already there)
+}
+
+void Overlays::addBossBar(const std::string& id, const std::string& name, float progress, BossBarColor color, BossBarStyle style) {
+    addBossBar(id, plainStyledText(name), progress, color, style);
+}
+
+bool Overlays::setBossBarName(const std::string& id, const std::string& name) { return bossBars_.setName(id, plainStyledText(name)); }
+
+void Overlays::tick() {
+    title_.tick();
+    actionBar_.tick();
+}
+
+StyledText plainStyledText(const std::string& text) {
+    if (text.empty()) return {};
+    TextSpan span;
+    span.text = text;
+    return StyledText{std::move(span)};
+}
+
+// ---- the session's clock for all of it ---------------------------------------------------------------------------------------------------
+
+// One frame of the client's 20 ticks a second for the overlays. They are ticked here rather than in tickHud because they do not stop for a menu: the game's
+// Gui.tick runs in the client tick, which goes on while the pause menu is up (only the world stops).
+void GameSession::tickOverlays(double seconds) {
+    static const bool testTitle = std::getenv("FALCON_TEST_TITLE") != nullptr;  // (a made-up title, for a look at the layout with no server and no mod)
+    if (testTitle && !overlays_.title().visible()) overlays_.showTitle({TextSpan{"Falcon"}}, {TextSpan{"C++ EDITION", 0xFFAA00, true}}, 1, 1200, 20);
+    overlayTickAccumulator_ += std::max(seconds, 0.0);
+    const int due = static_cast<int>(overlayTickAccumulator_ / kTickSeconds);
+    overlayTickAccumulator_ -= due * kTickSeconds;
+    for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) overlays_.tick();
+}
+
+}  // namespace falcon

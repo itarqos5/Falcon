@@ -114,6 +114,21 @@ inline int carriedLightLevel(const ItemStack& stack) {
     return registry.state(static_cast<Block>(blocks[static_cast<std::size_t>(type.blockIndex)].defaultState)).emission;
 }
 
+// A line or a paragraph of styled text (a server's name tags, tab list, scoreboard, titles and boss bars): its width, and drawing it with the colours
+// and styles of its own spans, `alpha` in the top byte of every colour.
+inline int styledWidth(const GuiGraphics& g, const StyledText& text) {
+    int width = 0;
+    for (const TextSpan& span : text) width += g.textWidth(span.text, span.bold);
+    return width;
+}
+
+inline void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y, std::uint32_t defaultRgb, bool shadow, std::uint32_t alpha = 0xFF000000u) {
+    for (const TextSpan& span : text) {
+        g.text(span.text, x, y, alpha | (span.hasColor ? span.rgb : defaultRgb), shadow, span.underlined, span.bold);
+        x += static_cast<float>(g.textWidth(span.text, span.bold));
+    }
+}
+
 }  // namespace session
 using namespace session;
 }  // namespace falcon
