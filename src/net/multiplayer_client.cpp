@@ -92,6 +92,24 @@ bool skipBlockEntities(Reader& r) {
 
 #include "mount_seats.inc"
 
+// A UUID as the game writes it (UUID.toString, which is what its log shows too): eight, four, four, four and twelve lower-case hex digits. The overlay's boss
+// bars are named by a string, so a bar the server names by a UUID is kept under this.
+std::string uuidString(const Uuid& id) {
+    static constexpr int kBytesPerGroup[5] = {4, 2, 2, 2, 6};
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(36);
+    std::size_t at = 0;
+    for (int group = 0; group < 5; ++group) {
+        if (group != 0) out.push_back('-');
+        for (int i = 0; i < kBytesPerGroup[group]; ++i, ++at) {
+            out.push_back(kHex[id[at] >> 4]);
+            out.push_back(kHex[id[at] & 0x0F]);
+        }
+    }
+    return out;
+}
+
 // Steps over a value of entity data by the number of its kind (EntityDataSerializers, in the order they are registered); false for a kind whose layout is not known here.
 bool skipEntityDataValue(int serializer, Reader& r) {
     switch (serializer) {
@@ -458,31 +476,38 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
-        // remove_resource_pack: the server takes back a pack it sent (its id). The pack goes off the stack; the file stays where it is.
+        // remove_resource_pack (8, ClientboundResourcePackPopPacket): the server takes back the packs it sent — the one it names, or (naming none)
+        // every one of them. They go off the stack; the files stay where they are.
         case 8: {
-            const Uuid id = r.uuid();
-            const auto known = serverPackHashes_.find(id);
-            if (r.ok && known != serverPackHashes_.end()) {
+            ServerResourcePackPop pop;
+            if (!readServerResourcePackPop(r, pop)) break;
+            if (pop.all) {
+                falcon::log::line("the server took back every resource pack it had sent\n");
+                falcon::ServerPackStore::instance().clear();
+                serverPackHashes_.clear();
+                break;
+            }
+            const auto known = serverPackHashes_.find(pop.id);
+            if (known != serverPackHashes_.end()) {
                 falcon::log::line("the server took back the resource pack %s\n", known->second.c_str());
                 falcon::ServerPackStore::instance().remove(known->second);
                 serverPackHashes_.erase(known);
             }
             break;
         }
-        // add_resource_pack: the id is 9 in 1.21, and 10 here if a packet was added to the configuration phase ahead of it (select_known_packs,
-        // which is 15 in 26.3, is one past 1.21's 14). Both are taken: a packet that is not a resource pack (a cookie, a removal) does not
-        // read as one and is left alone (readServerResourcePackPush).
-        case 9:
-        case 10: addServerResourcePack(r, h); break;
-        // select_known_packs: the packs the server knows (its core pack and its data packs, with the hash of each). The client answers with those
-        // it already has, and the server then leaves their registries out of registry_data. Falcon's registries come from the game's data
-        // tables, not from a pack, so it has none of them: it answers with an empty list, and the registries come in full, as before.
+        // add_resource_pack (9, ClientboundResourcePackPushPacket): a pack the server wants the player to use. (The ids of the configuration
+        // phase are the addPacket calls of ConfigurationProtocols, read from paper-26.3.jar; 10 is post_effects, not a pack.)
+        case 9: addServerResourcePack(r, h); break;
+        // select_known_packs (15, ClientboundSelectKnownPacks): the packs the server knows (its core pack and its data packs, as a namespace, an
+        // id and a version each). The client answers with those it already has, and the server then leaves their registries out of
+        // registry_data. Falcon's registries come from the game's data tables, not from a pack, so it has none of them: it answers with an
+        // empty list, and the registries come in full, as before.
         case 15: {
             std::vector<KnownPack> offered;
             if (readKnownPacks(r, offered)) {
                 knownPacks_ = std::move(offered);
                 std::string names;
-                for (const KnownPack& pack : knownPacks_) names += (names.empty() ? "" : ", ") + pack.id;
+                for (const KnownPack& pack : knownPacks_) names += (names.empty() ? "" : ", ") + pack.nameSpace + ":" + pack.id + " " + pack.version;
                 falcon::log::line("the server knows %zu pack(s): %s\n", knownPacks_.size(), names.c_str());
             } else {
                 falcon::log::line("the packs the server knows could not be read\n");
@@ -492,11 +517,11 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
             connection_.send(7, w.data);
             break;
         }
+        // code_of_conduct (20, ClientboundCodeOfConductPacket): the server wants consent before the player joins. There is no screen for it here.
         case 20: fail("the server asks for the code of conduct to be accepted: Falcon cannot show it yet", &h); break;
-        default: {  // registries, tags, feature flags, links ... are not needed to stand in a world
-            // Which packets this phase carries is only known as far as they are dealt with here, so a number that is not is written to the log
-            // (once for each kind, not once for every packet): it is how a handler that is missing — a resource pack that never comes, say — is
-            // found from a player's own log.
+        default: {  // the rest of the phase (custom payloads, cookies, tags, features, links, dialogs, post effects ...) is not needed to stand in a world
+            // Each kind of packet that comes and is not dealt with is written to the log once: it is how a handler that is missing is noticed, and
+            // which numbers this phase really carries is then known from a player's own log rather than guessed at.
             static std::set<int> noted;
             if (noted.insert(p.id).second) falcon::log::line("the configuration phase sent a packet Falcon does not handle (number %d)\n", p.id);
             break;
@@ -504,7 +529,7 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
     }
 }
 
-// ClientboundAddResourcePackPacket: a pack the server wants the player to use. The game answers ACCEPTED straight away, fetches the pack in the
+// ClientboundResourcePackPushPacket (configuration 9, the add_resource_pack of older versions): a pack the server wants the player to use. The game answers ACCEPTED straight away, fetches the pack in the
 // background and answers again when it is done (FAILED_DOWNLOAD, else DOWNLOADED and SUCCESSFULLY_LOADED); a required pack that cannot be had
 // ends the connection with multiplayer.disconnect.missing_required_resource_pack.
 void MultiplayerClient::addServerResourcePack(Reader& r, RemoteHandler& h) {
@@ -1429,6 +1454,43 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
         case 14: {  // clear_titles: reset says whether they go at once or fade out
             const bool reset = r.boolean();
             if (r.ok && h.clearTitles) h.clearTitles(reset);
+            break;
+        }
+        // ClientboundBossEventPacket: the bar of a UUID, and one thing about it. The operation picks what follows -- for add, the name, how far along it is, the
+        // colour and the notches (each by its number) and the flags, in that order (ClientboundBossEventPacket.AddOperation.write); for the updates, only the
+        // one field they carry, and nothing at all for a removal.
+        case 9: {
+            BossBarUpdate update;
+            update.id = r.uuid();
+            const int operation = r.varint();
+            switch (operation) {
+                case 0:  // add
+                    update.name = readComponent(r);
+                    update.progress = r.f32();
+                    update.color = r.varint();
+                    update.style = r.varint();
+                    update.flags = r.u8();
+                    break;
+                case 1: break;  // remove: the UUID is the whole packet
+                case 2: update.progress = r.f32(); break;                              // update progress
+                case 3: update.name = readComponent(r); break;                         // update name
+                case 4: update.color = r.varint(); update.style = r.varint(); break;   // update style: the colour and the notches
+                case 5: update.flags = r.u8(); break;                                  // update properties: the flags alone
+                default:
+                    // An operation this build does not know: what follows it cannot be told apart, so nothing is read of it. Nothing after it suffers either,
+                    // because each packet is its own buffer here; it is said in the log rather than dropped in silence.
+                    falcon::log::line("boss bar: operation %d is not one this build knows, the packet is left alone\n", operation);
+                    break;
+            }
+            if (r.ok && operation >= 0 && operation <= 5 && h.bossBar) {
+                update.operation = static_cast<BossBarUpdate::Operation>(operation);
+                h.bossBar(update);
+            }
+            break;
+        }
+        case 89: {  // set_action_bar_text (ClientboundSetActionBarTextPacket): one component, where Gui.setOverlayMessage puts it
+            const StyledText line = readComponent(r);
+            if (r.ok && h.actionBar) h.actionBar(line);
             break;
         }
         case 111: {  // set_player_team

@@ -1,6 +1,7 @@
 // The multiplayer protocol's data: the byte reader and writer and the item stacks as the network writes them (no game data is needed).
 #include "test_net_vectors.hpp"
 
+#include "falcon/game/overlays.hpp"
 #include "falcon/net/bytes.hpp"
 #include "falcon/net/crypto.hpp"
 #include "falcon/net/last_seen.hpp"
@@ -845,6 +846,175 @@ void test_chunk_light() {
     }
 }
 
+// ---- a server's boss bars and its action bar line (ClientboundBossEventPacket, ClientboundSetActionBarTextPacket) ---------------------------------------------
+// The play phase's ids for them (9 and 89, the ones multiplayer_client.cpp switches on) and the field order behind them: a bar is named by a UUID, and the
+// operation says what follows. What is fed here is the bytes a server would send, without a connection; what is checked is the update the decoder makes of them,
+// and the overlays it leaves behind (the switch of GameSession's h.bossBar, done again for a session there is none of here).
+
+// A component as the network writes it: the NBT tag's type byte, then its payload with no name in front (a plain line of text is one TAG_String).
+void write_component(Writer& w, const std::string& text) {
+    w.u8(8);  // NBT String
+    w.i16(static_cast<int>(text.size()));
+    for (const char c : text) w.u8(static_cast<std::uint8_t>(c));
+}
+
+// One ClientboundBossEventPacket: the UUID, the operation, and what that operation carries (nothing for a removal).
+Bytes boss_event(const Uuid& id, int operation, const std::string& name, float progress, int color, int style, int flags) {
+    Writer w;
+    w.uuid(id);
+    w.varint(operation);
+    switch (operation) {
+        case 0:  // add: the name, how far along it is, the colour and the notches, the flags
+            write_component(w, name);
+            w.f32(progress);
+            w.varint(color);
+            w.varint(style);
+            w.u8(flags);
+            break;
+        case 2: w.f32(progress); break;             // update progress
+        case 3: write_component(w, name); break;    // update name
+        case 4: w.varint(color); w.varint(style); break;  // update style
+        case 5: w.u8(flags); break;                 // update properties
+        default: break;
+    }
+    return w.data;
+}
+
+// What GameSession's h.bossBar does with an update (game_session_remote.cpp), on an Overlays of this test's own.
+void apply_boss_event(Overlays& overlays, const BossBarUpdate& update) {
+    const std::string id = "server:" + uuidString(update.id);
+    switch (update.operation) {
+        case BossBarUpdate::Operation::Add:
+            overlays.addBossBar(id, update.name, update.progress, bossBarColorFromNumber(update.color), bossBarStyleFromNumber(update.style));
+            break;
+        case BossBarUpdate::Operation::Remove: (void)overlays.removeBossBar(id); break;
+        case BossBarUpdate::Operation::Progress: (void)overlays.setBossBarProgress(id, update.progress); break;
+        case BossBarUpdate::Operation::Name: (void)overlays.setBossBarName(id, update.name); break;
+        case BossBarUpdate::Operation::Style: (void)overlays.setBossBarStyle(id, bossBarColorFromNumber(update.color), bossBarStyleFromNumber(update.style)); break;
+        case BossBarUpdate::Operation::Properties: break;  // (the darken, music and fog flags are not drawn)
+    }
+}
+
+void test_boss_bars() {
+    const auto blocks = BlockRegistry::makeMinimal();
+    MultiplayerClient client(*blocks);
+    Overlays overlays;
+    std::vector<BossBarUpdate> seen;
+    RemoteHandler h;
+    h.bossBar = [&](const BossBarUpdate& update) {
+        seen.push_back(update);
+        apply_boss_event(overlays, update);
+    };
+    h.actionBar = [&](const StyledText& text) { overlays.showActionBar(text); };
+    const Uuid first = {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    const Uuid second = {};
+    const Uuid missing = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9};
+
+    CHECK(uuidString(first) == "12345678-9abc-def0-1122-334455667788");
+    CHECK(uuidString(second) == "00000000-0000-0000-0000-000000000000");
+
+    // add: the name, how far along (0.75), the colour (2 is red) and the notches (2 is ten), and the flags
+    client.injectPlayPacket(9, boss_event(first, 0, "Falcon", 0.75f, 2, 2, 5), h);
+    CHECK(seen.size() == 1);
+    CHECK(seen.back().id == first);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Add);
+    CHECK(seen.back().progress == 0.75f);
+    CHECK(seen.back().color == 2);
+    CHECK(seen.back().style == 2);
+    CHECK(seen.back().flags == 5);
+    CHECK(plainText(seen.back().name) == "Falcon");
+    CHECK(overlays.bossBars().size() == 1);
+    const BossBar* bar = overlays.bossBars().find("server:12345678-9abc-def0-1122-334455667788");
+    CHECK(bar != nullptr);
+    if (bar != nullptr) {
+        CHECK(plainText(bar->name) == "Falcon");
+        CHECK(bar->progress == 0.75f);
+        CHECK(bar->color == BossBarColor::Red);
+        CHECK(bar->style == BossBarStyle::Notched10);
+    }
+    // A second bar of another UUID goes under the first (BossHealthOverlay draws them in the order they were added).
+    client.injectPlayPacket(9, boss_event(second, 0, "Second", 1.0f, 0, 0, 0), h);
+    CHECK(overlays.bossBars().size() == 2);
+    CHECK(overlays.bossBars().bars().front().id == "server:12345678-9abc-def0-1122-334455667788");
+
+    // update progress: the progress alone changes, the name and the colour stay what they were
+    client.injectPlayPacket(9, boss_event(first, 2, "", 0.25f, 0, 0, 0), h);
+    CHECK(seen.size() == 3);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Progress);
+    CHECK(seen.back().progress == 0.25f);
+    CHECK(seen.back().name.empty());
+    bar = overlays.bossBars().find("server:12345678-9abc-def0-1122-334455667788");
+    CHECK(bar != nullptr && bar->progress == 0.25f);
+    CHECK(bar != nullptr && plainText(bar->name) == "Falcon");
+    CHECK(bar != nullptr && bar->color == BossBarColor::Red);
+
+    // update name
+    client.injectPlayPacket(9, boss_event(first, 3, "Renamed", 0.0f, 0, 0, 0), h);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Name);
+    CHECK(seen.back().progress == 0.0f);  // (only the name was sent)
+    bar = overlays.bossBars().find("server:12345678-9abc-def0-1122-334455667788");
+    CHECK(bar != nullptr && plainText(bar->name) == "Renamed");
+    CHECK(bar != nullptr && bar->progress == 0.25f);
+
+    // update style: white, a plain bar
+    client.injectPlayPacket(9, boss_event(first, 4, "", 0.0f, 6, 0, 0), h);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Style);
+    bar = overlays.bossBars().find("server:12345678-9abc-def0-1122-334455667788");
+    CHECK(bar != nullptr && bar->color == BossBarColor::White);
+    CHECK(bar != nullptr && bar->style == BossBarStyle::Progress);
+
+    // update properties: only the flags come with it, and the bar stays as it is
+    client.injectPlayPacket(9, boss_event(first, 5, "", 0.0f, 0, 0, 3), h);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Properties);
+    CHECK(seen.back().flags == 3);
+    CHECK(overlays.bossBars().size() == 2);
+
+    // remove: that bar goes and the other one stays
+    client.injectPlayPacket(9, boss_event(first, 1, "", 0.0f, 0, 0, 0), h);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Remove);
+    CHECK(overlays.bossBars().size() == 1);
+    CHECK(overlays.bossBars().find("server:12345678-9abc-def0-1122-334455667788") == nullptr);
+    CHECK(overlays.bossBars().find("server:00000000-0000-0000-0000-000000000000") != nullptr);
+
+    // an update of a bar that is not there changes nothing (the game's map has no entry for it either), and the packet is still a good one
+    const std::size_t before = overlays.bossBars().size();
+    client.injectPlayPacket(9, boss_event(missing, 2, "", 0.5f, 0, 0, 0), h);
+    CHECK(seen.back().operation == BossBarUpdate::Operation::Progress);
+    CHECK(overlays.bossBars().size() == before);
+
+    // cut short: a UUID and nothing else, and half an add. Neither reaches the handler, and neither disturbs what is on screen.
+    Writer cut;
+    cut.uuid(first);
+    const std::size_t calls = seen.size();
+    client.injectPlayPacket(9, cut.data, h);
+    CHECK(seen.size() == calls);
+    Writer half;
+    half.uuid(first);
+    half.varint(0);
+    write_component(half, "Never");
+    client.injectPlayPacket(9, half.data, h);
+    CHECK(seen.size() == calls);
+    CHECK(overlays.bossBars().size() == before);
+
+    // an operation this build does not know is left alone rather than guessed at
+    Writer unknown;
+    unknown.uuid(first);
+    unknown.varint(9);
+    client.injectPlayPacket(9, unknown.data, h);
+    CHECK(seen.size() == calls);
+
+    // set_action_bar_text: one component, sixty ticks above the hotbar (Gui.setOverlayMessage)
+    Writer line;
+    write_component(line, "The dragon is here");
+    client.injectPlayPacket(89, line.data, h);
+    CHECK(overlays.actionBar().visible());
+    CHECK(overlays.actionBar().ticksLeft == ActionBar::kTicks);
+    CHECK(plainText(overlays.actionBar().text) == "The dragon is here");
+    // a packet with nothing in it shows nothing and leaves the line that is up
+    client.injectPlayPacket(89, Bytes{}, h);
+    CHECK(plainText(overlays.actionBar().text) == "The dragon is here");
+}
+
 int main() {
     test_varints();
     test_reader_runs_out();
@@ -864,6 +1034,7 @@ int main() {
     test_item_components();
     test_chunk_biomes();
     test_chunk_light();
+    test_boss_bars();
 #ifdef _WIN32
     test_encrypted_connection();
 #endif

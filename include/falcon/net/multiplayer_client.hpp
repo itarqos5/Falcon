@@ -30,6 +30,9 @@ using Uuid = std::array<std::uint8_t, 16>;
 
 // The default skin of a player (PlayerSkin.get(UUID): the hash of the UUID, modulo the 18 skins; 0-8 slim, 9-17 wide) as BodyPose::skin counts them.
 [[nodiscard]] int defaultSkinOf(const Uuid& id);
+// A UUID as the game writes it (UUID.toString): eight, four, four, four and twelve lower-case hex digits. The overlays' boss bars are named by a string, so a
+// bar the server names by a UUID is kept under this.
+[[nodiscard]] std::string uuidString(const Uuid& id);
 // Steps over one value of entity data by the number of its kind; false when that kind's layout is not known (the rest of the entries cannot then be read).
 [[nodiscard]] bool skipEntityDataValue(int serializer, Reader& r);
 
@@ -166,6 +169,22 @@ struct MoveState {
     bool horizontalCollision = false;
 };
 
+// One operation of a server's boss bar (ClientboundBossEventPacket), which is what feeds BossHealthOverlay: the packet names a bar by its UUID and then says
+// one thing about it -- that it is new (with its name, how far along it is, its colour, its notches and its flags), that it is gone, or that one of those
+// changed. Only the fields of the operation that was sent are set; the numbers are the game's own (BossEvent.BossBarColor and BossBarOverlay by ordinal, so
+// 0..6 and 0..4, read by bossBarColorFromNumber / bossBarStyleFromNumber).
+struct BossBarUpdate {
+    enum class Operation { Add = 0, Remove = 1, Progress = 2, Name = 3, Style = 4, Properties = 5 };
+
+    Uuid id{};
+    Operation operation = Operation::Add;
+    StyledText name;        // Add, Name
+    float progress = 0.0f;  // Add, Progress
+    int color = 0;          // Add, Style
+    int style = 0;          // Add, Style
+    int flags = 0;          // Add, Properties: 1 darkens the sky, 2 plays the boss music, 4 makes the world fog
+};
+
 // What the world has to do for the packets the server sends. Called from pump(), on the thread that calls it.
 struct RemoteHandler {
     std::function<MoveState()> self;  // where the player is now (to confirm a teleport with)
@@ -207,6 +226,10 @@ struct RemoteHandler {
     std::function<void(const StyledText& title, bool subtitle)> title;
     std::function<void(int fadeIn, int stay, int fadeOut)> titleTimes;  // in ticks
     std::function<void(bool reset)> clearTitles;                        // reset: gone at once, else it fades out (Gui.setTimes/setTitle/clearTitles)
+    // A server's boss bars and the line just above the hotbar (ClientboundBossEventPacket, ClientboundSetActionBarTextPacket): BossHealthOverlay and
+    // Gui.setOverlayMessage. The bars are named by the server's UUID, so the one who keeps them has to give them an id of its own.
+    std::function<void(const BossBarUpdate&)> bossBar;
+    std::function<void(const StyledText&)> actionBar;
     std::function<void(const std::string&)> disconnect;
 };
 
@@ -359,7 +382,7 @@ private:
     void finishEncryption(RemoteHandler& h);              // Mojang has answered: send the key and turn the encryption on
     void sendChatSession();                               // the key that signs chat is told to the server
     // ---- the resource packs the server sends (configuration phase) ----
-    void addServerResourcePack(Reader& r, RemoteHandler& h);  // ClientboundAddResourcePackPacket: accept it and start the download
+    void addServerResourcePack(Reader& r, RemoteHandler& h);  // ClientboundResourcePackPushPacket (9): accept it and start the download
     void collectServerPacks(RemoteHandler& h);                // the downloads that finished: put them on, answer the server, and stop the connection for a required one that could not be had
     void sendResourcePackStatus(const Uuid& id, ResourcePackStatus status);  // ServerboundResourcePackPacket (the configuration phase's packet 6)
 
@@ -428,7 +451,7 @@ private:
     std::string sidebar_;  // the objective in the sidebar slot (DisplaySlot.SIDEBAR is 1)
     bool chunkBatchOpen_ = false;
     // ---- the resource packs of the configuration phase ----
-    std::vector<KnownPack> knownPacks_;  // what the server said it knows (ClientboundSelectKnownPacksPacket), kept to answer it
+    std::vector<KnownPack> knownPacks_;  // what the server said it knows (ClientboundSelectKnownPacks), kept to answer it
     // A pack the server pushed, whose download is still out: what the answer packets need to name it, and whether it is required.
     struct PendingServerPack {
         Uuid id{};

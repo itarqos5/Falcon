@@ -19,6 +19,20 @@ namespace falcon {
 
 namespace {
 
+// A server's boss bars are kept under an id of this client's own ("server:" and the bar's UUID as the game writes it) rather than the bare UUID: a bar a mod
+// adds can then never be the same bar as one a server sends, and every bar a connection put up can be taken down together when it drops without touching
+// anything else on screen.
+std::string serverBossBarId(const net::Uuid& uuid) { return "server:" + net::uuidString(uuid); }
+
+// The bars of this connection, gone: the ones a mod or the client's own fight put there are none of its business.
+void removeServerBossBars(Overlays& overlays) {
+    std::vector<std::string> ids;
+    for (const BossBar& bar : overlays.bossBars().bars()) {
+        if (bar.id.starts_with("server:")) ids.push_back(bar.id);
+    }
+    for (const std::string& id : ids) overlays.removeBossBar(id);
+}
+
 // A line of coloured runs as text with colour codes (the chat takes it in that form): each colour becomes the nearest of the sixteen.
 std::string toLegacy(const StyledText& text) {
     static constexpr std::uint32_t kColors[16] = {0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
@@ -47,19 +61,6 @@ std::string toLegacy(const StyledText& text) {
         out += span.text;
     }
     return out;
-}
-
-int styledWidth(const GuiGraphics& g, const StyledText& text) {
-    int w = 0;
-    for (const TextSpan& span : text) w += g.textWidth(span.text, span.bold);
-    return w;
-}
-
-void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y, std::uint32_t defaultRgb, bool shadow, std::uint32_t alpha = 0xFF000000u) {
-    for (const TextSpan& span : text) {
-        g.text(span.text, x, y, alpha | (span.hasColor ? span.rgb : defaultRgb), shadow, span.underlined, span.bold);
-        x += static_cast<float>(g.textWidth(span.text, span.bold));
-    }
 }
 
 // What is thrown and drawn as the item it is (the entity type, the item): an ender pearl, a snowball ...
@@ -381,9 +382,14 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         loadedSent_ = false;
         remoteTeleported_ = false;
         if (boat_ || ridingEntity_ >= 0) leaveVehicle();
+        // The old world's boss bars go with it: a server sends its own after the login (and again after a respawn), as if the player had just arrived there.
+        removeServerBossBars(overlays_);
     };
     h.chat = [this](const StyledText& text, bool overlay) {
-        (void)overlay;
+        if (overlay) {  // an overlay message is the action bar: Gui.setOverlayMessage, one line above the hotbar for three seconds
+            overlays_.showActionBar(text);
+            return;  // (the game does not put an overlay message in the chat as well)
+        }
         const std::string line = toLegacy(text);
         addChatMessage(line);
         if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(line, std::string());  // (who said it is not in the packet this reads)
@@ -502,38 +508,49 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         playBlockSound(broken, "break", breakOrPlaceMix(type_.soundVolume, type_.soundPitch), SoundSource::Blocks, &where);
         // The same particles a local break makes, from the model's particle picture.
         const int bits = services_.options.particles == ParticleStatus::All ? 64 : services_.options.particles == ParticleStatus::Decreased ? 21 : 0;
-        renderer_.spawnBlockBits(x, y, z, broken, bits);
+        if (bits > 0) {
+            const std::array<float, 3> dim{0.6f, 0.6f, 0.6f};
+            particles_.spawnBlockBits(x, y, z, static_cast<int>(models_.render(broken).particleLayer), dim, bits);
+        }
     };
     h.heldSlot = [this](int slot) {
         inventory_.setSelected(slot);
         lastHeldSent_ = inventory_.selected;
     };
     h.title = [this](const StyledText& text, bool subtitle) {
-        (subtitle ? subtitleText_ : titleText_) = text;
-        if (!subtitle) {  // (Gui.setTitle restarts the animation; a subtitle alone does not)
-            titleAt_ = std::chrono::steady_clock::now();
-            titleShown_ = true;
+        if (subtitle) {
+            overlays_.title().setSubtitle(text);  // (a subtitle alone does not restart the animation: Gui.setSubtitle)
+        } else {
+            overlays_.title().show(text);  // Gui.setTitle: the animation starts over with the times as set
         }
     };
-    h.titleTimes = [this](int fadeIn, int stay, int fadeOut) {
-        titleFadeIn_ = fadeIn / 20.0;
-        titleStay_ = stay / 20.0;
-        titleFadeOut_ = fadeOut / 20.0;
-    };
-    h.clearTitles = [this](bool reset) {
-        if (reset) {  // gone at once
-            titleShown_ = false;
-            titleText_.clear();
-            subtitleText_.clear();
-        } else {  // clear_titles without reset starts the fade out from now
-            titleAt_ = std::chrono::steady_clock::now() -
-                       std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(titleFadeIn_ + titleStay_));
+    h.titleTimes = [this](int fadeIn, int stay, int fadeOut) { overlays_.setTitleTimes(fadeIn, stay, fadeOut); };
+    h.clearTitles = [this](bool reset) { overlays_.clearTitles(reset); };
+    // A server's boss bars (ClientboundBossEventPacket): BossHealthOverlay keeps one bar per UUID and changes the one field each operation carries, so an update
+    // of a bar that is not there changes nothing, as in the game, whose map has no entry for it.
+    h.bossBar = [this](const net::BossBarUpdate& update) {
+        const std::string id = serverBossBarId(update.id);
+        switch (update.operation) {
+            case net::BossBarUpdate::Operation::Add:
+                overlays_.addBossBar(id, update.name, update.progress, bossBarColorFromNumber(update.color), bossBarStyleFromNumber(update.style));
+                break;
+            case net::BossBarUpdate::Operation::Remove: (void)overlays_.removeBossBar(id); break;
+            case net::BossBarUpdate::Operation::Progress: (void)overlays_.setBossBarProgress(id, update.progress); break;
+            case net::BossBarUpdate::Operation::Name: (void)overlays_.setBossBarName(id, update.name); break;
+            case net::BossBarUpdate::Operation::Style:
+                (void)overlays_.setBossBarStyle(id, bossBarColorFromNumber(update.color), bossBarStyleFromNumber(update.style));
+                break;
+            case net::BossBarUpdate::Operation::Properties:
+                break;  // the flags (darken the sky, boss music, world fog) are not drawn: Falcon has no boss music and no boss fog
         }
     };
+    // ClientboundSetActionBarTextPacket: the one line above the hotbar, which is Gui.setOverlayMessage, so a chat's overlay message and this packet write the same line.
+    h.actionBar = [this](const StyledText& text) { overlays_.showActionBar(text); };
     h.disconnect = [this](const std::string& why) {
         falcon::log::line("left the server: %s\n", why.c_str());
         addChatMessage("\xC2\xA7" "cDisconnected: " + why);
         remoteLost_ = why;
+        removeServerBossBars(overlays_);  // (the bars were the server's: the one that sent them is gone)
     };
     if (!remote_->start(host, port, username, error)) {
         remote_.reset();
@@ -810,7 +827,10 @@ void GameSession::pumpRemote() {
             items.push_back(e);
         }
     }
-    if (remote_->closed() && remoteLost_.empty()) remoteLost_ = remote_->closeReason();
+    if (remote_->closed() && remoteLost_.empty()) {
+        remoteLost_ = remote_->closeReason();
+        removeServerBossBars(overlays_);  // (a connection that closed without a word takes its bars with it all the same)
+    }
     // The world is on the screen: the server may now take the player's movement (ServerboundPlayerLoadedPacket).
     if (ready_ && !loadedSent_ && remote_->inPlay() && remoteTeleported_) {
         remote_->sendPlayerLoaded();
@@ -1421,31 +1441,15 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     }
 }
 
-// Gui.renderTitle: the title at four times the font's size and the subtitle at two, above the middle of the screen, fading in, holding for the times the server
-// set (ten, seventy and twenty ticks by default) and fading out.
+// Gui.renderTitle: the title at four times the font's size and the subtitle at two, above the middle of the screen, fading in, holding and fading out on the
+// clock game/overlays.hpp keeps (ten, seventy and twenty ticks by default). The alpha of the frame is the one the partial tick gives, so the fade is smooth
+// between ticks, and the title and the subtitle share it as the game does.
 void GameSession::drawTitles(GuiGraphics& g, int guiWidth, int guiHeight) {
-    static const bool testTitle = std::getenv("FALCON_TEST_TITLE") != nullptr;  // (a made-up title, no server needed: a test aid)
-    if (testTitle && !titleShown_) {
-        titleText_ = {TextSpan{"Falcon"}};
-        subtitleText_ = {TextSpan{"C++ EDITION", 0xFFAA00, true}};
-        titleAt_ = std::chrono::steady_clock::now();
-        titleShown_ = true;
-        titleFadeIn_ = 0.05;
-        titleStay_ = 600.0;
-    }
-    if (!titleShown_ || titleText_.empty()) return;
-    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - titleAt_).count();
-    if (elapsed > titleFadeIn_ + titleStay_ + titleFadeOut_) {
-        titleShown_ = false;
-        return;
-    }
-    double alpha = 1.0;
-    if (elapsed < titleFadeIn_) {
-        alpha = titleFadeIn_ > 0.0 ? elapsed / titleFadeIn_ : 1.0;
-    } else if (elapsed > titleFadeIn_ + titleStay_) {
-        alpha = titleFadeOut_ > 0.0 ? 1.0 - (elapsed - titleFadeIn_ - titleStay_) / titleFadeOut_ : 0.0;
-    }
-    const std::uint32_t alphaBits = static_cast<std::uint32_t>(std::clamp(alpha, 0.0, 1.0) * 255.0) << 24;
+    const TitleState& state = overlays_.title();
+    if (!state.visible()) return;
+    const float alpha = state.alpha(partialTick_);
+    if (alpha <= 0.0f) return;
+    const std::uint32_t alphaBits = static_cast<std::uint32_t>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)) << 24;
     const auto scaled = [&](const StyledText& text, float scale, float centreY) {
         const int textWidth = styledWidth(g, text);
         g.pushPose();
@@ -1454,8 +1458,30 @@ void GameSession::drawTitles(GuiGraphics& g, int guiWidth, int guiHeight) {
         drawStyled(g, text, -static_cast<float>(textWidth) / 2.0f, -static_cast<float>(Font::kLineHeight) / 2.0f, 0xFFFFFF, true, alphaBits);
         g.popPose();
     };
-    scaled(titleText_, 4.0f, static_cast<float>(guiHeight) / 2.0f - 60.0f);
-    if (!subtitleText_.empty()) scaled(subtitleText_, 2.0f, static_cast<float>(guiHeight) / 2.0f - 60.0f + 40.0f);
+    const float middle = static_cast<float>(guiHeight) / 2.0f - static_cast<float>(kTitleCentreAbove);
+    if (!state.title.empty()) scaled(state.title, kTitleScale, middle);
+    if (!state.subtitle.empty()) scaled(state.subtitle, kSubtitleScale, middle + static_cast<float>(kSubtitleBelowTitle));
+}
+
+// Gui.renderOverlayMessage: the action bar line, centred just over the hotbar, on the panel the "text background" option gives it (a server's line has one,
+// as its chat lines do) and gone over its last second.
+void GameSession::drawActionBar(GuiGraphics& g, int guiWidth, int guiHeight) {
+    const ActionBar& bar = overlays_.actionBar();
+    if (!bar.visible()) return;
+    const float alpha = bar.alpha(partialTick_);
+    if (alpha <= 0.0f) return;
+    const int textWidth = styledWidth(g, bar.text);
+    const int x = (guiWidth - textWidth) / 2;
+    const int y = guiHeight - kActionBarAboveBottom;
+    // (the same box the hotbar's item name gets: only when the option says "everywhere", since by default it is the chat's alone)
+    if (!services_.options.backgroundForChatOnly) {
+        const int background = static_cast<int>(static_cast<float>(services_.options.textBackgroundOpacity) * 255.0f);
+        if (background > 0) {
+            const auto boxAlpha = static_cast<std::uint32_t>(std::lround(static_cast<float>(background) * std::clamp(alpha, 0.0f, 1.0f)));
+            g.fill(x - 2, y - 2, x + textWidth + 2, y + Font::kLineHeight + 2, boxAlpha << 24);
+        }
+    }
+    drawStyled(g, bar.text, static_cast<float>(x), static_cast<float>(y), 0xFFFFFF, true, static_cast<std::uint32_t>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)) << 24);
 }
 
 }  // namespace falcon
