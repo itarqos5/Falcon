@@ -2,6 +2,7 @@
 
 #include "falcon/game/creative_tabs.hpp"
 #include "falcon/game/key_mappings.hpp"
+#include "falcon/game/mod_registration.hpp"
 #include "falcon/jvm/mod_runtime.hpp"
 #include "falcon/mods/wasm/mod_host.hpp"
 #include "falcon/text/language.hpp"
@@ -26,5 +27,16 @@ namespace falcon {
 [[nodiscard]] std::vector<ExtraItem> modExtraItems(const wasm::ModHost* host);
 [[nodiscard]] std::vector<CreativeTabs::ExtraEntry> modCreativeEntries(const wasm::ModHost* host, const Language& language);
 [[nodiscard]] std::vector<ModKeyMapping> modKeyMappings(const wasm::ModHost* host);
+
+// The recipes the mods added (RecipeManager::extended, world/recipes.hpp). Each mod's host keeps a ModRegistrations record per mod and drops it when the mod is
+// unloaded; the record's recipes are what this hands the table, so a recipe goes away with its mod. Neither host captures a recipe call yet (the ABI's recipe
+// functions are the next step), so today this is the capture aid below.
+[[nodiscard]] ExtraRecipes modExtraRecipes();
+
+// The capture aid (FALCON_MOD_DEMO=1): what one example mod registers - an item with a diamond's durability and a pickaxe's rules, a food, a block that gives off
+// light, and one recipe of each kind over them and over the game's own things - in the record shape a mod's host keeps. Null unless the variable is set, and nothing
+// of it is in the client then. It exists so that a capture can show the whole path from a registration to the registry, the recipe book and the furnace without a
+// toolchain, and it is the same shape the ABI's calls fill in.
+[[nodiscard]] const ModRegistrations* demoModRegistrations();
 
 }  // namespace falcon

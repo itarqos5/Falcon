@@ -24,18 +24,24 @@ const Object* propertiesOf(const Object* thing) {
     return nullptr;
 }
 
-void readItemProperties(const Object* props, ModItemDef& d) {
+void readItemProperties(Vm& vm, const Object* props, ModItemDef& d) {
     if (props == nullptr) return;
     for (const ShimCall& c : props->shim->calls) {
         if (c.method == "stacksTo" && !c.raw.empty()) d.stacksTo = std::clamp(c.raw[0].i, 1, 99);
         else if (c.method == "durability" && !c.raw.empty()) d.durability = std::max(0, c.raw[0].i);
         else if (c.method == "fireResistant" || c.method == "fireproof") d.fireResistant = true;
         else if (c.method == "rarity" && !c.raw.empty()) d.rarity = constantOf(c.raw[0].a);
-        else if (c.method == "food" && !c.raw.empty() && c.raw[0].a != nullptr && c.raw[0].a->shim) {
+        else if (c.method == "enchantable" && !c.raw.empty()) d.enchantable = std::max(0, c.raw[0].i);
+        else if (c.method == "equippable" && !c.raw.empty()) d.equipSlot = constantOf(c.raw[0].a);
+        else if ((c.method == "craftRemainder" || c.method == "useRemainder") && !c.raw.empty() && c.raw[0].a != nullptr) {
+            const std::string id = itemIdOf(vm, c.raw[0].a);  // (Properties.craftRemainder takes the item itself: Items.BOWL, or the mod's own)
+            if (!id.empty()) d.useRemainder = id;
+        } else if (c.method == "food" && !c.raw.empty() && c.raw[0].a != nullptr && c.raw[0].a->shim) {
             d.food = true;
             for (const ShimCall& f : c.raw[0].a->shim->calls) {
                 if (f.method == "nutrition" && !f.raw.empty()) d.nutrition = f.raw[0].i;
                 if ((f.method == "saturationModifier" || f.method == "saturationMod" || f.method == "saturation") && !f.raw.empty()) d.saturation = f.raw[0].f;
+                if (f.method == "alwaysEdible" || f.method == "alwaysEat") d.canAlwaysEat = true;
             }
         }
     }
@@ -144,7 +150,7 @@ ModContent extractContent(Vm& vm, const std::string& modId) {
                 }
             }
         }
-        readItemProperties(propertiesOf(reg.object), d);
+        readItemProperties(vm, propertiesOf(reg.object), d);
         out.items.push_back(std::move(d));
     }
     // a block with no item of its own is placed by the item of the same name only when the mod made one: nothing is made up here

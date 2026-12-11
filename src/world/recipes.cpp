@@ -225,7 +225,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '3'};
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '4'};  // (4: the table holds campfire recipes too, so a cache written by 3 is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -437,7 +437,7 @@ public:
             std::uint8_t kind = 0;
             std::uint32_t a = 0;
             std::int32_t time = 0;
-            if (!getString(in, r.id) || !get(in, kind) || kind > 2 || !get(in, a) || !ingredientAt(a, r.ingredient) || !getResult(in, r.result) || !get(in, time) || !get(in, r.experience)) return false;
+            if (!getString(in, r.id) || !get(in, kind) || kind > 3 || !get(in, a) || !ingredientAt(a, r.ingredient) || !getResult(in, r.result) || !get(in, time) || !get(in, r.experience)) return false;
             r.kind = static_cast<CookingKind>(kind);
             r.cookingTime = time;
             m.cooking_.push_back(std::move(r));
@@ -670,6 +670,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.cooking(id, CookingKind::Blasting, *doc);
         } else if (type == "smoking") {
             builder.cooking(id, CookingKind::Smoking, *doc);
+        } else if (type == "campfire_cooking") {
+            builder.cooking(id, CookingKind::Campfire, *doc);
         } else if (type == "brewing") {
             builder.brewing(id, *doc);
         }
@@ -792,6 +794,191 @@ std::shared_ptr<const RecipeManager> RecipeManager::makeMinimal(const ItemRegist
     brew("potion", "awkward", "blaze_powder", "potion", "strength");
     brew("potion", "strength", "gunpowder", "splash_potion", "strength");
     return manager;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The mods' recipes
+
+namespace {
+
+// The items one of a mod's ingredients names: an item id ("minecraft:stick", "examplemod:ruby") or an item tag ("#minecraft:planks"). False when it names
+// nothing that exists: the whole recipe is then dropped, because one of its cells could never be filled.
+bool extraIngredient(const ExtraIngredient& names, const ItemRegistry& items, const ItemTags& tags, Ingredient& out) {
+    std::vector<std::uint16_t> ids;
+    for (const std::string& name : names) {
+        if (!name.empty() && name.front() == '#') {
+            const std::vector<std::uint16_t>& members = tags.items(name);
+            ids.insert(ids.end(), members.begin(), members.end());
+        } else if (const auto item = items.find(name)) {
+            ids.push_back(itemId(*item));
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    out.items = std::move(ids);
+    return !out.items.empty();
+}
+
+bool namesTag(const ExtraIngredient& names) {
+    for (const std::string& name : names) {
+        if (!name.empty() && name.front() == '#') return true;
+    }
+    return false;
+}
+
+// A mod names a bottle by its item ("minecraft:potion"); what a brewing stand takes is one of the game's three.
+bool isBottleName(const ItemRegistry& items, const std::string& name) {
+    const auto item = items.find(name);
+    if (!item) return false;
+    const std::string& bare = items.item(*item).name;
+    return bare == "potion" || bare == "splash_potion" || bare == "lingering_potion";
+}
+
+Item resultItemOf(const ItemRegistry& items, const std::string& name) { return items.find(name).value_or(Item::Air); }
+
+}  // namespace
+
+std::shared_ptr<const RecipeManager> RecipeManager::extended(const RecipeManager& base, const ExtraRecipes& extra, const ItemRegistry& items,
+                                                             const fs::path& gameDataDir, std::size_t& dropped) {
+    dropped = 0;
+    if (extra.empty()) return std::make_shared<const RecipeManager>(base);
+    auto m = std::make_shared<RecipeManager>(base);
+    // A manager read from the cache keeps no tags, and a mod's "#minecraft:planks" needs them: they are read from the game's own folder here, once, only when a
+    // recipe names one.
+    bool needsTags = false;
+    for (const ExtraShapedRecipe& r : extra.shaped) {
+        for (const auto& key : r.key) needsTags = needsTags || namesTag(key.second);
+    }
+    for (const ExtraShapelessRecipe& r : extra.shapeless) {
+        for (const ExtraIngredient& names : r.ingredients) needsTags = needsTags || namesTag(names);
+    }
+    for (const ExtraCookingRecipe& r : extra.cooking) needsTags = needsTags || namesTag(r.ingredient);
+    for (const ExtraBrewingRecipe& r : extra.brewing) needsTags = needsTags || namesTag(r.reagent);
+    if (needsTags && m->tags_.size() == 0) {
+        std::string error;
+        m->tags_ = ItemTags::load(gameDataDir, items, error);
+    }
+    const ItemTags& tags = m->tags_;
+
+    for (const ExtraShapedRecipe& def : extra.shaped) {
+        if (def.pattern.empty() || def.pattern.size() > 3) {
+            ++dropped;
+            continue;
+        }
+        ShapedRecipe r;
+        r.id = def.id;
+        r.group = def.group;
+        r.height = static_cast<int>(def.pattern.size());
+        for (const std::string& row : def.pattern) r.width = std::max(r.width, static_cast<int>(row.size()));
+        if (r.width < 1 || r.width > 3) {
+            ++dropped;
+            continue;
+        }
+        std::map<char, Ingredient> key;
+        bool ok = true;
+        for (const auto& [c, names] : def.key) {
+            Ingredient ingredient;
+            if (!extraIngredient(names, items, tags, ingredient)) {
+                ok = false;
+                break;
+            }
+            key[c] = std::move(ingredient);
+        }
+        if (!ok) {
+            ++dropped;
+            continue;
+        }
+        r.cells.resize(static_cast<std::size_t>(r.width * r.height));
+        for (int y = 0; y < r.height && ok; ++y) {
+            const std::string& row = def.pattern[static_cast<std::size_t>(y)];
+            for (int x = 0; x < r.width; ++x) {
+                const char c = x < static_cast<int>(row.size()) ? row[static_cast<std::size_t>(x)] : ' ';
+                if (c == ' ') continue;
+                const auto ingredient = key.find(c);
+                if (ingredient == key.end()) {  // a pattern character with no key: the recipe says nothing about that cell
+                    ok = false;
+                    break;
+                }
+                r.cells[static_cast<std::size_t>(y * r.width + x)] = ingredient->second;
+                ++r.ingredientCount;
+            }
+        }
+        const Item result = resultItemOf(items, def.result);
+        if (!ok || r.ingredientCount == 0 || result == Item::Air) {
+            ++dropped;
+            continue;
+        }
+        r.result = ItemStack(result, std::clamp(def.count, 1, 99));
+        // The mirror image trick the game's own loader uses (ShapedRecipe.pattern): a pattern that equals its mirror cannot match anything new.
+        r.symmetrical = true;
+        for (int y = 0; y < r.height && r.symmetrical; ++y) {
+            for (int x = 0; x < r.width; ++x) {
+                if (r.cells[static_cast<std::size_t>(y * r.width + x)].items != r.cells[static_cast<std::size_t>(y * r.width + r.width - x - 1)].items) {
+                    r.symmetrical = false;
+                    break;
+                }
+            }
+        }
+        m->shaped_.push_back(std::move(r));
+    }
+
+    for (const ExtraShapelessRecipe& def : extra.shapeless) {
+        ShapelessRecipe r;
+        r.id = def.id;
+        r.group = def.group;
+        bool ok = !def.ingredients.empty() && def.ingredients.size() <= 9;
+        for (const ExtraIngredient& names : def.ingredients) {
+            Ingredient ingredient;
+            if (!ok || !extraIngredient(names, items, tags, ingredient)) {
+                ok = false;
+                break;
+            }
+            r.ingredients.push_back(std::move(ingredient));
+        }
+        const Item result = resultItemOf(items, def.result);
+        if (!ok || result == Item::Air) {
+            ++dropped;
+            continue;
+        }
+        r.result = ItemStack(result, std::clamp(def.count, 1, 99));
+        m->shapeless_.push_back(std::move(r));
+    }
+
+    for (const ExtraCookingRecipe& def : extra.cooking) {
+        CookingRecipe r;
+        r.id = def.id;
+        r.kind = def.kind;
+        const Item result = resultItemOf(items, def.result);
+        if (!extraIngredient(def.ingredient, items, tags, r.ingredient) || result == Item::Air) {
+            ++dropped;
+            continue;
+        }
+        r.result = ItemStack(result, std::clamp(def.count, 1, 99));
+        r.cookingTime = std::max(def.cookingTime, 1);
+        r.experience = std::max(def.experience, 0.0f);
+        m->cooking_.push_back(std::move(r));
+    }
+
+    for (const ExtraBrewingRecipe& def : extra.brewing) {
+        BrewingRecipe r;
+        r.id = def.id;
+        r.input = resultItemOf(items, def.input);
+        r.output = resultItemOf(items, def.output);
+        if (!isBottleName(items, def.input) || !isBottleName(items, def.output) || def.outputPotion.empty()) {
+            ++dropped;
+            continue;
+        }
+        Ingredient reagent;
+        if (!extraIngredient(def.reagent, items, tags, reagent)) {
+            ++dropped;
+            continue;
+        }
+        r.inputPotion = std::string(stripNamespace(def.inputPotion));
+        r.outputPotion = std::string(stripNamespace(def.outputPotion));
+        r.reagent = std::move(reagent.items);
+        m->brewing_.push_back(std::move(r));
+    }
+    return m;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

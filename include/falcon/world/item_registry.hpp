@@ -124,7 +124,9 @@ struct ItemType {
     }
 };
 
-// An item a mod added (see jvm/mod_content.hpp).
+// An item a mod added (see jvm/mod_content.hpp). Every field is one of ItemType's, in its words, so that what a mod registers is turned into an ItemType by
+// itemTypeOfExtraItem() and nothing of the mod is left in the registry: an item a mod made is an item like any other afterwards, and every path that already
+// reads ItemType (digging speed, the hand, armour, eating, the furnace's fuel, an anvil's repair, the tooltip) works on it.
 struct ExtraItem {
     std::string name;            // "examplemod:ruby": the namespace stays
     std::string translationKey;  // "item.examplemod.ruby" or "block.examplemod.ruby_block"
@@ -133,8 +135,45 @@ struct ExtraItem {
     int maxDamage = 0;
     Rarity rarity = Rarity::Common;
     std::optional<FoodInfo> food;
-    bool fireResistant = false;
+    bool fireResistant = false;  // (recorded, but nothing burns a dropped item yet: see docs/mods/limitations.md)
+    std::string block;           // the block it places ("examplemod:ruby_block"), empty if it is not a block item
+    bool glint = false;
+
+    // The tool component: what it mines fast and what it gets to drop, and the wear a broken block puts on it. A mod's "tier" is these rules: the game's own tiers
+    // are nothing but numbers here (a wooden pickaxe's rule is #minecraft:mineable/pickaxe at speed 2, a diamond one's at 8).
+    bool isTool = false;
+    int toolDamagePerBlock = 1;
+    std::vector<ToolRule> toolRules;
+
+    // The main hand's attributes (they add to the player's base 1 attack damage and 4 attack speed).
+    float attackDamageBonus = 0.0f;
+    float attackSpeedBonus = 0.0f;
+    bool hasAttackModifiers = false;
+
+    // Armour: what it adds to the player's armour and toughness, and the slot it goes on (a right click wears it).
+    float armor = 0.0f;
+    float armorToughness = 0.0f;
+    EquipSlot armorSlot = EquipSlot::None;
+    EquipSlot equipSlot = EquipSlot::None;
+    int enchantability = 0;  // what the enchanting table has to offer it (0: nothing)
+
+    int fuelBurnTicks = 0;  // cooking_fuel burn time in ticks: 0 = not a fuel
+
+    // The consumable component: eating or drinking it takes consumeSeconds, with the "eat" or "drink" animation and its sound, and applies consumeEffects.
+    bool consumable = false;
+    float consumeSeconds = 1.6f;
+    std::string consumeAnimation = "eat";
+    std::string consumeSound = "entity.generic.eat";
+    bool consumeParticles = true;
+    std::vector<MobEffectSpec> consumeEffects;
+    std::string useRemainder;  // the item left after using it ("bowl" for a stew), empty if none
+    std::string repairItems;   // what repairs it at an anvil: "minecraft:phantom_membrane" or "#minecraft:repairs_iron_armor", comma-separated for several
+    std::string spawnEntity;   // a spawn egg's entity type ("zombie"), empty if it is not one
 };
+
+// The registry's view of a mod's item: the conversion ExtraItem was given in this shape for. `blocks` (may be null) resolves the block it places; without it the
+// item is not a block item. An item named like one of the game's is refused by ItemRegistry::extended, not here.
+[[nodiscard]] ItemType itemTypeOfExtraItem(const ExtraItem& def, const BlockRegistry* blocks);
 
 class ItemRegistry {
 public:

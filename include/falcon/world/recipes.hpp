@@ -68,8 +68,9 @@ struct TransmuteRecipe {
     [[nodiscard]] bool matches(const CraftingInput& input) const;
 };
 
-// smelting (a furnace), blasting (a blast furnace: ores and metal) and smoking (a smoker: food): one ingredient cooked into one result.
-enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking };
+// smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
+// result. No block entity of Falcon's is a campfire, so a campfire recipe is in the table and is found by findCooking, and nothing cooks in a campfire yet.
+enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking, Campfire };
 struct CookingRecipe {
     std::string id;
     CookingKind kind = CookingKind::Smelting;
@@ -77,6 +78,67 @@ struct CookingRecipe {
     ItemStack result;
     int cookingTime = 200;     // ticks a furnace takes (a blast furnace and a smoker go through it twice as fast, see AbstractFurnaceBlockEntity)
     float experience = 0.0f;   // what the player gets for one result when taking it out
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// What the mods add (game/mod_registration.hpp)
+//
+// A mod names things the way it does in its own code: an item as "minecraft:stick" or "examplemod:ruby", a tag as "#minecraft:planks". The names are looked up
+// in the item registry (ItemRegistry::find) when the recipes are made, so a mod never holds an item id.
+
+// The items one cell takes, any one of them.
+using ExtraIngredient = std::vector<std::string>;
+
+// A shaped recipe: `pattern` rows of key characters, a space for an empty cell ("RR", "RR" for a 2 x 2 block of four of them), and what each character stands
+// for. `result` is an item id and `count` how many of it one craft gives.
+struct ExtraShapedRecipe {
+    std::string id;                       // "examplemod:ruby_block": the mod's namespace stays
+    std::vector<std::string> pattern;
+    std::vector<std::pair<char, ExtraIngredient>> key;
+    std::string result;
+    int count = 1;
+    std::string group;                    // the recipe book's grouping ("" is fine)
+};
+
+// A shapeless recipe: one stack of each of `ingredients`, in any arrangement (a crafting grid holds at most 9).
+struct ExtraShapelessRecipe {
+    std::string id;
+    std::vector<ExtraIngredient> ingredients;
+    std::string result;
+    int count = 1;
+    std::string group;
+};
+
+// A cooking recipe: the furnace (Smelting), the blast furnace (Blasting), the smoker (Smoking) or a campfire (Campfire).
+struct ExtraCookingRecipe {
+    std::string id;
+    CookingKind kind = CookingKind::Smelting;
+    ExtraIngredient ingredient;
+    std::string result;
+    int count = 1;
+    int cookingTime = 200;
+    float experience = 0.0f;
+};
+
+// A brewing recipe (world/potions.hpp): a bottle of `input` holding `inputPotion` and one of `reagent` make a bottle of `output` holding `outputPotion`. The potion
+// ids have no namespace ("water", "awkward", "strength"); a potion the game does not have can still be brewed into, but its bottle is then only named by its id.
+struct ExtraBrewingRecipe {
+    std::string id;
+    std::string input = "minecraft:potion";   // potion, splash_potion or lingering_potion
+    std::string inputPotion;
+    ExtraIngredient reagent;
+    std::string output = "minecraft:potion";
+    std::string outputPotion;
+};
+
+// Everything the mods added to the recipes, gathered from the mods that are loaded when the tables are made.
+struct ExtraRecipes {
+    std::vector<ExtraShapedRecipe> shaped;
+    std::vector<ExtraShapelessRecipe> shapeless;
+    std::vector<ExtraCookingRecipe> cooking;
+    std::vector<ExtraBrewingRecipe> brewing;
+    [[nodiscard]] bool empty() const { return shaped.empty() && shapeless.empty() && cooking.empty() && brewing.empty(); }
+    [[nodiscard]] std::size_t size() const { return shaped.size() + shapeless.size() + cooking.size() + brewing.size(); }
 };
 
 // The item tags of the game's data (data/minecraft/tags/item), resolved: "#minecraft:planks" -> its items.
@@ -112,6 +174,11 @@ public:
                                                                                const ItemRegistry& items, std::string& error);
     // A handful of recipes (planks, sticks, crafting table, torches, dyes) so tests run without the game's files.
     [[nodiscard]] static std::shared_ptr<const RecipeManager> makeMinimal(const ItemRegistry& items);
+    // The manager with the mods' recipes after the game's: theirs are tried after every recipe of the game (so a mod cannot silently replace one of the game's),
+    // and a recipe that names an item or a tag the tables do not have is dropped, with `dropped` counting it. The item tags are read from `gameDataDir` when a mod
+    // recipe names one and the base came from the cache (a cached manager keeps no tags). Recipes made here are never written to the cache: they change with the mods.
+    [[nodiscard]] static std::shared_ptr<const RecipeManager> extended(const RecipeManager& base, const ExtraRecipes& extra, const ItemRegistry& items,
+                                                                     const std::filesystem::path& gameDataDir, std::size_t& dropped);
 
     [[nodiscard]] bool isFromGameData() const { return fromGameData_; }
     [[nodiscard]] bool isFromCache() const { return fromCache_; }

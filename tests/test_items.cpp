@@ -510,6 +510,7 @@ test_menu_click_hook();
     test_creative_logic();
     test_creative_scrolling();
     test_creative_tab_parsing();
+    test_mod_items_and_recipes();
     if (dataDir != nullptr) test_item_registry_and_recipes_real(*dataDir);
 }
 

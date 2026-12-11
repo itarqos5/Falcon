@@ -20,7 +20,14 @@ struct ModItemDef {
     bool food = false;
     int nutrition = 0;
     float saturation = 0.0f;
-    std::string rarity;  // "epic" ... empty for common
+    bool canAlwaysEat = false;   // FoodProperties.Builder.alwaysEdible
+    std::string rarity;          // "epic" ... empty for common
+    // The rest of what Item.Properties says (see ExtraItem, world/item_registry.hpp, for what the client does with them): the item a use leaves behind, what the
+    // enchanting table has to offer it, the slot it is worn in and what repairs it. What a subclass's constructor carries (a SwordItem's tier and damage, an
+    // ArmorItem's material) is not read yet: that is the mod's own class, not a builder.
+    std::string useRemainder;  // Properties.craftRemainder / useRemainder: the item left after using it ("" for none)
+    int enchantable = 0;       // Properties.enchantable(n)
+    std::string equipSlot;     // Properties.equippable(EquipmentSlot.X): "head", "chest", "legs", "feet", "body", ...
 };
 
 struct ModBlockDef {

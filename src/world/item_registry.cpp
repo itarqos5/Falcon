@@ -454,21 +454,66 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::loadFromGameData(const fs::pat
 
 std::shared_ptr<const ItemRegistry> ItemRegistry::extended(const ItemRegistry& base, const std::vector<ExtraItem>& extra, const BlockRegistry* blocks) {
     auto reg = std::make_shared<ItemRegistry>(base);
+    // The items a mod named a block for: the block link is put on top of what linkBlocks finds by name, because a mod's item is rarely named like its block
+    // ("examplemod:ruby" places "examplemod:ruby_block").
+    std::vector<std::pair<std::size_t, int>> placed;  // (item index, block index)
     for (const ExtraItem& e : extra) {
         if (reg->byName_.count(e.name) != 0 || reg->items_.size() >= 65535) continue;
-        ItemType t;
-        t.name = e.name;
-        t.translationKey = e.translationKey;
-        t.itemModel = e.itemModel;
-        t.maxStack = e.maxStack;
-        t.maxDamage = e.maxDamage;
-        t.rarity = e.rarity;
-        t.food = e.food;
-        t.consumable = e.food.has_value();
+        ItemType t = itemTypeOfExtraItem(e, blocks);
+        if (!e.block.empty()) placed.emplace_back(reg->items_.size(), t.blockIndex);
         ItemRegistryBuilder::add(*reg, std::move(t));
     }
-    if (blocks != nullptr) ItemRegistryBuilder::linkBlocks(*reg, *blocks);
+    if (blocks != nullptr) {
+        ItemRegistryBuilder::linkBlocks(*reg, *blocks);
+        // ... and the other way round, so that breaking a mod's block gives its own item back (itemOfBlock, which the drops ask).
+        for (const auto& [itemIndex, blockIndex] : placed) {
+            if (blockIndex < 0) continue;
+            ItemType& t = reg->items_[itemIndex];
+            t.blockIndex = blockIndex;
+            reg->itemOfBlock_[blockIndex] = static_cast<Item>(itemIndex);
+        }
+    }
     return reg;
+}
+
+ItemType itemTypeOfExtraItem(const ExtraItem& e, const BlockRegistry* blocks) {
+    ItemType t;
+    t.name = e.name;
+    t.translationKey = e.translationKey;
+    t.itemModel = e.itemModel;
+    t.maxStack = std::clamp(e.maxStack, 1, 99);
+    t.maxDamage = std::max(e.maxDamage, 0);
+    t.rarity = e.rarity;
+    t.glint = e.glint;
+    t.food = e.food;
+    t.isTool = e.isTool;
+    t.toolDamagePerBlock = std::max(e.toolDamagePerBlock, 0);
+    t.toolRules = e.toolRules;
+    t.attackDamageBonus = e.attackDamageBonus;
+    t.attackSpeedBonus = e.attackSpeedBonus;
+    t.hasAttackModifiers = e.hasAttackModifiers || e.attackDamageBonus != 0.0f || e.attackSpeedBonus != 0.0f;
+    t.armor = e.armor;
+    t.armorToughness = e.armorToughness;
+    t.enchantability = std::max(e.enchantability, 0);
+    t.armorSlot = e.armorSlot;
+    t.equipSlot = e.equipSlot != EquipSlot::None ? e.equipSlot : e.armorSlot;  // (an armour piece is equipped in its own slot unless it says otherwise)
+    t.fuelBurnTicks = std::max(e.fuelBurnTicks, 0);
+    // A food is a consumable in the game's data: the consumable component is what makes an item eaten, and the food component is what it is worth.
+    t.consumable = e.consumable || e.food.has_value();
+    if (!t.consumable) {
+        t.consumeEffects.clear();
+    } else {
+        t.consumeSeconds = e.consumeSeconds;
+        t.consumeAnimation = e.consumeAnimation;
+        t.consumeSound = e.consumeSound;
+        t.consumeParticles = e.consumeParticles;
+        t.consumeEffects = e.consumeEffects;
+    }
+    t.useRemainder = e.useRemainder;
+    t.repairItems = e.repairItems;
+    t.spawnEntity = e.spawnEntity;
+    if (blocks != nullptr && !e.block.empty()) t.blockIndex = blocks->findBlock(e.block).value_or(-1);
+    return t;
 }
 
 std::shared_ptr<const ItemRegistry> ItemRegistry::makeMinimal(const BlockRegistry* blocks) {

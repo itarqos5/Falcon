@@ -134,5 +134,7 @@ void test_recipe_book_filter();
 void test_recipe_book_craft_all();
 std::string craft(const RecipeManager& recipes, int w, int h, const std::vector<ItemStack>& grid);
 void test_recipes_minimal();
+// A mod's item, block and recipes: the records it registers turned into the game's own tables, and what the game does with them (test_items_mod_content.cpp).
+void test_mod_items_and_recipes();
 void test_block_support_real(const std::filesystem::path& dataDir, const BlockRegistry& blocks);
 void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir);

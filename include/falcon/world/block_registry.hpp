@@ -82,6 +82,10 @@ struct ExtraBlock {
     bool requiresTool = false;
     bool noOcclusion = false;
     std::string sound = "stone";
+    // The block tags it belongs to ("minecraft:mineable/pickaxe", "minecraft:needs_iron_tool", ...): the block's side of a tool's rules. The game's own tools are
+    // fast on a block that is in the tag their tool component names, and need a block that is in needs_*_tool; a mod block is in none of them otherwise, so a
+    // diamond pickaxe would be no better than a hand on it. Applied where the block tags are read (BlockTags::define).
+    std::vector<std::string> tags;
 };
 
 class BlockRegistry {
