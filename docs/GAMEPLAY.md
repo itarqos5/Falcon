@@ -462,3 +462,107 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   run yet -- other changes were being made in the tree while this was written -- so no capture, no suite run, and the sounds are wired but not heard (tests are muted). Also not ported: the
   `snowball`/`egg`/`ender_pearl` shots, the experience bottle, the cauldron, boats and minecarts, equipment onto mobs, and a dispenser's animation (the game's `triggered` state is kept, so the
   model could use it, but the dispenser model does not change). A dispenser that was never opened has no storage of its own yet, so it has nothing to fire and says so.
+
+## Titles, subtitles, the action bar and boss bars
+
+`game/overlays.hpp`, `game/overlays.cpp` (the state, the tick maths, the places and the sprite names), `GameSession::drawTitles` / `drawActionBar` /
+`drawBossBars` (the drawing). These are the pieces of HUD that are not the player's own: text and bars something else puts on the screen, a mod through
+`GameSession::overlays()` or a server (the title, subtitle, animation, clear, boss bar and action bar packets all reach it). The state is plain data: the fade
+windows, the expiry, the order of the boss bars and where each is drawn are checked by `falcon_logic_tests` (`test_logic_overlays.cpp`) with no world and
+no graphics card.
+
+* **The big text** (`Gui.setTitle`, `setSubtitle`, `setTimes`, `clearTitles`, `tick`, `renderTitle`): a title and a subtitle, each a styled component, drawn
+  centred at four times and twice the font's size, its middle sixty GUI units above the middle of the screen (the subtitle forty units lower). The
+  animation counts down from fade-in plus stay plus fade-out: **10, 70 and 20 ticks** (0.5 s, 3.5 s, 1 s) are the game's own, and `setTimes` changes them
+  for every title after it (`setTitle` does not put them back). The alpha is `1 - (left - stay - fadeOut) / fadeIn` while the title is coming up, 1 through
+  the stay, and `left / fadeOut` on the way out, taken from the ticks left less the part of the tick that has passed, so the fade is smooth between ticks.
+  The title and the subtitle fade together: the game works out one alpha for both. A subtitle alone does not restart anything. `clearTitles(true)` takes
+  both away at once; `clearTitles(false)` keeps the text and starts the fade out that was coming anyway.
+* **The action bar** (`Gui.setOverlayMessage`, `renderOverlayMessage`): one line, centred, 68 units above the bottom of the screen (just over the hotbar),
+  shown for **60 ticks**; the last 20 of them fade it out (`alpha = left / 20`, cut at 1). A second line replaces the first, text and clock. A server's
+  overlay message (`ClientboundSystemChatPacket` with the overlay flag) becomes one; it is no longer also put in the chat, which is what the game does.
+* **The boss bars** (`BossBar`, `BossHealthOverlay.render`): a name, a progress 0..1, one of seven colours (pink, blue, red, green, yellow, purple,
+  white) and one of five overlay styles (the plain bar, or 6, 10, 12 or 20 notches). Each is a 182 x 5 strip centred twelve units from the top, its name
+  centred nine above it, and the next bar nineteen lower (the line height plus ten); no bar is drawn below a third of the screen, so a hundred of them
+  cannot cover the world. A bar added under an id that is already there replaces it where it stands, so the order is the order they were added in. The
+  fill is `182 * progress` pixels of the colour's progress picture, **cut** at that edge rather than squashed into it.
+* **The Ender Dragon's bar is one of these**, not a copy: `drawBossBars` puts the fight's own bar (pink, `entity.minecraft.ender_dragon`, its health as
+  the progress) at the top of the same list, first, because the fight started before anything a mod added. The old single-purpose drawing in
+  `game_session_dragon.cpp` is gone.
+* **A mod sets them** through `GameSession::overlays()`: `showTitle(title, subtitle, fadeIn, stay, fadeOut)`, `setTitleTimes`, `clearTitles`,
+  `showActionBar`, `clearActionBar`, `addBossBar(id, name, progress, colour, style)`, `setBossBarProgress`, `setBossBarName`, `setBossBarStyle`,
+  `removeBossBar`, `clearBossBars`. Ids are strings (a mod has no Uuid); every overload also takes a bare `std::string` for a line with no styling of its
+  own, so the mod ABI does not have to build a `StyledText`. The clock is the client's own 20 ticks a second and runs while a menu is open too
+  (`Gui.tick` is in the client tick), unlike the world.
+* Test aids: `--title TITLE[|SUBTITLE][@FADEIN,STAY,FADEOUT]`, `--actionbar TEXT` (kept up for the whole run: shown again once its three seconds are
+  gone, so a capture at any moment has it at full strength) and `--bossbar ID:PROGRESS[:COLOUR[:STYLE]]` (repeatable, `--bossbar "Ender Dragon:0.6:pink"`
+  `--bossbar "Wither:0.3:purple:notched_10"`). `FALCON_TEST_TITLE=1` still shows a made-up title with no server and no mod.
+* Approximate, and said so: the notched styles. In this build's assets `boss_bar/notched_<n>_background` and `..._progress` are the **same file** (a dark
+  strip with the notches cut out), so using the notched picture as the fill would draw a bar that never shows its progress. The notched strip is drawn as
+  the bar and the colour's own `_progress` fills it, which is the half of the game's drawing that can be seen; the exact composition could not be checked
+  against 26.3's own code, because its jar is not unpacked on this PC (the assets and the exported data tables are).
+* **A server's boss bars and its action bar line** (`ClientboundBossEventPacket`, `ClientboundSetActionBarTextPacket`), read in `multiplayer_client.cpp`
+  (play phase, ids **9** and **89**; the ids, the six operations and the field order were taken from a Paper **26.3** jar, protocol 777:
+  `ClientboundBossEventPacket.OperationType` is 0 add, 1 remove, 2 update progress, 3 update name, 4 update style, 5 update properties, and an add carries its
+  name, progress, colour, style and flags in that order, the colour and the style being the ordinals of `BossEvent.BossBarColor` (0..6) and
+  `BossBarOverlay` (0..4)). A bar the server names by a UUID is kept under `server:<the UUID as the game writes it>`, so a bar a mod adds can never be the
+  same bar, and every bar a connection put up goes together when it drops (a disconnect, a closed socket) or when the server moves the player to another
+  world, without touching anything else on screen. An update of a bar that is not there changes nothing, as the game's map has no entry for it. The action
+  bar packet is `Gui.setOverlayMessage`, so it writes the same line `showActionBar` and an overlay chat message write. The decoding is covered by
+  `falcon_net_tests` (`test_net_protocol.cpp`, `test_boss_bars()`: the bytes of an add, each update, a removal, a packet cut short, an unknown operation,
+  and the action bar line) -- written, not compiled yet.
+* Not ported: the boss bar's flags (darken the sky, the dragon's music, fog) are read off the wire and then dropped, because nothing here draws them, and a
+  bar's fill does not ease over the game's 100 ms (`LerpingBossEvent`): an update is drawn at once.
+* Checked, so far, only that the rules above are written down as numbers a test can hold them to. **Not checked**: nothing has been built, run or captured
+  yet - this was written while other changes were being made in the same tree - so the title's place on the screen, its fade, the action bar's line and the
+  stacking of the bars are unverified by eye, and no frame has been read.
+
+## Display entities (block, item, text) and the entity a mod spawns
+
+`world/display.hpp`, `src/world/display.cpp` (the data, the transformation's maths and the list) and `src/game/game_session_displays.cpp` (the tick and
+the drawing). The game's `Display` is an entity that draws nothing of itself: it carries a transformation (a translation, a left rotation, a scale and a
+right rotation) and one of three payloads — a block state (`BlockDisplay`), an item (`ItemDisplay`) or a component of text (`TextDisplay`). They are the
+cheapest thing a server, a datapack or a mod can put in the world by the hundred, so Falcon has them, and a mod can spawn them by the thousand.
+
+* **The transformation** (`Display.Transformation`): applied `translate * leftRotation * scale * rightRotation` about the display's position, the
+  rotations as quaternions (the game's own `Quaternionf`, so the data's `left_rotation`/`right_rotation` go in as they are). An update can ask for the
+  change to be eased over some ticks (`transformation_interpolation_duration`): `Display.interpolateDisplay` between where the display is drawn and
+  where it is going, translation and scale lerped, both rotations slerped the shorter way round. A display with a duration of 0 jumps, which is what a
+  hologram does. Positions are interpolated between ticks the way every entity's are here (`xo..x`), not with the game's position-interpolation
+  handler: the two are separate fields in the game and there is only the per-tick easing here.
+* **A block display** draws the block state's own model — the state's model, not the block's item, so stairs, slabs and a turned log are right — each
+  face lit by the way it looks (the mesher's own `faceShade`) and tinted by the biome where it stands (`BlockModels::tintColor`, so grass and leaves
+  are green and not white). Air and the two fluids draw nothing. Model variants that a blockstate chooses between by position (a fence's post) use the
+  first alternative, since a display has no chunk position to weigh.
+* **An item display** draws the item's model the way the item model's own display context says: `fixed` (the default of the game's `ItemDisplay`,
+  stood up as if in a frame), `ground` (flat), `head`, `gui`, and the four hand contexts. It is the same model the hand and the inventory use
+  (`HandRenderer::displayModel`), resolved *for that context* so a spear or a compass gives what the game would give there. A context the model file
+  says nothing about is drawn with no transform at all (`ItemDisplayContext.NONE`).
+* **A text display** draws the font's own glyphs (the GUI's font and atlas, `Font::glyph`) as quads on a plane, through the world's sprite pass: no
+  second text renderer, just a matrix. The text's own space is pixels, scaled by 1/40 and flipped upright as `TextDisplayRenderer` does; lines break at
+  `\n` and wrap at the display's line width (between words, not between characters as the game does when one word is wider), and the block of lines is
+  centred on the display. The background is a rectangle one pixel around the text, drawn a pixel behind it, its alpha multiplied by the text's opacity;
+  the drop shadow is the same glyphs a pixel right and down in a quarter-dark colour. `see through` draws the text with the depth test off.
+* **Billboard**: `fixed` keeps the display's own rotation; `vertical` turns about the world's vertical axis only; `horizontal` tips about the horizontal
+  one; `center` faces the camera both ways. It is built from where the camera is rather than from the game's yaw and pitch conventions, and is applied
+  after the display's own transformation (the game multiplies it onto the pose that transformation has already built).
+* **Light**: a block or item display takes the sky and block light where it stands (or the `brightness` it was given). A text display's glyphs go
+  through the sprite pass, which has one light for the whole frame, so the text is drawn at full sky light and stays readable in a dark room where
+  the game would dim it.
+* **The entity a mod spawns** (`DisplayKind::Mod`) is Falcon's own, not the game's: a model (an item, a block, or nothing), a scale of its own, a yaw
+  of its own, and a per-tick callback the mod owns. `spawnDisplay`, `updateDisplay`, `moveDisplay`, `removeDisplay`, `clearDisplays` and `findDisplay`
+  on `GameSession` are what a mod reaches it by. **Nothing of this is saved**: `world_save.dat` keeps the player, the items and the block edits, so a
+  display is gone when the world is closed, and a mod that wants its displays back is the one that spawns them again. They are stashed per dimension
+  while the game runs (a display belongs to the level it was summoned in, as the game's entities do).
+* Not drawn: the display's own shadow (`shadow_radius`/`shadow_strength`), its `width`/`height` box, its `glow_color_override` and the vanilla
+  custom name above it. `billboard` applies to text displays only, as in the game.
+* Test aid: `FALCON_TEST_DISPLAYS=1` puts one of each kind three blocks in front of the player once the world is ready — a turned oak log, a diamond
+  sword in `fixed`, a text display that faces the camera, and a mod entity (a half-size diamond) that spins through its own per-tick callback — and
+  logs where each went. A comma list of `block`, `item`, `text` and `mod` puts only those down, which is what a capture compares against the same
+  frame without it.
+* Checked: `falcon_logic_tests` (`test_logic_displays.cpp`) checks the quaternion's rotation, the order the four parts compose in, the interpolation at
+  both ends and the middle, the shorter-way slerp, the billboard's three axes, and the list (ids, update with and without a duration, move, remove,
+  setDisplays). **Not checked**: nothing has been built, run or captured yet — this was written while other changes were being made in the same tree.
+  Whether the drawings land where the game puts them, the text's size and centring, the background's 1/40 scale, and the look of a billboard is not
+  verified by eye. The game's own 26.3 code could not be compared with: its jar is not unpacked on this PC (the assets and the exported data tables
+  are), so the composition order, the interpolation and the billboard's nesting are from the game's documented behaviour, not from its bytecode.
