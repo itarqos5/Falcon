@@ -51,6 +51,26 @@ struct PhysicsPlayer {
     bool hurtable = false;
 };
 
+// How many blocks of a mod that tick every game tick are answered in one tick. A machine is a few blocks; a hundred machines, each a few blocks, still fit. More
+// than this near the player take turns (a rotating slice), so a field of a thousand of them cannot eat a frame.
+inline constexpr int kMaxModBlockTicksPerTick = 256;
+// How often the blocks near the player are looked over again, in game ticks, to find the machines that arrived some other way (a save that was loaded, a command).
+inline constexpr int kModTickRescanTicks = 200;
+
+// A block of a mod that ticks every game tick (BlockBehaviours: ticksEveryTick): the client answers the mod for each one near the player, and the mod's own callback
+// runs here (it may change the world through the client's own setBlock, which comes back through blockPlaced). Null: no mod block ticks.
+struct ModBlockTickHost {
+    // `blockIndex` is an index into BlockRegistry::blocks(); (x, y, z) is where the block is.
+    std::function<void(int blockIndex, int x, int y, int z)> tick;
+};
+
+// A living thing an explosion can hurt, as the physics sees it: its number (a mob's id), its box and where its eyes are.
+struct PhysicsEntity {
+    int id = 0;
+    Aabb box;
+    double eyeY = 0.0;
+};
+
 // The things that happen to blocks by themselves, as the game does them: blocks that fall, fire that burns and spreads (and starts from lava), TNT that burns and
 // explodes and sets off the TNT near it. It works on the player's world through the callbacks of Host, so every change tells the neighbours and the renderer.
 class BlockPhysics {
@@ -66,6 +86,10 @@ public:
         // waters farmland and puts fire out. Unset: no weather (a world with none, or a test).
         std::function<bool(int, int, int)> rainsAt;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
+        // The living things near an explosion besides the player (the mobs), and what it does to one: hurt it by `damage` and add
+        // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.
+        std::function<std::vector<PhysicsEntity>()> entities;
+        std::function<void(int id, float damage, double pushX, double pushY, double pushZ)> hurtEntity;
         std::function<void()> beginBatch, endBatch;                                               // many block changes at once (an explosion)
     };
 
@@ -90,8 +114,9 @@ public:
     bool boneMeal(int x, int y, int z);
     // TntBlock.prime: the block at (x, y, z) is replaced by primed TNT (the caller has already taken the block away).
     void primeTnt(int x, int y, int z, int fuse = 80);
-    // A TNT-sized explosion at a point (power 4 for TNT).
-    void explode(double x, double y, double z, float radius);
+    // An explosion at a point, as ServerExplosion does it. `radius` is the game's power: a TNT is 4, a creeper 3, a charged creeper 6. `fire` is the
+    // game's own fire flag (Level.explode): when it is set, a third of the blocks the bang blew up catch fire. Returns how many blocks it destroyed.
+    int explode(double x, double y, double z, float radius, bool fire = false);
 
     // Another dimension: what was falling, burning or waiting to tick is of the one that was left.
     void reset() {
@@ -99,6 +124,9 @@ public:
         tnt_.clear();
         due_.clear();
         queued_.clear();
+        modTickPositions_.clear();
+        modTickCursor_ = 0;
+        nextModRescan_ = 0;
     }
     [[nodiscard]] const std::vector<FallingBlock>& fallingBlocks() const { return falling_; }
     [[nodiscard]] const std::vector<PrimedTnt>& primedTnt() const { return tnt_; }
@@ -116,6 +144,10 @@ public:
     // The game rule randomTickSpeed (3): how many blocks of each section get a random tick every game tick.
     void setRandomTickSpeed(int speed) { randomTickSpeed_ = std::max(0, speed); }
     [[nodiscard]] int randomTickSpeed() const { return randomTickSpeed_; }
+    // The blocks of a mod that tick every game tick answer here (a machine): at most kMaxModBlockTicksPerTick of them a tick, those near the player.
+    void setModBlockTickHost(ModBlockTickHost host) { modTicker_ = std::move(host); }
+    // How many of them are known right now (a test aid: a placed machine is one).
+    [[nodiscard]] std::size_t modBlocksTicking() const { return modTickPositions_.size(); }
 
 private:
     void schedule(int x, int y, int z, int delay);
@@ -128,9 +160,18 @@ private:
     void checkBurnOut(int x, int y, int z, int chance, int age);
     void lavaRandomTick(int x, int y, int z);
     void growthRandomTick(int x, int y, int z, Block b);  // grass, leaves, crops, cane, farmland, saplings (random_ticks.cpp)
+    // What a random tick does to a block a mod registered, by the one kind of growable thing it declared (random_ticks.cpp).
+    void modGrowthRandomTick(int x, int y, int z, Block b, const ModBlockBehaviour& mod);
+    // LeavesBlock.randomTick: no log within six blocks (through the leaves) and it rots away, giving what `drops` says (random_ticks.cpp).
+    void decayLeaves(int x, int y, int z, Block b);
     // SaplingBlock.growTree: the tree of that species, four to six logs and their leaves, if there is room (random_ticks.cpp).
     void growSaplingTree(int x, int y, int z, Block b);
+    void growTree(int x, int y, int z, const std::string& species);
     void randomTicks();
+    // The blocks of a mod that tick every game tick: the ones the place hook saw, and a look over the chunks near the player now and then for the rest.
+    void modBlockTicks();
+    void rescanModTickBlocks();
+    [[nodiscard]] bool isEveryTickBlock(Block b) const;
     [[nodiscard]] bool isFree(Block b) const;
     [[nodiscard]] bool canBurn(Block b) const;
     [[nodiscard]] bool fireCanSurvive(Block fire, int x, int y, int z, const Reader& at) const;
@@ -159,6 +200,10 @@ private:
     int randomTickSpeed_ = 3;
     bool tntExplodes_ = true;
     int fireSpreadRadius_ = 128;
+    ModBlockTickHost modTicker_;
+    std::set<std::array<int, 3>> modTickPositions_;  // where a mod block that ticks every game tick stands
+    std::size_t modTickCursor_ = 0;                  // where the last tick's slice began (the rest get their turn next)
+    long long nextModRescan_ = 0;
 };
 
 }  // namespace falcon

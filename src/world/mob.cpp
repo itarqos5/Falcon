@@ -1091,15 +1091,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                     const float amount = blast(in.player[0], in.player[1] + static_cast<double>(in.playerHeight) / 2.0, in.player[2]);
                     if (amount > 0.0f) host_.hurtPlayer(amount, ex, ez, 0.4f);
                 }
-                for (Mob& other : mobs_) {  // the others near it feel it too (Explosion.hurtEntities)
-                    if (&other == &m || other.dead()) continue;
-                    const float amount = blast(other.x, other.y + static_cast<double>(other.height) / 2.0, other.z);
-                    if (amount <= 0.0f) continue;
-                    const double bx = other.x - ex, bz = other.z - ez;
-                    const float impact = static_cast<float>(std::max(0.0, 1.0 - std::sqrt(bx * bx + bz * bz) / kReach));
-                    other.invulnerable = 0;
-                    hurt(other.id, amount, ex, ez, impact * 1.5f, false);
-                }
+                // The other mobs near it are hurt by the explosion itself (BlockPhysics::explode, Explosion.hurtEntities, which asks the client for the
+                // living things around): doing it here as well would hit each of them twice.
                 return;
             }
         }

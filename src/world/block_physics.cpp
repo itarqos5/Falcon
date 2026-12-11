@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 #include <cmath>
 #include <numbers>
@@ -37,6 +38,7 @@ void BlockPhysics::tick() {
         runScheduled(pos[0], pos[1], pos[2]);
     }
     randomTicks();
+    modBlockTicks();
     for (FallingBlock& e : falling_) tickFalling(e);
     falling_.erase(std::remove_if(falling_.begin(), falling_.end(), [](const FallingBlock& e) { return e.id < 0; }), falling_.end());
     // (an explosion may add more TNT while this runs: go by index)
@@ -80,19 +82,102 @@ void BlockPhysics::randomTicks() {
                     const Block sampled = section->at(lx, ly, lz);
                     const StateInfo& info = registry_.state(sampled);
                     if (info.has(kStateLava)) lavaRandomTick((cx + dx) * 16 + lx, kMinY + s * 16 + ly, (cz + dz) * 16 + lz);
-                    else if (info.has(kStateRandomTicks)) growthRandomTick((cx + dx) * 16 + lx, kMinY + s * 16 + ly, (cz + dz) * 16 + lz, sampled);
+                    else if (info.has(kStateRandomTicks) || behaviours_->randomTicks(static_cast<int>(info.block)))
+                        growthRandomTick((cx + dx) * 16 + lx, kMinY + s * 16 + ly, (cz + dz) * 16 + lz, sampled);
                 }
             }
         }
     }
 }
 
+// The blocks of a mod that tick every game tick (a machine). Where one stands is kept as it is placed; the chunks near the player are looked over now and then
+// for the ones that came in another way (a save that was loaded, a command). At most kMaxModBlockTicksPerTick answer a tick: more than that take turns, so a
+// field of a thousand machines cannot eat the frame.
+void BlockPhysics::modBlockTicks() {
+    if (!behaviours_->anyEveryTickBlock()) return;
+    if (modTicker_.tick) {
+        if (time_ >= nextModRescan_) {
+            nextModRescan_ = time_ + kModTickRescanTicks;
+            rescanModTickBlocks();
+        }
+    }
+    // A block that is gone, or is another block now, is forgotten before anyone is asked about it (a callback may break one as it runs).
+    for (auto it = modTickPositions_.begin(); it != modTickPositions_.end();) {
+        it = isEveryTickBlock(block((*it)[0], (*it)[1], (*it)[2])) ? std::next(it) : modTickPositions_.erase(it);
+    }
+    if (!modTicker_.tick || modTickPositions_.empty()) return;
+    const std::size_t total = modTickPositions_.size();
+    const std::size_t count = std::min<std::size_t>(total, static_cast<std::size_t>(kMaxModBlockTicksPerTick));
+    const std::size_t start = modTickCursor_ % total;
+    std::vector<std::array<int, 3>> batch;
+    batch.reserve(count);
+    auto it = std::next(modTickPositions_.begin(), static_cast<std::ptrdiff_t>(start));
+    for (std::size_t i = 0; i < count; ++i) {
+        batch.push_back(*it);
+        if (++it == modTickPositions_.end()) it = modTickPositions_.begin();
+    }
+    modTickCursor_ = (start + count) % total;  // (the slice after this one next tick; the set may grow or shrink while the callbacks run)
+    for (const std::array<int, 3>& pos : batch) {
+        const int index = registry_.state(block(pos[0], pos[1], pos[2])).block;
+        if (!behaviours_->ticksEveryTick(index)) continue;  // (an earlier callback this tick took it away)
+        modTicker_.tick(index, pos[0], pos[1], pos[2]);
+    }
+}
+
+// A look over the chunks near the player (the ones the random ticks use) for a mod block that ticks every game tick, for the ones the place hook did not see.
+// Only a section that holds such a block is unpacked, and no more than 4096 of them are found a look: the point is to catch a saved machine, not to sweep the world.
+void BlockPhysics::rescanModTickBlocks() {
+    if (!host_.player) return;
+    static constexpr int kMaxFound = 4096;
+    const PhysicsPlayer player = host_.player();
+    const int cx = chunkOf(blockFloor((player.box.minX + player.box.maxX) * 0.5));
+    const int cz = chunkOf(blockFloor((player.box.minZ + player.box.maxZ) * 0.5));
+    std::size_t found = 0;
+    for (int dz = -kRandomTickChunks; dz <= kRandomTickChunks && found < kMaxFound; ++dz) {
+        for (int dx = -kRandomTickChunks; dx <= kRandomTickChunks && found < kMaxFound; ++dx) {
+            const Chunk* chunk = level_.chunk({cx + dx, cz + dz});
+            if (chunk == nullptr) continue;
+            for (int s = 0; s < kSectionCount; ++s) {
+                const SectionPtr& section = chunk->sections[static_cast<std::size_t>(s)];
+                if (!section || section->isUniform()) continue;  // (a section of one block would be 4096 machines: not worth unpacking)
+                // The palette of a Nibble/Byte section says whether any of it is a ticking mod block, without unpacking a block of it.
+                bool candidate = false;
+                for (const Block entry : section->palette) {
+                    if (behaviours_->ticksEveryTick(registry_.state(entry).block)) {
+                        candidate = true;
+                        break;
+                    }
+                }
+                if (!candidate && section->packing == Packing::Wide) {
+                    for (int i = 0; i < kSectionVolume; ++i) {
+                        if (behaviours_->ticksEveryTick(registry_.state(section->atIndex(i)).block)) {
+                            candidate = true;
+                            break;
+                        }
+                    }
+                }
+                if (!candidate) continue;
+                for (int i = 0; i < kSectionVolume && found < kMaxFound; ++i) {
+                    const Block b = section->atIndex(i);
+                    if (!behaviours_->ticksEveryTick(registry_.state(b).block)) continue;
+                    const int lx = i & 15, lz = (i >> 4) & 15, ly = (i >> 8) & 15;
+                    modTickPositions_.insert({(cx + dx) * 16 + lx, kMinY + s * 16 + ly, (cz + dz) * 16 + lz});
+                    ++found;
+                }
+            }
+        }
+    }
+}
+
+bool BlockPhysics::isEveryTickBlock(Block b) const { return behaviours_->ticksEveryTick(registry_.state(b).block); }
+
 // ---------------------------------------------------------------------------------------------------------------
 // Blocks that fall
 
 bool BlockPhysics::isFree(Block b) const {
     const StateInfo& s = registry_.state(b);
-    return s.has(kStateAir) || behaviours_->isFire(s.block) || s.has(kStateLiquid) || s.has(kStateReplaceable);  // FallingBlock.isFree
+    return s.has(kStateAir) || behaviours_->isFire(s.block) || s.has(kStateLiquid) || s.has(kStateReplaceable) ||
+           behaviours_->replaceable(s.block);  // (the last: a mod block that said a falling block may pass through it)  // FallingBlock.isFree
 }
 
 bool BlockPhysics::touchesWater(int x, int y, int z, const Reader& at) const {
@@ -193,7 +278,7 @@ void BlockPhysics::landFalling(FallingBlock& e) {
     e.vy *= -0.5;
     e.vz *= 0.7;
     const Block there = block(bx, by, bz);
-    const bool canBeReplaced = registry_.isAir(there) || registry_.state(there).has(kStateReplaceable);
+    const bool canBeReplaced = registry_.isAir(there) || registry_.state(there).has(kStateReplaceable) || behaviours_->replaceable(registry_.state(there).block);
     const bool freeBelow = isFree(block(bx, by - 1, bz)) && (!powder || !inWater);
     if (e.cancelDrop) {
         if (host_.sound) host_.sound("block.anvil.destroy", 1.0f, 0.9f + nextFloat() * 0.1f, e.x, e.y, e.z);
@@ -219,6 +304,9 @@ void BlockPhysics::landFalling(FallingBlock& e) {
 void BlockPhysics::blockPlaced(int x, int y, int z) {
     const Block b = block(x, y, z);
     const int index = registry_.state(b).block;
+    // A machine of a mod ticks from where it stands (and stops when another block takes its place).
+    if (behaviours_->ticksEveryTick(index)) modTickPositions_.insert({x, y, z});
+    else modTickPositions_.erase({x, y, z});
     if (behaviours_->isFallable(index)) {
         schedule(x, y, z, 2);
         if (behaviours_->isConcretePowder(index) && touchesWater(x, y, z, [this](int a, int c, int d) { return block(a, c, d); })) {
@@ -536,8 +624,9 @@ float BlockPhysics::seenPercent(double cx, double cy, double cz, const Aabb& box
 
 // ServerExplosion: rays leave the centre through a 16 x 16 x 16 grid, losing strength to the blocks they pass; every block they still reach with strength left is
 // destroyed (and drops what its loot table says: TNT does not thin its drops out). TNT among them is set off with a short fuse. What stands near is hurt and
-// thrown, the closer the more, the less so behind cover.
-void BlockPhysics::explode(double cx, double cy, double cz, float radius) {
+// thrown, the closer the more, the less so behind cover. `fire` is Explosion.finalizeExplosion's own flag: a third of the cells it cleared, with ground under them,
+// are left burning.
+int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fire) {
     std::set<std::array<int, 3>> destroyed;
     for (int j = 0; j < 16; ++j) {
         for (int k = 0; k < 16; ++k) {
@@ -589,6 +678,19 @@ void BlockPhysics::explode(double cx, double cy, double cz, float radius) {
             if (host_.pushPlayer) host_.pushPlayer(dx * impact, dy * impact, dz * impact);
         }
     }
+    // The other living things near (Explosion.hurtEntities): hurt by how much of the bang they caught, and thrown the same way as the player.
+    if (host_.entities && host_.hurtEntity) {
+        for (const PhysicsEntity& e : host_.entities()) {
+            const double ex = (e.box.minX + e.box.maxX) * 0.5, ez = (e.box.minZ + e.box.maxZ) * 0.5;
+            // The distance first: seenPercent walks a grid of rays over the box, and most of the world's mobs are nowhere near this bang.
+            const double reachX = ex - cx, reachY = e.box.minY - cy, reachZ = ez - cz;
+            if (std::sqrt(reachX * reachX + reachY * reachY + reachZ * reachZ) > static_cast<double>(diameter)) continue;
+            double dx, dy, dz;
+            float impact;
+            if (!affect(ex, e.box.minY, ez, e.eyeY, seenPercent(cx, cy, cz, e.box), dx, dy, dz, impact) || impact <= 0.0f) continue;
+            host_.hurtEntity(e.id, static_cast<float>(static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f)), dx * impact, dy * impact, dz * impact);
+        }
+    }
     // Dropped items (the bigger bangs destroy them) and other TNT (thrown about).
     for (ItemEntity& item : items_.items()) {
         double dx, dy, dz;
@@ -613,6 +715,7 @@ void BlockPhysics::explode(double cx, double cy, double cz, float radius) {
     // The blocks, in random order.
     std::vector<std::array<int, 3>> order(destroyed.begin(), destroyed.end());
     std::shuffle(order.begin(), order.end(), rng_);
+    int cleared = 0;
     if (host_.beginBatch) host_.beginBatch();
     for (const std::array<int, 3>& pos : order) {
         const Block b = block(pos[0], pos[1], pos[2]);
@@ -628,9 +731,24 @@ void BlockPhysics::explode(double cx, double cy, double cz, float radius) {
             }
         }
         if (host_.setBlock) host_.setBlock(pos[0], pos[1], pos[2], Block::Air);
+        ++cleared;
+    }
+    // The fire it leaves (Explosion.finalizeExplosion): a third of the cells it cleared, with something solid under them, burn. It goes through the
+    // world's own block change, so a fire that cannot stand there does not stay (the neighbours are told either way).
+    if (fire && host_.setBlock) {
+        for (const std::array<int, 3>& pos : order) {
+            if (nextInt(3) != 0) continue;
+            const int x = pos[0], y = pos[1], z = pos[2];
+            if (!registry_.isAir(block(x, y, z))) continue;
+            const Block under = block(x, y - 1, z);
+            if (!registry_.state(under).has(kStateFullCollision) && !registry_.state(under).has(kStateOpaqueCube)) continue;
+            if (!canPlaceFireAt(x, y, z)) continue;
+            host_.setBlock(x, y, z, fireStateAt(x, y, z));
+        }
     }
     if (host_.endBatch) host_.endBatch();
     if (host_.sound) host_.sound("entity.generic.explode", 4.0f, (1.0f + (nextFloat() - nextFloat()) * 0.2f) * 0.7f, cx, cy, cz);
+    return cleared;
 }
 
 }  // namespace falcon
