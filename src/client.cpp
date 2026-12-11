@@ -12,6 +12,7 @@
 #include "falcon/gfx/gui_renderer.hpp"
 #include "falcon/gfx/panorama_renderer.hpp"
 #include "falcon/gfx/shader_pipeline.hpp"
+#include "falcon/packs/mod_packs.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/shaderpacks/iris_programs.hpp"
 #include "falcon/shaderpacks/iris_uniforms.hpp"
@@ -251,6 +252,10 @@ int Client::run() {
     }
     std::shared_ptr<wasm::ModHost> wasmMods = std::make_shared<wasm::ModHost>(wasmModFolders, gameDir / "config");
     wasmMods->scan();  // (before the key binds are made, so that the mods' own keys are in them)
+    // A mod may ship its own pictures, models and words in <mods>/<modid>/ beside its module (a resource pack: pack.mcmeta and assets/). The store reads those folders once
+    // here and again whenever a mod is switched on or off; what it vouches for is listed in Resource Packs and laid over the player's packs (ModPackStore).
+    ModPackStore::instance().setFolders(wasmModFolders, gameDir / "config");
+    ModPackStore::instance().scan();
     std::future<std::shared_ptr<jvm::ModHost>> modHostStart = std::async(std::launch::async, [modsDir, gameDir] {
         if (std::getenv("FALCON_NO_MODS") != nullptr) return std::shared_ptr<jvm::ModHost>();
         return std::make_shared<jvm::ModHost>(modsDir, gameDir);
@@ -368,9 +373,17 @@ int Client::run() {
                               r.events.size(), r.error.empty() ? "" : ", stopped: ", r.error.c_str());
         }
         modPacks = modHost->resourcePacks();
-        Language::setModNamespaces(modHost->namespaces());
-        resources.setPacks(modPacks);                       // (their assets, under the packs the player selects)
-        language.mergeMods(resources, gameOptions.language);  // (their translations)
+        resources.setPacks(modPacks);  // (their assets, under the packs the player selects)
+    }
+    // The namespaces the mods translate in, both kinds: what the VM mods bring from their jars, and the mods that ship a pack of their own (assets/<modid>/lang/...). Their
+    // files are merged into every language from here on (Language::setModNamespaces), and into the one loaded already.
+    {
+        std::vector<std::string> modNamespaces = modHost ? modHost->namespaces() : std::vector<std::string>{};
+        for (const std::string& ns : ModPackStore::instance().namespaces()) {
+            if (std::find(modNamespaces.begin(), modNamespaces.end(), ns) == modNamespaces.end()) modNamespaces.push_back(ns);
+        }
+        Language::setModNamespaces(modNamespaces);
+        if (!modNamespaces.empty()) language.mergeMods(resources, gameOptions.language);
     }
     // The mods' keys (both kinds) go into the game's key table in one go, before the player's own bindings are read over them.
     {
@@ -481,8 +494,8 @@ int Client::run() {
     // <.minecraft>/resourcepacks.
     // (and in Falcon's own folder, %LOCALAPPDATA%\\Falcon\\resourcepacks, which is made here like the game makes its own at startup so that there is a place to put them)
     std::vector<std::filesystem::path> extraPackFolders;
-    // A Falcon mod may bring its own pictures and models in <mods>/<modid>/ (a resource pack: pack.mcmeta and assets/), which then shows up in Resource Packs.
-    extraPackFolders.push_back(modsDir);
+    // The packs a mod ships in <mods>/<modid>/ are not a folder of the player's: they are found, checked and listed by ModPackStore (read above), because they go with the
+    // mod, sit over the player's packs and cannot be reordered - a pack folder here would be one the player could move, take off, or copy in without the mod.
     if (const auto falconDir = falconDataDir(); falconDir && !options_.gameDir) {
         extraPackFolders.push_back(*falconDir / "resourcepacks");
         std::error_code ignored;
@@ -542,10 +555,18 @@ int Client::run() {
     };
     memStage("resource pack list");
 
-    // Applies a new pack selection in the background; update() below swaps it in between frames.
+    // Applies a new pack selection in the background; update() below swaps it in between frames. The language namespaces are asked for again with every request, so that a
+    // mod's translations are there when its pack comes or goes while the game runs.
     ResourceReloader reloader(ReloadTargets{resources, packs, language, font, textures, sprites,
                                             panoramaRenderer, splashes, sounds, !options_.keepJavaEdition,
-                                            gameOptions.language, modPacks});
+                                            gameOptions.language, modPacks,
+                                            [modHost] {
+                                                std::vector<std::string> namespaces = modHost ? modHost->namespaces() : std::vector<std::string>{};
+                                                for (const std::string& ns : ModPackStore::instance().namespaces()) {
+                                                    if (std::find(namespaces.begin(), namespaces.end(), ns) == namespaces.end()) namespaces.push_back(ns);
+                                                }
+                                                return namespaces;
+                                            }});
     int framebufferNowW = options_.width;  // the window's current size, for the GUI Scale button's range
     int framebufferNowH = options_.height;
     ScreenServices services{language, font, panorama, gameOptions, sounds, music, packs, {}, gameDir, {}, {},
@@ -584,7 +605,9 @@ int Client::run() {
     GameUiContext gameUi(services);  // what the UI library needs from the game
     navigator.setUi(gameUi);
     services.packsChanged = [&] { reloader.request(gameOptions.resourcePacks, gameOptions.language); };
-    if (!gameOptions.resourcePacks.empty()) reloader.request(gameOptions.resourcePacks, gameOptions.language);  // the saved selection
+    // The saved selection, with the packs the mods ship and a server's over it. Asked for even when the player has selected nothing: without that a mod's pack would only
+    // load the first time the Resource Packs screen is closed. request() sees that the stack is already the one on (the mods' assets, and the game's) and does nothing then.
+    reloader.request(gameOptions.resourcePacks, gameOptions.language);
     applyShaderPack();  // the saved shader pack (compiled now, before the first world)
 
     // The world being played (null in the menus). Declared before the screens: they hold a pointer to it, so they

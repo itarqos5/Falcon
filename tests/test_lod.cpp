@@ -652,7 +652,7 @@ void testLodStore() {
 int main() {
     std::printf("lod tests\n");
     // A registry with a leaf block (makeMinimal has none), so the summary extractor's tree path is tested too.
-    std::vector<falcon::ExtraBlock> extra{{"oak_leaves", 0.0f, 0.0f, 0, false, true, "grass"}};
+    std::vector<falcon::ExtraBlock> extra{{"oak_leaves", 0.0f, 0.0f, 0, false, true, "grass", {}}};
     falcon::installBlockRegistry(falcon::BlockRegistry::extended(*falcon::BlockRegistry::makeMinimal(), extra));
     testFlatSea();
     testStepInTheGround();

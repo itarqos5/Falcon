@@ -13,6 +13,7 @@
 #include "falcon/game/screen_services.hpp"
 #include "falcon/game/hotbar_hud.hpp"
 #include "falcon/game/mining.hpp"
+#include "falcon/game/mod_player.hpp"
 #include "falcon/game/overlays.hpp"
 #include "falcon/game/survival_hud.hpp"
 #include "falcon/net/multiplayer_client.hpp"
@@ -23,6 +24,7 @@
 #include "falcon/game/remote_menu.hpp"
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/render/particle_system.hpp"
+#include "falcon/render/particle_emitters.hpp"
 #include "falcon/render/player_body.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/world/minecart.hpp"
@@ -35,7 +37,9 @@
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/xp_orb.hpp"
 #include "falcon/world/display.hpp"
+#include "falcon/world/mod_entity.hpp"
 #include "falcon/world/mob.hpp"
+#include "falcon/world/mod_world.hpp"
 #include "falcon/platform/window.hpp"
 #include "falcon/render/block_icons.hpp"
 #include "falcon/render/block_models.hpp"
@@ -84,6 +88,7 @@ namespace falcon {
 // second (see Player); between ticks the camera shows the interpolated position. A paused game does not tick.
 class GameSession {
     friend struct CommandRunner;
+    friend class ModPlayer;
 
 public:
     GameSession(ScreenServices& services, const ResourceManager& resources, Window& window, const LevelInfo& info);
@@ -190,7 +195,18 @@ public:
     [[nodiscard]] WorldRenderer& renderer() { return renderer_; }
     // The particles of this world: what a mod asks for a burst of them (ParticleSystem::spawn, the game's ParticleEngine.add).
     [[nodiscard]] ParticleSystem& particles() { return particles_; }
+    // The emitters of this world: a place a mod makes that keeps putting particles out, one tick after another (render/particle_emitters.hpp). They are the
+    // session's own and go where the world goes, so a mod's emitter survives a portal even though the particles themselves do not.
+    [[nodiscard]] ParticleEmitters& emitters() { return emitters_; }
     [[nodiscard]] const std::optional<BlockHit>& target() const { return target_; }
+
+    // ---- what a mod may see and change of the player, and what it keeps for a world (game/mod_player.cpp) ----
+    // The player as a mod sees them (game/mod_player.hpp): the same health, inventory and position the game itself uses, and every write goes through the
+    // game's own rules (hurt, addExperience, Inventory, the loading screen of a teleport). A world a server owns is never written.
+    [[nodiscard]] ModPlayer modPlayer() { return ModPlayer(*this); }
+    // The mods' own data for the world that is open (world/world_save.hpp): by mod id a small key/value store, saved with the world and kept per dimension
+    // like the things lying about in it. What a mod keeps between runs is not this: that stays in config/<modid>.json.
+    [[nodiscard]] ModWorldStore& modData() { return modData_; }
 
     // ---- items ----
     [[nodiscard]] Inventory& inventory() { return inventory_; }
@@ -283,6 +299,10 @@ public:
     // FALCON_TEST_MINECART=minecart[,ride]: a cart put down on a rail in front of the player (and boarded, with `ride`). False for a name
     // that is not a minecart.
     bool spawnTestMinecart(const std::string& type, bool ride);
+    // FALCON_EMITTER=<shape>:<name>:<rate>:<seconds>[:<radius>[:<speed>[:<motion>[:<pull>[:<gravity>]]]]]: an emitter of that particle hung in front of the
+    // player once the world is ready, so a scripted capture can look at the shapes only an emitter makes (a ring, a cone, a column of smoke); a gravity of 0
+    // is the hovering cloud.
+    void startEmitterAid();
     // Everything thrown out of a menu or with Q (or lost at death) becomes an item in the world; this counts them.
     [[nodiscard]] int droppedCount() const { return droppedCount_; }
     // The items lying in the world.
@@ -302,6 +322,20 @@ public:
     void clearDisplays() { displays_.clear(); }
     [[nodiscard]] const std::vector<Display>& displays() const { return displays_.all(); }
     [[nodiscard]] Display* findDisplay(int id) { return displays_.find(id); }
+
+    // ---- mod entities (world/mod_entity.hpp): a real entity a mod summons, with a hitbox, health and physics of its own ----
+    // Unlike a display, one of these falls, is stopped by a block, is hit and may be saved with the world. Nothing of it is the game's: what a mod
+    // hears of its own entity (its step, the blows it takes, its death) comes through the list's host (ModEntities::setHost), which the mod API fills
+    // in. The list is the world's, per dimension, like the displays.
+    int spawnModEntity(ModEntity entity) { return modEntities_.spawn(std::move(entity)).id; }
+    [[nodiscard]] ModEntity* findModEntity(int id) { return modEntities_.find(id); }
+    bool removeModEntity(int id) { return modEntities_.remove(id); }
+    void clearModEntities() { modEntities_.clear(); }
+    [[nodiscard]] const std::vector<ModEntity>& modEntities() const { return modEntities_.all(); }
+    [[nodiscard]] ModEntities& modEntityList() { return modEntities_; }
+    // Player.attack on one of them: the blow the held item and the attack cooldown give (the same one a mob takes), the mod hearing of it first and
+    // being free to take it down or refuse it. Nothing happens for an id that is gone, or that is already dead.
+    bool attackModEntity(int id);
 
     // The mobs of this world (null on a server: its mobs are the server's).
     [[nodiscard]] Mobs* mobSim() { return mobSim_.get(); }
@@ -579,6 +613,31 @@ private:
     // FALCON_TEST_DISPLAYS (a test aid): one of each kind three blocks in front of the player, once the world is ready.
     void spawnTestDisplays();
 
+    // ---- mod entities (world/mod_entity.hpp) in a world of this computer (game_session_mod_entities.cpp) ----
+    // One game tick of every mod entity: its own step (the mod's, through the list's host), the lifetime, the fall and the blocks in the way.
+    void tickModEntities();
+    // The mod entities of this frame, in the pass that draws the other entities: a block's or an item's model placed by the entity's yaw and scale,
+    // or the boxes of the mod's own model posed by entity_draw as a mob's are.
+    void renderModEntities(const std::array<double, 3>& camPos);
+    // The nearest mod entity the line meets within `maxDistance` (its id, or -1): what the player's click hits.
+    [[nodiscard]] int modEntityUnderCrosshair(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
+    // The dimension's saved mod entities, and putting them back.
+    [[nodiscard]] std::vector<SavedModEntity> savedModEntities() const { return modEntities_.saved(); }
+    void loadModEntities(const std::vector<SavedModEntity>& entities) { modEntities_.loadSaved(entities); }
+    // FALCON_TEST_MOD_ENTITIES (a test aid): a row of mod entities in front of the player, one of each model kind, once the world is ready.
+    void spawnTestModEntities();
+    // A picture a mod names ("examplemod:textures/entity/blob.png"), from the resource packs (a mod's own folder is one: <mods>/<modid>/assets/...) and
+    // then, for a mod whose pack the player has not turned on, straight out of that folder. Null when it is not there (looked for once).
+    [[nodiscard]] const Texture2D* modEntityTexture(const std::string& location);
+    // A mod's own model made ready to draw: every box as entity_draw wants it, with the picture and the tint it is drawn with. Built once per model
+    // (modEntityModelKey), so a model is not cut into faces again every frame.
+    struct ModEntityPartDraw {
+        EntityPart part;
+        const Texture2D* texture = nullptr;
+        std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
+    };
+    [[nodiscard]] const std::vector<ModEntityPartDraw>& modEntityModel(const ModEntityModel& model);
+
     // ---- minecarts put down in a world of this computer (game_session_minecarts.cpp) ----
     struct LocalMinecart {
         MinecartBody body;
@@ -702,6 +761,8 @@ private:
         std::vector<SavedBoat> boats;
         std::vector<SavedMinecart> minecarts;
         std::vector<SavedHanging> hangings;
+        std::vector<SavedModEntity> modEntities;  // the mod entities of this dimension: the ones that asked to be saved come back with it
+        ModWorldData modData;  // what the mods keep in this dimension (the live store while the player is here, stashed when they travel)
         bool visited = false;
     };
     struct PortalFrame {
@@ -773,7 +834,11 @@ private:
     void wasmModKeyEvent(const KeyId& key, bool pressed);
     [[nodiscard]] wasm::ModBridge wasmBridge();
     // The mods, unless one is already running: a host call that comes back to the world (a mod placing a block, say) must not deliver an event into it again.
-    [[nodiscard]] wasm::ModHost* wasmMods();    void tickTime();  // the clock: a tick of the day, unless the game rule advance_time is off
+    [[nodiscard]] wasm::ModHost* wasmMods();
+    // What a mod may change and ask of the world (world/mod_world.hpp), made the first time it is asked for and then kept: every write of it goes
+    // through the systems that own the world, under the caps a mod cannot lift (game_session_mod_world.cpp).
+    [[nodiscard]] ModWorld& modWorld();
+    void tickTime();  // the clock: a tick of the day, unless the game rule advance_time is off
     void tickWeather();  // the weather: a tick of the cycle (unless advance_weather is off), the eased levels, the bolts and the rain's sound (game_session_weather.cpp)
     // The y of the highest block of a column that is not air (kMinY - 1 for a column of nothing, or one that is not loaded): where a bolt comes
     // down, and the ground a strike sets fire to.
@@ -844,6 +909,9 @@ private:
     std::shared_ptr<const worldgen::BiomeRegistry> remoteBiomes_;
     WorldRenderer renderer_;
     ParticleSystem particles_;  // the particles of this world (render/particle_system.hpp), ticked with it and drawn over it
+    ParticleEmitters emitters_;  // the places that keep putting particles out (render/particle_emitters.hpp), ticked just before the particles
+    bool emitterAidStarted_ = false;  // FALCON_EMITTER has been read once this session (a test aid, as FALCON_TEST_ANIMALS is)
+    ModWorldStore modData_;          // what the mods keep in the dimension that is open (world/world_save.hpp); the other two keep theirs in dims_
     Player player_;
 
     Inventory inventory_;
@@ -867,6 +935,12 @@ private:
     // A 1x1 white picture, made the first time a text display needs a background: the sprite pass draws quads with a picture, and a plain
     // colour is a quad of this.
     Texture2D displayQuadTexture_;
+    // The entities mods summoned into this world (world/mod_entity.hpp), and what it takes to draw them: the pictures their models name, the ones that
+    // were not there (looked for once), and each model cut into faces once (game_session_mod_entities.cpp).
+    ModEntities modEntities_;
+    std::map<std::string, std::unique_ptr<Texture2D>> modEntityTextures_;
+    std::set<std::string> modEntityTexturesMissing_;
+    std::map<std::string, std::vector<ModEntityPartDraw>> modEntityModels_;
     std::array<DimensionState, 3> dims_;
     int dimension_ = 0;
     Arrival arrival_;
@@ -1004,6 +1078,7 @@ private:
     double digClock_ = 0.0;
     std::shared_ptr<const BlockBehaviours> behaviours_;  // which blocks fall, burn or explode (null: the game files are missing)
     std::unique_ptr<BlockPhysics> physics_;              // falling blocks, fire, TNT
+    std::unique_ptr<ModWorld> modWorld_;                 // what a mod may change and ask of the world (made when it is first asked for)
     std::unique_ptr<Redstone> redstone_;                 // power, dust, repeaters, lamps, doors ...
     std::shared_ptr<const CommandTree> commands_;
     mutable std::map<std::string, std::vector<std::string>> registryNames_;  // the ids of a registry, for the argument checks and the suggestions

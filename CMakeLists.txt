@@ -399,6 +399,7 @@ add_library(falcon_core
     src/resource_reloader.cpp
     src/packs/pack_repository.cpp
     src/packs/pack_selection_model.cpp
+    src/packs/mod_packs.cpp
     src/packs/server_packs.cpp
     src/world/level_summary.cpp
     src/world/new_world.cpp
@@ -424,6 +425,7 @@ add_library(falcon_core
     src/world/item_entity.cpp
     src/world/xp_orb.cpp
     src/world/display.cpp
+    src/world/mod_entity.cpp
     src/world/day_cycle.cpp
     src/world/weather.cpp
     src/world/mob.cpp
@@ -450,6 +452,7 @@ add_library(falcon_core
     src/world/chunk_cache.cpp
     src/world/lod_store.cpp
     src/world/raycast.cpp
+    src/world/mod_world.cpp
     src/world/water_fog.cpp
     src/world/fluids.cpp
     src/render/block_models.cpp
@@ -464,6 +467,7 @@ add_library(falcon_core
     src/render/lod_renderer.cpp
     src/render/sprite_renderer.cpp
     src/render/particle_system.cpp
+    src/render/particle_emitters.cpp
     src/world/server_list.cpp
     src/worldgen/random.cpp
     src/worldgen/json_tree.cpp
@@ -563,10 +567,14 @@ add_library(falcon_core
     src/game/game_session_weather.cpp
     src/game/game_session_render.cpp
     src/game/game_session_displays.cpp
+    src/game/game_session_mod_entities.cpp
     src/game/fps_test.cpp
     src/game/game_session_debug.cpp
     src/game/game_session_mods.cpp
+    src/game/game_session_mod_world.cpp
     src/game/mod_content_apply.cpp
+    src/game/mod_registration.cpp
+    src/game/mod_player.cpp
     src/game/mods_screen.cpp
     src/game/item_render.cpp
     src/game/container_screen.cpp

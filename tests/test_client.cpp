@@ -78,6 +78,8 @@ int main() {
     test_pause_layout();
     test_resource_layers();
     test_pack_repository_and_model();
+    test_mod_pack_validation();
+    test_mod_pack_store_and_order();
     test_scroll_list();
     test_cycle_button();
     test_audio_devices();

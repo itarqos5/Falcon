@@ -191,6 +191,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderPotions(camPos);
         renderTestMobs(camPos);
         renderDisplays(camPos);  // the block, item and text displays, and the entities a mod spawned
+        renderModEntities(camPos);  // the entities a mod summoned, which the world moves: a block, an item or the mod's own boxes
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);

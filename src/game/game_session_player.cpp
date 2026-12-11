@@ -176,6 +176,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         tickEffects();
         if (ready_ && !remote_) itemEntities_.tick(renderer_.level(), [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); });  // (on a server the items are the server's: pumpRemote puts them there)
         if (ready_) tickDisplays();  // (a display is the client's own: a server's display entities come with its entities, and mods spawn theirs here)
+        if (ready_ && !remote_) tickModEntities();  // (the entities a mod summoned: theirs to move, the world's to stop and to hurt)
         if (ready_ && !remote_) tickXpOrbs();
         if (ready_ && !remote_) tickTime();
         if (ready_ && !remote_) tickWeather();
@@ -191,8 +192,12 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickPotions();
         if (ready_) tickContainers();
         // The particles, twenty times a second like the world they are in (ParticleEngine.tick): they fly, fall onto the blocks below them and go out. On a
-        // server too: what bursts there are the server's to ask for, but the particles themselves are the client's own.
-        if (ready_) particles_.tick(&renderer_.level());
+        // server too: what bursts there are the server's to ask for, but the particles themselves are the client's own. The emitters put this tick's particles
+        // in first, so that everything in the pool has moved the same number of times.
+        if (ready_) {
+            emitters_.tick(particles_);
+            particles_.tick(&renderer_.level());
+        }
         if (ready_) tickMods();
         // the end-of-tick packet goes out at the end of the tick, after the level has ticked, not with
         // the movement (which is sent before the level ticks). It is not held back until the world has

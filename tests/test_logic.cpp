@@ -1,4 +1,6 @@
 #include "test_logic.hpp"
+#include <cstdio>
+#include <exception>
 
 int g_logicFailures = 0;
 
@@ -26,8 +28,17 @@ int main() {
     testDispensers();
     testXpOrbs();
     testDisplays();
+    testModEntities();
     testParticles();
+    testParticlePhysics();
+    testParticleBatch();
+    testParticleEmitters();
     testOverlays();
+    testModPlayerClamp();
+    testModInventory();
+    testModWorldData();
+    testModWorld();
+    testModBlocks();
     if (g_logicFailures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_logicFailures);
         return 1;

@@ -245,6 +245,8 @@ void test_select_world_layout();
 void test_level_summary();
 void test_resource_layers();
 void test_pack_repository_and_model();
+void test_mod_pack_validation();
+void test_mod_pack_store_and_order();
 void test_scroll_list();
 void test_cycle_button();
 void test_audio_devices();

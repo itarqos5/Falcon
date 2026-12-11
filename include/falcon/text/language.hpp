@@ -19,6 +19,8 @@ public:
     static Language load(const ResourceManager& resources, std::string_view code);
     // The namespaces mods bring (assets/<namespace>/lang/<code>.json): their translations are merged into every language that is loaded from now on, and into this one by mergeMods.
     static void setModNamespaces(std::vector<std::string> namespaces);
+    // The same list. A mod may ship a sounds.json of its own beside its language files (assets/<namespace>/sounds.json), which SoundRegistry merges like the game's own.
+    [[nodiscard]] static std::vector<std::string> modNamespaces();
     void mergeMods(const ResourceManager& resources, std::string_view code);
 
     // Returns the translation, or the key itself when it is missing (like the game does).

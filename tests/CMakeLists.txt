@@ -1,7 +1,7 @@
 # Built only on request so ordinary builds stay fast:
 #   cmake --build --preset check        (builds falcon_tests and runs it)
 add_executable(falcon_tests EXCLUDE_FROM_ALL test_client.cpp test_client_core.cpp test_client_audio_zip_save.cpp test_client_options_world.cpp test_client_server_keys.cpp
-    test_client_mesh_player.cpp test_client_player_world.cpp test_client_mods.cpp test_client_shaderpacks.cpp test_client_chat.cpp)
+    test_client_mesh_player.cpp test_client_player_world.cpp test_client_mods.cpp test_client_shaderpacks.cpp test_client_chat.cpp test_client_mod_packs.cpp)
 target_link_libraries(falcon_tests PRIVATE falcon::core falcon_warnings)
 
 add_test(NAME falcon_tests COMMAND falcon_tests)
@@ -28,7 +28,7 @@ endif()
 add_test(NAME falcon_worldgen_chunk_tests COMMAND falcon_worldgen_chunk_tests)
 
 # Items, inventory, menu click rules, crafting recipes, creative tabs, item models (no OpenGL needed).
-add_executable(falcon_item_tests EXCLUDE_FROM_ALL test_items.cpp test_items_menus.cpp test_items_recipes_real.cpp)
+add_executable(falcon_item_tests EXCLUDE_FROM_ALL test_items.cpp test_items_menus.cpp test_items_recipes_real.cpp test_items_mod_content.cpp)
 target_link_libraries(falcon_item_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_item_tests COMMAND falcon_item_tests)
 
@@ -68,8 +68,12 @@ target_sources(falcon_logic_tests PRIVATE test_logic_weather.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_dispenser.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_xp_orbs.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_displays.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_mod_entities.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_particles.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_overlays.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_mod_player.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_mod_world.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_mod_blocks.cpp)
 target_link_libraries(falcon_logic_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_logic_tests COMMAND falcon_logic_tests)
 

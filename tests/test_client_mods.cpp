@@ -182,7 +182,7 @@ void test_mod_icons() {
 void test_mod_content_in_the_game() {
     const auto base = falcon::BlockRegistry::makeMinimal();
     const std::size_t baseStates = base->stateCount();
-    const auto blocks = falcon::BlockRegistry::extended(*base, {{"examplemod:ruby_block", 3.0f, 6.0f, 7, true, false, "amethyst_block"}, {"examplemod:glass", 0.3f, 0.3f, 0, false, true, "glass"}});
+    const auto blocks = falcon::BlockRegistry::extended(*base, {{"examplemod:ruby_block", 3.0f, 6.0f, 7, true, false, "amethyst_block", {}}, {"examplemod:glass", 0.3f, 0.3f, 0, false, true, "glass", {}}});
     CHECK(blocks->stateCount() == baseStates + 2);
     const auto ruby = blocks->findBlock("examplemod:ruby_block");
     const auto glass = blocks->findBlock("examplemod:glass");
@@ -196,7 +196,7 @@ void test_mod_content_in_the_game() {
         const falcon::StateInfo& clear = blocks->state(blocks->defaultState(*glass));
         CHECK(!clear.has(falcon::kStateOpaqueCube) && clear.has(falcon::kStateFullCollision) && clear.dampening == 0);
         // the same name twice is one block
-        CHECK(falcon::BlockRegistry::extended(*blocks, {{"examplemod:ruby_block", 1.0f, 1.0f, 0, false, false, "stone"}})->stateCount() == blocks->stateCount());
+        CHECK(falcon::BlockRegistry::extended(*blocks, {{"examplemod:ruby_block", 1.0f, 1.0f, 0, false, false, "stone", {}}})->stateCount() == blocks->stateCount());
 
         // the states after the game's have a full cube to collide with and to aim at
         const auto shapes = falcon::CollisionShapes::withCubes(*falcon::CollisionShapes::makeMinimal(*base), blocks->stateCount());

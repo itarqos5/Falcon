@@ -5,6 +5,7 @@
 #include "falcon/world/recipes.hpp"
 #include "falcon/util/log.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -87,9 +88,10 @@ void GameSession::connectChest(int x, int y, int z) {
 
 // A block that held items was taken away or turned into another block: what it held falls out (Containers.dropContents), and the other half of a double chest is a single chest again.
 void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z) {
-    if (!registry_->state(old).has(kStateBlockEntity) || registry_->state(old).block == registry_->state(now).block) return;
-    const StorageKind kind = storageKindOf(registry_->type(old).name);
-    if (kind == StorageKind::None) return;
+    if (registry_->state(old).block == registry_->state(now).block) return;
+    // A block a mod registered that holds items is not flagged as a block entity by the registry: its behaviour says it holds them.
+    const StorageKind kind = behaviours_ ? storageKindOf(*registry_, *behaviours_, old) : storageKindOf(registry_->type(old).name);
+    if (kind == StorageKind::None || (!registry_->state(old).has(kStateBlockEntity) && kind != StorageKind::ModContainer)) return;
     if (kind == StorageKind::Chest) {
         const std::string_view type = registry_->get(old, "type");
         const int facing = directionOf(registry_->get(old, "facing"));
@@ -205,7 +207,9 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         if (!openEnchantingTable(x, y, z)) addChatMessage("\xC2\xA7" "7The game's enchantment files are missing: this table offers nothing.");
         return true;
     }
-    const StorageKind kind = storageKindOf(name);
+    int modSlots = 0;
+    std::string modTitle;
+    const StorageKind kind = behaviours_ ? storageKindOf(*registry_, *behaviours_, block, &modSlots, &modTitle) : storageKindOf(name);
     if (kind == StorageKind::None) {
         static const char* const kNotYet[] = {"beacon", "grindstone", "loom", "stonecutter", "cartography_table", "smithing_table", "lectern", "crafter"};
         for (const char* part : kNotYet) {
@@ -267,6 +271,13 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::BrewingStand:  // BrewingStandBlock.useWithoutItem: no sound of its own, the window just opens
             openLocalMenu(RemoteMenuKind::BrewingStand, 0, &storages_.ensure(pos, kind).items, false, text("container.brewing"), kind, &pos);
             return true;
+        case StorageKind::ModContainer: {
+            // A block a mod registered that holds items: as many rows as its slots need, titled by the key its behaviour gave.
+            if (modSlots <= 0) return false;
+            BlockStorage& storage = storages_.ensure(pos, kind, modSlots);
+            openLocalMenu(RemoteMenuKind::Chest, std::clamp((modSlots + 8) / 9, 1, 6), &storage.items, false, text(modTitle), kind, &pos);
+            return true;
+        }
         case StorageKind::None: break;
     }
     return false;

@@ -72,6 +72,9 @@ std::shared_ptr<const BlockRegistry> loadRegistry(const ScreenServices& services
     if (firstLoad) {
         std::vector<ExtraBlock> extra = modExtraBlocks(services.mods.get());
         for (const ExtraBlock& block : modExtraBlocks(services.wasmMods.get())) extra.push_back(block);  // (Falcon's own mods land in the same table)
+        if (const ModRegistrations* demo = demoModRegistrations()) {  // (FALCON_MOD_DEMO: what a mod would have registered, for a capture)
+            for (const ExtraBlock& block : demo->blocks()) extra.push_back(block);
+        }
         if (!extra.empty()) {
             registry = BlockRegistry::extended(*registry, extra);
             installBlockRegistry(registry);
@@ -98,6 +101,9 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
         if (!items) throw std::runtime_error(error);
         std::vector<ExtraItem> extra = modExtraItems(services.mods.get());
         for (const ExtraItem& item : modExtraItems(services.wasmMods.get())) extra.push_back(item);
+        if (const ModRegistrations* demo = demoModRegistrations()) {  // (FALCON_MOD_DEMO: what a mod would have registered, for a capture)
+            for (const ExtraItem& item : demo->items()) extra.push_back(item);
+        }
         if (!extra.empty()) {
             items = ItemRegistry::extended(*items, extra, &blocks);
             falcon::log::line("mods: %zu item(s) added\n", extra.size());
@@ -112,9 +118,17 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
         } else {
             falcon::log::line("creative tabs: %s\n", tabError.c_str());
         }
+        // The mods' recipes: the game's own table first, theirs after it (RecipeManager::extended), here on the loading thread with the rest.
         std::thread([items, dataDir, cache] {
             std::string recipeError;
-            if (auto recipes = RecipeManager::loadFromGameData(dataDir, cache, *items, recipeError)) {
+            auto recipes = RecipeManager::loadFromGameData(dataDir, cache, *items, recipeError);
+            if (recipes) {
+                const ExtraRecipes added = modExtraRecipes();
+                if (!added.empty()) {
+                    std::size_t dropped = 0;
+                    recipes = RecipeManager::extended(*recipes, added, *items, dataDir, dropped);
+                    falcon::log::line("mod recipes: %zu added, %zu dropped (an item or a tag they name is not there)\n", added.size() - dropped, dropped);
+                }
                 falcon::log::line("recipes: %zu crafting, %zu cooking, %zu brewing\n", recipes->shaped().size() + recipes->shapeless().size() + recipes->transmute().size(),
                                   recipes->cooking().size(), recipes->brewing().size());
                 installRecipeManager(std::move(recipes));
@@ -182,6 +196,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     particles_.init();
     particles_.setResources(&resources_);
     particles_.setLightSource([this](int x, int y, int z, int& sky, int& block) { renderer_.lightAtWithCarried(x, y, z, sky, block); });
+    // An emitter anchored to the player follows the eyes of the player, wherever they go (a mod's vortex round the player, or the capture aid's).
+    emitters_.setAnchor([this] { return player_.eye(); });
     // What Falcon's own mods may reach of this world (mods/wasm/): the same things the VM mods are given, and the three that write (a block, an item dropped, chat).
     if (services_.wasmMods) services_.wasmMods->setBridge(wasmBridge());
     enchantmentSeed_ = static_cast<int>(rng_());  // (a new world's enchanting seed; the save carries it from then on)
@@ -239,6 +255,26 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     player_.vy += dy;
                     player_.vz += dz;
                 };
+                // Explosion.hurtEntities: the mobs a bang stands near are hurt by how much of it they caught, and thrown the way the player is.
+                // (Mobs::hurt takes no knockback here: the bang's push is a velocity of its own.)
+                host.entities = [this] {
+                    std::vector<PhysicsEntity> near;
+                    if (!mobSim_) return near;
+                    for (const Mob& mob : mobSim_->mobs()) {
+                        if (mob.dead()) continue;
+                        near.push_back(PhysicsEntity{mob.id, mob.box(), mob.eyeY()});
+                    }
+                    return near;
+                };
+                host.hurtEntity = [this](int id, float damage, double pushX, double pushY, double pushZ) {
+                    if (!mobSim_) return;
+                    mobSim_->hurt(id, damage, 0.0, 0.0, 0.0f, false);  // (not a player's blow: it does not make the mob come for them)
+                    if (Mob* mob = mobSim_->find(id); mob != nullptr && !mob->dead()) {
+                        mob->vx += pushX;
+                        mob->vy += pushY;
+                        mob->vz += pushZ;
+                    }
+                };
                 host.beginBatch = [this] { renderer_.beginBatch(); };
                 host.endBatch = [this] { renderer_.endBatch(); };
                 physics_ = std::make_unique<BlockPhysics>(renderer_.level(), behaviours_, itemEntities_, std::move(host), static_cast<std::uint32_t>(rng_()));
@@ -277,6 +313,16 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             if (!timeline_) falcon::log::line("day cycle: %s (using the approximation)\n", timelineError.c_str());
         }
         blockTags_ = std::make_unique<BlockTags>(dataRoot_ / "data" / "minecraft" / "tags" / "block", *registry_);
+        // The tags the mods' blocks belong to ("minecraft:mineable/pickaxe"), before anything asks for one: the game's own tools are fast on such a block and it
+        // needs one to drop anything. A mod's block is in none of the game's tags otherwise (a tag is a file of the game's data).
+        std::vector<ExtraBlock> modBlockList = modExtraBlocks(services_.mods.get());
+        for (const ExtraBlock& extra : modExtraBlocks(services_.wasmMods.get())) modBlockList.push_back(extra);
+        if (const ModRegistrations* demo = demoModRegistrations()) {
+            for (const ExtraBlock& extra : demo->blocks()) modBlockList.push_back(extra);
+        }
+        for (const ExtraBlock& extra : modBlockList) {
+            for (const std::string& tag : extra.tags) blockTags_->define(tag, {extra.name});
+        }
         mining_ = std::make_unique<MiningRules>(*registry_, *blockTags_);
         loot_ = std::make_unique<BlockLoot>(dataRoot_, *registry_);
         {  // the villagers' offers (VillagerTrades): one small file for each offer of the game's data
@@ -412,6 +458,7 @@ void GameSession::loadSave() {
     loadBoats(saved.boats);
     loadMinecarts(saved.minecarts);
     loadHangings(saved.hangings);
+    loadModEntities(saved.modEntities);  // (the mod entities that asked to be kept, in the dimension the world was left in)
     storages_.fromNbt(saved.containers);
     for (const auto& [slot, stack] : saved.enderChest) enderChest_.item(slot) = stack;
     for (const auto& [rule, value] : saved.gameRules) {  // /gamerule settings come back and take effect again
@@ -421,6 +468,9 @@ void GameSession::loadSave() {
     if (saved.difficulty >= 0 && saved.difficulty <= 3) difficulty_ = saved.difficulty;
     stats_ = saved.stats;
     advancements_.insert(saved.advancements.begin(), saved.advancements.end());
+    // What the mods keep of this world, which the file the player was in holds: travelTo below stashes the Overworld's own when the world opens in the
+    // Nether or the End, and those dimensions' files bring theirs back when they are prepared.
+    modData_.load(saved.modData);
     if (mobSim_ && saved.mobs.type == NbtTag::Type::Compound) mobSim_->fromNbt(saved.mobs);
     dayTime_ = saved.dayTime >= 0 ? saved.dayTime : daycycle::kNoon;  // (a world from before there was a clock was always noon)
     gameTime_ = saved.gameTime;
@@ -473,6 +523,7 @@ void GameSession::save() {
     out.boats = dims_[0].boats;
     out.minecarts = dims_[0].minecarts;
     out.hangings = dims_[0].hangings;
+    out.modEntities = dims_[0].modEntities;
     out.containers = dims_[0].containers;
     for (int slot = 0; slot < enderChest_.size(); ++slot) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
@@ -481,6 +532,7 @@ void GameSession::save() {
     out.difficulty = difficulty_;
     out.stats = stats_;
     out.advancements.assign(advancements_.begin(), advancements_.end());
+    out.modData = dims_[0].modData;  // (each dimension's own keeps its data: this file is the Overworld's, whatever dimension the player is in)
     out.dayTime = dayTime_;
     out.hasWeather = true;
     out.weatherRaining = weather_.raining;
@@ -501,8 +553,10 @@ void GameSession::save() {
         other.orbs = dim.orbs;
         other.boats = dim.boats;
         other.hangings = dim.hangings;
+        other.modEntities = dim.modEntities;
         other.containers = dim.containers;
         other.mobs = dim.mobs;
+        other.modData = dim.modData;
         const std::string otherError = writeWorldSave(dimensionSavePath(d), other, *dim.edits, *registry_);
         if (!otherError.empty()) falcon::log::line("could not save the %s: %s\n", d == 1 ? "Nether" : "End", otherError.c_str());
     }
@@ -778,6 +832,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     testDispenser();
     wearTestItem();
     spawnTestDisplays();
+    spawnTestModEntities();
     const int distance = renderDistance();
     renderer_.setBrightness(effectiveGamma());  // (night vision lifts the Brightness option to its maximum, blindness takes it away)
     renderer_.setEffectLight(hasEffect("night_vision") ? 1.0f : 0.0f, effectLightScale());
@@ -847,6 +902,10 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
                 services_.mods->joined();
             }
             completeArrival();
+            if (!emitterAidStarted_) {  // FALCON_EMITTER: one emitter put in front of the player, for a scripted capture of a shape
+                emitterAidStarted_ = true;
+                startEmitterAid();
+            }
             renderer_.setActiveWorkers(workerCount());  // playing: every processor but two (it all made the spawn area)
             progress_ = smoothedProgress_ = 1.0f;
             if (timedOut && !loaded) falcon::log::line("the spawn area did not finish loading in %.0f s: starting anyway\n", loadElapsed_);
@@ -1148,6 +1207,77 @@ void GameSession::stopUsingSpyglass() {
     if (!usingSpyglass_) return;
     usingSpyglass_ = false;
     playWorldSound("item.spyglass.stop_using", SoundSource::Players, 1.0f, 1.0f);
+}
+
+// FALCON_EMITTER=<shape>:<name>:<rate>:<seconds>[:<radius>[:<speed>[:<motion>[:<pull>[:<gravity>]]]]]: one emitter of that particle hung three blocks in
+// front of where the player was looking when the world opened, and a little above the eye. A scripted capture cannot make a vortex, a ring or a column any
+// other way (a burst is one frame of them), so this is the test aid for the shapes and the motions (a test aid, as FALCON_TEST_ANIMALS is). A gravity of 0
+// is the hovering cloud: the same shape captured with and without it is what proves a particle that does not fall.
+void GameSession::startEmitterAid() {
+    const char* const setting = std::getenv("FALCON_EMITTER");
+    if (setting == nullptr) return;
+    std::vector<std::string> fields;
+    const std::string text = setting;
+    for (std::size_t at = 0; at <= text.size();) {
+        const std::size_t colon = text.find(':', at);
+        fields.push_back(text.substr(at, colon == std::string::npos ? std::string::npos : colon - at));
+        if (colon == std::string::npos) break;
+        at = colon + 1;
+    }
+    if (fields.size() < 4 || fields[0].empty() || fields[1].empty()) {
+        falcon::log::line("FALCON_EMITTER: expected <shape>:<name>:<rate>:<seconds>, got '%s'\n", setting);
+        return;
+    }
+    EmitterSpec emitter;
+    const std::string& shape = fields[0];
+    if (shape == "point") emitter.shape = EmitterShape::Point;
+    else if (shape == "sphere") emitter.shape = EmitterShape::Sphere;
+    else if (shape == "box") emitter.shape = EmitterShape::Box;
+    else if (shape == "line") emitter.shape = EmitterShape::Line;
+    else if (shape == "ring") emitter.shape = EmitterShape::Ring;
+    else if (shape == "cone") emitter.shape = EmitterShape::Cone;
+    else {
+        falcon::log::line("FALCON_EMITTER: no shape called '%s' (point, sphere, box, line, ring, cone)\n", shape.c_str());
+        return;
+    }
+    emitter.name = fields[1];
+    emitter.rate = static_cast<float>(std::atof(fields[2].c_str()));
+    emitter.duration = std::atof(fields[3].c_str());
+    if (fields.size() > 4 && !fields[4].empty()) emitter.radius = std::atof(fields[4].c_str());
+    if (fields.size() > 5 && !fields[5].empty()) {
+        const double speed = std::atof(fields[5].c_str());
+        emitter.speedMin = static_cast<float>(speed * 0.5);
+        emitter.speedMax = static_cast<float>(speed);
+    }
+    if (fields.size() > 6 && !fields[6].empty()) {
+        const std::string& motion = fields[6];
+        if (motion == "outward") emitter.motion = EmitterMotion::Outward;
+        else if (motion == "inward") emitter.motion = EmitterMotion::Inward;
+        else if (motion == "upward") emitter.motion = EmitterMotion::Upward;
+        else if (motion == "orbit") emitter.motion = EmitterMotion::Orbit;
+        else if (motion == "fixed") emitter.motion = EmitterMotion::Fixed;
+        else {
+            falcon::log::line("FALCON_EMITTER: no motion called '%s' (outward, inward, upward, orbit, fixed)\n", motion.c_str());
+            return;
+        }
+    }
+    if (fields.size() > 7 && !fields[7].empty()) emitter.pull = static_cast<float>(std::atof(fields[7].c_str()));
+    if (fields.size() > 8 && !fields[8].empty()) emitter.gravity = static_cast<float>(std::atof(fields[8].c_str()));  // (0: the particles hover)
+    emitter.length = emitter.radius * 2.0;  // (a cone or a line reaches about twice as far as it is wide, so that one number is enough to place it)
+    emitter.fullBright = true;              // (a capture should see it whatever the light is where it was put)
+    emitter.anchor = EmitterAnchor::Player;
+    // Three blocks ahead of the eye, and a little up: the offset the emitter keeps from the player it follows.
+    const double yaw = static_cast<double>(player_.yaw) * 0.017453292519943295, pitch = static_cast<double>(player_.pitch) * 0.017453292519943295;
+    emitter.x = -std::sin(yaw) * std::cos(pitch) * 3.0;
+    emitter.y = -std::sin(pitch) * 3.0 + 0.4;
+    emitter.z = std::cos(yaw) * std::cos(pitch) * 3.0;
+    if (!particles_.hasSprites(emitter.name)) {
+        falcon::log::line("FALCON_EMITTER: no particles/%s.json in these assets: the emitter is made and puts nothing out\n", emitter.name.c_str());
+    }
+    const std::uint32_t id = emitters_.add(emitter);
+    const std::array<double, 3> eye = player_.eye();
+    falcon::log::line("FALCON_EMITTER: emitter #%u, a %s of %s, %.1f a tick for %.1f s at %.2f %.2f %.2f\n", id, shape.c_str(), emitter.name.c_str(),
+                      static_cast<double>(emitter.rate), emitter.duration, eye[0] + emitter.x, eye[1] + emitter.y, eye[2] + emitter.z);
 }
 
 std::vector<std::string> GameSession::benchmarkReport() const {

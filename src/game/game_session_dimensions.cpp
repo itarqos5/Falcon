@@ -57,8 +57,10 @@ bool GameSession::prepareDimension(int dimension) {
         dim.boats = std::move(saved.boats);
         dim.minecarts = std::move(saved.minecarts);
         dim.hangings = std::move(saved.hangings);
+        dim.modEntities = std::move(saved.modEntities);
         dim.containers = std::move(saved.containers);
         dim.mobs = std::move(saved.mobs);
+        dim.modData = std::move(saved.modData);  // (what the mods kept in this dimension before)
     }
     return true;
 }
@@ -72,8 +74,10 @@ void GameSession::stashDimension() {
     dim.boats = savedBoats();
     dim.minecarts = savedMinecarts();
     dim.hangings = savedHangings();
+    dim.modEntities = savedModEntities();  // (the mod entities belong to the level they were summoned in, as the displays do)
     dim.containers = storages_.toNbt();
     if (mobSim_) dim.mobs = mobSim_->toNbt();
+    dim.modData = modData_.data();
     dim.visited = true;
 }
 
@@ -97,6 +101,8 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     loadBoats(dim.boats);
     loadMinecarts(dim.minecarts);
     loadHangings(dim.hangings);
+    loadModEntities(dim.modEntities);
+    modData_.load(dim.modData);  // (what the mods keep of the dimension that is now open)
     if (physics_) physics_->reset();
     fluids_.reset();
     lavaFluids_.reset();
