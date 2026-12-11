@@ -129,6 +129,11 @@ std::vector<WorldRenderer::DebugLine> GameSession::debugGizmos() {
             hitbox(out, lerp(boat.xo, boat.body.x), lerp(boat.yo, boat.body.y), lerp(boat.zo, boat.body.z), BoatBody::kWidth, BoatBody::kHeight,
                    BoatBody::kHeight * 0.85, &look, boat.body.vx, boat.body.vy, boat.body.vz);
         }
+        for (const LocalMinecart& cart : localMinecarts_) {  // (a cart's yaw is its model's own: 0 degrees is east, 90 south, so a quarter turn off the player's)
+            const std::array<double, 3> look = lookOf(cart.yawo - 90.0f, 0.0f);
+            hitbox(out, lerp(cart.xo, cart.body.x), lerp(cart.yo, cart.body.y), lerp(cart.zo, cart.body.z), MinecartBody::kWidth, MinecartBody::kHeight,
+                   MinecartBody::kHeight * 0.85, &look, cart.body.vx, cart.body.vy, cart.body.vz);
+        }
         for (const ItemEntity& e : itemEntities_.items()) {
             hitbox(out, lerp(e.xo, e.x), lerp(e.yo, e.y), lerp(e.zo, e.z), ItemEntity::kSize, ItemEntity::kSize, ItemEntity::kSize * 0.85, nullptr, e.vx, e.vy, e.vz);
         }

@@ -55,6 +55,7 @@
 #include "falcon/version.hpp"
 #include "falcon/game/mod_content_apply.hpp"
 #include "falcon/jvm/mod_runtime.hpp"
+#include "falcon/mods/wasm/mod_host.hpp"
 
 #include <algorithm>
 #include <array>
@@ -235,6 +236,21 @@ int Client::run() {
     const std::filesystem::path gameDir = options_.gameDir ? *options_.gameDir : minecraftDir().value_or(".minecraft");
     // The mods start first, beside everything else: what they add (blocks, items, keys, assets) has to be in the game's tables before the world opens.
     const std::filesystem::path modsDir = options_.modsDir ? *options_.modsDir : options_.gameDir ? gameDir / "mods" : falconDataDir().value_or(std::filesystem::path(".")) / "mods";
+    // Falcon's own mods: the .wasm files beside the resource packs (Falcon's own folder too, the way the packs are looked for in both). They are read from their
+    // bytes and started in an interpreter that can reach nothing but the host functions (mods/wasm/mod_host.hpp, docs/mods/sandbox.md); a mod's own settings and
+    // its on/off flag are kept in config/ next to saves/.
+    std::vector<std::filesystem::path> wasmModFolders{modsDir};
+    {
+        std::error_code ignored;
+        std::filesystem::create_directories(modsDir, ignored);
+        if (const auto falconDir = falconDataDir(); falconDir && !options_.gameDir) {
+            const std::filesystem::path own = *falconDir / "mods";
+            std::filesystem::create_directories(own, ignored);
+            if (own != modsDir) wasmModFolders.push_back(own);
+        }
+    }
+    std::shared_ptr<wasm::ModHost> wasmMods = std::make_shared<wasm::ModHost>(wasmModFolders, gameDir / "config");
+    wasmMods->scan();  // (before the key binds are made, so that the mods' own keys are in them)
     std::future<std::shared_ptr<jvm::ModHost>> modHostStart = std::async(std::launch::async, [modsDir, gameDir] {
         if (std::getenv("FALCON_NO_MODS") != nullptr) return std::shared_ptr<jvm::ModHost>();
         return std::make_shared<jvm::ModHost>(modsDir, gameDir);
@@ -355,8 +371,22 @@ int Client::run() {
         Language::setModNamespaces(modHost->namespaces());
         resources.setPacks(modPacks);                       // (their assets, under the packs the player selects)
         language.mergeMods(resources, gameOptions.language);  // (their translations)
-        registerModKeyMappings(modKeyMappings(modHost.get()));
-        gameOptions.keyBindings.load(optionsFile);          // (the keys they asked for, on what the player saved for them)
+    }
+    // The mods' keys (both kinds) go into the game's key table in one go, before the player's own bindings are read over them.
+    {
+        std::vector<ModKeyMapping> modKeys = modHost ? modKeyMappings(modHost.get()) : std::vector<ModKeyMapping>{};
+        for (const ModKeyMapping& key : modKeyMappings(wasmMods.get())) modKeys.push_back(key);
+        if (!modKeys.empty()) registerModKeyMappings(modKeys);
+    }
+    gameOptions.keyBindings.load(optionsFile);              // (the keys they asked for, on what the player saved for them)
+    if (wasmMods->scanError().empty()) {
+        for (const wasm::ModEntry& mod : wasmMods->mods()) {
+            falcon::log::line("mods (wasm): %s %s: %s%s%s\n", mod.manifest.id.c_str(), mod.manifest.version.c_str(),
+                              mod.state == wasm::ModState::Loaded ? "loaded" : mod.state == wasm::ModState::Disabled ? "switched off" : "not run",
+                              mod.reason.empty() ? "" : ", ", mod.reason.c_str());
+        }
+    } else {
+        falcon::log::line("mods (wasm): %s\n", wasmMods->scanError().c_str());
     }
     memStage("language");
     Font font = Font::fromData(fontLoad.get());
@@ -451,6 +481,8 @@ int Client::run() {
     // <.minecraft>/resourcepacks.
     // (and in Falcon's own folder, %LOCALAPPDATA%\\Falcon\\resourcepacks, which is made here like the game makes its own at startup so that there is a place to put them)
     std::vector<std::filesystem::path> extraPackFolders;
+    // A Falcon mod may bring its own pictures and models in <mods>/<modid>/ (a resource pack: pack.mcmeta and assets/), which then shows up in Resource Packs.
+    extraPackFolders.push_back(modsDir);
     if (const auto falconDir = falconDataDir(); falconDir && !options_.gameDir) {
         extraPackFolders.push_back(*falconDir / "resourcepacks");
         std::error_code ignored;
@@ -517,9 +549,10 @@ int Client::run() {
     int framebufferNowW = options_.width;  // the window's current size, for the GUI Scale button's range
     int framebufferNowH = options_.height;
     ScreenServices services{language, font, panorama, gameOptions, sounds, music, packs, {}, gameDir, {}, {},
-                            loadLanguageList(resources), nullptr, {}, {}, "Player", {}, {}, {}, {}, {}, nullptr, {}, {}, {}, {}};
+                            loadLanguageList(resources), nullptr, {}, {}, "Player", {}, {}, {}, {}, {}, nullptr, {}, {}, {}, {}, {}};
     services.modsDir = modsDir;
     services.mods = modHost;
+    services.wasmMods = wasmMods;
     services.shaders = &shaderPacks;
     services.graphicsApi = window.graphicsApi();
     services.shadersChanged = applyShaderPack;
@@ -531,16 +564,18 @@ int Client::run() {
         hostState.translate = [&language](const std::string& key) { return language.get(key); };
         modHost->setHost(hostState);
         modHost->clientStarted();  // (ClientLifecycleEvents.CLIENT_STARTED)
-        // The buttons the mods put on screens (ScreenEvents.AFTER_INIT): asked for every screen once it has built its own widgets; a press runs the mod's handler in the VM.
-        Screen::setPostInitHook([modHost](Screen& screen) {
-            const std::string name = minecraftScreenClass(typeid(screen).name());
-            for (const jvm::ModHost::HostWidget& w : modHost->screenOpened(name, screen.width(), screen.height())) {
-                jvm::ModInstance* mod = w.mod;
-                const int id = w.widget.id;
-                screen.addExternalButton(w.widget.label, Rect{w.widget.x, w.widget.y, w.widget.width, w.widget.height}, [mod, id] { mod->pressWidget(id); });
-            }
-        });
     }
+    // Every screen, once it has built its own widgets: Falcon's own mods hear that it opened (kEventScreenOpened), and the VM mods' buttons are added (ScreenEvents.AFTER_INIT).
+    Screen::setPostInitHook([modHost, wasmMods](Screen& screen) {
+        const std::string name = minecraftScreenClass(typeid(screen).name());
+        if (wasmMods && !wasmMods->busy()) wasmMods->screenOpened(name);
+        if (!modHost) return;
+        for (const jvm::ModHost::HostWidget& w : modHost->screenOpened(name, screen.width(), screen.height())) {
+            jvm::ModInstance* mod = w.mod;
+            const int id = w.widget.id;
+            screen.addExternalButton(w.widget.label, Rect{w.widget.x, w.widget.y, w.widget.width, w.widget.height}, [mod, id] { mod->pressWidget(id); });
+        }
+    });
     if (options_.username && !options_.username->empty()) services.playerName = *options_.username;
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
@@ -561,9 +596,12 @@ int Client::run() {
     std::vector<std::string> pendingEdits = options_.edits;
     std::vector<std::string> pendingGives = options_.give;
     bool testBoatsSpawned = false;
+    bool testRailsLaid = false;
+    bool testMinecartSpawned = false;
     std::optional<std::array<float, 4>> pendingVitals = options_.vitals;
     std::vector<std::string> pendingEffects = options_.effects;  // --effect (applied once the world is ready)
     std::optional<long long> pendingTime = options_.dayTime;
+    std::optional<std::string> pendingWeather = options_.weather;
     std::optional<double> pendingDropFrom = options_.dropFrom;
     navigator.setHoldShift(options_.holdShift);
     bool leftWorld = false;  // a world was played and then quit (a --capture run then no longer waits for one)
@@ -1047,6 +1085,20 @@ int Client::run() {
                 }
             }
         }
+        if (session != nullptr && session->ready() && !testRailsLaid) {  // FALCON_TEST_RAILS=<length>: a line of powered rails in front of the player
+            testRailsLaid = true;
+            if (const char* length = std::getenv("FALCON_TEST_RAILS"); length != nullptr) session->layTestRails(std::atoi(length));
+        }
+        if (session != nullptr && session->ready() && !testMinecartSpawned) {  // FALCON_TEST_MINECART=minecart[,ride]: a cart on a rail in front of the player
+            testMinecartSpawned = true;
+            if (const char* spec = std::getenv("FALCON_TEST_MINECART"); spec != nullptr) {
+                const std::string text = spec;
+                const std::size_t comma = text.find(',');
+                const std::string name = text.substr(0, comma);
+                const bool ride = comma != std::string::npos && text.find("ride", comma + 1) != std::string::npos;
+                if (!name.empty() && !session->spawnTestMinecart(name, ride)) falcon::log::line("FALCON_TEST_MINECART: no minecart called '%s'\n", name.c_str());
+            }
+        }
         if (session != nullptr && session->ready() && pendingDropFrom) {  // --drop-from
             Player& p = session->player();
             p.setPosition(p.x, p.y + *pendingDropFrom, p.z);
@@ -1081,6 +1133,16 @@ int Client::run() {
         if (session != nullptr && session->ready() && pendingTime) {  // --time
             session->setDayTime(*pendingTime, true);
             pendingTime.reset();
+        }
+        if (session != nullptr && session->ready() && pendingWeather) {  // --weather clear|rain|thunder[:ticks]
+            std::string kind = *pendingWeather;
+            int ticks = 0;
+            if (const auto colon = kind.find(':'); colon != std::string::npos) {
+                ticks = std::atoi(kind.c_str() + colon + 1);
+                kind.erase(colon);
+            }
+            session->applyWeatherCommand(kind, ticks);
+            pendingWeather.reset();
         }
         if (session != nullptr && session->ready() && !pendingEdits.empty()) {  // --edit
             for (const std::string& edit : pendingEdits) {

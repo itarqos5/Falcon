@@ -568,6 +568,52 @@ void test_world_save() {
     lying.age = 77;
     lying.pickupDelay = 9;
     save.items.push_back(lying);
+    // An experience orb lying beside it: what one orb of a merged pair of sevens is worth.
+    falcon::XpOrb orb;
+    orb.value = 7;
+    orb.count = 2;
+    orb.x = -4.25;
+    orb.y = 63.0;
+    orb.z = 8.75;
+    orb.vx = 0.03;
+    orb.vy = -0.12;
+    orb.vz = 0.0;
+    orb.age = 321;
+    save.orbs.push_back(orb);
+    // A painting and a glow item frame hung in the world, one of them holding something.
+    falcon::SavedHanging picture;
+    picture.kind = "painting";
+    picture.variant = "kebab";
+    picture.x = 3;
+    picture.y = 70;
+    picture.z = -3;
+    picture.facing = 2;
+    save.hangings.push_back(picture);
+    falcon::SavedHanging glowFrame;
+    glowFrame.kind = "glow_item_frame";
+    glowFrame.x = -2;
+    glowFrame.y = 71;
+    glowFrame.z = 8;
+    glowFrame.facing = 3;
+    glowFrame.rotation = 5;
+    glowFrame.item = falcon::ItemStack(falcon::itemRegistry().find("coal").value(), 1);
+    save.hangings.push_back(glowFrame);
+    // A minecart standing on a rail of the world.
+    falcon::SavedMinecart cart;
+    cart.type = "minecart";
+    cart.x = 7.5;
+    cart.y = 71.0625;
+    cart.z = -4.5;
+    cart.yaw = 90.0f;
+    cart.vx = 0.12;
+    save.minecarts.push_back(cart);
+    // And a storm that was rained on for a while when the world was left.
+    save.hasWeather = true;
+    save.weatherRaining = true;
+    save.weatherThundering = true;
+    save.rainTime = 4321;
+    save.thunderTime = 1234;
+    save.clearWeatherTime = 7;
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "falcon-save-test";
     std::filesystem::remove_all(dir);
     const std::filesystem::path file = dir / "falcon_save.dat";
@@ -578,10 +624,21 @@ void test_world_save() {
     std::string error;
     CHECK(falcon::readWorldSave(file, loaded, loadedEdits, registry, error) && error.empty());
     CHECK(loaded.hasPlayer && loaded.player.x == 12.5 && loaded.player.z == -3.25 && loaded.player.yaw == 135.0f && loaded.player.health == 13.0f && loaded.player.food == 17);
+    // The weather survives the file too: it was raining and thundering, with the counts it was left at.
+    CHECK(loaded.hasWeather && loaded.weatherRaining && loaded.weatherThundering && loaded.rainTime == 4321 && loaded.thunderTime == 1234 && loaded.clearWeatherTime == 7);
     CHECK(loaded.player.selectedSlot == 4 && loaded.player.inventory.size() == 1 && loaded.player.inventory[0].first == 4);
     CHECK(loaded.player.inventory[0].second.count == 42 && falcon::plainText(loaded.player.inventory[0].second.customName) == "Rocky");
     CHECK(loaded.items.size() == 1 && loaded.items[0].stack.count == 3 && loaded.items[0].age == 77 && loaded.items[0].pickupDelay == 9 && loaded.items[0].y == 64.0);
+    CHECK(loaded.orbs.size() == 1 && loaded.orbs[0].value == 7 && loaded.orbs[0].count == 2 && loaded.orbs[0].points() == 14);
+    CHECK(loaded.orbs[0].x == -4.25 && loaded.orbs[0].y == 63.0 && loaded.orbs[0].z == 8.75 && loaded.orbs[0].age == 321 && loaded.orbs[0].vy == -0.12);
+    CHECK(loaded.hangings.size() == 2);
+    CHECK(loaded.hangings[0].kind == "painting" && loaded.hangings[0].variant == "kebab" && loaded.hangings[0].x == 3 && loaded.hangings[0].y == 70 &&
+          loaded.hangings[0].z == -3 && loaded.hangings[0].facing == 2 && loaded.hangings[0].item.isEmpty());
+    CHECK(loaded.hangings[1].kind == "glow_item_frame" && loaded.hangings[1].facing == 3 && loaded.hangings[1].rotation == 5 && loaded.hangings[1].item.count == 1 &&
+          loaded.hangings[1].item.type().name == "coal");
     CHECK(loadedEdits.size() == 3);
+    CHECK(loaded.minecarts.size() == 1 && loaded.minecarts[0].type == "minecart" && loaded.minecarts[0].x == 7.5 && loaded.minecarts[0].y == 71.0625 &&
+          loaded.minecarts[0].z == -4.5 && loaded.minecarts[0].yaw == 90.0f && loaded.minecarts[0].vx == 0.12);
     // The edits live in a region file for each 32 x 32 chunks, and saving again writes only the region of the chunk that changed.
     const auto contents = [](const std::filesystem::path& path) {
         std::ifstream in(path, std::ios::binary);

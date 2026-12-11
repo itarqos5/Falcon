@@ -70,7 +70,8 @@ std::shared_ptr<const BlockRegistry> loadRegistry(const ScreenServices& services
     }
     // The blocks the mods registered: states after the game's, full cubes to collide with and aim at, drawn from the mod's own blockstates and models.
     if (firstLoad) {
-        const std::vector<ExtraBlock> extra = modExtraBlocks(services.mods.get());
+        std::vector<ExtraBlock> extra = modExtraBlocks(services.mods.get());
+        for (const ExtraBlock& block : modExtraBlocks(services.wasmMods.get())) extra.push_back(block);  // (Falcon's own mods land in the same table)
         if (!extra.empty()) {
             registry = BlockRegistry::extended(*registry, extra);
             installBlockRegistry(registry);
@@ -95,14 +96,18 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
         const std::filesystem::path cache = services.gameDir / "falcon_cache";
         items = ItemRegistry::loadFromGameData(dataDir, cache, &blocks, error);
         if (!items) throw std::runtime_error(error);
-        if (const std::vector<ExtraItem> extra = modExtraItems(services.mods.get()); !extra.empty()) {
+        std::vector<ExtraItem> extra = modExtraItems(services.mods.get());
+        for (const ExtraItem& item : modExtraItems(services.wasmMods.get())) extra.push_back(item);
+        if (!extra.empty()) {
             items = ItemRegistry::extended(*items, extra, &blocks);
             falcon::log::line("mods: %zu item(s) added\n", extra.size());
         }
         installItemRegistry(items);
         std::string tabError;
         if (auto tabs = CreativeTabs::loadFromGameData(dataDir, *items, tabError)) {
-            if (const auto entries = modCreativeEntries(services.mods.get(), services.language); !entries.empty()) tabs = CreativeTabs::extended(*tabs, *items, entries);
+            std::vector<CreativeTabs::ExtraEntry> entries = modCreativeEntries(services.mods.get(), services.language);
+            for (const CreativeTabs::ExtraEntry& entry : modCreativeEntries(services.wasmMods.get(), services.language)) entries.push_back(entry);
+            if (!entries.empty()) tabs = CreativeTabs::extended(*tabs, *items, entries);
             installCreativeTabs(std::move(tabs));
         } else {
             falcon::log::line("creative tabs: %s\n", tabError.c_str());
@@ -110,6 +115,8 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
         std::thread([items, dataDir, cache] {
             std::string recipeError;
             if (auto recipes = RecipeManager::loadFromGameData(dataDir, cache, *items, recipeError)) {
+                falcon::log::line("recipes: %zu crafting, %zu cooking, %zu brewing\n", recipes->shaped().size() + recipes->shapeless().size() + recipes->transmute().size(),
+                                  recipes->cooking().size(), recipes->brewing().size());
                 installRecipeManager(std::move(recipes));
             } else {
                 falcon::log::line("recipes: %s\n", recipeError.c_str());
@@ -170,6 +177,9 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_) {
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
+    // What Falcon's own mods may reach of this world (mods/wasm/): the same things the VM mods are given, and the three that write (a block, an item dropped, chat).
+    if (services_.wasmMods) services_.wasmMods->setBridge(wasmBridge());
+    enchantmentSeed_ = static_cast<int>(rng_());  // (a new world's enchanting seed; the save carries it from then on)
     (void)loadItems(services, resources, *registry_);
     advancementTree_ = AdvancementTree::load(dataRoot_);
     if (!services.playerUuid.empty()) {  // the account's own skin (what anyone sees of an account is public)
@@ -216,8 +226,9 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     p.hurtable = survivalBars();
                     return p;
                 };
-                host.hurtPlayer = [this](float amount) { hurt(amount); };
+                host.hurtPlayer = [this](float amount) { hurt(amount, false, false, DamageKind::Explosion); };  // (what block_physics asks about is an explosion)
                 host.light = [this](int lx, int ly, int lz, int& sky, int& blockLight) { renderer_.lightAt(lx, ly, lz, sky, blockLight); };
+                host.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };  // (the rain waters farmland and puts fire out)
                 host.pushPlayer = [this](double dx, double dy, double dz) {
                     player_.vx += dx;
                     player_.vy += dy;
@@ -236,6 +247,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.primeTnt = [this](int x, int y, int z) {
                     if (physics_) physics_->primeTnt(x, y, z);
                 };
+                redstone.dispense = [this](int x, int y, int z) { dispenseFrom(x, y, z); };
                 redstone.entityInside = [this](const Aabb& box, bool items) {
                     if (info_.gameType != 3 && player_.boundingBox().intersects(box)) return true;
                     if (items) {
@@ -262,6 +274,16 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         blockTags_ = std::make_unique<BlockTags>(dataRoot_ / "data" / "minecraft" / "tags" / "block", *registry_);
         mining_ = std::make_unique<MiningRules>(*registry_, *blockTags_);
         loot_ = std::make_unique<BlockLoot>(dataRoot_, *registry_);
+        {  // the villagers' offers (VillagerTrades): one small file for each offer of the game's data
+            std::string tradeError;
+            tradeData_ = TradeData::loadFromGameData(dataRoot_, itemRegistry(), tradeError);
+            if (!tradeData_) falcon::log::line("trades: %s (villagers have nothing to trade)\n", tradeError.c_str());
+        }
+        {  // what each animal eats (Animal.isFood): the game's item tags, tag by tag (data/minecraft/tags/item/*_food.json)
+            std::string foodError;
+            animalFoods_ = std::make_unique<AnimalFoods>(AnimalFoods::load(dataRoot_, itemRegistry(), foodError));
+            if (!foodError.empty()) falcon::log::line("animal foods: %s (the foods of 26.3 are built in)\n", foodError.c_str());
+        }
         {  // the mobs: what they need of the world
             MobsHost mobHost;
             mobHost.sound = [this](const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile) {
@@ -276,10 +298,13 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 if (!gameRuleOn("mob_drops")) return;
                 itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
             };
-            mobHost.addExperience = [this](int points) { addExperience(points); };
+            // (a death or a birth drops its experience where it happened: the game rule mob_drops is about the items, and the experience
+            // is dropped even when it is off)
+            mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
             mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
             mobHost.surfaceY = [this](int x, int z) { return renderer_.surfaceHeight(x, z); };
             mobHost.light = [this](int x, int y, int z, int& sky, int& block) { renderer_.lightAt(x, y, z, sky, block); };
+            mobHost.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };  // (a shorn sheep eats the grass under it)
             mobSim_ = std::make_unique<Mobs>(std::move(mobHost), static_cast<std::uint64_t>(info_.seed));
         }
         {  // the ten crack pictures drawn on a block being dug
@@ -335,6 +360,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
 
 GameSession::~GameSession() {
     if (services_.mods && ready_ && !remote_) services_.mods->left();  // (ClientPlayConnectionEvents.DISCONNECT)
+    if (services_.wasmMods) services_.wasmMods->setBridge({});  // (nothing of this world may be reached from a mod once it is gone)
     if (remote_) net::setComponentTranslator(nullptr);
     save();
 }
@@ -354,7 +380,8 @@ void GameSession::loadSave() {
         if (!error.empty()) falcon::log::line("%s: starting from the spawn\n", error.c_str());
         return;
     }
-    falcon::log::line("loaded the save: %zu edited blocks in %zu chunks, %zu items lying about\n", edits_->size(), edits_->chunkCount(), saved.items.size());
+    falcon::log::line("loaded the save: %zu edited blocks in %zu chunks, %zu items and %zu experience orbs lying about\n", edits_->size(), edits_->chunkCount(),
+                      saved.items.size(), saved.orbs.size());
     if (saved.hasPlayer) {
         const SavedPlayer& p = saved.player;
         if (p.gameType >= 0 && p.gameType != info_.gameType) setGameType(p.gameType);
@@ -373,9 +400,13 @@ void GameSession::loadSave() {
         }
         inventory_.setSelected(p.selectedSlot);
         for (const SavedEffect& e : p.effects) addEffect(e.id, e.duration, e.amplifier, e.showIcon, e.ambient);  // (the effects that were running come back)
+        if (p.hasEnchantmentSeed) enchantmentSeed_ = p.enchantmentSeed;  // (the table's offers carry on from where they were)
     }
     for (const ItemEntity& e : saved.items) itemEntities_.items().push_back(e);
+    xpOrbs_.setOrbs(saved.orbs);  // (the experience that was lying about comes back too: the game keeps it as entities of the level)
     loadBoats(saved.boats);
+    loadMinecarts(saved.minecarts);
+    loadHangings(saved.hangings);
     storages_.fromNbt(saved.containers);
     for (const auto& [slot, stack] : saved.enderChest) enderChest_.item(slot) = stack;
     for (const auto& [rule, value] : saved.gameRules) {  // /gamerule settings come back and take effect again
@@ -388,6 +419,17 @@ void GameSession::loadSave() {
     if (mobSim_ && saved.mobs.type == NbtTag::Type::Compound) mobSim_->fromNbt(saved.mobs);
     dayTime_ = saved.dayTime >= 0 ? saved.dayTime : daycycle::kNoon;  // (a world from before there was a clock was always noon)
     gameTime_ = saved.gameTime;
+    // The weather comes back as it was left (a save from before there was weather starts clear, and the cycle picks a spell for itself). The
+    // levels the frame draws are set to what they eases towards, so a world reopened in the rain is wet from its first frame.
+    if (saved.hasWeather) {
+        weather_.raining = saved.weatherRaining;
+        weather_.thundering = saved.weatherThundering;
+        weather_.rainTime = saved.rainTime;
+        weather_.thunderTime = saved.thunderTime;
+        weather_.clearWeatherTime = saved.clearWeatherTime;
+        weather_.rainLevel = weather_.raining ? 1.0f : 0.0f;
+        weather_.thunderLevel = weather_.thundering ? 1.0f : 0.0f;
+    }
     dragonStarted_ = saved.dragonState >= 1;
     dragonDead_ = saved.dragonState >= 2;
     if ((saved.dimension == 1 || saved.dimension == 2) && saved.hasPlayer) travelTo(saved.dimension, saved.player.x, saved.player.y, saved.player.z, false);  // (back in the Nether or the End)
@@ -396,6 +438,7 @@ void GameSession::loadSave() {
 void GameSession::save() {
     static const bool forced = std::getenv("FALCON_SAVE") != nullptr;  // (test runs do not save unless asked to)
     if (!ready_ || !info_.madeByFalcon || (!forced && (!savingEnabled_ || pinnedPose_))) return;
+    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->worldSaved();  // (before the file is written: a mod may still be changing things)
     WorldSave out;
     out.hasPlayer = true;
     SavedPlayer& p = out.player;
@@ -413,13 +456,18 @@ void GameSession::save() {
     p.progress = vitals_.progress;
     p.selectedSlot = inventory_.selected;
     p.gameType = info_.gameType;
+    p.enchantmentSeed = enchantmentSeed_;
+    p.hasEnchantmentSeed = true;
     for (int slot = 0; slot < Inventory::kSize; ++slot) {
         if (!inventory_.item(slot).isEmpty()) p.inventory.emplace_back(slot, inventory_.item(slot));
     }
     for (const ActiveEffect& e : effects_) p.effects.push_back(SavedEffect{e.id, e.duration, e.amplifier, e.showIcon, e.ambient});
     stashDimension();  // (what is lying about and walking now goes into its dimension's own part)
     out.items = dims_[0].items;
+    out.orbs = dims_[0].orbs;
     out.boats = dims_[0].boats;
+    out.minecarts = dims_[0].minecarts;
+    out.hangings = dims_[0].hangings;
     out.containers = dims_[0].containers;
     for (int slot = 0; slot < enderChest_.size(); ++slot) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
@@ -429,6 +477,12 @@ void GameSession::save() {
     out.stats = stats_;
     out.advancements.assign(advancements_.begin(), advancements_.end());
     out.dayTime = dayTime_;
+    out.hasWeather = true;
+    out.weatherRaining = weather_.raining;
+    out.weatherThundering = weather_.thundering;
+    out.rainTime = weather_.rainTime;
+    out.thunderTime = weather_.thunderTime;
+    out.clearWeatherTime = weather_.clearWeatherTime;
     out.mobs = dims_[0].mobs;
     out.dimension = dead_ ? 0 : dimension_;
     out.dragonState = dragonDead_ ? 2 : dragonStarted_ ? 1 : 0;
@@ -439,7 +493,9 @@ void GameSession::save() {
         if (!dim.visited || !dim.edits) continue;
         WorldSave other;
         other.items = dim.items;
+        other.orbs = dim.orbs;
         other.boats = dim.boats;
+        other.hangings = dim.hangings;
         other.containers = dim.containers;
         other.mobs = dim.mobs;
         const std::string otherError = writeWorldSave(dimensionSavePath(d), other, *dim.edits, *registry_);
@@ -491,7 +547,8 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.sunAngle = 6.2831853f * (static_cast<float>(frame.worldTime) / 24000.0f);
     frame.shadowAngle = frame.sunAngle >= 3.14159265f ? frame.sunAngle - 3.14159265f : frame.sunAngle;
     const double skyTime = static_cast<double>(dayTime_) + (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time") ? 0.0 : partialTick_ * timeRate_);
-    const daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
+    daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
+    if (dimension_ == 0) weather::applyToSky(skyNow, weather_);  // (a shader pack's fogColor and skyColor follow the storm as the game's do)
     frame.fogColor = skyNow.horizon;
     frame.skyColor = skyNow.zenith;
     int sky = 15, block = 0;
@@ -499,7 +556,7 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.eyeSkyLight = sky;
     frame.eyeBlockLight = block;
     frame.eyeInWater = ready_ && player_.isUnderWater();
-    frame.rainStrength = raining_ ? 1.0f : 0.0f;
+    frame.rainStrength = weather_.rainLevel;
     frame.wetness = frame.rainStrength;
     return frame;
 }
@@ -613,6 +670,12 @@ PlayerInput GameSession::sampleInput() const {
 bool GameSession::setBlock(int x, int y, int z, Block block) {
     const Block old = renderer_.level().block(x, y, z);
     if (!renderer_.setBlock(x, y, z, block)) return false;
+    // Falcon's own mods hear of a block appearing. Not of air (a break is breakBlockAt's own event), and not while a mod is running: its own setBlock comes back
+    // through here, and an event must never be delivered into the module that is still inside one.
+    if (wasm::ModHost* wasmHost = wasmMods(); wasmHost != nullptr && !registry_->isAir(block)) {
+        const std::string& id = registry_->type(block).name;
+        wasmHost->blockPlaced(x, y, z, id.find(':') == std::string::npos ? "minecraft:" + id : id);
+    }
     if (remote_) return true;
     storageBlockReplaced(old, block, x, y, z);  // (a chest that goes spills what it held)  // on a server what happens to the neighbours is the server's to say (it sends the changes)
     fluids_.blockChanged(renderer_.level(), x, y, z);  // water next to it looks round again (flows into a hole, or loses its source)
@@ -705,9 +768,13 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     pumpRemote();  // what a server sent since the last frame
     pumpSkins();
     openTestContainer();
+    openTestVillager();
+    openTestAnimals();
+    testDispenser();
     wearTestItem();
     const int distance = renderDistance();
-    renderer_.setBrightness(static_cast<float>(services_.options.gamma));
+    renderer_.setBrightness(effectiveGamma());  // (night vision lifts the Brightness option to its maximum, blindness takes it away)
+    renderer_.setEffectLight(hasEffect("night_vision") ? 1.0f : 0.0f, effectLightScale());
     renderer_.setGpuTiming(showDebug_ || benchmark_.running);
     renderer_.setSmoothLighting(services_.options.ambientOcclusion);
     renderer_.setCutoutLeaves(services_.options.cutoutLeaves);
@@ -1050,6 +1117,7 @@ void GameSession::chatInput(const std::string& text) {
     if (text.empty()) return;
     chat_.remember(text);
     if (text[0] == '/' && runModCommand(text.substr(1))) return;  // (a mod's client command)
+    if (wasm::ModHost* wasmHost = wasmMods(); wasmHost != nullptr && text[0] != '/') wasmHost->chatSent(text);  // (kEventChatSent, before it goes out)
     if (remote_) {  // on a server it is the server that answers
         if (text[0] == '/') remote_->sendCommand(text.substr(1));
         else remote_->sendChat(text);

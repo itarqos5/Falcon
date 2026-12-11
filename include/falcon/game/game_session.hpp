@@ -6,6 +6,7 @@
 #include "falcon/game/advancements.hpp"
 #include "falcon/game/chat.hpp"
 #include "falcon/game/command_tree.hpp"
+#include "falcon/game/effect_rules.hpp"
 #include "falcon/game/frame_stats.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/game/screen_services.hpp"
@@ -15,14 +16,21 @@
 #include "falcon/net/multiplayer_client.hpp"
 #include "falcon/game/world_sounds.hpp"
 #include "falcon/jvm/mod_runtime.hpp"
+#include "falcon/mods/wasm/mod_host.hpp"
 #include "falcon/platform/system_info.hpp"
 #include "falcon/game/remote_menu.hpp"
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/render/player_body.hpp"
 #include "falcon/world/boat.hpp"
+#include "falcon/world/minecart.hpp"
 #include "falcon/world/block_containers.hpp"
+#include "falcon/world/enchantments.hpp"
+#include "falcon/world/anvil.hpp"
+#include "falcon/world/fishing.hpp"
+#include "falcon/world/hanging.hpp"
 #include "falcon/world/world_save.hpp"
 #include "falcon/world/item_entity.hpp"
+#include "falcon/world/xp_orb.hpp"
 #include "falcon/world/mob.hpp"
 #include "falcon/platform/window.hpp"
 #include "falcon/render/block_icons.hpp"
@@ -39,13 +47,16 @@
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/raycast.hpp"
 #include "falcon/world/water_fog.hpp"
+#include "falcon/world/weather.hpp"
 #include "falcon/world/block_behaviours.hpp"
 #include "falcon/world/block_physics.hpp"
 #include "falcon/world/redstone.hpp"
 #include "falcon/world/block_support.hpp"
 #include "falcon/world/block_tags.hpp"
 #include "falcon/world/loot.hpp"
+#include "falcon/world/trading.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -116,6 +127,9 @@ public:
     [[nodiscard]] const std::string& remoteMenuTitle() const { return remoteMenuTitle_; }
     // "Sharpness III" for the enchantment with this number in the server's registry and this level (what an enchanting table's clue says).
     [[nodiscard]] std::string enchantmentName(int id, int level) const;
+    // This world's enchantments once they have been read (a table opened, an enchanted weapon swung); null before that. The tooltips
+    // take it for the order the game lists enchantments in; without it they are listed by id.
+    [[nodiscard]] const EnchantmentRegistry* loadedEnchantments() const { return enchantments_.get(); }
     [[nodiscard]] bool consumeContainerOpen() { return std::exchange(containerOpenRequested_, false); }
     [[nodiscard]] bool consumeContainerClose() { return std::exchange(containerCloseRequested_, false); }
     [[nodiscard]] const std::string& remoteLost() const { return remoteLost_; }  // why the server connection ended, "" while it lasts
@@ -183,8 +197,13 @@ public:
     [[nodiscard]] std::string describe() const;
     // Survival and adventure show hearts, food and the experience bar (Hud: gameMode.canHurtPlayer / hasExperience); creative and spectator do not.
     [[nodiscard]] bool survivalBars() const { return info_.gameType == 0 || info_.gameType == 2; }
-    // What the bars show (nothing changes health, food or experience yet, see Vitals); `--vitals` sets it for screenshots.
-    void setVitals(const Vitals& vitals) { vitals_ = vitals; }
+    // What the bars show (nothing changes health, food or experience yet, see Vitals); `--vitals` sets it for screenshots. The maximum stays what the effects make
+    // it (health boost), so that a screenshot aid does not quietly take the extra hearts away.
+    void setVitals(const Vitals& vitals) {
+        vitals_ = vitals;
+        vitals_.maxHealth = effectMaxHealth(effectAmplifier("health_boost"));
+        vitals_.health = std::min(vitals_.health, vitals_.maxHealth);
+    }
     [[nodiscard]] const Vitals& vitals() const { return vitals_; }
 
     // ---- the player's effects (a food's or a potion's own: regeneration, speed, ...) ----
@@ -247,10 +266,17 @@ public:
     // FALCON_TEST_BOATS: puts one of that boat ("oak_boat") down two and a half blocks in front of the player once the world is open (a
     // test aid, as FALCON_TEST_MOBS is). False for a name that is not a boat.
     bool spawnTestBoat(const std::string& type);
+    // FALCON_TEST_RAILS=<length>: a straight line of rails laid in front of the player (a test aid for the capture, as FALCON_TEST_BOATS is).
+    int layTestRails(int length);
+    // FALCON_TEST_MINECART=minecart[,ride]: a cart put down on a rail in front of the player (and boarded, with `ride`). False for a name
+    // that is not a minecart.
+    bool spawnTestMinecart(const std::string& type, bool ride);
     // Everything thrown out of a menu or with Q (or lost at death) becomes an item in the world; this counts them.
     [[nodiscard]] int droppedCount() const { return droppedCount_; }
     // The items lying in the world.
     [[nodiscard]] ItemEntities& itemEntities() { return itemEntities_; }
+    // The experience orbs lying in the world (world/xp_orb.hpp).
+    [[nodiscard]] XpOrbs& xpOrbs() { return xpOrbs_; }
     // The mobs of this world (null on a server: its mobs are the server's).
     [[nodiscard]] Mobs* mobSim() { return mobSim_.get(); }
     // Punches every mob of one type for `amount` (--hurt): the covered-up frames are cleared first, so a script can land one blow after
@@ -273,11 +299,26 @@ public:
     // Puts a stack in the world at the player's hands, thrown the way they look (or, for what is lost at death, scattered at random).
     void dropFromPlayer(const ItemStack& stack, bool scatter = false);
 
+    // ---- the weather (world/weather.hpp) ----
+    // (the member is named weatherState, not weather: a member of that name would hide the weather:: namespace inside this class)
+    [[nodiscard]] const weather::Weather& weatherState() const { return weather_; }
+    // /weather clear|rain|thunder [duration] (WeatherCommand.setWeather) and --weather: the world is put in that state, and the game rule
+    // advance_weather stops the cycle from changing it behind the command's back. `durationTicks` 0 picks a fresh spell.
+    void applyWeatherCommand(const std::string& kind, int durationTicks);
+    // Level.isRainingAt: the weather is raining and it reaches this block (the biome there has precipitation, it is warm enough for rain or
+    // cold enough for snow, the sky is open over it, and it is the Overworld). What the fire, the farmland and the bobber ask.
+    [[nodiscard]] bool rainsAt(int x, int y, int z) const;
+    // Biome.getPrecipitationAt at a block: rain, snow, or nothing (Biome.hasPrecipitation and Biome.temperature).
+    [[nodiscard]] weather::Precipitation precipitationAt(int x, int y, int z) const;
+    // A bolt of lightning comes down on the block (x, y, z): the flash, the two sounds, the fire it starts, and what it does to the living
+    // things within three blocks (five points of damage, eight seconds of fire, and a pig that becomes a zombified piglin).
+    void strikeLightning(int x, int y, int z);
+
     // ---- health ----
     // LivingEntity.hurt for the player: false if it counted for nothing (creative, spectator, dead, or a hit weaker than the one just taken).
     // Within the half second after a hit only a stronger one counts, and only for the difference; `bypassCooldown` is for the void.
     // `bypassArmor`: fall damage and the like ignore what is worn (the damage types that bypass armor); the rest is cut by CombatRules.getDamageAfterAbsorb.
-    bool hurt(float amount, bool bypassCooldown = false, bool bypassArmor = false);
+    bool hurt(float amount, bool bypassCooldown = false, bool bypassArmor = false, DamageKind kind = DamageKind::Generic);
     // What the armor in the four armor slots adds up to (the armor bar) and its toughness.
     [[nodiscard]] float armorPoints();
     [[nodiscard]] float armorToughness();
@@ -349,20 +390,101 @@ private:
     void tickAir();  // Drowning: the air under water, and the damage when it is gone
     // ---- the player's effects (game_session_effects.cpp) ----
     void tickEffects();           // the effects' own ticks: their duration, and what each one does while it runs
-    void applyEffectAttributes();  // speed, slowness and jump boost, as the modifiers the game puts on the player's attributes
+    void applyEffectAttributes();  // speed, slowness, jump boost, dolphin's grace, health boost, levitation and slow falling, as the modifiers the game puts on the player
+    // What the effects do away from the attributes: the dig speed (haste, mining fatigue), the light (night vision, blindness, darkness) and the loot (luck).
+    [[nodiscard]] float digSpeedMultiplier() const;
+    [[nodiscard]] float effectiveGamma() const;   // the Brightness option with night vision and blindness applied
+    [[nodiscard]] float effectLightScale() const;  // how much of its light the world keeps under blindness and darkness (1: all of it)
+    [[nodiscard]] float lootLuck() const;
     void consumeEffectsOf(const ItemType& type);  // what eating or drinking an item applies (its consumable component's on_consume_effects)
     void causeExhaustion(float amount);  // The food bar goes down as the player does things
     void pickUpItems();
+    // ---- the experience orbs (world/xp_orb.hpp) ----
+    // A tick of every orb: the pull towards the player, the fall, and the taking of what touches them (ExperienceOrb.tick), a taken orb's
+    // points going through addExperience, the one place experience reaches the bar.
+    void tickXpOrbs();
+    // ExperienceOrb.award: experience that is dropped in the world instead of paid into the bar, as the orbs of its value ladder at
+    // (x, y, z). A kill pays this way (Mobs::die) and so does a birth (Mobs::finishBirths). What the game pays straight into the bar keeps
+    // calling addExperience: a villager trade (MerchantResultSlot.onTake), a furnace's stored experience, a fishing catch, the enchanting
+    // table and /experience (Player.giveExperiencePoints).
+    void awardExperienceOrbs(int points, double x, double y, double z);
     void tickStatistics(bool jumped);     // the time, the distances and, every second, the advancements (game_session_player.cpp)
     void checkAdvancements();
     // ---- the blocks of a world played here that hold items or open a window (game_session_containers.cpp) ----
     bool useBlockContainer(int x, int y, int z);  // the right click on a crafting table, chest, furnace ...: opens its window (true if the block was one)
     void openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at);
     void tickContainers();
+    // ---- dispensers and droppers (game_session_dispensers.cpp) ----
+    // DispenserBlock.tick -> DispenserBlockEntity.dispenseFrom: the firing that a rising redstone edge scheduled four ticks
+    // ago. The slot is the game's random one and what it holds is world/dispenser.hpp's plan; carrying it out (an item entity,
+    // a shot, a bottle, a block, a bucket, bone meal, fire) is this file's. The block may have been broken in the meantime.
+    void dispenseFrom(int x, int y, int z);
+    // FALCON_TEST_DISPENSER=<dispenser|dropper>:<item>[:<count>]: that block three blocks in front of the player at head height,
+    // facing away, with the item in a slot and a stone button against its back (its rising edge fires it). A test aid, as
+    // FALCON_TEST_VILLAGER is: a scripted run cannot open a dispenser and fill it.
+    void testDispenser();
+    // ---- villager trading (game_session_trading.cpp) ----
+    // Mob.interact on a villager (Villager.mobInteract): opens its trades, or says "no" when it has none to make. False when the mob is not a villager.
+    bool interactVillager(int mobId);
+    // ---- the animals (game_session_animals.cpp) ----
+    // Mob.interact on an animal: its food (Animal.mobInteract), a sheep's shears or dye, the bone, cod or seeds that tame one (TamableAnimal.tame), and
+    // the empty hand that sits a tamed one down. False when the animal has nothing to do with the item, so that the click carries on to the block.
+    bool interactAnimal(int mobId, bool offhand);
+    // FALCON_TEST_ANIMALS (a test aid: a scripted capture cannot type /summon): a row of animals in front of the player, each name possibly with ":baby",
+    // ":love", ":sheared" or ":tame" after it.
+    void openTestAnimals();
+    // The window of a villager of this world (MerchantMenu): its offers, its level, and the two cost slots that a click in the list fills.
+    bool openVillagerTrades(int mobId);
+    // MerchantMenu.setSelectionHint / updateSellingItem: an offer is chosen; the cost slots show what it costs and the result what it gives.
+    void selectVillagerTrade(int index);
+    void refreshTradeSlots();
+    // MerchantResultSlot: whether the player can pay for the chosen offer (and the offer has a use left).
+    [[nodiscard]] bool canTakeVillagerTrade();
+    // MerchantResultSlot.onTake: the costs leave the inventory, the offer is one use further, the villager is paid its experience (and may level
+    // up), the player is paid the few points of experience a trade gives, and the trade is heard.
+    void takeVillagerTrade();
+    // The villager the open window belongs to, or null (it was closed, or it died).
+    [[nodiscard]] Mob* tradeVillager();
+    void openTestVillager();  // FALCON_TEST_VILLAGER (a test aid: a villager in front of the player, for a scripted capture)
     void storageBlockReplaced(Block old, Block now, int x, int y, int z);
     void connectChest(int x, int y, int z);
     void addExperience(int points);
     void awardFurnaceExperience(BlockStorage& storage);
+    // ---- the enchanting table (game_session_enchanting.cpp) ----
+    // The world's enchantments, read the first time something asks (null: the game files have none, and a table offers nothing).
+    [[nodiscard]] const EnchantmentRegistry* enchantments();
+    // EnchantingTableBlock.useWithoutItem / EnchantmentMenu: the window of a table at (x, y, z), with the three offers of what is
+    // in its first slot worked out at once. False (and nothing opened) when the game's enchantment files are missing.
+    bool openEnchantingTable(int x, int y, int z);
+    // How many bookshelves the table can draw on (EnchantingTableBlock's own count, 0..15): two blocks out in a ring, one block above
+    // the table's level, with a clear cell above each shelf.
+    [[nodiscard]] int bookshelfPowerAt(int x, int y, int z);
+    // EnchantmentMenu.slotsChanged: the three offers the item in the table's first slot buys — a cost in levels (0: none), and the one
+    // enchantment of the roll that the offer's clue names (a number in this game's own registry, and its level).
+    void updateEnchantingOffers();
+    // EnchantmentMenu.clickMenuButton: paying for one offer (levels and lapis, or nothing in creative) and putting what it rolls on the item.
+    bool enchantItem(int button);
+    // Player.giveExperiencePoints' repair_with_xp (mending): experience repairs what is worn and enchanted with it, two points of
+    // durability a point. `points` is what is left for the player afterwards.
+    void repairWithMending(int& points);
+    // ---- the anvil (game_session_anvil.cpp) ----
+    // What repairs what (the items' repairable component), read the first time an anvil is opened (null: the game files have none, and
+    // only the same-item repair and the name work).
+    [[nodiscard]] const RepairMaterials* repairMaterials();
+    // AnvilBlock.use / AnvilMenu: the window of an anvil at (x, y, z), with the result of what is in it worked out as it changes; false
+    // when it could not be opened.
+    bool openAnvil(int x, int y, int z);
+    // AnvilMenu.createResult, for the open window: what its two slots and its name box make (world/anvil.hpp), for how many levels.
+    void updateAnvilResult();
+    // AnvilMenu.onTake: the levels are paid, the first slot is used up and so many of the second, the result keeps the prior work
+    // penalty it was worked out with, and in survival the anvil itself may chip (12 % of the uses).
+    void takeAnvilResult();
+    // What the enchantments of an item do where they act: what efficiency adds to a dig (Player.getDigSpeed), whether unbreaking
+    // saves a point of wear, the tool's fortune (the loot tables' weights), and the four armor slots as something to protect.
+    [[nodiscard]] float toolEfficiencyBonus(const ItemStack& tool);
+    [[nodiscard]] bool wearSkipped(const ItemStack& stack);
+    [[nodiscard]] int toolFortune(const ItemStack& tool);
+    [[nodiscard]] std::vector<ItemStack> wornArmor() const;
     void die();
     void drawHotbar(GuiGraphics& graphics, int guiWidth, int guiHeight);
     // Hud.extractPlayerHealth and the experience bar: the hearts above the left of the hotbar, the food above the right, the experience strip between.
@@ -420,6 +542,116 @@ private:
     [[nodiscard]] std::vector<SavedBoat> savedBoats() const;
     void loadBoats(const std::vector<SavedBoat>& boats);
 
+    // ---- minecarts put down in a world of this computer (game_session_minecarts.cpp) ----
+    struct LocalMinecart {
+        MinecartBody body;
+        std::string type;  // "minecart", "chest_minecart": its item and the entity model to draw
+        int id = 0;
+        double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for the frames between ticks
+        float yawo = 0.0f, tilto = 0.0f;
+        // The detector rail this cart is standing on (DetectorRailBlock.checkPressed: it gives a signal while a cart is on it), or -1s.
+        std::array<int, 3> detector = {-1, -1, -1};
+    };
+    bool placeMinecart(ItemStack& stack);  // MinecartItem.use: a cart on the rail the player looks at
+    [[nodiscard]] int localMinecartUnderCrosshair(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
+    [[nodiscard]] LocalMinecart* localMinecart(int id);
+    void boardLocalMinecart(int id);
+    void dismountLocalMinecart();
+    // Player.attack on a cart (VehicleEntity.hurtServer): the blow lands; at more than 40 damage the cart breaks into its item.
+    void attackLocalMinecart(int id);
+    void destroyLocalMinecart(int id, bool dropItem);
+    [[nodiscard]] bool ridingLocalMinecart() const { return ridingMinecartId_ >= 0; }
+    // One game tick of every cart that is in a loaded chunk (it takes no keys: a cart follows its rails, a rider steers nothing).
+    void tickLocalMinecarts();
+    void renderLocalMinecarts(const std::array<double, 3>& camPos);
+    [[nodiscard]] std::vector<SavedMinecart> savedMinecarts() const;
+    void loadMinecarts(const std::vector<SavedMinecart>& minecarts);
+    // PoweredRailBlock.isRailPowered's question, asked of this world's redstone: the strongest signal reaching the block there.
+    [[nodiscard]] int railSignal(int x, int y, int z) const;
+    // DetectorRailBlock.checkPressed: the rail's "powered" property follows whether a cart stands on it (the redstone system reads it).
+    void pressDetectorRail(int x, int y, int z, bool on);
+
+    // ---- the fishing rod cast into a world of this computer (game_session_fishing.cpp) ----
+    // The bobber that is out: the game's FishingHook, with its own clock (world/fishing.hpp). It is not saved with the world: a
+    // bobber is cast for the moment, and the game keeps none in a save.
+    struct LocalFishing {
+        FishingBobber bobber;
+        bool announced = false;  // (a test aid: the log has said where the cast came down)
+    };
+    // FishingRodItem.use: a rod with a bobber out reels that one in; a rod without one casts a new bobber out from the eye. False
+    // when nothing happened (a server owns the world, the player is a spectator, or the rod could not be found).
+    bool useFishingRod(ItemStack& stack);
+    // The bobber reeled in: a fish that was biting is rolled from the game's fishing table (the roll is in the session's own random
+    // numbers) and thrown at the player, with its experience; the rod (`stack`, in whichever hand cast it) wears a point. Either way
+    // the bobber is gone.
+    void reelInFishingRod(ItemStack& stack);
+    // One game tick of the bobber: its flight, its float, and the bite.
+    void tickFishing();
+    void renderFishingRod(const Camera& cam);
+    // The water the bobber asks about, and the game's open-water rule over the block it floats on.
+    [[nodiscard]] FishingLevel fishingLevel();
+    std::optional<LocalFishing> fishing_;  // the bobber that is out, if one is
+
+    // ---- potions: what a bottle does, and the splash ones thrown in a world of this computer (game_session_potions.cpp) ----
+    // The effects a bottle gives (its potion_contents): each one, scaled by how far the body stood from the splash (`distance`, 0 for a sip
+    // of the bottle). The instant ones are worked out here (InstantHealthMobEffect heals four points a level times that share, and the harm
+    // and saturation the same way); the rest are given for what is left of their length, if that is over twenty ticks.
+    void applyPotionEffects(const PotionContents& contents, double distance = 0.0);
+    // SplashPotionItem.use: a splash (or lingering) potion is thrown from the eye (ThrownPotion.shootFromRotation), not drunk.
+    bool throwPotion(ItemStack& stack, bool offhand);
+    // BottleItem.use: a glass bottle dipped in a water source becomes a bottle of water, which is where every potion starts (the stand
+    // takes one and a nether wart). False when the look meets no water.
+    bool fillBottle(ItemStack& stack, bool offhand);
+    struct LocalPotion {
+        PotionContents contents;  // what the bottle holds
+        Item item = Item::Air;    // "splash_potion" or "lingering_potion": what it is drawn as
+        double x = 0.0, y = 0.0, z = 0.0;
+        double vx = 0.0, vy = 0.0, vz = 0.0;
+        double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for the frames between ticks
+        int age = 0;
+        int dimension = 0;
+    };
+    std::vector<LocalPotion> potions_;  // (not saved with the world: a bottle in the air is the moment's, like the bobber)
+    void tickPotions();  // one game tick of every bottle in the air: its flight, and what it breaks on
+    void splashPotion(const LocalPotion& potion);  // ThrownPotion.splash: what it gives whoever stood within four blocks
+    void renderPotions(const std::array<double, 3>& camPos);
+
+    // ---- paintings and item frames hung on blocks of a world of this computer (game_session_hanging.cpp) ----
+    struct LocalHanging {
+        bool frame = false;  // an item frame (or a glow one) rather than a painting
+        bool glow = false;   // a glow item frame: what it holds is drawn at full brightness
+        std::string variant; // a painting: the asset name of its picture ("kebab")
+        int width = 1, height = 1;  // a painting's size in blocks
+        int x = 0, y = 0, z = 0;    // the block it was put down in: a painting's bottom left corner, or the cell in front of a frame's wall
+        int facing = 0;             // 0 south, 1 west, 2 north, 3 east: the way it looks
+        ItemStack item;             // what a frame holds
+        int rotation = 0;           // that item's turn, in eighths of a turn
+        int id = 0;
+    };
+    // PaintingItem.useOn / ItemFrameItem.useOn: a picture or a frame on the wall that is looked at. False (and nothing used up) when
+    // there is no wall face to hang it on, no room for it, or another hanging already covers the place.
+    bool placeHanging(ItemStack& stack);
+    [[nodiscard]] int localHangingUnderCrosshair(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
+    [[nodiscard]] LocalHanging* localHanging(int id);
+    // Whether a picture may hang over this block (it is air, or something a block put down would replace), and whether another painting
+    // or frame already covers it.
+    [[nodiscard]] bool canHangOver(int x, int y, int z) const;
+    [[nodiscard]] bool hangingCovers(int x, int y, int z) const;
+    // The box a painting or a frame fills: as wide and as high as what it covers, a sixteenth of a block thick against the wall.
+    [[nodiscard]] Aabb localHangingBox(const LocalHanging& hanging) const;
+    // A left click: a painting and an empty frame break (ItemFrame.hurt); a frame that holds something gives the item up first.
+    void hitLocalHanging(int id);
+    void breakLocalHanging(int id, bool drop);
+    // A right click on a frame: put the held item in when it is empty, else turn what is in it an eighth of a turn.
+    void interactLocalHanging(int id, bool offhand);
+    // A picture that loses its wall, or a block that is put into what it covers, falls down (HangingEntity.tick: !survives()).
+    void tickLocalHangings();
+    void renderLocalHangings(const std::array<double, 3>& camPos);
+    [[nodiscard]] std::vector<SavedHanging> savedHangings() const;
+    void loadHangings(const std::vector<SavedHanging>& hangings);
+    // The game's painting variants (data/minecraft/painting_variant), read once; empty when the game's files are missing.
+    [[nodiscard]] const std::vector<PaintingVariant>& paintingVariants();
+
     // ---- the dimensions (game_session_dimensions.cpp) and the portals (game_session_portals.cpp)
     struct DimensionState {
         std::shared_ptr<const worldgen::OverworldGenerator> generator;
@@ -428,7 +660,10 @@ private:
         std::shared_ptr<WorldEdits> edits;
         NbtTag mobs, containers;
         std::vector<ItemEntity> items;
+        std::vector<XpOrb> orbs;
         std::vector<SavedBoat> boats;
+        std::vector<SavedMinecart> minecarts;
+        std::vector<SavedHanging> hangings;
         bool visited = false;
     };
     struct PortalFrame {
@@ -493,7 +728,20 @@ private:
     [[nodiscard]] bool runModCommand(const std::string& line);  // a client command of a mod (true when one answered it)
     [[nodiscard]] jvm::HostState modHostState(int guiWidth, int guiHeight) const;
     void modKeyEvent(const KeyId& key, bool pressed);                       // a key a mod asked for was pressed or let go
+    // Falcon's own mods (mods/wasm/): the same tick, HUD and key hooks as the VM's, beside them. The bridge is what a mod may reach of the world.
+    void tickWasmMods();
+    void renderWasmModHud(GuiGraphics& graphics, int guiWidth, int guiHeight);
+    void wasmModKeyEvent(const KeyId& key, bool pressed);
+    [[nodiscard]] wasm::ModBridge wasmBridge();
+    // The mods, unless one is already running: a host call that comes back to the world (a mod placing a block, say) must not deliver an event into it again.
+    [[nodiscard]] wasm::ModHost* wasmMods();
     void tickTime();  // the clock: a tick of the day, unless the game rule advance_time is off
+    void tickWeather();  // the weather: a tick of the cycle (unless advance_weather is off), the eased levels, the bolts and the rain's sound (game_session_weather.cpp)
+    // The y of the highest block of a column that is not air (kMinY - 1 for a column of nothing, or one that is not loaded): where a bolt comes
+    // down, and the ground a strike sets fire to.
+    [[nodiscard]] int weatherTopAt(int x, int z) const;
+    // The rain's own sound (the game loops weather.rain; this plays it again every couple of seconds, and weather.rain.above under cover).
+    void tickWeatherSound();
     void pumpRemote();
     // What is sent to the server each tick. A rider (`riding`) sends how it looks round and nothing of its position; one who steers a boat also sends the boat's place.
     void sendRemoteTick(const PlayerInput& input, bool riding = false, const BoatBody* steered = nullptr);
@@ -574,6 +822,7 @@ private:
     double lastSaveTicks_ = 0.0;
     std::mt19937 rng_{std::random_device{}()};
     ItemEntities itemEntities_;
+    XpOrbs xpOrbs_;
     std::array<DimensionState, 3> dims_;
     int dimension_ = 0;
     Arrival arrival_;
@@ -722,7 +971,10 @@ private:
     long long dayTime_ = 0;   // a new world starts at sunrise, as the game's do
     long long gameTime_ = 0;
     bool timeFrozen_ = false;  // --time
-    bool raining_ = false;     // /weather rain: the drops are drawn around the player out to the Weather Radius
+    // The weather (world/weather.hpp): the cycle the world keeps, the rain and thunder it is easing towards, and the flash of the last bolt. Saved with the world.
+    weather::Weather weather_;
+    int weatherSoundTicks_ = 0;   // ticks to the next rain sound (the game loops one; this plays it again every couple of seconds)
+    int lightningTestTicks_ = 0;  // FALCON_TEST_LIGHTNING: counts to the next bolt a test run strikes near the player
     bool timePaused_ = false;  // /time pause
     double timeRate_ = 1.0;    // /time rate: how fast the day goes (1: normal)
     double timeFraction_ = 0.0;  // the part of a tick a rate other than 1 has gathered
@@ -744,6 +996,20 @@ private:
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)
     std::unique_ptr<CompoundContainer> openCompound_;       // the two halves of the double chest that is open
     std::optional<std::array<int, 3>> openStoragePos_;      // the block whose window is open (a furnace's numbers follow it)
+    // The enchanting table that is open (its bookshelves are counted where it stands) and the world's enchanting: the enchantments
+    // of the data files, and the player's seed, which the save keeps and every offer that is used changes.
+    std::optional<std::array<int, 3>> enchantingTablePos_;
+    std::shared_ptr<const EnchantmentRegistry> enchantments_;
+    bool enchantmentsTried_ = false;
+    int enchantmentSeed_ = 0;
+    // The anvil that is open (it may chip as it is used), what repairs what, and the name box: the text typed into it, whether it was
+    // typed into at all (until then the first item's own name is what it says), and which item it last showed.
+    std::optional<std::array<int, 3>> anvilPos_;
+    std::shared_ptr<const RepairMaterials> repairMaterials_;
+    bool repairMaterialsTried_ = false;
+    std::string anvilName_;
+    bool anvilNameTouched_ = false;
+    int anvilItemShown_ = -2;
     bool unsupportedHint_ = false;                          // "cannot show this window yet" was said for this click
     std::vector<std::string> menuTypeNames_;  // the names of the menu types by their number in the server's registry
     bool remoteMenuOpen_ = false, containerOpenRequested_ = false, containerCloseRequested_ = false;
@@ -760,12 +1026,25 @@ private:
     std::vector<LocalBoat> localBoats_;  // the boats put down in a world of this computer
     int nextBoatId_ = 1;
     int ridingBoatId_ = -1;          // the local boat the player sits in, or -1
+    std::vector<LocalMinecart> localMinecarts_;  // the carts put down in a world of this computer
+    int nextMinecartId_ = 1;
+    int ridingMinecartId_ = -1;      // the local cart the player sits in, or -1
+    std::vector<LocalHanging> localHangings_;  // the paintings and item frames hung in a world of this computer
+    std::vector<PaintingVariant> paintingVariants_;  // the game's pictures, read the first time one is placed
+    bool paintingVariantsTried_ = false;
+    int nextHangingId_ = 1;
     // The look for this frame: the player's yaw eased from the tick before to this one (Entity.getViewYRot), so that a boat turning its
     // rider does not snap the view round a degree or ten at each tick. The mouse advances the old yaw with the new one (Player.turn), so it
     // still moves the view at once between ticks.
     [[nodiscard]] float viewYaw() const;
     std::unique_ptr<MiningRules> mining_;
     std::unique_ptr<BlockLoot> loot_;
+    std::shared_ptr<const TradeData> tradeData_;  // the game's villager offers (world/trading.hpp); null when its files are missing
+    std::unique_ptr<AnimalFoods> animalFoods_;    // what each animal eats, from the game's item tags (world/breeding.hpp); null when there are none
+    int tradeMobId_ = 0;                          // the villager the open window belongs to
+    int tradeSelection_ = -1;                     // the offer chosen in that window (MerchantMenu.selectionHint)
+    SimpleContainer tradeSlots_{3};               // MerchantMenu's tradeContainer: the two costs and the result the window shows
+    std::mt19937 tradeRandom_{std::random_device{}()};  // the offers a villager draws when it levels up
     double placeCooldown_ = 0.0;
     double fps_ = 0.0;
     double renderLogAge_ = 0.0;  // seconds since the log last said how the world draws (every ten while a world is open)

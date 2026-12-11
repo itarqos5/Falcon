@@ -1,6 +1,8 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
+#include "falcon/world/potions.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -27,6 +29,8 @@ void GameSession::startUsingItem(bool offhand) {
     useTicksLeft_ = useDuration_ = std::max(ticks, 1);
     usingItem_ = true;
     swingArm(offhand);
+    // Falcon's own mods: kEventItemUsed, for the item the player started using (the game's own definition of "using" an item: a bow drawn, food being eaten).
+    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->itemUsed(held.type().name);
 }
 
 void GameSession::stopUsingItem() {
@@ -80,6 +84,10 @@ void GameSession::completeUsingItem() {
         playWorldSound("entity.player.burp", SoundSource::Players, 0.5f, 0.9f + randomFloat() * 0.1f);
     }
     consumeEffectsOf(type);
+    // A potion carries its effects in the bottle rather than in the item's data (the potion_contents component): PotionContents.forEachEffect,
+    // which is what a sip of a brewed potion applies — whatever its kind (a mundane one does nothing, it has no effects).
+    const PotionContents potion = potionOfStack(before);
+    if (!potion.isEmpty()) applyPotionEffects(potion);
     // A chorus fruit does not fill the player up so much as take them somewhere else: sixteen tries, each up to eight blocks away in
     // every direction, and the first place where the body fits (two blocks of room, ground within reach, chunks that are there) wins.
     if (!remote_ && type.name == "chorus_fruit" && teleportLikeChorusFruit()) {

@@ -86,6 +86,7 @@ struct ClientOptions {
     std::optional<int> gameType;                       // --gamemode survival|creative: overrides the world's game mode
     std::optional<double> dropFrom;                    // --drop-from BLOCKS: once the world is ready the player is lifted that far and falls (to test fall damage)
     std::optional<long long> dayTime;                  // --time TICKS: the time of day (0 sunrise, 6000 noon, 18000 midnight), and the clock stops there (for screenshots)
+    std::optional<std::string> weather;                // --weather clear|rain|thunder[:TICKS]: the weather the world is put in once it is ready (for screenshots)
     std::optional<std::array<float, 4>> vitals;        // --vitals HEALTH,FOOD,LEVEL,PROGRESS: what the survival bars show (health in half hearts: 20 is full)
     std::vector<std::string> effects;                  // --effect ID[,SECONDS[,AMPLIFIER]] (repeatable): a status effect put on the player at start-up (for screenshots)
     std::vector<ScriptedScroll> scrolls;               // --scroll X,Y,DY@S

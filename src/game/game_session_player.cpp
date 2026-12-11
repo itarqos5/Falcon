@@ -11,6 +11,7 @@
 #include "falcon/platform/memory.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
+#include "falcon/world/potions.hpp"
 #include "falcon/world/water_fog.hpp"
 #include "falcon/worldgen/underground.hpp"
 
@@ -92,12 +93,14 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (!pinnedPose_ && !sleeping_) {  // (a pinned camera, for screenshots, freezes the player; the world goes on)
             const double vx = player_.vx, vy = player_.vy, vz = player_.vz;  // (what it was going at, for a splash)
             if (ridingLocalBoat() && input.shift) dismountLocalBoat();
+            if (ridingLocalMinecart() && input.shift) dismountLocalMinecart();
             BoatInput boatKeys;
             boatKeys.left = input.left;
             boatKeys.right = input.right;
             boatKeys.up = input.forward;
             boatKeys.down = input.backward;
             tickLocalBoats(boatKeys, steering);
+            tickLocalMinecarts();
             if (ridingLocalBoat()) {
                 LocalBoat* local = localBoat(ridingBoatId_);
                 player_.xo = player_.x;
@@ -118,6 +121,26 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                     player_.z = seat[2];
                     player_.yaw += local->body.deltaRotation;  // (AbstractBoat.positionRider: the rider turns with the boat)
                     clampRiderYaw(local->body.yaw);
+                    player_.onGround = local->body.onGround;
+                    player_.horizontalCollision = local->body.horizontalCollision;
+                }
+                player_.usingItem = false;
+            } else if (ridingLocalMinecart()) {
+                // Entity.positionRider on a cart: the rider goes where the cart does, and is left to look where they like (a cart turns
+                // nobody, unlike a boat).
+                LocalMinecart* local = localMinecart(ridingMinecartId_);
+                player_.xo = player_.x;
+                player_.yo = player_.y;
+                player_.zo = player_.z;
+                player_.yawO = player_.yaw;
+                player_.pitchO = player_.pitch;
+                player_.vx = player_.vy = player_.vz = 0.0;
+                player_.fallDistance = 0.0;
+                if (local != nullptr) {
+                    const std::array<double, 3> seat = local->body.seat();
+                    player_.x = seat[0];
+                    player_.y = seat[1];
+                    player_.z = seat[2];
                     player_.onGround = local->body.onGround;
                     player_.horizontalCollision = local->body.horizontalCollision;
                 }
@@ -152,7 +175,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         tickBurning();
         tickEffects();
         if (ready_ && !remote_) itemEntities_.tick(renderer_.level(), [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); });  // (on a server the items are the server's: pumpRemote puts them there)
+        if (ready_ && !remote_) tickXpOrbs();
         if (ready_ && !remote_) tickTime();
+        if (ready_ && !remote_) tickWeather();
         if (ready_ && !remote_) tickMobs();
         if (ready_ && !remote_) tickPortal();
         if (ready_ && !remote_) tickDragonFight();
@@ -160,6 +185,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (!remote_) tickFluids();
         if (ready_ && physics_) physics_->tick();
         if (ready_ && redstone_) redstone_->tick();
+        if (ready_ && !remote_) tickLocalHangings();
+        if (ready_ && !remote_) tickFishing();
+        if (ready_ && !remote_) tickPotions();
         if (ready_) tickContainers();
         if (ready_) tickMods();
         // the end-of-tick packet goes out at the end of the tick, after the level has ticked, not with
@@ -207,20 +235,25 @@ void GameSession::tickMobs() {
     in.playerTargetable = !dead_ && (info_.gameType == 0 || info_.gameType == 2);
     in.difficulty = difficulty_;
     in.dayTime = dayTime_;
+    in.gameTime = gameTime_;
     in.dimension = dimension_;
     in.darkSteps = dimension_ != 0 ? 0.0f : (timeline_ ? timeline_->sky(static_cast<double>(dayTime_)) : daycycle::sky(static_cast<double>(dayTime_))).darkSteps;
     in.spawnMobs = gameRuleOn("spawn_mobs");
     in.spawnMonsters = gameRuleOn("spawn_monsters");
     in.mobGriefing = gameRuleOn("mob_griefing");
     in.renderDistance = renderDistance();
+    in.trades = tradeData_.get();
+    in.foods = animalFoods_.get();  // what an animal eats (Animal.isFood, from the game's item tags)
+    in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };
     in.isChunkRendered = [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); };
     mobSim_->tick(in);
     static const bool log = std::getenv("FALCON_MOB_LOG") != nullptr;  // (a test aid: what every mob does, once a second)
     if (log && gameTime_ % 20 == 0) {
         for (const Mob& m : mobSim_->mobs()) {
-            std::printf("[mob] t=%lld %s #%d at %.1f %.1f %.1f hp %.1f %s%s%s path=%zu/%zu speed=%.2f fuse=%d\n", gameTime_, m.species->id, m.id, m.x, m.y, m.z, static_cast<double>(m.health),
-                        m.onGround ? "ground " : "air ", m.target != 0 ? "TARGET " : "", m.dead() ? "DEAD " : "", m.pathIndex, m.path.size(), static_cast<double>(m.moveSpeed), m.fuse);
+            std::printf("[mob] t=%lld %s #%d at %.1f %.1f %.1f hp %.1f %s%s%s path=%zu/%zu speed=%.2f fuse=%d age=%d love=%d%s%s\n", gameTime_, m.species->id, m.id, m.x, m.y, m.z,
+                        static_cast<double>(m.health), m.onGround ? "ground " : "air ", m.target != 0 ? "TARGET " : "", m.dead() ? "DEAD " : "", m.pathIndex, m.path.size(),
+                        static_cast<double>(m.moveSpeed), m.fuse, m.growingAge, m.love, m.baby() ? "BABY " : "", m.tamed ? "TAMED " : "");
         }
         std::printf("[mob] player %.1f %.1f %.1f health %.1f\n", player_.x, player_.y, player_.z, static_cast<double>(vitals_.health));
     }
@@ -229,6 +262,7 @@ void GameSession::tickMobs() {
 // A mob's blow lands on the player: the damage, the knock back from where it came, and the tilt of the view towards it (LivingEntity.hurt, knockback and hurtDir).
 void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float knockback) {
     if (!hurt(amount)) return;
+    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->playerHurt(amount);  // (Falcon's own mods: kEventPlayerHurt, in hundredths of a heart)
     const double dx = fromX - player_.x, dz = fromZ - player_.z;
     const double length = std::sqrt(dx * dx + dz * dz);
     if (length > 1.0e-4) {
@@ -356,7 +390,7 @@ void GameSession::fallDamage(int damage) {
         const BlockType& type = registry_->type(under);
         playBlockSound(under, "fall", fallMix(type.soundVolume, type.soundPitch), SoundSource::Players);
     }
-    hurt(static_cast<float>(damage), false, true);
+    hurt(static_cast<float>(damage), false, true, DamageKind::Fall);
 }
 
 float GameSession::armorPoints() {
@@ -377,7 +411,7 @@ float GameSession::armorToughness() {
     return total;
 }
 
-bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor) {
+bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, DamageKind kind) {
     if (!survivalBars() || dead_ || amount <= 0.0f) return false;  // creative and spectator players cannot be hurt
     if (const int resistance = effectAmplifier("resistance"); resistance >= 0) {
         // ResistanceMobEffect: the hit is cut by a fifth a level (level IV takes everything).
@@ -390,6 +424,16 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor) {
             const float f = 2.0f + armorToughness() / 4.0f;
             const float g = std::clamp(armor - amount / f, armor * 0.2f, 20.0f);
             amount *= 1.0f - g / 25.0f;
+        }
+    }
+    // CombatRules.getDamageAfterMagicAbsorb with what the armor is enchanted with (EnchantmentHelper.getDamageProtection): a point of
+    // protection takes 4 % off, and no more than 20 points are ever counted.
+    if (const EnchantmentRegistry* registry = enchantments_.get(); registry != nullptr) {
+        bool enchanted = false;
+        for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) enchanted = enchanted || !inventory_.item(slot).enchantments.empty();
+        if (enchanted) {
+            const int points = std::min(20, enchantmentProtection(wornArmor(), kind, *registry));
+            if (points > 0) amount *= static_cast<float>(25 - points) / 25.0f;
         }
     }
     float applied = amount;
@@ -429,7 +473,7 @@ void GameSession::tickStatistics(bool jumped) {
         causeExhaustion(player_.sprinting ? 0.2f : 0.05f);  // Player.jumpFromGround
     }
     const std::array<double, 3> now = {player_.x, player_.y, player_.z};
-    if (statPositionKnown_ && !riding() && !ridingLocalBoat()) {
+    if (statPositionKnown_ && !riding() && !ridingLocalBoat() && !ridingLocalMinecart()) {
         const double dx = now[0] - statPosition_[0], dy = now[1] - statPosition_[1], dz = now[2] - statPosition_[2];
         const double flat = std::hypot(dx, dz);
         if (flat < 10.0 && std::abs(dy) < 10.0) {  // (a jump of more than that is a teleport or a portal, not a walk)
@@ -504,6 +548,9 @@ void GameSession::respawn() {
     vitals_.health = vitals_.maxHealth;
     vitals_.food = 20;
     vitals_.saturation = 5.0f;
+    // The player comes back at the spawn, out of whatever they were sitting in (a boat or a cart would otherwise pull them back to it a tick later).
+    ridingBoatId_ = -1;
+    ridingMinecartId_ = -1;
     exhaustion_ = 0.0f;
     airSupply_ = 300;
     invulnerableTime_ = hurtTime_ = regenTimer_ = 0;
@@ -603,17 +650,17 @@ void GameSession::tickBurning() {
     const bool fireDamage = gameRuleOn("fire_damage") && !hasEffect("fire_resistance");  // (FireResistanceMobEffect: fire and lava do not touch the player at all)
     if (player_.isInLava()) {
         burnTicks_ = 300;
-        if (fireDamage) hurt(4.0f);
+        if (fireDamage) hurt(4.0f, false, false, DamageKind::Fire);
     } else if (inFire) {
         burnTicks_ = std::max(burnTicks_, 160);
-        if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f);
+        if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f, false, false, DamageKind::Fire);
     }
     if (burnTicks_ > 0) {
         if (player_.inWater) {
             burnTicks_ = 0;
             playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
         } else {
-            if (burnTicks_ % 20 == 0 && fireDamage) hurt(1.0f);
+            if (burnTicks_ % 20 == 0 && fireDamage) hurt(1.0f, false, false, DamageKind::Fire);
             --burnTicks_;
         }
     }
@@ -632,6 +679,32 @@ void GameSession::pickUpItems() {
         const int taken = before - (e.stack.isEmpty() ? 0 : e.stack.count);
         if (taken > 0) stats_["picked_up/" + pickedName] += taken;
         if (taken > 0) playWorldSound("entity.item.pickup", SoundSource::Players, 0.2f, ((randomFloat() - randomFloat()) * 0.7f + 1.0f) * 2.0f);
+    }
+}
+
+// The experience orbs of this world (ExperienceOrb.tick): they are pulled to the player within eight blocks and taken on touch, and the points
+// of a taken one go through addExperience, the same way a trade or a furnace pays. A server's orbs come with its entities; a dead player's
+// experience is left lying where it fell.
+void GameSession::tickXpOrbs() {
+    XpOrbTarget target;
+    if (!dead_ && info_.gameType != 3) {  // (a spectator is not pulled to, and takes nothing)
+        target.reach = xpOrbReach(player_.boundingBox());
+        target.eyes = {player_.x, player_.y + static_cast<double>(player_.eyeHeight()) / 2.0, player_.z};  // (the middle of the eyes, as ExperienceOrb.tick takes it)
+        target.present = true;
+    }
+    xpOrbs_.tick(renderer_.level(), target, [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); },
+                 [this](int points, const XpOrb& taken) {
+                     falcon::log::line("xp: collected %d point(s) at %.1f %.1f %.1f\n", points, taken.x, taken.y, taken.z);
+                     addExperience(points);
+                 });
+    if (static const bool orbLog = std::getenv("FALCON_TEST_XP_LOG") != nullptr; orbLog && !xpOrbs_.orbs().empty()) {  // (a test aid)
+        static long long ticks = 0;
+        if (++ticks % 10 == 0) {
+            const XpOrb& o = xpOrbs_.orbs().front();
+            falcon::log::line("xp: %zu orb(s); first worth %d at %.4f %.4f %.4f, %s, %.2f blocks from the player, v %.4f %.4f %.4f, target %s\n", xpOrbs_.orbs().size(), o.points(),
+                              o.x, o.y, o.z, o.onGround ? "on the ground" : "in the air", std::hypot(o.x - player_.x, o.z - player_.z), o.vx, o.vy, o.vz,
+                              target.present ? "present" : "absent");
+        }
     }
 }
 
@@ -719,7 +792,8 @@ void GameSession::tickBody() {
 }
 
 bool GameSession::giveItem(const std::string& spec) {
-    // "item", "item:count", "item:count:wear" or "item:count:wear:RRGGBB" (the colour of dyed leather or of a potion, for a look at it).
+    // "item", "item:count", "item:count:wear", "item:count:wear:RRGGBB" (the colour of dyed leather or of a potion, for a look at it) or
+    // "item:count:wear:RRGGBB:potions" (what a bottle holds, as a brewing stand would have made it — "strength", "long_swiftness").
     std::vector<std::string> parts;
     for (std::size_t from = 0;;) {
         const std::size_t colon = spec.find(':', from);
@@ -739,6 +813,11 @@ bool GameSession::giveItem(const std::string& spec) {
     ItemStack stack(*item, count);
     stack.damage = std::min(wear, std::max(0, stack.maxDamage() - 1));
     if (parts.size() > 3 && !parts[3].empty()) stack.tintColor = static_cast<int>(std::strtol(parts[3].c_str(), nullptr, 16) & 0xFFFFFF);
+    if (parts.size() > 4 && !parts[4].empty()) {  // a bottle: its potion decides the effects, the name and (unless a colour was given) the tint
+        stack.potion = makePotionContents(parts[4]);
+        if (stack.potion.isEmpty()) falcon::log::line("--give: no potion called '%s'\n", parts[4].c_str());
+        else if (parts[3].empty()) stack.tintColor = stack.potion.color;
+    }
     const int max = stack.maxStackSize();
     while (!stack.isEmpty()) {  // as many full stacks as it takes
         ItemStack part = stack.split(std::min(stack.count, max));

@@ -5,6 +5,7 @@
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/xp_orb.hpp"
 
 #include <array>
 #include <cstdint>
@@ -83,8 +84,24 @@ struct SavedPlayer {
     float progress = 0.0f;
     int selectedSlot = 0;
     int gameType = -1;  // -1: not stored
+    // Player.getEnchantmentSeed / setEnchantmentSeed: the seed an enchanting table's three offers are made from. It belongs to the
+    // world (the game keeps it on the player), and changes each time an offer is used. 0 with hasEnchantmentSeed false: a save made
+    // before there was one.
+    int enchantmentSeed = 0;
+    bool hasEnchantmentSeed = false;
     std::vector<std::pair<int, ItemStack>> inventory;  // (slot, stack) of the non-empty slots
     std::vector<SavedEffect> effects;                 // the effects that were running (a save from before effects has none)
+};
+
+// A painting or an item frame hung on a block of a dimension: what it is, the block it was put down against, which way it looks, and
+// what a frame holds. (A painting's entity is in the middle of what it covers, which is worked out from the block again when it is read.)
+struct SavedHanging {
+    std::string kind;     // "painting", "item_frame" or "glow_item_frame"
+    std::string variant;  // a painting's picture ("kebab"); empty for a frame
+    int x = 0, y = 0, z = 0;  // the block it was put down in: a painting's bottom left corner, or the cell in front of a frame's wall
+    int facing = 0;       // 0 south, 1 west, 2 north, 3 east: the way it looks (Direction's 2D data value)
+    int rotation = 0;     // a frame's item, in eighths of a turn
+    ItemStack item;       // what a frame holds (empty for a painting)
 };
 
 // A boat that was put down in a dimension: what it is (its item/entity name, "oak_boat"), where, which way it points and how it was moving.
@@ -96,14 +113,27 @@ struct SavedBoat {
     float deltaRotation = 0.0f;
 };
 
+// A minecart that was put down in a dimension: what it is ("minecart", "chest_minecart"), where, which way it points and how it was moving.
+// The rail it stands on is read from the blocks again when it is loaded (it is part of the world's edits).
+struct SavedMinecart {
+    std::string type;
+    double x = 0.0, y = 0.0, z = 0.0;
+    float yaw = 0.0f;
+    double vx = 0.0, vy = 0.0, vz = 0.0;
+};
+
 // One world's own save, <world folder>/falcon_save.dat: the player, the items lying about and the rest of it as NBT, and the block edits in the region
 // files of editsDirectory. Version 1 kept everything in this one file; such a save is ported to the new form as it is loaded.
 struct WorldSave {
-    static constexpr int kVersion = 2;
+    // 5: the experience orbs; 4: the minecarts; 3: the paintings and item frames ("hangings"); a save from before one simply has none
+    static constexpr int kVersion = 5;
     bool hasPlayer = false;
     SavedPlayer player;
     std::vector<ItemEntity> items;
+    std::vector<XpOrb> orbs;       // the experience orbs lying in this dimension (the game keeps them as entities, and saves them)
     std::vector<SavedBoat> boats;  // the boats the player put down in this dimension
+    std::vector<SavedMinecart> minecarts;  // the minecarts the player put down in this dimension
+    std::vector<SavedHanging> hangings;  // the paintings and item frames hung in this dimension
     std::map<std::string, std::string> gameRules;  // the game rules that differ from their defaults (/gamerule)
     int difficulty = -1;                           // -1: not stored
     std::map<std::string, std::int64_t> stats;     // the statistics ("custom/jump", "mined/stone", ...)
@@ -113,6 +143,14 @@ struct WorldSave {
     int dimension = 0;                             // the dimension the player is in: 0 Overworld, 1 Nether, 2 End
     long long dayTime = -1;                        // the time of day in ticks (world/day_cycle.hpp); -1: not stored (a world from before there was a clock)
     long long gameTime = 0;                        // the ticks the world has run
+    // The weather (world/weather.hpp): what ServerLevelData keeps of it. The levels the frame draws are not stored: they ease towards
+    // these again from the first tick. `hasWeather` false: a save from before there was weather (a clear sky, and the cycle picks a spell).
+    bool hasWeather = false;
+    bool weatherRaining = false;
+    bool weatherThundering = false;
+    int rainTime = 0;          // ticks until the rain turns over
+    int thunderTime = 0;       // ticks until the thunder turns over
+    int clearWeatherTime = 0;  // ticks of clear sky /weather asked for
     NbtTag containers;                             // what the chests, furnaces ... hold (BlockStorages::toNbt); type End: none stored
     std::vector<std::pair<int, ItemStack>> enderChest;  // (slot, stack) of the player's ender chest
 };

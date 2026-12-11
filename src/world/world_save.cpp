@@ -2,6 +2,7 @@
 
 #include "falcon/util/log.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <stb_image.h>  // (only the declarations: stbi_zlib_decode_malloc)
 
@@ -411,8 +412,17 @@ NbtTag stackToNbt(const ItemStack& stack) {
     NbtTag t = NbtTag::compound();
     t.put("id", NbtTag::ofString(stack.type().name)).put("count", integer(stack.count)).put("damage", integer(stack.damage));
     if (!stack.customName.empty()) t.put("name", NbtTag::ofString(plainText(stack.customName)));
+    if (stack.workPenalty != 0) t.put("repairCost", integer(stack.workPenalty));  // (what it has been through at an anvil: the game's repair_cost)
     if (!stack.components.empty()) t.put("components", NbtTag::ofString(stack.components));
     if (!stack.variantName.empty()) t.put("variant", NbtTag::ofString(stack.variantName));
+    // A bottle keeps what is in it: the potion's name, which gives its effects and its colour back (world/potions.hpp).
+    if (!stack.potion.isEmpty()) t.put("potion", NbtTag::ofString(stack.potion.type));
+    // What an enchanting table put on the item: the game's own shape, a compound of id -> level.
+    if (!stack.enchantments.empty()) {
+        NbtTag list = NbtTag::compound();
+        for (const AppliedEnchantment& e : stack.enchantments) list.put(e.id, integer(e.level));
+        t.put("enchantments", std::move(list));
+    }
     if (stack.lodestone.present) {
         NbtTag tracker = NbtTag::compound();
         tracker.put("dimension", integer(stack.lodestone.dimension)).put("x", integer(stack.lodestone.x)).put("y", integer(stack.lodestone.y)).put("z", integer(stack.lodestone.z));
@@ -427,8 +437,19 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     ItemStack stack(*item, static_cast<int>(tag.getInt("count", 1)));
     stack.damage = static_cast<int>(tag.getInt("damage", 0));
     stack.customName = parseLegacyFormatting(tag.getString("name"));
+    stack.workPenalty = static_cast<int>(tag.getInt("repairCost", 0));
     stack.components = tag.getString("components");
     stack.variantName = tag.getString("variant");
+    if (const std::string potion = tag.getString("potion"); !potion.empty()) {
+        stack.potion = makePotionContents(potion);
+        if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+    }
+    if (const NbtTag* enchantments = tag.get("enchantments"); enchantments != nullptr && enchantments->type == NbtTag::Type::Compound) {
+        for (const auto& [id, level] : enchantments->fields) {
+            if (id.empty() || !level.isInteger()) continue;
+            stack.enchantments.push_back({id, static_cast<int>(std::max<std::int64_t>(1, level.integer))});
+        }
+    }
     if (const NbtTag* tracker = tag.get("lodestone"); tracker != nullptr && tracker->type == NbtTag::Type::Compound) {
         stack.lodestone.present = true;
         stack.lodestone.dimension = static_cast<int>(tracker->getInt("dimension", 0));
@@ -476,6 +497,7 @@ NbtTag saveToNbt(const WorldSave& save) {
         player.put("health", flt(static_cast<double>(p.health))).put("food", integer(p.food)).put("saturation", flt(static_cast<double>(p.saturation)));
         player.put("level", integer(p.level)).put("progress", flt(static_cast<double>(p.progress)));
         player.put("selected", integer(p.selectedSlot)).put("gameType", integer(p.gameType));
+        if (p.hasEnchantmentSeed) player.put("enchantmentSeed", integer(p.enchantmentSeed));
         std::vector<NbtTag> slots;
         for (const auto& [slot, stack] : p.inventory) {
             NbtTag s = stackToNbt(stack);
@@ -505,6 +527,17 @@ NbtTag saveToNbt(const WorldSave& save) {
     }
     root.put("items", NbtTag::ofList(std::move(items)));
     {
+        std::vector<NbtTag> orbs;
+        for (const XpOrb& orb : save.orbs) {
+            NbtTag t = NbtTag::compound();
+            t.put("value", integer(orb.value)).put("count", integer(orb.count));
+            t.put("x", dbl(orb.x)).put("y", dbl(orb.y)).put("z", dbl(orb.z)).put("vx", dbl(orb.vx)).put("vy", dbl(orb.vy)).put("vz", dbl(orb.vz));
+            t.put("age", integer(orb.age));
+            orbs.push_back(std::move(t));
+        }
+        root.put("orbs", NbtTag::ofList(std::move(orbs)));
+    }
+    {
         std::vector<NbtTag> boats;
         for (const SavedBoat& b : save.boats) {
             NbtTag t = NbtTag::compound();
@@ -516,6 +549,30 @@ NbtTag saveToNbt(const WorldSave& save) {
             boats.push_back(std::move(t));
         }
         root.put("boats", NbtTag::ofList(std::move(boats)));
+    }
+    {
+        std::vector<NbtTag> minecarts;
+        for (const SavedMinecart& c : save.minecarts) {
+            NbtTag t = NbtTag::compound();
+            t.put("type", NbtTag::ofString(c.type));
+            t.put("x", dbl(c.x)).put("y", dbl(c.y)).put("z", dbl(c.z));
+            t.put("yaw", flt(static_cast<double>(c.yaw)));
+            t.put("vx", dbl(c.vx)).put("vy", dbl(c.vy)).put("vz", dbl(c.vz));
+            minecarts.push_back(std::move(t));
+        }
+        root.put("minecarts", NbtTag::ofList(std::move(minecarts)));
+    }
+    {
+        std::vector<NbtTag> hangings;
+        for (const SavedHanging& h : save.hangings) {
+            NbtTag t = stackToNbt(h.item);  // (an empty stack for a painting or an empty frame)
+            t.put("kind", NbtTag::ofString(h.kind));
+            if (!h.variant.empty()) t.put("variant", NbtTag::ofString(h.variant));
+            t.put("x", integer(h.x)).put("y", integer(h.y)).put("z", integer(h.z));
+            t.put("facing", integer(h.facing)).put("rotation", integer(h.rotation));
+            hangings.push_back(std::move(t));
+        }
+        root.put("hangings", NbtTag::ofList(std::move(hangings)));
     }
     if (save.containers.type == NbtTag::Type::List) root.put("containers", save.containers);
     {
@@ -543,6 +600,11 @@ NbtTag saveToNbt(const WorldSave& save) {
         root.put("dimension", integer(save.dimension));
         root.put("dragonState", integer(save.dragonState));
         root.put("gameTime", NbtTag::ofInteger(NbtTag::Type::Long, save.gameTime));
+        // The weather (ServerLevelData's own: whether it rains and thunders, and when that changes).
+        NbtTag weatherTag = NbtTag::compound();
+        weatherTag.put("raining", NbtTag::ofBool(save.weatherRaining)).put("thundering", NbtTag::ofBool(save.weatherThundering));
+        weatherTag.put("rainTime", integer(save.rainTime)).put("thunderTime", integer(save.thunderTime)).put("clearWeatherTime", integer(save.clearWeatherTime));
+        root.put("weather", std::move(weatherTag));
     }
     return root;
 }
@@ -565,6 +627,10 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
         s.progress = static_cast<float>(p->getDouble("progress", 0.0));
         s.selectedSlot = static_cast<int>(p->getInt("selected", 0));
         s.gameType = static_cast<int>(p->getInt("gameType", -1));
+        if (p->contains("enchantmentSeed")) {
+            s.hasEnchantmentSeed = true;
+            s.enchantmentSeed = static_cast<int>(p->getInt("enchantmentSeed", 0));
+        }
         if (const NbtTag* inv = p->get("inventory"); inv != nullptr) {
             for (const NbtTag& slot : inv->items) {
                 ItemStack stack = stackFromNbt(slot);
@@ -597,6 +663,14 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
     loaded.dayTime = root.getInt("dayTime", -1);
     loaded.dimension = static_cast<int>(root.getInt("dimension", 0));
     loaded.dragonState = static_cast<int>(root.getInt("dragonState", 0));
+    if (const NbtTag* weatherTag = root.get("weather"); weatherTag != nullptr && weatherTag->type == NbtTag::Type::Compound) {
+        loaded.hasWeather = true;
+        loaded.weatherRaining = weatherTag->getBool("raining", false);
+        loaded.weatherThundering = weatherTag->getBool("thundering", false);
+        loaded.rainTime = static_cast<int>(weatherTag->getInt("rainTime", 0));
+        loaded.thunderTime = static_cast<int>(weatherTag->getInt("thunderTime", 0));
+        loaded.clearWeatherTime = static_cast<int>(weatherTag->getInt("clearWeatherTime", 0));
+    }
     if (const NbtTag* mobs = root.get("mobs"); mobs != nullptr) loaded.mobs = *mobs;
     loaded.gameTime = root.getInt("gameTime", 0);
     if (const NbtTag* items = root.get("items"); items != nullptr) {
@@ -617,6 +691,22 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
             loaded.items.push_back(std::move(e));
         }
     }
+    if (const NbtTag* orbs = root.get("orbs"); orbs != nullptr && orbs->type == NbtTag::Type::List) {
+        for (const NbtTag& t : orbs->items) {
+            XpOrb orb;
+            orb.value = static_cast<int>(t.getInt("value", 1));
+            orb.count = static_cast<int>(t.getInt("count", 1));
+            if (orb.value <= 0 || orb.count <= 0) continue;
+            orb.x = orb.xo = t.getDouble("x");
+            orb.y = orb.yo = t.getDouble("y");
+            orb.z = orb.zo = t.getDouble("z");
+            orb.vx = t.getDouble("vx");
+            orb.vy = t.getDouble("vy");
+            orb.vz = t.getDouble("vz");
+            orb.age = static_cast<int>(t.getInt("age", 0));
+            loaded.orbs.push_back(orb);
+        }
+    }
     if (const NbtTag* boats = root.get("boats"); boats != nullptr && boats->type == NbtTag::Type::List) {
         for (const NbtTag& t : boats->items) {
             SavedBoat b;
@@ -631,6 +721,36 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
             b.vz = t.getDouble("vz");
             b.deltaRotation = static_cast<float>(t.getDouble("deltaRotation"));
             loaded.boats.push_back(std::move(b));
+        }
+    }
+    if (const NbtTag* minecarts = root.get("minecarts"); minecarts != nullptr && minecarts->type == NbtTag::Type::List) {
+        for (const NbtTag& t : minecarts->items) {
+            SavedMinecart c;
+            c.type = t.getString("type");
+            if (c.type.empty()) continue;
+            c.x = t.getDouble("x");
+            c.y = t.getDouble("y");
+            c.z = t.getDouble("z");
+            c.yaw = static_cast<float>(t.getDouble("yaw"));
+            c.vx = t.getDouble("vx");
+            c.vy = t.getDouble("vy");
+            c.vz = t.getDouble("vz");
+            loaded.minecarts.push_back(std::move(c));
+        }
+    }
+    if (const NbtTag* hangings = root.get("hangings"); hangings != nullptr && hangings->type == NbtTag::Type::List) {
+        for (const NbtTag& t : hangings->items) {
+            SavedHanging h;
+            h.kind = t.getString("kind");
+            if (h.kind != "painting" && h.kind != "item_frame" && h.kind != "glow_item_frame") continue;
+            h.variant = t.getString("variant");
+            h.x = static_cast<int>(t.getInt("x", 0));
+            h.y = static_cast<int>(t.getInt("y", 0));
+            h.z = static_cast<int>(t.getInt("z", 0));
+            h.facing = static_cast<int>(t.getInt("facing", 0)) & 3;
+            h.rotation = static_cast<int>(t.getInt("rotation", 0)) & 7;
+            h.item = stackFromNbt(t);  // (the frame's item sits in the same compound)
+            loaded.hangings.push_back(std::move(h));
         }
     }
     if (const NbtTag* c = root.get("containers"); c != nullptr && c->type == NbtTag::Type::List) loaded.containers = *c;

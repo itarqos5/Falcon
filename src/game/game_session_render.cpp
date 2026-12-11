@@ -68,13 +68,20 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.walkPosition = m.limbPos - m.limbSpeed * (1.0f - partial);
         pose.walkSpeed = std::min(1.0f, m.limbSpeedO + (m.limbSpeed - m.limbSpeedO) * partial);
         pose.ageTicks = static_cast<double>(m.age) + partialTick_;
+        // An animal that has not grown up is drawn at half the size, from the game's own baby model and picture; a shorn sheep has no fleece and a
+        // dyed one's is its dye (AgeableMob's scale, Sheep's color).
+        pose.baby = m.baby();
+        pose.scale = animalScale(m.growingAge);
+        pose.tamed = m.tamed;
+        pose.sheared = m.sheared;
+        pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
         pose.hurt = m.hurtTime > 0 || m.dead() ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead()) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
-        pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+        pose.light = entityLightColor(sky, block, effectiveGamma());
         mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog);
         // A mob that is on fire wears the game's flames (EntityRenderDispatcher draws them for every entity that is burning, whatever set it alight: the sun, lava or a blow).
         if (m.burn > 0 && !m.dead()) {
@@ -96,7 +103,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.headPitch = static_cast<float>(std::atan2(p.vy, horizontal) * 180.0 / 3.14159265358979);
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1])), static_cast<int>(std::floor(pose.position[2])), sky, block);
-            pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+            pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
             if (p.stuck == 0) mobs_->render(viewProj, camPos, "arrow", pose, mobFogColor, mobFogRange, envFog);
         } else {
@@ -136,15 +143,30 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     } else {
         renderer_.setUnderwater(false);
     }
-    // The sky of the time of day (a tick and the part of it that has passed, while the clock runs).
+    // The sky of the time of day (a tick and the part of it that has passed, while the clock runs), with the weather over it: a storm dims it
+    // and a bolt turns it white for the ticks of its flash.
     const double skyTime = static_cast<double>(dayTime_) + (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time") ? 0.0 : partialTick_ * timeRate_);
-    const daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
-    renderer_.setEnvironmentFog(dimension_ == 1 ? 10.0f : 1.0e9f, dimension_ == 1 ? 96.0f : 2.0e9f);
+    daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
+    if (dimension_ == 0) weather::applyToSky(skyNow, weather_);
+    // The fog of the dimension, and the one blindness and darkness pull in to a few blocks (FogRenderer.setupFog gives blindness a fog from 5 blocks out; darkness
+    // is close behind it). Whichever ends first is the one the world fades into, so this is set as the dimension's own fog.
+    float fogStart = dimension_ == 1 ? 10.0f : 1.0e9f, fogEnd = dimension_ == 1 ? 96.0f : 2.0e9f;
+    if (hasEffect("blindness")) {
+        fogStart = 1.0f;
+        fogEnd = 5.0f;
+    } else if (hasEffect("darkness")) {
+        fogStart = 2.0f;
+        fogEnd = 8.0f;
+    }
+    renderer_.setEnvironmentFog(fogStart, fogEnd);
     renderer_.setSky(skyNow);
     renderer_.setSkyElements(services_.options.skyEnabled, services_.options.sunEnabled, services_.options.moonEnabled, services_.options.starsEnabled);
     // (the Nether and the End have no sky to hang clouds in: the game draws them only under an open Overworld sky)
     renderer_.setClouds(dimension_ == 0 && services_.options.cloudStatus != CloudStatus::Off, services_.options.cloudStatus == CloudStatus::Fancy, services_.options.cloudRange);
-    renderer_.setWeather(raining_, services_.options.weatherRadius);
+    // The rain (or the snow, where the biome under the camera is below the snow line): as strong as the level the weather has eased to, and none at all
+    // where the biome has no precipitation (a desert is dry while it rains elsewhere: Level.getPrecipitationAt decides per place).
+    const weather::Precipitation falling = precipitationAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)));
+    renderer_.setWeather(falling == weather::Precipitation::None ? 0.0f : weather_.rainLevel, falling == weather::Precipitation::Snow, services_.options.weatherRadius);
     renderer_.setBlockTextureMipmaps(services_.options.mipmapLevels);
     renderer_.setChunkFade(services_.options.chunkSectionFadeInTime);
     setEntitySkyLight(skyNow.skyLightFactor, skyNow.skyLightColor, skyNow.ambient);
@@ -159,9 +181,14 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         if (!ready_) return;
         const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
         hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, itemEntities_.items(), partialTick_);
+        if (mobs_ != nullptr) mobs_->renderExperienceOrbs(renderer_.viewProjection(), camPos, xpOrbs_.orbs(), partialTick_, cameraFogColor, cameraFogRange, renderer_.envFog());
         renderRemotePlayers(camPos);
         renderLocalMobs(camPos);
         renderLocalBoats(camPos);
+        renderLocalMinecarts(camPos);
+        renderLocalHangings(camPos);
+        renderFishingRod(cam);
+        renderPotions(camPos);
         renderTestMobs(camPos);
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
@@ -185,7 +212,8 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             pose.attackProgress = hand_.swingProgress(partialTick_, hand_.swingOffHand());
             pose.swingOffHand = hand_.swingOffHand();
             pose.crouching = player_.sneaking;
-            pose.riding = ridingLocalBoat();  // (sitting on the boat: the legs go forward)
+            pose.invisible = hasEffect("invisibility");  // (the game draws no body for an invisible player: only what is in their hands is seen)
+            pose.riding = ridingLocalBoat() || ridingLocalMinecart();  // (sitting on the boat or in the cart: the legs go forward)
             pose.ageTicks = playerAgeTicks_ + partialTick_;
             pose.parts = services_.options.modelParts;
             if (const char* skin = std::getenv("FALCON_BODY_SKIN")) pose.skin = std::atoi(skin);  // (tests: one of the default skins, 0-17)
@@ -218,7 +246,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             }
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
-            pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+            pose.light = entityLightColor(sky, block, effectiveGamma());
             pose.leftHanded = !services_.options.mainHandRight;  // the attack swing, and the main arm, follow the option
             if (usingSpyglass_) {
                 if (services_.options.mainHandRight) {
@@ -275,7 +303,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         frame.dimension = dimension_;
         frame.rightHanded = services_.options.mainHandRight;
         frame.sleeve = services_.options.modelParts[frame.rightHanded ? 3 : 2];  // right_sleeve, left_sleeve
-        frame.brightness = static_cast<float>(services_.options.gamma);
+        frame.brightness = effectiveGamma();
         frame.preserveDepth = services_.shaderActive && services_.shaderActive();
         renderer_.lightAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)), frame.sky, frame.block);
         frame.block = std::max(frame.block, carried);  // the hand holding the torch is lit by it

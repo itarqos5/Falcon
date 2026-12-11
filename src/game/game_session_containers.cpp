@@ -3,13 +3,14 @@
 
 #include "falcon/world/block_render.hpp"
 #include "falcon/world/recipes.hpp"
+#include "falcon/util/log.hpp"
 
 #include <array>
 #include <cmath>
 #include <string>
 
 // GameSession: the blocks of a world played here that hold items or open a window: a crafting table, chests (single and double), barrels, shulker boxes, hoppers, dispensers and droppers,
-// the player's ender chest, and furnaces, blast furnaces and smokers that burn fuel and cook.
+// the player's ender chest, furnaces, blast furnaces and smokers that burn fuel and cook, and the anvil (whose own rules and window work are in game_session_anvil.cpp).
 
 namespace falcon {
 
@@ -113,8 +114,12 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
     }
 }
 
-// The bar fills and the level rises.
+// Player.giveExperiencePoints: the bar fills and the level rises, and the orb that was picked up is heard. This is the one place experience
+// reaches the bar, whether it came from an orb the player walked into (tickXpOrbs) or from something that pays straight into it as the game
+// does: a villager trade (MerchantResultSlot.onTake), a furnace's stored experience, a fishing catch, the enchanting table, /experience.
 void GameSession::addExperience(int points) {
+    if (points <= 0) return;
+    repairWithMending(points);  // (Player.giveExperiencePoints repairs what has mending with some of the experience first)
     if (points <= 0) return;
     const auto needed = [](int level) { return level >= 30 ? 112 + (level - 30) * 9 : level >= 15 ? 37 + (level - 15) * 5 : 7 + level * 2; };
     vitals_.progress += static_cast<float>(points) / static_cast<float>(needed(vitals_.level));
@@ -125,6 +130,14 @@ void GameSession::addExperience(int points) {
     }
     vitals_.progress = std::clamp(vitals_.progress, 0.0f, 0.999f);
     playWorldSound("entity.experience_orb.pickup", SoundSource::Players, 0.1f, 0.5f * ((randomFloat() - randomFloat()) * 0.7f + 1.8f));
+}
+
+// ExperienceOrb.award: experience that is dropped in the world instead of paid into the bar. It lies there as the orbs its value ladder makes
+// of it until the player is near enough for them to fly over (tickXpOrbs), which is what a kill and a birth do.
+void GameSession::awardExperienceOrbs(int points, double x, double y, double z) {
+    if (points <= 0 || remote_) return;  // (on a server the experience is the server's to drop)
+    const int orbs = xpOrbs_.award(points, x, y, z);
+    falcon::log::line("xp: %d point(s) dropped at %.1f %.1f %.1f as %d orb(s), %zu lying in the world\n", points, x, y, z, orbs, xpOrbs_.orbs().size());
 }
 
 // The experience a furnace owes for what it made is paid when something is taken out of its output.
@@ -160,6 +173,13 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
             if (BlockStorage* s = storages_.find(pos)) awardFurnaceExperience(*s);
         };
     }
+    if (storageKind == StorageKind::BrewingStand) {
+        // BrewingStandBlockEntity.canPlaceItem(3): the ingredient slot takes what some brewing recipe uses.
+        remoteMenu_->isBrewIngredient = [](const ItemStack& s) {
+            const auto recipes = currentRecipeManager();
+            return !s.isEmpty() && recipes && recipes->isBrewingIngredient(s.item);
+        };
+    }
     remoteMenuTitle_ = title;
     remoteMenuOpen_ = true;
     containerOpenRequested_ = true;
@@ -177,10 +197,17 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         openLocalMenu(RemoteMenuKind::Crafting, 0, nullptr, true, text("container.crafting"), StorageKind::None, nullptr);
         return true;
     }
+    if (name == "anvil" || name == "chipped_anvil" || name == "damaged_anvil") {  // AnvilBlock.use: the window; how worn the block is only
+        openAnvil(x, y, z);                                                     // changes its picture (and one use in eight wears it further)
+        return true;
+    }
+    if (name == "enchanting_table") {  // EnchantingTableBlock.useWithoutItem: the three offers of what is put in it
+        if (!openEnchantingTable(x, y, z)) addChatMessage("\xC2\xA7" "7The game's enchantment files are missing: this table offers nothing.");
+        return true;
+    }
     const StorageKind kind = storageKindOf(name);
     if (kind == StorageKind::None) {
-        static const char* const kNotYet[] = {"anvil", "chipped_anvil", "damaged_anvil", "enchanting_table", "brewing_stand", "beacon", "grindstone", "loom", "stonecutter",
-                                              "cartography_table", "smithing_table", "lectern", "crafter"};
+        static const char* const kNotYet[] = {"beacon", "grindstone", "loom", "stonecutter", "cartography_table", "smithing_table", "lectern", "crafter"};
         for (const char* part : kNotYet) {
             if (name != part) continue;
             if (!unsupportedHint_) addChatMessage("\xC2\xA7" "7Falcon cannot show this window yet.");
@@ -237,6 +264,9 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
                           kind, &pos);
             return true;
         }
+        case StorageKind::BrewingStand:  // BrewingStandBlock.useWithoutItem: no sound of its own, the window just opens
+            openLocalMenu(RemoteMenuKind::BrewingStand, 0, &storages_.ensure(pos, kind).items, false, text("container.brewing"), kind, &pos);
+            return true;
         case StorageKind::None: break;
     }
     return false;
@@ -244,12 +274,37 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
 
 // One game tick of every furnace whose chunk is loaded: fuel burns, food and ore cook, the block's flame follows; and the numbers a furnace window shows are brought up to date.
 void GameSession::tickContainers() {
-    if (remote_ || storages_.size() == 0) return;
+    if (remote_) return;
+    // A villager's window follows the villager: a restock (twice a day) puts an offer that was used up back in stock, and the result slot has to
+    // be there again for the next click, as the game's menu re-reads its offers every slot change.
+    if (remoteMenuOpen_ && remoteMenu_ != nullptr && remoteMenu_->localMerchant()) refreshTradeSlots();
+    if (storages_.size() == 0) return;
     const auto recipes = currentRecipeManager();
     std::vector<std::pair<std::array<int, 3>, bool>> flips;
     for (auto& [pos, storage] : storages_.all()) {
-        if (!isFurnaceKind(storage->kind) || !renderer_.level().isLoaded(pos[0], pos[2])) continue;
-        if (storageKindOf(registry_->type(renderer_.level().block(pos[0], pos[1], pos[2])).name) != storage->kind) continue;
+        if (!isFurnaceKind(storage->kind) && storage->kind != StorageKind::BrewingStand) continue;
+        if (!renderer_.level().isLoaded(pos[0], pos[2])) continue;
+        const std::string& type = registry_->type(renderer_.level().block(pos[0], pos[1], pos[2])).name;
+        if (storageKindOf(type) != storage->kind) continue;
+        if (storage->kind == StorageKind::BrewingStand) {
+            const BrewingTickResult r = tickBrewingStand(*storage, recipes.get());
+            if (r.brewed) {
+                const std::array<double, 3> where = {pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
+                playWorldSound("block.brewing_stand.brew", SoundSource::Blocks, 1.0f, 1.0f, &where);
+                falcon::log::line("brewed at %d %d %d\n", pos[0], pos[1], pos[2]);  // (a test aid: what a scripted run made)
+            }
+            // The block shows which of its three bottles are there (BrewingStandBlockEntity's has_bottle_0..2).
+            Block block = renderer_.level().block(pos[0], pos[1], pos[2]);
+            for (int slot = 0; slot < 3; ++slot) {
+                const std::string name = "has_bottle_" + std::to_string(slot);
+                const std::string_view was = registry_->get(block, name);
+                const std::string now = storage->items.item(slot).isEmpty() ? "false" : "true";
+                if (was != now) block = registry_->with(block, name, now);
+            }
+            if (block != renderer_.level().block(pos[0], pos[1], pos[2])) setBlock(pos[0], pos[1], pos[2], block);
+            continue;
+        }
+        if (!isFurnaceKind(storage->kind)) continue;
         const FurnaceTickResult r = tickFurnace(*storage, recipes.get());
         if (r.litChanged) flips.emplace_back(pos, r.lit);
     }
@@ -263,6 +318,9 @@ void GameSession::tickContainers() {
             remoteMenu_->setData(1, s->furnace.litTotalTime);
             remoteMenu_->setData(2, s->furnace.cookingProgress);
             remoteMenu_->setData(3, s->furnace.cookingTotalTime);
+        } else if (s != nullptr && s->kind == StorageKind::BrewingStand) {
+            remoteMenu_->setData(0, s->brewing.brewTime);  // (BrewingStandMenu's two numbers)
+            remoteMenu_->setData(1, s->brewing.fuel);
         }
     }
 }

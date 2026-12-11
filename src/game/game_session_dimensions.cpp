@@ -53,7 +53,10 @@ bool GameSession::prepareDimension(int dimension) {
     std::string readError;
     if (info_.madeByFalcon && readWorldSave(dimensionSavePath(dimension), saved, *dim.edits, *registry_, readError)) {
         dim.items = std::move(saved.items);
+        dim.orbs = std::move(saved.orbs);
         dim.boats = std::move(saved.boats);
+        dim.minecarts = std::move(saved.minecarts);
+        dim.hangings = std::move(saved.hangings);
         dim.containers = std::move(saved.containers);
         dim.mobs = std::move(saved.mobs);
     }
@@ -64,7 +67,10 @@ bool GameSession::prepareDimension(int dimension) {
 void GameSession::stashDimension() {
     DimensionState& dim = dims_[static_cast<std::size_t>(dimension_)];
     dim.items = itemEntities_.items();
+    dim.orbs = xpOrbs_.orbs();
     dim.boats = savedBoats();
+    dim.minecarts = savedMinecarts();
+    dim.hangings = savedHangings();
     dim.containers = storages_.toNbt();
     if (mobSim_) dim.mobs = mobSim_->toNbt();
     dim.visited = true;
@@ -79,12 +85,16 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     if (dimension == dimension_) return;
     stashDimension();
     dimension_ = dimension;
+    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->dimensionChanged(dimension_ == 1 ? "minecraft:the_nether" : dimension_ == 2 ? "minecraft:the_end" : "minecraft:overworld");
     DimensionState& dim = dims_[static_cast<std::size_t>(dimension)];
     itemEntities_.clear();
     storages_.fromNbt(dim.containers);
     if (dim.containers.type != NbtTag::Type::Compound) storages_.clear();
     for (const ItemEntity& item : dim.items) itemEntities_.items().push_back(item);
+    xpOrbs_.setOrbs(dim.orbs);
     loadBoats(dim.boats);
+    loadMinecarts(dim.minecarts);
+    loadHangings(dim.hangings);
     if (physics_) physics_->reset();
     fluids_.reset();
     lavaFluids_.reset();

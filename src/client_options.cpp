@@ -116,6 +116,8 @@ std::string usageText() {
            "  --effect <id>[,<s>[,<level>]]  Put a status effect on the player at start-up (regeneration, speed ...), for screenshots and tests\n"
            "  --hurt <type>:<n>@<s>   Damage every mob of that type when <s> seconds are up (repeatable; ender_dragon:100@6)\n"
            "  --time <ticks>          The time of day once the world is ready (0 sunrise, 6000 noon, 18000 midnight); the clock stops there (for screenshots)\n"
+           "  --weather <kind[:ticks]>  The weather once the world is ready: clear, rain or thunder, for that many ticks (for screenshots; the rain then runs\n"
+           "                          its own cycle)\n"
            "  --click <X>,<Y>@<s>     Inject a left click at that window position after <s> seconds\n"
            "                          (repeatable; for scripted tests)\n"
            "  --help                  Show this message\n";
@@ -307,6 +309,8 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.effects.push_back(nextValue(i, argc, argv));
         } else if (arg == "--time") {
             o.dayTime = std::stoll(nextValue(i, argc, argv));
+        } else if (arg == "--weather") {  // --weather clear|rain|thunder[:TICKS]: the state the world is put in once it is ready (for screenshots of the rain)
+            o.weather = nextValue(i, argc, argv);
         } else if (arg == "--gamemode") {
             const std::string v = nextValue(i, argc, argv);
             if (v == "survival") {
