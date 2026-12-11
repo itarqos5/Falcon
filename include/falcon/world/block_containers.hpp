@@ -15,7 +15,7 @@
 namespace falcon {
 
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -50,12 +50,22 @@ struct FurnaceState {
     int lastInput = -1;                      // the item in the input slot at the last tick (a new kind starts the cooking over); not saved
 };
 
+// What a brewing stand keeps (BrewingStandBlockEntity): the brew that is going and how much the blaze powder in the fuel slot
+// still has. A brew takes 400 ticks and makes all three bottles at once; one piece of blaze powder is 20 of them.
+inline constexpr int kBrewingTicks = 400;
+inline constexpr int kBrewingPerPowder = 20;
+struct BrewingState {
+    int brewTime = 0;  // ticks left of the brew that is going (400 when it starts, 0 when none is)
+    int fuel = 0;      // brews left of the powder in the fuel slot (20 when a piece is lit)
+};
+
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
     StorageKind kind;
-    SimpleContainer items;  // a furnace: 0 what is cooked, 1 the fuel, 2 the output
+    SimpleContainer items;  // a furnace: 0 what is cooked, 1 the fuel, 2 the output; a brewing stand: 0-2 the bottles, 3 the ingredient, 4 the powder
     FurnaceState furnace;
+    BrewingState brewing;
 };
 
 // Every such block that has been used or filled, by position. Saved with the world.
@@ -92,5 +102,12 @@ FurnaceTickResult tickFurnace(BlockStorage& storage, const RecipeManager* recipe
 // The experience owed for what a furnace made (AbstractFurnaceBlockEntity.getRecipesToAwardAndPopExperience): the sum of each recipe's experience times how often it was used,
 // the fractional part kept with that chance (`random` is a number in [0, 1)); the list of used recipes is cleared.
 [[nodiscard]] int collectFurnaceExperience(FurnaceState& state, const RecipeManager* recipes, float random);
+
+struct BrewingTickResult {
+    bool brewed = false;  // a brew finished this tick: the sound, and the bottles that can be taken out
+};
+// BrewingStandBlockEntity.serverTick: one game tick of a brewing stand — the powder goes in, a brew starts when a bottle can be
+// made, and when its 400 ticks are done all three bottles turn into what the ingredient makes, using one ingredient.
+BrewingTickResult tickBrewingStand(BlockStorage& storage, const RecipeManager* recipes);
 
 }  // namespace falcon

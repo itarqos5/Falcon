@@ -26,6 +26,7 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "furnace") return StorageKind::Furnace;
     if (name == "blast_furnace") return StorageKind::BlastFurnace;
     if (name == "smoker") return StorageKind::Smoker;
+    if (name == "brewing_stand") return StorageKind::BrewingStand;
     return StorageKind::None;
 }
 
@@ -40,6 +41,7 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Furnace:
         case StorageKind::BlastFurnace:
         case StorageKind::Smoker: return 3;
+        case StorageKind::BrewingStand: return 5;  // three bottles, the ingredient and the blaze powder
         case StorageKind::None: break;
     }
     return 0;
@@ -81,7 +83,10 @@ NbtTag BlockStorages::toNbt() const {
             s.put("slot", integer(i));
             slots.push_back(std::move(s));
         }
-        if (slots.empty() && !isFurnaceKind(storage->kind)) continue;  // (an empty chest is the same as none)
+        if (slots.empty() && !isFurnaceKind(storage->kind) &&  // (an empty chest is the same as none)
+            !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0))) {
+            continue;
+        }
         NbtTag t = NbtTag::compound();
         t.put("x", integer(pos[0])).put("y", integer(pos[1])).put("z", integer(pos[2])).put("kind", integer(static_cast<int>(storage->kind)));
         t.put("items", NbtTag::ofList(std::move(slots)));
@@ -91,6 +96,9 @@ NbtTag BlockStorages::toNbt() const {
             NbtTag used = NbtTag::compound();
             for (const auto& [id, count] : f.recipesUsed) used.put(id, integer(count));
             t.put("used", std::move(used));
+        }
+        if (storage->kind == StorageKind::BrewingStand) {
+            t.put("brewTime", integer(storage->brewing.brewTime)).put("fuel", integer(storage->brewing.fuel));
         }
         list.push_back(std::move(t));
     }
@@ -102,7 +110,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Smoker)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::BrewingStand)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         BlockStorage& storage = ensure(pos, kind);
@@ -122,6 +130,10 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             if (const NbtTag* used = t.get("used"); used != nullptr) {
                 for (const auto& [id, count] : used->fields) f.recipesUsed[id] = static_cast<int>(count.integer);
             }
+        }
+        if (kind == StorageKind::BrewingStand) {
+            storage.brewing.brewTime = static_cast<int>(t.getInt("brewTime"));
+            storage.brewing.fuel = static_cast<int>(t.getInt("fuel"));
         }
     }
 }
@@ -235,6 +247,79 @@ int collectFurnaceExperience(FurnaceState& state, const RecipeManager* recipes, 
     }
     state.recipesUsed.clear();
     return points;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Brewing stands
+
+namespace {
+
+// The potion a bottle holds as a recipe sees it: its own type, or "water" for a bottle that carries none (the game's
+// potion_contents is never absent, and a bottle that was just filled with water is the one that has no effects).
+std::string potionOf(const ItemStack& stack) { return stack.potion.isEmpty() ? std::string("water") : stack.potion.type; }
+
+// BrewingStandBlockEntity.isBrewable: the first bottle of the three that the ingredient would brew, and if so which recipe
+// that is (null when none of them can be brewed).
+const BrewingRecipe* bottleRecipe(const RecipeManager& recipes, SimpleContainer& items) {
+    const ItemStack& reagent = items.item(3);
+    if (reagent.isEmpty()) return nullptr;
+    for (int slot = 0; slot < 3; ++slot) {
+        const ItemStack& bottle = items.item(slot);
+        if (bottle.isEmpty() || !isPotionBottle(bottle.item)) continue;
+        if (const BrewingRecipe* recipe = recipes.findBrewing(bottle.item, potionOf(bottle), reagent.item)) return recipe;
+    }
+    return nullptr;
+}
+
+// BrewingStandBlockEntity.doBrew: every bottle that can be brewed becomes what the ingredient makes of it (they keep the wear
+// and the name they had: the game replaces the potion_contents component only), and one ingredient is used up.
+void doBrew(const RecipeManager& recipes, SimpleContainer& items) {
+    const ItemStack& reagent = items.item(3);
+    for (int slot = 0; slot < 3; ++slot) {
+        ItemStack& bottle = items.item(slot);
+        if (bottle.isEmpty()) continue;
+        const BrewingRecipe* recipe = recipes.findBrewing(bottle.item, potionOf(bottle), reagent.item);
+        if (recipe == nullptr) continue;
+        ItemStack brewed = bottle.copyWithCount(1);
+        brewed.item = recipe->output;
+        brewed.potion = makePotionContents(recipe->outputPotion);
+        brewed.tintColor = brewed.potion.color;
+        bottle = std::move(brewed);
+    }
+    ItemStack& ingredient = items.item(3);
+    ingredient.shrink(1);
+    if (ingredient.isEmpty()) ingredient = ItemStack();
+}
+
+}  // namespace
+
+BrewingTickResult tickBrewingStand(BlockStorage& storage, const RecipeManager* recipes) {
+    BrewingTickResult result;
+    BrewingState& b = storage.brewing;
+    SimpleContainer& items = storage.items;
+    // A piece of blaze powder goes into the fuel count when there is none left, and never before (BrewingStandBlockEntity.serverTick).
+    ItemStack& powder = items.item(4);
+    if (b.fuel <= 0 && !powder.isEmpty() && powder.type().name == "blaze_powder") {
+        b.fuel = kBrewingPerPowder;
+        powder.shrink(1);
+        if (powder.isEmpty()) powder = ItemStack();
+    }
+    const BrewingRecipe* recipe = recipes != nullptr ? bottleRecipe(*recipes, items) : nullptr;
+    if (b.brewTime > 0) {
+        --b.brewTime;
+        if (b.brewTime == 0) {
+            if (recipe != nullptr) {  // (the mix went away mid-brew: nothing is made, and the brew just stops)
+                doBrew(*recipes, items);
+                result.brewed = true;
+            }
+        } else if (recipe == nullptr) {
+            b.brewTime = 0;
+        }
+    } else if (recipe != nullptr && b.fuel > 0) {
+        --b.fuel;
+        b.brewTime = kBrewingTicks;
+    }
+    return result;
 }
 
 }  // namespace falcon

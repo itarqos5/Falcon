@@ -1,5 +1,8 @@
 #include "falcon/game/item_names.hpp"
 
+#include "falcon/world/potions.hpp"
+
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -40,6 +43,12 @@ std::string formatTooltipNumber(double value) {
 
 std::string itemDisplayName(const ItemStack& stack, const Language& language) {
     if (!stack.customName.empty()) return plainText(stack.customName);
+    // A bottle is named for what is in it: "Potion of Strength", "Splash Potion of Swiftness" (the game's
+    // item.minecraft.<bottle>.effect.<potion> keys, long and strong variants under the plain name).
+    if (isPotionBottle(stack.item)) {
+        const PotionContents potion = potionOfStack(stack);
+        if (!potion.isEmpty()) return language.get(potionNameKey(stack.type().name, potion.type));
+    }
     if (!stack.variantName.empty()) return stack.variantName;
     // CompassItem.getName: a compass bound to a lodestone is named for the lodestone, not the compass.
     if (stack.lodestone.present) return language.get("item.minecraft.lodestone_compass");
@@ -52,7 +61,8 @@ StyledText itemNameStyled(const ItemStack& stack, const Language& language, std:
     return StyledText{TextSpan{itemDisplayName(stack, language), defaultRgb & 0xFFFFFFu, true, false, false, false, false}};
 }
 
-std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language& language, bool advanced, const std::vector<TooltipLine>& extra) {
+std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language& language, bool advanced, const std::vector<TooltipLine>& extra,
+                                          const EnchantmentRegistry* enchantments) {
     std::vector<TooltipLine> lines;
     if (stack.isEmpty()) return lines;
     const ItemType& type = stack.type();
@@ -60,6 +70,23 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     if (!stack.customName.empty()) name.styled = stack.customName;  // a custom name keeps the colour it was sent with
     lines.push_back(std::move(name));
     for (const TooltipLine& e : extra) lines.push_back(e);
+    if (!stack.enchantments.empty()) {  // ItemEnchantments.addToTooltip: in the game's own order, the curses in red
+        std::vector<AppliedEnchantment> sorted = stack.enchantments;
+        const auto orderOf = [enchantments](const AppliedEnchantment& e) { return enchantments != nullptr ? enchantments->find(e.id) : nullptr; };
+        std::sort(sorted.begin(), sorted.end(), [&](const AppliedEnchantment& a, const AppliedEnchantment& b) {
+            const EnchantmentDef* first = orderOf(a);
+            const EnchantmentDef* second = orderOf(b);
+            const int orderA = first != nullptr ? first->tooltipOrder : 1000;
+            const int orderB = second != nullptr ? second->tooltipOrder : 1000;
+            if (orderA != orderB) return orderA < orderB;
+            return a.id < b.id;
+        });
+        for (const AppliedEnchantment& e : sorted) {
+            const EnchantmentDef* def = orderOf(e);
+            const bool curse = def != nullptr && def->curse;
+            lines.push_back({enchantmentDisplayName(e.id, e.level, language, def != nullptr ? def->maxLevel : 0), curse ? 0xFFFF5555u : kTooltipGray});
+        }
+    }
 
     if (type.hasAttackModifiers) {
         lines.push_back({"", kTooltipGray});

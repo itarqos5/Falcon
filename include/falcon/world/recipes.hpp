@@ -1,6 +1,7 @@
 #pragma once
 
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -114,14 +115,23 @@ public:
 
     [[nodiscard]] bool isFromGameData() const { return fromGameData_; }
     [[nodiscard]] bool isFromCache() const { return fromCache_; }
-    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size(); }
+    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + brewing_.size(); }
     [[nodiscard]] const std::vector<ShapedRecipe>& shaped() const { return shaped_; }
     [[nodiscard]] const std::vector<ShapelessRecipe>& shapeless() const { return shapeless_; }
     [[nodiscard]] const std::vector<TransmuteRecipe>& transmute() const { return transmute_; }
     [[nodiscard]] const ItemTags& tags() const { return tags_; }
     [[nodiscard]] const std::vector<CookingRecipe>& cooking() const { return cooking_; }
+    // The brewing recipes (data/minecraft/recipe/brewing/*.json): what a bottle and an ingredient make in a brewing stand.
+    [[nodiscard]] const std::vector<BrewingRecipe>& brewing() const { return brewing_; }
     // The recipe a furnace of that kind cooks `input` by, or null (RecipeManager.getRecipeFor for a SingleRecipeInput).
     [[nodiscard]] const CookingRecipe* findCooking(CookingKind kind, const ItemStack& input) const;
+    // The recipe a brewing stand makes of that bottle and that ingredient, or null; `potion` is what the bottle holds
+    // (ItemStack::potion.type, "water" for a bottle that was just filled).
+    [[nodiscard]] const BrewingRecipe* findBrewing(Item bottle, std::string_view potion, Item reagent) const {
+        return falcon::findBrewing(brewing_, bottle, potion, reagent);
+    }
+    // Whether some brewing recipe uses this item (BrewingStandBlockEntity.canPlaceItem's ingredient).
+    [[nodiscard]] bool isBrewingIngredient(Item reagent) const { return falcon::isBrewingIngredient(brewing_, reagent); }
 
     // The first recipe that matches the grid (RecipeManager.getRecipeFor): its assembled result.
     [[nodiscard]] std::optional<CraftingMatch> find(const CraftingInput& input) const;
@@ -135,6 +145,7 @@ private:
     std::vector<ShapelessRecipe> shapeless_;
     std::vector<TransmuteRecipe> transmute_;
     std::vector<CookingRecipe> cooking_;
+    std::vector<BrewingRecipe> brewing_;
 };
 
 // The installed recipes (null until installed; the session loads them on a background thread).
