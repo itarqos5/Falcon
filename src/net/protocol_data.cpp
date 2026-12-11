@@ -277,6 +277,12 @@ bool readSections(Reader& data, int stateCount, bool lengthPrefixed, const std::
 
 void setComponentTranslator(std::function<std::string(const std::string&)> translate) { translator() = std::move(translate); }
 
+std::string translatedKey(const std::string& key, const std::string& fallback) {
+    const std::string text = translator() ? translator()(key) : key;
+    if (text.empty() || text == key) return fallback.empty() ? key : fallback;  // (a lookup that finds nothing gives the key back)
+    return text;
+}
+
 std::string componentJsonToPlain(const std::string& json) {
     const nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     if (j.is_discarded()) return json;
@@ -733,7 +739,12 @@ bool readComponentValueDepth(Reader& r, int type, const ComponentIds& ids, ItemS
         if (stack != nullptr) stack->damage = damage;
         return r.ok;
     }
-    if (type == ids.repairCost || type == ids.maxStackSize || type == ids.maxDamage) {
+    if (type == ids.repairCost) {  // (what the item has been through at an anvil: an anvil here charges it again)
+        const int penalty = r.varint();
+        if (stack != nullptr) stack->workPenalty = penalty;
+        return r.ok;
+    }
+    if (type == ids.maxStackSize || type == ids.maxDamage) {
         r.varint();
         return r.ok;
     }

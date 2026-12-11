@@ -18,12 +18,15 @@ namespace falcon {
 enum class PackCompatibility { Compatible, TooOld, TooNew, Broken };
 
 struct PackInfo {
-    std::string id;               // "vanilla", "high_contrast", "programmer_art", "file/<name>"
+    std::string id;               // "vanilla", "high_contrast", "programmer_art", "file/<name>", "server/<hash>.zip"
     std::string title;
     std::string description;      // as shown, including any "(built-in)" suffix
     std::uint32_t descriptionColor = 0xFF808080u;
-    bool required = false;        // cannot be unselected (the Default pack)
+    bool required = false;        // cannot be unselected (the Default pack, and a pack the server requires)
     bool builtIn = false;
+    // A pack the server sent while this client is joined to it (ServerPack): it is above the player's own packs, cannot be turned off and is
+    // gone when the server is left. Its file is in <game dir>/server-resource-packs.
+    bool server = false;
     PackCompatibility compatibility = PackCompatibility::Compatible;
     std::optional<Image> icon;    // decoded pack.png, if the pack has one
     std::filesystem::path path;   // a pack the player put in a folder: where it is (a folder or a .zip)
@@ -43,6 +46,14 @@ public:
 
     // Looks in the pack folders again (a pack that was put there while the game ran, or taken away). True when the list of packs changed.
     bool refresh();
+    // Takes in the packs the server the client is joined to has sent, and takes away the ones it no longer has (they live in
+    // <game dir>/server-resource-packs and are kept in the ServerPackStore). Called before the packs are loaded, and by refresh().
+    void syncServerPacks();
+    // The ids of those packs, in id order. Every one of them is laid over the player's selection (the resource reloader appends them), the
+    // later ones above the earlier ones. Empty while no server sends one.
+    [[nodiscard]] std::vector<std::string> serverPackIds() const;
+    // Counts the changes to those packs, so that the reloader can tell that the stack it has is not the one that should be on.
+    [[nodiscard]] std::uint64_t serverPackRevision() const;
     // The folders the packs are looked for in, the game's first: a pack of the same name in a later one is not listed.
     [[nodiscard]] std::vector<std::filesystem::path> packDirectories() const;
 
@@ -69,6 +80,11 @@ private:
     std::filesystem::path assetsRoot_;
     std::filesystem::path gameDir_;
     std::vector<std::filesystem::path> extraDirectories_;
+    // The game's own words for a pack's line in the list ("<description> (Built-in)"), what a server's pack is called there and where it says it
+    // came from; read once, because a pack that comes in with a connection has no language to ask.
+    std::string nameAndSource_;
+    std::string serverSource_;
+    std::string serverPackName_;
     void scanFolders();  // adds the packs of the folders (not the built-in ones)
 };
 

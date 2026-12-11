@@ -15,13 +15,17 @@ std::ptrdiff_t indexOf(const std::vector<std::string>& v, const std::string& id)
 PackSelectionModel::PackSelectionModel(const PackRepository& repository,
                                        const std::vector<std::string>& savedIds)
     : repository_(repository) {
+    // The packs of the server the client is joined to are above everything and are not the player's to order (the reloader puts them on top).
+    for (const auto& [id, pack] : repository_.packs()) {
+        if (pack.server) selected_.push_back(id);
+    }
     // Saved ids are lowest priority first; the display list is the reverse (top = highest).
     for (auto it = savedIds.rbegin(); it != savedIds.rend(); ++it) {
         if (repository_.find(*it) != nullptr && indexOf(selected_, *it) < 0) selected_.push_back(*it);
     }
     // Required packs are always selected, at the bottom (lowest priority).
     for (const auto& [id, pack] : repository_.packs()) {
-        if (pack.required && indexOf(selected_, id) < 0) selected_.push_back(id);
+        if (pack.required && !pack.server && indexOf(selected_, id) < 0) selected_.push_back(id);
     }
     // Everything else is available, in id order.
     for (const auto& [id, pack] : repository_.packs()) {
@@ -72,7 +76,15 @@ void PackSelectionModel::moveDown(const std::string& id) {
 }
 
 std::vector<std::string> PackSelectionModel::commitIds() const {
-    return std::vector<std::string>(selected_.rbegin(), selected_.rend());
+    // The packs a server sent are not the player's selection: they are put on top by the reloader while the connection lasts, and are gone
+    // with it, so they are not written into the options.
+    std::vector<std::string> ids;
+    for (auto it = selected_.rbegin(); it != selected_.rend(); ++it) {
+        const PackInfo* pack = repository_.find(*it);
+        if (pack != nullptr && pack->server) continue;
+        ids.push_back(*it);
+    }
+    return ids;
 }
 
 }  // namespace falcon

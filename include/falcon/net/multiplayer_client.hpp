@@ -3,7 +3,9 @@
 #include "falcon/net/connection.hpp"
 #include "falcon/net/last_seen.hpp"
 #include "falcon/net/protocol_data.hpp"
+#include "falcon/net/resource_pack.hpp"
 #include "falcon/net/server_commands.hpp"
+#include "falcon/net/server_pack_downloader.hpp"
 #include "falcon/net/session_auth.hpp"
 #include "falcon/net/skin_fetcher.hpp"
 #include "falcon/text/styled_text.hpp"
@@ -356,6 +358,10 @@ private:
     void startEncryption(Reader& r, RemoteHandler& h);   // the server asks for encryption (online mode): tell Mojang, then answer
     void finishEncryption(RemoteHandler& h);              // Mojang has answered: send the key and turn the encryption on
     void sendChatSession();                               // the key that signs chat is told to the server
+    // ---- the resource packs the server sends (configuration phase) ----
+    void addServerResourcePack(Reader& r, RemoteHandler& h);  // ClientboundAddResourcePackPacket: accept it and start the download
+    void collectServerPacks(RemoteHandler& h);                // the downloads that finished: put them on, answer the server, and stop the connection for a required one that could not be had
+    void sendResourcePackStatus(const Uuid& id, ResourcePackStatus status);  // ServerboundResourcePackPacket (the configuration phase's packet 6)
 
     const BlockRegistry& registry_;
     Connection connection_;
@@ -421,6 +427,19 @@ private:
     std::map<std::string, ObjectiveInfo> objectives_;
     std::string sidebar_;  // the objective in the sidebar slot (DisplaySlot.SIDEBAR is 1)
     bool chunkBatchOpen_ = false;
+    // ---- the resource packs of the configuration phase ----
+    std::vector<KnownPack> knownPacks_;  // what the server said it knows (ClientboundSelectKnownPacksPacket), kept to answer it
+    // A pack the server pushed, whose download is still out: what the answer packets need to name it, and whether it is required.
+    struct PendingServerPack {
+        Uuid id{};
+        std::string hash;
+        bool required = false;
+        std::string prompt;  // what the server asked to be shown with it (plain text)
+    };
+    std::map<std::uint64_t, PendingServerPack> pendingServerPacks_;
+    std::map<Uuid, std::string> serverPackHashes_;  // the packs on the stack, by the id the server knows them by (what a removal names)
+    std::uint64_t nextServerPackTag_ = 0;
+    ServerPackDownloader serverPackDownloads_;  // (its own thread: the game goes on while a pack downloads)
 };
 
 }  // namespace falcon::net

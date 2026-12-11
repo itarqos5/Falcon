@@ -2,7 +2,10 @@
 #include "falcon/world/boat.hpp"
 #include "falcon/util/log.hpp"
 
+#include "falcon/assets/zip_archive.hpp"
 #include "falcon/net/crypto.hpp"
+#include "falcon/packs/pack_repository.hpp"
+#include "falcon/packs/server_packs.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -16,6 +19,10 @@ namespace falcon::net {
 namespace {
 
 constexpr int kProtocolVersion = 777;  // Minecraft 26.3
+
+// What the connection ends with when the server required a pack that could not be put on (the game says multiplayer.requiredTexturePrompt.disconnect
+// there, and the words below are what is said when the language has no line for it).
+constexpr const char* kMissingPackWords = "This server requires a custom resource pack";
 
 // Falcon's Face order (east, west, up, down, south, north) to the protocol's Direction order (down, up, north, south, west, east).
 constexpr int kProtocolDirection[6] = {5, 4, 1, 0, 3, 2};
@@ -153,11 +160,19 @@ MultiplayerClient::~MultiplayerClient() { close(); }
 void MultiplayerClient::close() {
     connection_.close();
     phase_ = Phase::Closed;
+    pendingServerPacks_.clear();
+    serverPackHashes_.clear();
+    // The packs of the server that is gone are off the stack (they may stay in <game dir>/server-resource-packs, as the game leaves them). The
+    // store counts that as a change, so the resource reloader takes them off the pack stack by itself.
+    falcon::ServerPackStore::instance().clear();
 }
 
 bool MultiplayerClient::start(const std::string& host, int port, const std::string& requestedName, std::string& error) {
     const std::string username = account_.name.empty() ? requestedName : account_.name;  // (a server in online mode knows the player by the account's name)
     username_ = username;
+    pendingServerPacks_.clear();
+    serverPackHashes_.clear();
+    falcon::ServerPackStore::instance().clear();  // (nothing of a connection before this one is left on the pack stack)
     if (!connection_.connect(host, port, error)) {
         phase_ = Phase::Closed;
         closeReason_ = error;
@@ -203,6 +218,9 @@ void MultiplayerClient::fail(const std::string& why, RemoteHandler* h) {
     closeReason_ = why;
     phase_ = Phase::Closed;
     connection_.close();
+    pendingServerPacks_.clear();
+    serverPackHashes_.clear();
+    falcon::ServerPackStore::instance().clear();  // (a pack of this server is not put on a stack of another one)
     if (h != nullptr && h->disconnect) h->disconnect(why);
 }
 
@@ -257,6 +275,9 @@ void MultiplayerClient::pump(RemoteHandler& h) {
             fail(std::string("Falcon could not deal with a packet from the server (number ") + std::to_string(p.id) + " in the " + where + " phase: " + e.what() + ")", &h);
         }
     }
+    // A resource pack that finished downloading is put on the stack here, and the server is told what became of it (a required one that could
+    // not be had ends the connection, as it does in the game).
+    if (phase_ != Phase::Closed) collectServerPacks(h);
     // The game s own read timeout: a server that stops answering is a closed connection, not a frozen screen.
     if (phase_ != Phase::Closed && lastPacket_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() - lastPacket_ > std::chrono::seconds(30)) {
         fail("the server stopped answering (nothing for 30 seconds)", &h);
@@ -437,15 +458,160 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
-        case 15: {  // select_known_packs: none are known here, so the registries come in full
+        // remove_resource_pack: the server takes back a pack it sent (its id). The pack goes off the stack; the file stays where it is.
+        case 8: {
+            const Uuid id = r.uuid();
+            const auto known = serverPackHashes_.find(id);
+            if (r.ok && known != serverPackHashes_.end()) {
+                falcon::log::line("the server took back the resource pack %s\n", known->second.c_str());
+                falcon::ServerPackStore::instance().remove(known->second);
+                serverPackHashes_.erase(known);
+            }
+            break;
+        }
+        // add_resource_pack: the id is 9 in 1.21, and 10 here if a packet was added to the configuration phase ahead of it (select_known_packs,
+        // which is 15 in 26.3, is one past 1.21's 14). Both are taken: a packet that is not a resource pack (a cookie, a removal) does not
+        // read as one and is left alone (readServerResourcePackPush).
+        case 9:
+        case 10: addServerResourcePack(r, h); break;
+        // select_known_packs: the packs the server knows (its core pack and its data packs, with the hash of each). The client answers with those
+        // it already has, and the server then leaves their registries out of registry_data. Falcon's registries come from the game's data
+        // tables, not from a pack, so it has none of them: it answers with an empty list, and the registries come in full, as before.
+        case 15: {
+            std::vector<KnownPack> offered;
+            if (readKnownPacks(r, offered)) {
+                knownPacks_ = std::move(offered);
+                std::string names;
+                for (const KnownPack& pack : knownPacks_) names += (names.empty() ? "" : ", ") + pack.id;
+                falcon::log::line("the server knows %zu pack(s): %s\n", knownPacks_.size(), names.c_str());
+            } else {
+                falcon::log::line("the packs the server knows could not be read\n");
+            }
             Writer w;
-            w.varint(0);
+            writeKnownPacks(w, {});
             connection_.send(7, w.data);
             break;
         }
         case 20: fail("the server asks for the code of conduct to be accepted: Falcon cannot show it yet", &h); break;
-        default: break;  // registries, tags, features, links ... are not needed to stand in a world
+        default: {  // registries, tags, feature flags, links ... are not needed to stand in a world
+            // Which packets this phase carries is only known as far as they are dealt with here, so a number that is not is written to the log
+            // (once for each kind, not once for every packet): it is how a handler that is missing — a resource pack that never comes, say — is
+            // found from a player's own log.
+            static std::set<int> noted;
+            if (noted.insert(p.id).second) falcon::log::line("the configuration phase sent a packet Falcon does not handle (number %d)\n", p.id);
+            break;
+        }
     }
+}
+
+// ClientboundAddResourcePackPacket: a pack the server wants the player to use. The game answers ACCEPTED straight away, fetches the pack in the
+// background and answers again when it is done (FAILED_DOWNLOAD, else DOWNLOADED and SUCCESSFULLY_LOADED); a required pack that cannot be had
+// ends the connection with multiplayer.disconnect.missing_required_resource_pack.
+void MultiplayerClient::addServerResourcePack(Reader& r, RemoteHandler& h) {
+    ServerResourcePackPush push;
+    if (!readServerResourcePackPush(r, push)) return;  // (not a resource pack: another packet of the configuration phase, or one that cannot be used)
+    const std::string prompt = plainText(push.prompt);
+    falcon::log::line("the server sends the resource pack %s (%s): %s\n", push.hash.c_str(), push.required ? "required" : "optional", push.url.c_str());
+    if (!prompt.empty()) falcon::log::line("  and asks it to be shown with: %s\n", prompt.c_str());
+    // The game asks the player on a screen of its own (Downloading resource pack: Enable/Disable). Falcon has no such screen: an optional pack is a
+    // recommendation and a required one cannot be refused anyway, so both are taken, and the chat says which it is and what it is called.
+    if (h.chat) {
+        const std::string words = translatedKey(push.required ? "multiplayer.requiredTexturePrompt.line1" : "multiplayer.texturePrompt.line1",
+                                                push.required ? "This server requires you to use the following resource pack. Downloading it now."
+                                                              : "This server recommends that you use the following resource pack. Downloading it now.");
+        StyledText line{TextSpan{words, 0xFFAAAAAAu, true}, TextSpan{" "}};
+        StyledText shown = push.prompt;
+        if (shown.empty()) shown.push_back(TextSpan{push.hash});
+        line.insert(line.end(), shown.begin(), shown.end());
+        h.chat(line, false);
+    }
+    sendResourcePackStatus(push.id, ResourcePackStatus::Accepted);
+
+    falcon::ServerPackStore& store = falcon::ServerPackStore::instance();
+    const std::filesystem::path directory = store.directory();
+    if (directory.empty()) {  // (the pack repository tells the store where the game's folder is; it always has by the time a server is joined)
+        falcon::log::line("there is no folder for the server's resource packs: the pack is not fetched\n");
+        sendResourcePackStatus(push.id, ResourcePackStatus::FailedDownload);
+        if (push.required) fail(translatedKey("multiplayer.requiredTexturePrompt.disconnect", kMissingPackWords), &h);
+        return;
+    }
+    PendingServerPack pending;
+    pending.id = push.id;
+    pending.hash = push.hash;
+    pending.required = push.required;
+    pending.prompt = prompt;
+    const std::uint64_t tag = ++nextServerPackTag_;
+    pendingServerPacks_[tag] = std::move(pending);
+    // The downloader looks at a file that is already there first: a pack whose SHA-1 is the one it has is not fetched again.
+    serverPackDownloads_.request(tag, push.url, push.hash, directory / (push.hash + ".zip"));
+}
+
+// The packs that finished downloading since the last pump: the game puts them on the pack stack (through ServerPackStore, which the resource
+// reloader watches) and the server is told what became of them.
+void MultiplayerClient::collectServerPacks(RemoteHandler& h) {
+    for (const ServerPackDownloader::Done& done : serverPackDownloads_.takeFinished()) {
+        const auto found = pendingServerPacks_.find(done.tag);
+        if (found == pendingServerPacks_.end()) continue;
+        const PendingServerPack pending = found->second;
+        pendingServerPacks_.erase(found);
+        if (!done.ok) {
+            falcon::log::line("the server's resource pack %s could not be downloaded: %s\n", pending.hash.c_str(), done.error.c_str());
+            // The player is told in the chat (the game has a toast for this; there is none here).
+            if (h.chat) {
+                StyledText line{TextSpan{translatedKey("multiplayer.texturePrompt.failure.line1", "Server resource pack couldn't be applied"), 0xFFFF5555u, true}, TextSpan{" "}};
+                line.push_back(TextSpan{pending.prompt.empty() ? pending.hash : pending.prompt});
+                h.chat(line, false);
+            }
+            sendResourcePackStatus(pending.id, ResourcePackStatus::FailedDownload);
+            if (pending.required) {
+                fail(translatedKey("multiplayer.requiredTexturePrompt.disconnect", kMissingPackWords), &h);
+                return;
+            }
+            continue;
+        }
+        // A resource pack is a zip with a pack.mcmeta in it; anything else cannot be put on (the game's answer to that is FAILED_RELOAD too).
+        std::error_code ec;
+        std::optional<std::string> mcmeta;
+        if (const auto zip = ZipArchive::open(done.file)) mcmeta = zip->readText("pack.mcmeta");
+        if (!mcmeta) {
+            falcon::log::line("the server's resource pack %s is not a resource pack (no pack.mcmeta in the zip)\n", pending.hash.c_str());
+            std::filesystem::remove(done.file, ec);
+            sendResourcePackStatus(pending.id, ResourcePackStatus::FailedReload);
+            if (pending.required) {
+                fail(translatedKey("multiplayer.requiredTexturePrompt.disconnect", kMissingPackWords), &h);
+                return;
+            }
+            continue;
+        }
+        // A pack written for another version is used anyway, as the game does (it is shown as incompatible and, when the server requires it,
+        // there is no refusing it): only said in the log.
+        if (PackRepository::checkFormat(*mcmeta) != PackCompatibility::Compatible) {
+            falcon::log::line("the server's resource pack %s was made for another version of the game; it is used as it is\n", pending.hash.c_str());
+        }
+        ServerPack pack;
+        pack.hash = pending.hash;
+        pack.file = done.file;
+        pack.required = pending.required;
+        pack.prompt = pending.prompt;
+        falcon::ServerPackStore::instance().add(std::move(pack));
+        serverPackHashes_[pending.id] = pending.hash;
+        falcon::log::line("the server's resource pack %s is %s (%ld bytes) and is loaded above the player's own\n", pending.hash.c_str(), done.reused ? "already here" : "downloaded", done.size);
+        sendResourcePackStatus(pending.id, ResourcePackStatus::Downloaded);
+        // The pack is on the stack now: the client's resource reloader loads it on its next frames, which is what this status means. A reload
+        // that goes wrong is written to the log rather than reported (Falcon's reloader keeps the old resources and carries on).
+        sendResourcePackStatus(pending.id, ResourcePackStatus::SuccessfullyLoaded);
+    }
+}
+
+// ServerboundResourcePackPacket: the pack's id and what became of it. It exists in the configuration phase only.
+void MultiplayerClient::sendResourcePackStatus(const Uuid& id, ResourcePackStatus status) {
+    if (phase_ != Phase::Configuration) {
+        falcon::log::line("the server is no longer waiting for an answer about a resource pack (status %d was not sent)\n", static_cast<int>(status));
+        return;
+    }
+    Writer w;
+    writeResourcePackStatus(w, id, status);
+    connection_.send(6, w.data);
 }
 
 const TeamInfo* MultiplayerClient::teamOfPlayer(const std::string& name) const {

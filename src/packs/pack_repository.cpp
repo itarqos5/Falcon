@@ -1,12 +1,14 @@
 #include "falcon/packs/pack_repository.hpp"
 
 #include "falcon/assets/zip_archive.hpp"
+#include "falcon/packs/server_packs.hpp"
 #include "falcon/util/text_util.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <system_error>
 
 namespace falcon {
@@ -171,6 +173,12 @@ PackRepository PackRepository::load(const Language& language, const fs::path& as
     repo.assetsRoot_ = assetsRoot;
     repo.gameDir_ = gameDir;
     repo.extraDirectories_ = std::move(extraPackDirectories);
+    repo.nameAndSource_ = language.get("pack.nameAndSource");
+    repo.serverSource_ = language.get("pack.source.server");
+    repo.serverPackName_ = language.get("resourcePack.server.name");
+    // The packs a server sends are kept in the game's own folder (as Minecraft keeps them); the store is told where it is here because the
+    // connection that fills it (net/multiplayer_client.cpp) knows nothing of folders.
+    ServerPackStore::instance().setDirectory(gameDir / "server-resource-packs");
 
     const auto builtInDescription = [&](const std::string& text) {
         return formatLanguageString(language.get("pack.nameAndSource"),
@@ -207,6 +215,7 @@ PackRepository PackRepository::load(const Language& language, const fs::path& as
     }
 
     repo.scanFolders();
+    repo.syncServerPacks();  // (none at start-up: a server's packs come with the connection)
     return repo;
 }
 
@@ -253,6 +262,7 @@ void PackRepository::scanFolders() {
 }
 
 bool PackRepository::refresh() {
+    syncServerPacks();  // (a server's pack may have come or gone)
     std::map<std::string, std::pair<std::filesystem::path, std::string>> before;
     for (const auto& [id, info] : packs_) {
         if (id.rfind("file/", 0) == 0) before[id] = {info.path, info.description};
@@ -267,6 +277,55 @@ bool PackRepository::refresh() {
     }
     return before != after;
 }
+
+// The packs the server the client is joined to sent (ServerPackStore), as packs of this repository: a pack that came is listed, one the server
+// no longer has goes. What they are called and what they hold is read from the pack itself, as it is for a pack of a folder.
+void PackRepository::syncServerPacks() {
+    const std::vector<ServerPack> sent = ServerPackStore::instance().packs();
+    std::set<std::string> present;
+    for (const ServerPack& pack : sent) {
+        const std::string id = serverPackId(pack.hash);
+        present.insert(id);
+        if (const auto known = packs_.find(id); known != packs_.end()) {
+            known->second.required = pack.required;
+            known->second.path = pack.file;
+            continue;
+        }
+        PackInfo p;
+        p.id = id;
+        p.path = pack.file;
+        p.server = true;
+        p.required = pack.required;
+        p.descriptionColor = kPackDescriptionColor;
+        std::optional<std::string> mcmeta;
+        std::optional<std::vector<unsigned char>> icon;
+        if (const auto zip = ZipArchive::open(pack.file)) {
+            mcmeta = zip->readText("pack.mcmeta");
+            icon = zip->read("pack.png");
+        }
+        // The game lists a server's pack under its own name for it (resourcePack.server.name, "World Specific Resources"), with the pack's own
+        // description and where it came from under that (Pack.getTitle / Pack.getDescription, with PackSource.SERVER).
+        const std::string described = mcmeta ? readDescription(*mcmeta) : std::string();
+        p.title = serverPackName_.empty() || serverPackName_ == "resourcePack.server.name" ? std::string("World Specific Resources") : serverPackName_;
+        p.description = formatLanguageString(nameAndSource_, {described.empty() ? pack.hash : described, serverSource_.empty() ? std::string("server") : serverSource_});
+        p.compatibility = mcmeta ? checkFormat(*mcmeta) : PackCompatibility::Broken;
+        p.icon = readIcon(icon);
+        packs_.emplace(p.id, std::move(p));
+    }
+    for (auto it = packs_.begin(); it != packs_.end();) {
+        it = it->second.server && !present.contains(it->first) ? packs_.erase(it) : std::next(it);
+    }
+}
+
+std::vector<std::string> PackRepository::serverPackIds() const {
+    std::vector<std::string> ids;
+    for (const auto& [id, info] : packs_) {
+        if (info.server) ids.push_back(id);
+    }
+    return ids;  // (in id order: the store's packs are laid over the player's own, all of them above it)
+}
+
+std::uint64_t PackRepository::serverPackRevision() const { return ServerPackStore::instance().revision(); }
 
 std::shared_ptr<const ResourceSource> PackRepository::openSource(const std::string& id) const {
     const PackInfo* info = find(id);
@@ -296,7 +355,12 @@ std::shared_ptr<const ResourceSource> PackRepository::openSource(const std::stri
     }
 
     constexpr std::string_view kFilePrefix = "file/";
-    if (id.rfind(kFilePrefix, 0) != 0) return nullptr;
+    // A pack of a pack folder ("file/<name>") or one the server sent ("server/<hash>.zip"): both are where PackInfo says they are.
+    if (info->server) {
+        if (info->path.empty()) return nullptr;
+    } else if (id.rfind(kFilePrefix, 0) != 0) {
+        return nullptr;
+    }
     const fs::path path = !info->path.empty() ? info->path : packDirectory() / id.substr(kFilePrefix.size());
     std::error_code ec;
     if (fs::is_directory(path, ec)) {

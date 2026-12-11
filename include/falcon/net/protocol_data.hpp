@@ -20,6 +20,9 @@ namespace falcon::net {
 
 // What a translation key says (the language of the player); without one a key is shown as it is.
 void setComponentTranslator(std::function<std::string(const std::string&)> translate);
+// What a key says in that language. `fallback` is used when the language has no line for it (a lookup that finds nothing gives the key
+// back); without one the key itself comes back.
+[[nodiscard]] std::string translatedKey(const std::string& key, const std::string& fallback = {});
 
 // The text of a component written as JSON ({"text":"..."}, {"translate":"..."}, a string, a list), as plain text; the text itself when it is not JSON.
 [[nodiscard]] std::string componentJsonToPlain(const std::string& json);

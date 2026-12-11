@@ -107,12 +107,30 @@ std::shared_ptr<const ResourceSource> ResourceReloader::sourceFor(const std::str
 }
 
 void ResourceReloader::request(const std::vector<std::string>& packIds, const std::string& languageCode) {
+    if (&packIds != &playerIds_) playerIds_ = packIds;  // (update() asks again with the player's own ids, which are already here)
+    // The packs the server in play sent (ServerPackStore, through the repository): they are always on, above the player's own, and cannot be
+    // turned off while the connection lasts (ResourcePackManager: a required pack is at the top and cannot be disabled). They are not part
+    // of the player's selection, so they are added here and never written into the options.
+    targets_.repository.syncServerPacks();
+    const std::vector<std::string> serverIds = targets_.repository.serverPackIds();
+    std::vector<std::string> wanted = packIds;
+    for (const std::string& id : serverIds) {
+        if (std::find(wanted.begin(), wanted.end(), id) == wanted.end()) wanted.push_back(id);
+    }
+    serverRevision_ = targets_.repository.serverPackRevision();
+
     ResourceManager::PackList packs = targets_.basePacks;
     std::vector<std::string> ids;
-    for (const std::string& id : packIds) {
+    for (const std::string& id : wanted) {
         if (auto source = sourceFor(id)) {
             packs.push_back(std::move(source));
             ids.push_back(id);
+            continue;
+        }
+        // A pack that cannot be opened is left out (a saved selection may name one that is gone); a server's one is said out loud, since the
+        // player had nothing to do with it.
+        if (std::find(serverIds.begin(), serverIds.end(), id) != serverIds.end()) {
+            falcon::log::line("the server's resource pack %s could not be opened\n", id.c_str());
         }
     }
 
@@ -252,6 +270,9 @@ std::unique_ptr<ResourceReloader::Job> ResourceReloader::prepare(const Request& 
 }
 
 bool ResourceReloader::update() {
+    // The packs the server sent have come or gone (a download finished, or the server was left): the stack has to be built again without the
+    // player doing anything. It is the same request, with whatever the player had selected.
+    if (targets_.repository.serverPackRevision() != serverRevision_) request(playerIds_, latestLanguage_);
     {
         std::unique_ptr<Job> fresh;
         {

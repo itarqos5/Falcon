@@ -27,7 +27,9 @@ namespace falcon {
 // Everything that holds loaded resources, i.e. everything a resource pack can change.
 struct ReloadTargets {
     ResourceManager& resources;
-    const PackRepository& repository;
+    // Not const: the packs a server sends are taken in from (or taken out of) the repository as the connection comes and goes, before a
+    // request is built (PackRepository::syncServerPacks).
+    PackRepository& repository;
     Language& language;
     Font& font;
     TextureManager& textures;
@@ -70,6 +72,8 @@ public:
     // Main thread. `packIds` are as GameOptions::resourcePacks stores them, lowest priority first;
     // "vanilla" and packs that cannot be opened are skipped. `languageCode` is the selected
     // language ("de_de"). Does nothing if that is already live.
+    // The packs a server sent while the client is joined to it are added on top of them (the repository's serverPackIds(), which are not
+    // part of "packIds"), and the request is made again by update() when those come or go.
     void request(const std::vector<std::string>& packIds, const std::string& languageCode);
 
     // Main thread, once per frame before drawing. True in the frame in which the new resources
@@ -105,6 +109,10 @@ private:
     std::vector<const void*> latestPacks_;  // pack identities of the newest request (main thread)
     std::string latestLanguage_;            // its language
     std::string appliedLanguage_;           // the language that is live
+    // The packs the player selected, as last asked for: the packs a server sends are laid over them here (never in the options), so a
+    // request can be made again when the connection's ones change.
+    std::vector<std::string> playerIds_;
+    std::uint64_t serverRevision_ = 0;  // the state of the server's packs the stack that was asked for was built from
 
     std::mutex mutex_;
     std::condition_variable wake_;
