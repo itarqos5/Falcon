@@ -46,7 +46,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 - **Breeding** (Animal.setInLove / getBreedingPartner / spawnChildFromBreeding, BreedGoal): feeding a grown animal that is not in its cooldown puts it in love for 600 ticks, and two of a kind in
   love within eight blocks walk to each other; within a block and a half they have a baby between them, pay the player 1 to 7 experience, and both take a 6000-tick cooldown (five minutes).
   A baby's speed and health are the mean of its parents' moved by up to a twentieth (Animal's attribute inheritance), so a line of cows drifts. The hearts the game shows are **not drawn**
-  (Falcon has no particle system beyond a broken block's bits): the state is in `FALCON_MOB_LOG` and in the `animal:` lines of `logs/client.log`.
+  (the particle engine has no breeding burst): the state is in `FALCON_MOB_LOG` and in the `animal:` lines of `logs/client.log`.
 - **Babies** (AgeableMob): age -24000, so twenty minutes to grow up; half the size, drawn at 0.5 from the game's own baby model and picture (`<model>_baby#main`, `<name>_baby.png`, which every
   animal has), with a baby's half-size box. They follow the nearest grown one of their kind (FollowParentGoal), cannot breed, and drop neither loot nor experience. Feeding one takes a tenth of
   the time it has left off (a tenth of 20 minutes is 2 minutes a feeding; the last ten seconds are the age counting down a tick at a time).
@@ -566,3 +566,51 @@ cheapest thing a server, a datapack or a mod can put in the world by the hundred
   Whether the drawings land where the game puts them, the text's size and centring, the background's 1/40 scale, and the look of a billboard is not
   verified by eye. The game's own 26.3 code could not be compared with: its jar is not unpacked on this PC (the assets and the exported data tables
   are), so the composition order, the interpolation and the billboard's nesting are from the game's documented behaviour, not from its bytecode.
+
+## The particles and the emitters
+
+`include/falcon/render/particle_system.hpp` + `src/render/particle_system.cpp` (the particles: the pool, the tick, the batch of quads a frame draws) and
+`include/falcon/render/particle_emitters.hpp` + `src/render/particle_emitters.cpp` (the places that keep putting them out). The pictures are the game's own
+(`particles/<name>.json`, `textures/particle/*.png`), packed into one atlas as their names are first used; a name this game's assets do not have draws
+nothing at all, and nothing is logged per tick about it.
+
+* **A particle** is a camera-facing (or flat) quad with a rectangle of a picture on it, a position and a velocity in blocks a tick, a lifetime in ticks, a size,
+  a tint, an opacity, an animated frame, and the light of the block it is in. It is ticked with the world, twenty times a second (`ParticleEngine.tick`), and
+  drawn as one buffer sorted back to front, one pass per blend mode, tested against the world's depth.
+* **How it moves** is a field of its own, so a caller (the game, a mod, an emitter) can say: `gravity` (the game's 0.04 a tick squared), `drag` (0.98 of the
+  speed a tick, which the game calls the particle's friction), `groundDrag` (0.7 of the sideways speed while it lies on the ground), `collide` (it lands on the
+  blocks below instead of falling through them), `bounce` (what is left of the fall when it lands: 0 stops it there, which is what every particle the game
+  itself throws does, and 0.4 hops and comes down again), and `pull` towards a point (blocks a tick squared, the one thing that turns a straight flight into an
+  orbit). The defaults are the game's own numbers, so nothing that existed before any of this moved differently.
+* **How it looks over its life** is a curve each for the size and the opacity: `Constant` (the game's own, and the default: it keeps both to the last tick),
+  `Linear` (down steadily), `Ease` (holds, then gives up at the end) and `FadeInOut` (blooms over the first fifth of its life, then goes out over the rest).
+* **A burst** (`ParticleSystem::spawn(ParticleBurst)`) is the whole of that in one call: a named particle, a place, a velocity, a spread, how many, how long,
+  how big, a tint, and the physics above. The old positional `spawn(...)` is the same burst with the defaults.
+* **A batch** (`ParticleSystem::spawnBatch`) puts a burst at many places in one call, each place with its own tint: the loop and the sprite lookup happen once,
+  so a mod with hundreds of displays costs one host call, not one per particle.
+* **An emitter** is a small record of numbers with an id, owned by the session: a name, a place (in the world, or an offset from the player's eyes it
+  follows), a `rate` in particles a tick (a fraction carries over: 2.5 is 2, 3, 2, 3), a `duration` in seconds (0: until it is removed), a shape, a motion, a
+  speed range, a lifetime range, a size range, a colour that ramps from what it started with to what it ends with over the emitter's own life, the physics
+  above, and how its particles are blended and faced. `add`, `update`, `move`, `remove` and `find` on `GameSession::emitters()` are what a mod reaches it by.
+  The shapes are `Point`, `Sphere` (the surface), `Box` (the six faces), `Line`, `Ring` and `Cone` (its apex at the emitter, its mouth `radius` wide at
+  `length` away); the motions are `Outward`, `Inward`, `Upward`, `Orbit` (across the radius, round the axis) and `Fixed` (one velocity for all of them). With
+  `pull` a ring becomes a vortex and an `Orbit` becomes a real orbit rather than a star of straight lines.
+* **The cap** stays: the pool holds `ParticleSystem::kMaxParticles` (sixteen thousand) and drops the oldest past it. An emitter that had particles thrown away
+  says so in its own `dropped`, so a mod can turn itself down instead of quietly stealing every other particle in the world; a rate above
+  `ParticleEmitters::kMaxEmitPerTick` (4096) in one tick is cut to it and counted there without the work of putting them in.
+* **What is not there**: nothing of this is saved (an emitter is the session's own, so it survives a portal but not the world closing); a server's particle
+  packet, the game's own particle types (a broken block's bits are Falcon's own approximation), the game's `ParticleGroup`s, and the individual per-particle
+  velocity functions the game builds per type (Falcon has the five motions above and the pull instead); a particle still costs one push into the pool, so a
+  batch of ten thousand is ten thousand pushes (one host call, not ten thousand); and the seams (`particles/<name>.json`'s own frametime and animation) use
+  the game's own data when it is there.
+* Test aid: `FALCON_EMITTER=<shape>:<name>:<rate>:<seconds>[:<radius>[:<speed>[:<motion>[:<pull>[:<gravity>]]]]]` puts one emitter three blocks in front of where the
+  player was looking when the world opened (and a little above the eye), anchored to the player, `fullBright`, and logs what it made and where
+  (`FALCON_EMITTER: emitter #1, a ring of flame, 20.0 a tick for 10.0 s at ...`). A scripted capture cannot make a vortex, a ring or a column any other way,
+  since a burst is one frame of them. `--particles <name>:<n>:<s>` is still the one-off burst, and `FALCON_PARTICLE_LOG=1` still prints the pool's count.
+* Checked: `falcon_logic_tests` (`test_logic_particles.cpp`) — the old tick maths (gravity, drag, the landing, the animation, the cap) unchanged, and then
+  the hover, the stop, the bounce, the fall-through, the four curves at both ends and the middle, the pull (a particle that goes round instead of away), every
+  emitter shape by where its particles land, every motion by the velocity it gives them, the rate over four ticks, the duration, the anchor, the colour ramp,
+  the list (ids, update, move, remove), the cap and the drop counter, and the batch (fifty places, two each, each within the spread and tint of its own place).
+  **Not checked**: nothing of this has been built, run or captured yet — it was written while another change was being made in the same tree. The look of a
+  curve, of a ring on screen and of a vortex (the pull with a drag that does not decay) is not verified by eye, and no picture-diff of a hovering particle
+  against a falling one has been taken.
