@@ -683,10 +683,13 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
     }
-    // BucketItem.use: an empty bucket scoops up a source of water or lava (or milks a cow), a full one puts its source down: aimed at the air or at a block, in range.
+    // BucketItem.use: an empty bucket scoops up a source of water or lava (or milks a cow, or takes the powder snow), a full one puts its source
+    // down, and a bucket of a fish puts the fish back into the water: aimed at the air or at a block, in range.
     if (use && placeCooldown_ <= 0.0 && !remote_ && !usingItem_ && info_.gameType < 2 && !useStack.isEmpty()) {
         const std::string& bucketName = useStack.type().name;
-        if ((bucketName == "bucket" || bucketName == "water_bucket" || bucketName == "lava_bucket") && useBucket(eye, look, useOffHand)) {
+        const bool bucketItem = bucketName == "bucket" || bucketName == "water_bucket" || bucketName == "lava_bucket" || bucketName == "powder_snow_bucket" ||
+                                !fishSpeciesOfBucket(bucketName).empty();
+        if (bucketItem && useBucket(eye, look, useOffHand)) {
             placeCooldown_ = kRepeatDelay;
             return;
         }

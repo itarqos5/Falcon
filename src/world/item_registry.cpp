@@ -586,6 +586,16 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::makeMinimal(const BlockRegistr
     reg->items_[static_cast<std::size_t>(golden)].rarity = Rarity::Epic;
     reg->items_[static_cast<std::size_t>(golden)].glint = true;
     if (blocks != nullptr) ItemRegistryBuilder::linkBlocks(*reg, *blocks);
+    // The items the windows of the work stations ask about (world/stations.hpp): a banner and the two things a loom takes besides it, the beacon's
+    // payment, and a smithing template. They are here so that those rules can be tried without the game's files, as the brewing items above are.
+    add("white_banner", "block.minecraft.white_banner", 16);
+    add("red_banner", "block.minecraft.red_banner", 16);
+    add("field_masoned_banner_pattern", "item.minecraft.field_masoned_banner_pattern");
+    add("netherite_upgrade_smithing_template", "item.minecraft.netherite_upgrade_smithing_template");
+    add("iron_ingot", "item.minecraft.iron_ingot");
+    add("netherite_ingot", "item.minecraft.netherite_ingot");
+    add("diamond", "item.minecraft.diamond");
+    add("emerald", "item.minecraft.emerald");
     return reg;
 }
 

@@ -28,7 +28,7 @@ endif()
 add_test(NAME falcon_worldgen_chunk_tests COMMAND falcon_worldgen_chunk_tests)
 
 # Items, inventory, menu click rules, crafting recipes, creative tabs, item models (no OpenGL needed).
-add_executable(falcon_item_tests EXCLUDE_FROM_ALL test_items.cpp test_items_menus.cpp test_items_recipes_real.cpp test_items_mod_content.cpp)
+add_executable(falcon_item_tests EXCLUDE_FROM_ALL test_items.cpp test_items_menus.cpp test_items_recipes_real.cpp test_items_mod_content.cpp test_items_stations.cpp)
 target_link_libraries(falcon_item_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_item_tests COMMAND falcon_item_tests)
 
@@ -65,6 +65,7 @@ target_sources(falcon_logic_tests PRIVATE test_logic_enchanting.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_villagers.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_animals.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_weather.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_world_details.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_dispenser.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_xp_orbs.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_displays.cpp)

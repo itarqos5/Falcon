@@ -428,6 +428,8 @@ add_library(falcon_core
     src/world/mod_entity.cpp
     src/world/day_cycle.cpp
     src/world/weather.cpp
+    src/world/cauldron.cpp
+    src/world/powder_snow.cpp
     src/world/mob.cpp
     src/world/breeding.cpp
     src/world/mob_path.cpp
@@ -449,6 +451,7 @@ add_library(falcon_core
     src/world/potions.cpp
     src/world/enchantments.cpp
     src/world/anvil.cpp
+    src/world/stations.cpp
     src/world/chunk_cache.cpp
     src/world/lod_store.cpp
     src/world/raycast.cpp
@@ -562,6 +565,7 @@ add_library(falcon_core
     src/game/game_session_animals.cpp
     src/game/game_session_enchanting.cpp
     src/game/game_session_anvil.cpp
+    src/game/game_session_stations.cpp
     src/game/game_session_use.cpp
     src/game/game_session_effects.cpp
     src/game/game_session_weather.cpp

@@ -95,15 +95,74 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   and only the empty bucket is left; an empty bucket on a cow gives milk. In creative nothing is used up.
 - Lava now flows (the same `FluidSimulator` as water, with lava's numbers: every 30 ticks, two blocks of spread, two levels lost a block; in the Nether every 10, four blocks and one level),
   makes no sources of its own, and meets water as the game has it: lava beside or under water becomes obsidian if it is a source and cobblestone if it flows, lava running down onto water makes
-  stone, with the fizz. Water in the Nether turns to steam. Not done: cauldrons, powder snow and fish buckets, lava burning items and mobs that fall in. (Dispensers and droppers that go off on
-  redstone are below.)
+  stone, with the fizz. Water in the Nether turns to steam. Cauldrons, powder snow and fish buckets are in their own section below; still not done: lava burning mobs that fall in (a dropped item
+  burns, see below), and the four-points-a-tick lava damage on a mob. (Dispensers and droppers that go off on redstone are below.)
 - `/tp` to coordinates puts the loading screen up when the destination's chunks are not made yet (it used to let the player fall through the unloaded air while they came); near by it is
   instant as before. `tp <location>` has no rotation, as in the game: `tp @s x y z yaw pitch`.
 - The Nether's fog follows the biome with a delay: the colour is the average of the biomes within 16 blocks of the camera and moves towards it over a couple of seconds, so crossing from one
   biome to the next does not jump.
 
-## Growth and rot (random ticks)
+## Snow, cauldrons, powder snow, fish and what a death leaves
 
+The world details the game has and this port did not: the snow the sky piles up, the four cauldrons, powder snow as something a body can be inside, the
+buckets that carry a fish, the experience a death drops, and a dropped item that burns. `world/weather.hpp` (the snow rules), `world/cauldron.hpp` and
+`world/powder_snow.hpp` hold the rules on their own — each is tested without a world in `tests/test_logic_world_details.cpp` — and `world/block_physics.cpp`,
+`world/random_ticks.cpp` (the precipitation pass and the light melt), `game/game_session_buckets.cpp` (the buckets, the cauldrons and the fish) and
+`game/game_session_player.cpp` (`die`, `tickFreezing`, `tickBurning`) are where they reach the world.
+
+* **Snow.** A snow layer (`snow`, the `layers` property of 1 to 8: an eighth of a block each) grows a layer while snow falls on a column whose sky is
+  open, up to the game rule **`max_snow_accumulation_height`** (default **1**: a single layer, which is what a snowfall makes; a rule of 0 lets no snow
+  fall at all, and the tallest it can ask for is 8, a whole block of snow). Where the biome's precipitation is rain instead, a layer melts. Bare ground
+  takes the first layer of a snowfall where something solid stands under an open sky. The pass is `Level.handlePrecipitation` through
+  `SnowLayerBlock.handlePrecipitation`: `BlockPhysics::precipitationTicks` looks at one random column of each of the 25 chunks within two of the player
+  every tick, as the game looks at a random column of every chunk. Separately, `SnowLayerBlock.randomTick` melts a layer where the **block light is 12 or
+  more** (`world/random_ticks.cpp`), a layer at a time. Not done: the `frozen`-looking texture a snowy grass block has (the generator's own snow is
+  drawn as it was), snow being blown about, and the ice and snow a `frost_walker` enchantment or a snow golem leaves.
+* **Cauldrons** (`cauldron`, `water_cauldron`, `lava_cauldron`, `powder_snow_cauldron`; the water and the powder snow cauldron have a `level` of
+  1 to 3, the other two none; `AbstractCauldronBlock` / `LayeredCauldronBlock` and the `CauldronInteraction` table, `world/cauldron.hpp`). A bucket of water, of lava or of powder
+  snow **fills** an empty cauldron (to level 3 for the two that have levels) and is left empty in the hand; an empty bucket takes **one level** of water
+  (the cauldron empties when the last goes), or **all** of the lava or the powder snow, into the matching bucket; a **glass bottle takes one level** of
+  water into a bottle of water. The rain fills a water cauldron a level at a time and a snowfall fills a powder snow one (and turns an empty cauldron
+  the snow lands on into a powder snow cauldron), through the same precipitation pass, which is what the data's own `precipitationType` says (`RAIN` for
+  the water cauldron, `SNOW` for the powder one). A **lava cauldron sets whatever stands in it alight** for fifteen seconds (`LavaCauldronBlock
+  .entityInside` calls `Entity.lavaHurt`), without the four points a tick of actual lava. In creative nothing is used up. **Not done**: a potion or a
+  water bottle poured into a cauldron (they were taken out of the game's cauldrons long ago and are not in the interaction table here either), dyeing
+  water, washing the dye off a leather tunic, a cauldron being emptied by a dispenser, and a mob being hurt by a lava cauldron.
+* **Powder snow** (`powder_snow`, `world/powder_snow.hpp`) is not a solid cube — its collision shape is the game's own empty one, so a body that walks
+  into it **sinks** — and inside it a player **freezes**: `Entity.freezeTime` climbs a tick at a time, and at **140 ticks (seven seconds)** the body is
+  frozen and takes **1 point of damage every 40 ticks (two seconds)** from then on, while the game rule **`freeze_damage`** is on (a hit's armor
+  counts). Out of the snow the cold runs off two a tick. The **leather boots** of `#minecraft:freeze_immune_wearables` keep the cold off *and* hold the
+  player **on top of** the block instead of letting them sink (`PowderSnowBlock.getCollisionShape` for an entity that can walk on it). Powder snow also
+  **puts a burning player out**. An empty bucket **picks the block up** into a `powder_snow_bucket`. **Not done**: the frosty screen overlay the game
+  draws over a freezing player, powder snow melting near a light or leaving a bucket of it behind as a block of the same, mobs freezing (Falcon's mobs
+  have no `freezeTime`), and a mob in the freeze-immune boots walking on top.
+* **Fish buckets** (`cod_bucket`, `salmon_bucket`, `pufferfish_bucket`, `tropical_fish_bucket`; `MobBucketItem` and `Bucketable`). Using one puts the
+  fish back in the **water it is aimed at** (a source of water, within five blocks), at the middle of that block, facing the player, and leaves the empty
+  bucket in the hand; a fish taken that way never despawns. An **empty bucket of water on a fish** takes it — the mob leaves the world with no loot and
+  no experience — and the bucket of that fish is left in the hand. The four fish are in the mob table (`world/mob.cpp`: 3 health, 1 point of experience,
+  their own item as a drop, no attack) and drawn from the game's own `cod`, `salmon`, `pufferfish_small` and `tropical_fish_small` models. **Not done**:
+  `axolotl_bucket` and `tadpole_bucket` (there is no axolotl or tadpole species), a fish swimming or flopping out of the water (they get the ordinary
+  mob physics), the tropical fish's pattern layer, and the size variants of a salmon or a pufferfish.
+* **A death drops experience** (`Player.dropExperience`): seven points for every level the player had, **a hundred at most**, put on the ground where
+  they died as the orbs of `ExperienceOrb.award` (`deathXpPoints` in `world/xp_orb.hpp`), and the bar goes back to nothing with them. The game rule
+  `keep_inventory` keeps the levels, as it keeps what the player carried. A server's death is the server's.
+* **A dropped item burns** (`ItemEntity`): one that lies in **lava** is gone at once, and one in a **flame** burns away after a second of it
+  (`ItemEntity::kFireTicks`, 20 ticks), so an item thrown through a fire on its way past survives and one left in it does not. The fire immune
+  items of the game (netherite) are **not** exempt here, and the item is not drawn alight while it burns.
+* Checked: the rules themselves in `falcon_logic_tests` (`test_logic_world_details.cpp`) — the snow's growth and melt and the light threshold, the snow
+  appearing on the ground and melting off it **through `BlockPhysics` in a level of one chunk**, the light melt through the world's own random ticks, every
+  cauldron interaction and the rain and the snow that fill one, the freeze timer (140 ticks, a point every 40, the thaw, the leather boots) and the death
+  experience with the orbs it splits into. **Not checked**: nothing of this has been built, run or captured yet — it was written in a session where
+  another change owned the build directory — so no bucket, bottle, cauldron or snowfall has been seen in a frame, the sounds (`item.bucket.fill_fish`,
+  `item.bucket.empty_powder_snow`, `item.bottle.fill`, the snow's own) are wired but not heard, and the game's exact melting behaviour (whether a snow
+  layer loses one eighth or the whole block, and the light number) is from its documented behaviour, not from its bytecode: the 26.3 classes are not on
+  this PC. One property of the exported data was read to be sure of the sinking: powder snow's `cached_shapes` entry in `cached-collision.nbt` is **-1**,
+  the "shape depends on the world" mark the collision loader turns into no collision, so a body really does fall into it.
+* Test aid: **`FALCON_SNOW_LOG=1`** prints every change the sky makes, with the numbers — `snow at X Y Z: 1 layer(s) (the first of the snowfall)`,
+  `snow at X Y Z: 2 layer(s) (fallen)`, `snow at X Y Z: 1 layer(s) (melted)`, `cauldron at X Y Z: 2 level(s) of water (the sky fell on it)`. It is the only
+  way a scripted, muted run can see any of this without reading a picture.
+
+## Growth and rot (random ticks)
 `world/random_ticks.cpp`: grass spreads to dirt and dies under a roof, leaves rot away when no log is within six blocks, wheat, carrots, potatoes, beetroots and nether wart ripen (the game's
 speed rule for farmland and neighbours), sugar cane and cactus grow, farmland drinks and dries, saplings become a plain tree. Not done: stems and fruit, vines, bamboo, kelp, mushrooms, moss.
 
@@ -364,7 +423,69 @@ result), `game/remote_menu.cpp` (AnvilMenu's three slots and `ItemCombinerMenu.q
   `falcon_item_tests`, and a hidden capture of the window with the two slots filled (the cost in green, the result drawn) against the same frame with the
   window closed.
 
+## The work stations
+
+`world/stations.hpp` + `world/stations.cpp` (the recipes, the patterns and the arithmetic on their own, tested), `game/game_session_stations.cpp` (each
+window, what it shows as its slots change, and what taking the result spends), `game/remote_menu.cpp` (the slots and where the game puts them),
+`game/remote_container_screen.cpp` (the pictures, the recipe and pattern lists, the beacon's powers) and `world/block_containers.cpp` (a beacon's own
+state, saved with the world). Every recipe and pattern is the game's own file; nothing of the tables is written into the code.
+
+* **The stonecutter** (`StonecutterMenu`): one input slot on the left (20, 33), what it can be cut into on the right (143, 33), and the list of
+  stonecutting recipes the input makes, as a page of 4 x 4 buttons from (52, 14) with the scroller at (119, 15). The recipes are the game's
+  `data/minecraft/recipe/*_stonecutting.json` (`minecraft:stonecutting`: one `ingredient` and one `result`), read by type from the flat recipe folder
+  26.3 keeps them in — `andesite_slab_from_andesite_stonecutting.json` is `minecraft:andesite` → 2 `andesite_slab`, and a click on one of the 16 buttons
+  on the page makes it. No level is charged and no experience paid; taking the result uses up one of the input (`StonecutterMenu`'s result slot
+  `onTake`) and the same recipe is offered again for what is left. `ui.stonecutter.select_recipe` and `ui.stonecutter.take_result` play.
+* **The loom** (`LoomMenu`): the banner (13, 26), the dye (33, 26) and the pattern item (23, 45) on the left, the patterns to pick from as a page of
+  4 x 4 pictures from (60, 13) with the scroller at (118, 14), and the patterned banner on the right (143, 57). The patterns are the game's
+  `data/minecraft/banner_pattern/*.json` (the picture, `textures/entity/banner/<asset>.png`, and the name) and its
+  `data/minecraft/tags/banner_pattern`: `no_item_required` lists the 32 any player may pick, and `pattern_item/<item>` lists the ones the item
+  `<item>_banner_pattern` unlocks (10 patterns have such an item). The window offers the patterns of the tag plus the ones whose item the player
+  carries, as the game's list does. The result is the game's `LoomMenu.getResult`: the dye's colour (`minecraft:red_dye` → red) and the pattern are
+  added to the banner's `minecraft:banner_patterns` component as the game writes it (`{banner_patterns:[{pattern:"minecraft:bricks",color:"red"}]}`,
+  20 layers at most), and the stack is named after them ("Red Field Masoned", the game's `block.minecraft.banner.bricks.red`). Taking it uses one
+  banner, one dye and, for a pattern that needs its item, one of that item; `ui.loom.select_pattern` and `ui.loom.take_result` play. **Nothing draws
+  the layers on a banner's picture or on cloth** — a patterned banner is a stack whose components differ, which is real for storing and trading but
+  not for looking at; and whether a shield accepts a pattern (`LoomMenu` does it for shields) is not done.
+* **The grindstone** (`GrindstoneMenu`): two inputs at (49, 19) and (49, 40), the result at (129, 34), and the game's crossed-out arrow when nothing can
+  be made. The arithmetic is `GrindstoneMenu.createResult`'s as it is documented (the classes are not on this PC to decompile — see the note on the
+  anvil, which has the same caveat): **one item** is repaired by a twentieth of its maximum durability and loses every enchantment that is not a curse;
+  **two of the same item** are put together — what both have left plus a twentieth of the maximum — and again keep only the curses; an enchanted book
+  makes nothing (it is not damageable, which is also why a book cannot be ground), and two different items make nothing. Taking the result uses up both
+  inputs and pays the experience `GrindstoneMenu.getExperience` pays: the sum of each removed non-curse enchantment's own `min_cost` at its level
+  (`data/minecraft/enchantment`'s `min_cost`, read through `world/enchantments.cpp`). `block.grindstone.use` plays.
+* **The smithing table** (`SmithingMenu`): the template (8, 48), the base (26, 48) and the addition (44, 48) in a row, the result at (98, 48), titled
+  "Upgrade Gear". The recipes are the game's `minecraft:smithing_transform` (a netherite upgrade) and `minecraft:smithing_trim` files: a transform's
+  result takes over what the base had (its name, its wear, its prior work penalty and its enchantments), and a trim's result is the base with
+  `{trim:{material:"minecraft:iron",pattern:"minecraft:bolt"}}` added in the component text, the material being what the addition item provides
+  (`provides_trim_material` in `items.json`: an iron ingot is the iron trim). Taking the result uses up one of each of the three inputs and plays
+  `block.smithing_table.use`. **Nothing draws a trim** on armour yet, and a trim that is already there is not replaced (the game keeps the first).
+* **The beacon** (`BeaconMenu`, `BeaconBlockEntity`): the window is the game's 230 x 219 picture with the payment slot at (136, 110), the six powers as
+  two rows of 22 x 22 buttons with their effect icons, and the confirm and cancel buttons at (164, 107) and (190, 107). The pyramid is
+  `BeaconBlockEntity.updateBase`: up to four layers under the block, each a square 2n+1 wide of blocks in `#minecraft:beacon_base_blocks`, its inside
+  being the layer above, checked as each layer's ring. The powers, their colours (the game's `MobEffect` colours, which decide the beam), the level each
+  needs and what they reach and last are `world/stations.cpp`: speed and haste at level 1, resistance and jump boost at 2, strength at 3 and
+  regeneration at 4; the effect lasts (9 + 2 x level) seconds and reaches level x 10 + 10 blocks across; a level 4 beacon that is given the same power
+  in both rows gives it at level II. Any power can be the one the beacon gives; regeneration is the one the game only ever gives as a second power, so
+  on a level 4 beacon a click on it fills the second row instead. Choosing costs one payment item (an ingot, a gem or a netherite ingot,
+  `#minecraft:beacon_payment_items`) on Confirm, and the powers then go on the player every 80 ticks while they stand in reach
+  (`BeaconBlockEntity.applyEffects`, ambient, so the HUD draws them with the blue edge). The block's level and its two powers are saved with the world
+  (`BeaconState` in `falcon_save.dat`). **The beam** is drawn from the game's `textures/entity/beacon/beacon_beam.png`: two crossed faces per sixteen
+  blocks from the top of every beacon with a whole pyramid up to the sky, coloured by its primary power (white with none), added to the world. The
+  **cancel** button shuts the window and leaves the payment where it is. The game's own button geometry is not on this PC, so the row of button frames
+  baked into the picture (38..103, 108..125) is used for the second row and the first is drawn directly above it, and the two labels the game writes
+  over its rows ("Primary Power", "Secondary Power") are left out — a real 26.3 screen may put the buttons elsewhere (the payment slot and the two
+  other buttons are the picture's own). **Not done**: a beacon's effects for anyone but this player (a world of this computer has one), the
+  `block.beacon.ambient` hum and the beam's scroll animation.
+* **Not opened at all yet, and why**: **the cartography table** needs a map's own data — the item only names a `map_id`, the picture is the world's,
+  which Falcon does not keep — so it cannot copy, zoom or lock a map; **the lectern** needs a book's pages, which are the `written_book_content`
+  component's and are not read here; **the crafter** needs a tick of the block itself for its redstone-driven crafting, and `world/redstone.cpp` has no
+  crafter in it. A right click on one of those three says what is missing instead of showing a window that could do nothing. A server's cartography table,
+  loom, stonecutter, grindstone, smithing table and beacon do open (`remoteMenuKindOf`), with the slots where the game puts them and the server working
+  the results out; a server's beacon shows its payment slot alone, since the powers are the server's.
+
 ## Villager trading
+
 
 `world/trading.*` (the offers, the professions' table, the levels and the price), `world/mob.*` (the villager's job, its offers and its restock), `game/game_session_trading.cpp` (the window and the
 trade itself), `game/remote_menu.cpp` (MerchantMenu's slots).

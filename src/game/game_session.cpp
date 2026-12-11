@@ -118,12 +118,14 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
         } else {
             falcon::log::line("creative tabs: %s\n", tabError.c_str());
         }
+        // The mods' recipes, gathered here (on the game's thread) and handed to the loading thread by value: a mod's own list must not be read from another thread.
+        const ExtraRecipes modRecipes = modExtraRecipes(services.wasmMods.get());
         // The mods' recipes: the game's own table first, theirs after it (RecipeManager::extended), here on the loading thread with the rest.
-        std::thread([items, dataDir, cache] {
+        std::thread([items, dataDir, cache, modRecipes] {
             std::string recipeError;
             auto recipes = RecipeManager::loadFromGameData(dataDir, cache, *items, recipeError);
             if (recipes) {
-                const ExtraRecipes added = modExtraRecipes();
+                const ExtraRecipes& added = modRecipes;
                 if (!added.empty()) {
                     std::size_t dropped = 0;
                     recipes = RecipeManager::extended(*recipes, added, *items, dataDir, dropped);
@@ -134,6 +136,19 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
                 installRecipeManager(std::move(recipes));
             } else {
                 falcon::log::line("recipes: %s\n", recipeError.c_str());
+            }
+        }).detach();
+        // The work stations' tables (the stonecutting and smithing recipes and the banner patterns) are read from the same folder, so they are read
+        // here too: one pass of the same few thousand small files, on the same kind of thread, rather than a stall the first time a station is opened.
+        std::thread([items, dataDir] {
+            std::string stationError;
+            auto stations = StationData::loadFromGameData(dataDir, *items, stationError);
+            if (stations) {
+                falcon::log::line("stations: %zu stonecutting, %zu smithing, %zu banner pattern(s)\n", stations->stonecutting().size(),
+                                  stations->smithingTransform().size() + stations->smithingTrim().size(), stations->bannerPatterns().size());
+                installStationData(std::move(stations));
+            } else {
+                falcon::log::line("stations: %s\n", stationError.c_str());
             }
         }).detach();
     }
@@ -229,6 +244,14 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             if (!behaviours_) {
                 falcon::log::line("block behaviours: %s (sand will not fall, fire and TNT will not work)\n", behaviourError.c_str());
             } else {
+                // The blocks the mods registered, with what they do with themselves (what mines them, what they drop, how they burn, tick and hold items): the
+                // same table the game's own blocks answer from (BlockBehaviours::withModBlocks), so a mod's block is a block of the game's own kind once it is in it.
+                std::vector<ModBlockBehaviour> modBehaviours = modBlockBehaviours(services_.wasmMods.get());
+                if (!modBehaviours.empty()) {
+                    const std::size_t count = modBehaviours.size();
+                    behaviours_ = BlockBehaviours::withModBlocks(behaviours_, *registry_, std::move(modBehaviours));
+                    falcon::log::line("mods: %zu block behaviour(s) added\n", count);
+                }
                 BlockPhysics::Host host;
                 host.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };
                 host.sound = [this](const std::string& event, float volume, float pitch, double x, double y, double z) {
@@ -250,6 +273,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 host.hurtPlayer = [this](float amount) { hurt(amount, false, false, DamageKind::Explosion); };  // (what block_physics asks about is an explosion)
                 host.light = [this](int lx, int ly, int lz, int& sky, int& blockLight) { renderer_.lightAt(lx, ly, lz, sky, blockLight); };
                 host.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };  // (the rain waters farmland and puts fire out)
+                // What falls on a cell: the rain or the snow, or nothing (where the sky over it is closed, or the biome has no precipitation).
+                host.precipitation = [this](int x, int y, int z) {
+                    return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
+                };
                 host.pushPlayer = [this](double dx, double dy, double dz) {
                     player_.vx += dx;
                     player_.vy += dy;
@@ -277,6 +304,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 };
                 host.beginBatch = [this] { renderer_.beginBatch(); };
                 host.endBatch = [this] { renderer_.endBatch(); };
+                // Every bang the physics runs (TNT, a creeper, a mod's own call) tells the mods that want to hear of one. Nothing is stored in the explosion:
+                // the mods are told here, from the client, as the game tells its own listeners.
+                host.exploded = [this](double x, double y, double z, float power, int blocks) {
+                    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->exploded(x, y, z, power, blocks);
+                };
                 physics_ = std::make_unique<BlockPhysics>(renderer_.level(), behaviours_, itemEntities_, std::move(host), static_cast<std::uint32_t>(rng_()));
                 Redstone::Host redstone;
                 redstone.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };
@@ -313,6 +345,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             if (!timeline_) falcon::log::line("day cycle: %s (using the approximation)\n", timelineError.c_str());
         }
         blockTags_ = std::make_unique<BlockTags>(dataRoot_ / "data" / "minecraft" / "tags" / "block", *registry_);
+        // The mods' own entities hear of their own tick and of every blow they take, from here (never from a callback a mod stored).
+        wireModEntityHost();
         // The tags the mods' blocks belong to ("minecraft:mineable/pickaxe"), before anything asks for one: the game's own tools are fast on such a block and it
         // needs one to drop anything. A mod's block is in none of the game's tags otherwise (a tag is a file of the game's data).
         std::vector<ExtraBlock> modBlockList = modExtraBlocks(services_.mods.get());

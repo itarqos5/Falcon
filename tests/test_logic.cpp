@@ -25,6 +25,12 @@ int main() {
     testVillagers();
     testAnimals();
     testWeather();
+    testSnowLayers();
+    testSnowfall();
+    testSnowMeltsInLight();
+    testCauldrons();
+    testPowderSnowCold();
+    testDeathExperience();
     testDispensers();
     testXpOrbs();
     testDisplays();
