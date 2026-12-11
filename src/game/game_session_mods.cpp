@@ -22,6 +22,7 @@ bool modsDisabled() {
 }  // namespace
 
 void GameSession::tickMods() {
+    tickWasmMods();  // (Falcon's own mods run beside the VM's, and whether any of those are there is their own business)
     jvm::ModHost* host = services_.mods.get();
     if (modsDisabled() || remote_ || host == nullptr || host->mods().empty()) return;
     host->setHost(modHostState(modGuiWidth_, modGuiHeight_));
@@ -91,6 +92,7 @@ void GameSession::renderModLevel(const Camera& camera, int framebufferWidth, int
 
 // Fabric's client commands: a line a mod has a command for is answered by the mod, before the server or the game's own commands hear of it.
 bool GameSession::runModCommand(const std::string& line) {
+    if (wasm::ModHost* wasmHost = wasmMods(); wasmHost != nullptr && wasmHost->runCommand(line)) return true;
     jvm::ModHost* host = services_.mods.get();
     if (modsDisabled() || host == nullptr || host->mods().empty()) return false;
     host->setHost(modHostState(modGuiWidth_, modGuiHeight_));
@@ -100,6 +102,7 @@ bool GameSession::runModCommand(const std::string& line) {
 }
 
 void GameSession::modKeyEvent(const KeyId& key, bool pressed) {
+    wasmModKeyEvent(key, pressed);
     jvm::ModHost* host = services_.mods.get();
     if (modsDisabled() || host == nullptr || host->mods().empty()) return;
     for (std::size_t i = kKeyMappingCount; i < totalKeyMappingCount(); ++i) {
@@ -112,6 +115,7 @@ void GameSession::modKeyEvent(const KeyId& key, bool pressed) {
 
 // What the mods' HUDs drew this frame, drawn with the client's own graphics: rectangles, text, pictures and items, in the places the mods gave them.
 void GameSession::renderModHud(GuiGraphics& g, int guiWidth, int guiHeight) {
+    renderWasmModHud(g, guiWidth, guiHeight);
     jvm::ModHost* host = services_.mods.get();
     if (modsDisabled() || host == nullptr || host->mods().empty()) return;
     modGuiWidth_ = guiWidth;
@@ -184,6 +188,144 @@ void GameSession::renderModHud(GuiGraphics& g, int guiWidth, int guiHeight) {
         }
     }
     while (scissors-- > 0) g.disableScissor();
+}
+
+// ---- Falcon's own mods (WebAssembly, mods/wasm/) ------------------------------------------------------------------------------------
+// The same hooks as the VM's mods, beside them: a tick, the HUD, the keys. The difference is where the code runs - inside an interpreter with no way out of its own
+// memory (docs/mods/sandbox.md) - and that what a mod may touch of the world is exactly what is set in the bridge below.
+
+wasm::ModHost* GameSession::wasmMods() {
+    std::shared_ptr<wasm::ModHost>& host = services_.wasmMods;
+    if (!host || !host->runtimeAvailable() || host->busy()) return nullptr;
+    return host.get();
+}
+
+// What a mod may reach of the game: block read and write, an item dropped, the player's numbers, the world's name, chat and sound. Every call arrives on the game
+// thread, inside a host function, and none of them is a pointer into Falcon: a mod passes numbers and strings, and gets numbers and strings back.
+wasm::ModBridge GameSession::wasmBridge() {
+    wasm::ModBridge bridge;
+    bridge.worldOpen = [this] { return ready_; };
+    bridge.blockAt = [this](int x, int y, int z, std::string& name) {
+        const Block block = renderer_.level().block(x, y, z);
+        const std::string& id = blockRegistry().type(block).name;
+        name = id.find(':') == std::string::npos ? "minecraft:" + id : id;
+        return true;
+    };
+    bridge.setBlock = [this](int x, int y, int z, const std::string& id) {
+        const auto block = blockRegistry().find(id);
+        if (!block) return false;
+        return setBlock(x, y, z, *block);
+    };
+    bridge.spawnItem = [this](const std::string& id, int count, double x, double y, double z) {
+        const auto item = itemRegistry().find(id);
+        if (!item) return false;
+        itemEntities_.spawn(ItemStack(*item, std::clamp(count, 1, 64)), x, y, z, 0.0, 0.0, 0.0, 10, 0.0f);
+        return true;
+    };
+    bridge.chat = [this](const std::string& text) { addChatMessage(text); };
+    bridge.playSound = [this](const std::string& event, float volume, float pitch) { services_.sounds.play(event, SoundSource::Players, volume, pitch); };
+    bridge.keyDown = [this](int key) { return window_.keyDown(key); };
+    bridge.playerNumber = [this](int which) -> float {
+        switch (which) {
+            case wasm::kPlayerX: return static_cast<float>(player_.x);
+            case wasm::kPlayerY: return static_cast<float>(player_.y);
+            case wasm::kPlayerZ: return static_cast<float>(player_.z);
+            case wasm::kPlayerBodyY: return static_cast<float>(player_.y);
+            case wasm::kPlayerYaw: return player_.yaw;
+            case wasm::kPlayerPitch: return player_.pitch;
+            case wasm::kPlayerHealth: return vitals_.health;
+            case wasm::kPlayerFood: return static_cast<float>(vitals_.food);
+            default: return 0.0f;
+        }
+    };
+    bridge.worldText = [this](int which) -> std::string {
+        switch (which) {
+            case wasm::kWorldDimension: return dimension_ == 1 ? "minecraft:the_nether" : dimension_ == 2 ? "minecraft:the_end" : "minecraft:overworld";
+            case wasm::kWorldName: return info_.name.empty() ? info_.folder : info_.name;
+            case wasm::kWorldPlayerName: return services_.playerName;
+            case wasm::kWorldPlayerUuid: return services_.playerUuid;
+            default: return {};
+        }
+    };
+    bridge.worldTime = [this]() -> std::int64_t { return static_cast<std::int64_t>(gameTime_); };
+    return bridge;
+}
+
+void GameSession::tickWasmMods() {
+    wasm::ModHost* host = wasmMods();
+    if (host == nullptr) return;
+    host->tick();
+    // A key a mod bound that is being held down: the mod hears of it once a tick while it stays down (kEventKeyHeld).
+    for (std::size_t i = kKeyMappingCount; i < totalKeyMappingCount(); ++i) {
+        const KeyId key = services_.options.keyBindings.key(i);
+        if (key.isUnbound() || key.type != KeyId::Type::Keyboard) continue;
+        if (window_.keyDown(key.code)) host->keyHeld(keyMappingAt(i).name);
+    }
+}
+
+void GameSession::wasmModKeyEvent(const KeyId& key, bool pressed) {
+    wasm::ModHost* host = wasmMods();
+    if (host == nullptr) return;
+    for (std::size_t i = kKeyMappingCount; i < totalKeyMappingCount(); ++i) {
+        if (!(services_.options.keyBindings.key(i) == key)) continue;
+        host->keyEvent(keyMappingAt(i).name, pressed);
+    }
+}
+
+// What the mods drew this frame, with the client's own graphics: the same shapes the VM mods draw (game/mod_content_apply.cpp), so a mod's HUD is drawn in the same
+// layer, at the same GUI scale, and clipped by the same screen.
+void GameSession::renderWasmModHud(GuiGraphics& g, int guiWidth, int guiHeight) {
+    (void)guiWidth;   // (a mod's HUD commands are already in GUI units: the client draws them as they come)
+    (void)guiHeight;
+    wasm::ModHost* host = wasmMods();
+    if (host == nullptr) return;
+    host->frame(partialTick_);
+    const auto round = [](float v) { return static_cast<int>(std::lround(v)); };
+    static std::set<std::string> missing;  // (a picture a mod names that is not there is looked for once)
+    for (const wasm::HudCommand& command : host->hud()) {
+        switch (command.kind) {
+            case wasm::HudCommand::Kind::Rect:
+                g.fill(round(command.x0), round(command.y0), round(command.x1), round(command.y1), command.color);
+                break;
+            case wasm::HudCommand::Kind::Gradient: {  // top to bottom, a row at a time
+                const int y0 = round(command.y0), y1 = round(command.y1);
+                for (int y = y0; y < y1 && y - y0 < 600; ++y) {
+                    const float t = y1 > y0 ? static_cast<float>(y - y0) / static_cast<float>(y1 - y0) : 0.0f;
+                    std::uint32_t argb = 0;
+                    for (int shift = 24; shift >= 0; shift -= 8) {
+                        const float a = static_cast<float>((command.color >> shift) & 0xFFu), b = static_cast<float>((command.color2 >> shift) & 0xFFu);
+                        argb |= static_cast<std::uint32_t>(a + (b - a) * t) << shift;
+                    }
+                    g.fill(round(command.x0), y, round(command.x1), y + 1, argb);
+                }
+                break;
+            }
+            case wasm::HudCommand::Kind::Text: {
+                float x = command.x0;
+                if (command.align == wasm::kAlignCentre) x -= static_cast<float>(g.textWidth(command.text)) / 2.0f;
+                else if (command.align == wasm::kAlignRight) x -= static_cast<float>(g.textWidth(command.text));
+                g.text(command.text, x, command.y0, command.color, command.shadow);
+                break;
+            }
+            case wasm::HudCommand::Kind::Sprite: {
+                if (missing.count(command.text) != 0) break;
+                try {  // "examplemod:textures/gui/icon.png": the texture manager's key leaves out "textures/"
+                    std::string key = command.text;
+                    const std::size_t colon = key.find(':');
+                    std::string ns = colon == std::string::npos ? "minecraft" : key.substr(0, colon);
+                    std::string path = colon == std::string::npos ? key : key.substr(colon + 1);
+                    if (path.rfind("textures/", 0) == 0) path.erase(0, 9);
+                    key = ns == "minecraft" ? path : ns + ":" + path;
+                    const Texture2D& texture = g.textures().get(key);
+                    g.blit(texture, round(command.x0), round(command.y0), 0.0f, 0.0f, round(command.x1 - command.x0), round(command.y1 - command.y0),
+                           texture.width(), texture.height(), 0xFFFFFFFFu);
+                } catch (const std::exception&) {
+                    missing.insert(command.text);
+                }
+                break;
+            }
+        }
+    }
 }
 
 }  // namespace falcon

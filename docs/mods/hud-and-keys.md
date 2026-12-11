@@ -1,0 +1,81 @@
+# The HUD and key binds
+
+## Drawing
+
+`hud_text`, `hud_rect`, `hud_gradient` and `hud_sprite` ([api-reference.md](api-reference.md)) add to a list that belongs to **one frame**. The list is cleared at the
+start of every `kEventFrame`, and drawn by the client right after the mods' frame events, with the client's own HUD graphics - so a mod's drawing is in the same layer,
+at the same GUI scale, clipped by the same window, with the same font and the same pictures as the game's own.
+
+The rule that follows from that: **draw from `kEventFrame`**. Anything added during `kEventTick` or another event is cleared again at the next frame before it is drawn
+(or drawn once, in the frame after - either way it stutters). `hud_clear` empties what the mod has added so far this frame, for a mod that draws a variable part of
+its HUD.
+
+Up to 256 commands per frame per mod; the rest are dropped.
+
+## Coordinates
+
+GUI units, the same ones every screen uses: at GUI scale 2 on an 854x480 window the screen is 427x240. The origin is the top-left corner, `x` grows to the right and `y`
+down. Text is one line, 9 units high; `align` says whether `x` is the left edge, the middle or the right edge of the line.
+
+## Colours
+
+ARGB, `0xAARRGGBB`, as the game's own drawing takes them. `0xFFFFFFFF` is white, `0x80000000` is half-transparent black, `0x00000000` draws nothing. There is no
+clamping: an alpha of 0 is not drawn, but it still costs a draw command.
+
+## Pictures
+
+`hud_sprite` takes a **resource location**: `"<namespace>:<path>".png`, the same names the game's own code uses:
+
+| Name | What it is |
+|---|---|
+| `minecraft:textures/gui/sprites/hud/heart/full.png` | one of the game's own HUD pictures (a sprite, so the path has `gui/sprites/`) |
+| `minecraft:textures/gui/icons.png` | an ordinary GUI texture |
+| `examplemod:textures/gui/icon.png` | a picture of the mod's own, from its resource pack (`<mods>/examplemod/assets/examplemod/textures/gui/icon.png`), with that pack turned on |
+
+The whole picture is drawn into the rectangle given. A name that is not there is logged once, then silently skipped (`TextureManager` raises, and the client catches
+it rather than let a mod's typo take the frame down).
+
+## Key binds
+
+```
+register_key(name ptr, name len, category ptr, category len, defaultKey, mouse) -> index
+```
+
+Registers a key the player can bind, listed in **Options > Controls > Key Binds** under its category, after the game's own keys. It behaves like a vanilla key: saved in
+`falcon_options.txt` with the others, resettable with **Reset Keys**, and shown with its translated name.
+
+- `name` is a translation key, `key.examplemod.scan` (ship a language line for it, or the key itself is shown, as with the game's untranslated ones).
+- `category` is a translation key of a heading, `key.categories.misc` for an existing one. Three values are enough for most mods: the game's own categories are
+  `key.categories.movement`, `key.categories.misc` and so on.
+- `defaultKey` is a GLFW key code (`71` is `G`), or 0 for "unbound: the player picks one".
+- `mouse` asks for a mouse button instead (0 left, 1 right, 2 middle, ...).
+- The returned index is what `a0` carries in `kEventKeyPressed`, `kEventKeyReleased` and `kEventKeyHeld`, so a mod with one key can ignore it.
+
+Up to 32 keys per mod. A key registered after the client has started (that is: one registered by a mod that was switched on during this run rather than at start-up) is
+not in the key table until the next start of the client: the table is made once, before the options file is read. Register keys in `kEventInit` of a mod that is
+switched on at start-up and they are there. [hot-reload.md](hot-reload.md) repeats this, because it is the one thing that does not take effect at once.
+
+## What a key event does
+
+- `kEventKeyPressed` when the key goes down (once: holding it does not repeat the event).
+- `kEventKeyReleased` when it comes up.
+- `kEventKeyHeld` once a tick while it stays down.
+
+The mod gets them only while the client is playing a world and no screen is open in front of the game, exactly like the game's own keys.
+
+## A worked example
+
+```c
+static int g_scanKey = -1;
+
+if (event == 0) {  /* kEventInit */
+    g_scanKey = register_key("key.examplemod.scan", 20, "key.categories.misc", 19, 71 /* G */, 0);
+}
+if (event == 2) {  /* kEventFrame: a small panel in the corner */
+    hud_rect(2, 2, 120, 20, 0x80000000);
+    hud_text(0, 5, 6, 0xFFFFFFFF, 1, "examplemod: ready", 17);
+}
+if (event == 13 && a0 == g_scanKey) {  /* kEventKeyPressed */
+    chat_send("/say scanned", 12);
+}
+```

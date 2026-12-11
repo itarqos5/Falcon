@@ -5,6 +5,7 @@
 #include "falcon/jvm/mod_runtime.hpp"
 #include "falcon/mods/mod_info.hpp"
 #include "falcon/mods/optimization_mods.hpp"
+#include "falcon/mods/wasm/mod_host.hpp"
 #include "falcon/ui/scroll_list.hpp"
 #include "falcon/ui/screen.hpp"
 
@@ -24,6 +25,7 @@ struct ModsLayout {
     int rightPaneX = 0;  // width - paneWidth
     int titleX = 0, titleY = 8;
     Rect search;         // the search box (20 high, 22 from the top, centred over the list)
+    Rect sections;       // the row of the two sections (Falcon's own mods, and the VM's behind a dropdown)
     Rect list;           // the mods: from 48 down to 36 above the bottom
     int headerX = 0;     // the icon's left edge on the right pane; its text starts 36 further
     int headerY = 48;
@@ -34,9 +36,11 @@ struct ModsLayout {
 
 [[nodiscard]] ModsLayout computeModsLayout(int width, int height);
 
-// "Mods": the mods in Falcon's mods folder (the one the launcher's Mods tab installs into) as Mod Menu shows them: a searchable list on the left (icon, name, badges, the first lines of the
-// description) and on the right what the selected mod says about itself (see mods/mod_info.hpp): its icon, name, version, authors, a description, links, credits, licence and the other
-// details. For now they are only listed: Falcon does not load them. An optimization mod is marked as not compatible (see mods/optimization_mods.hpp).
+// "Mods": the mods in Falcon's mods folder (the one the launcher's Mods tab installs into). Two sections, chosen in a row above the list:
+//   * "WASM Mods (Falcon Mods)": the .wasm mods. These really run - inside an interpreter that can reach nothing but the host functions of Falcon's own mod API
+//     (mods/wasm/, docs/mods/) - and each can be switched on or off and reloaded from here. What they add and what they are allowed to do is on the right.
+//   * "Java Mods (JVM Mods)", behind a dropdown: the Fabric/Quilt/Forge jars, which Falcon reads and runs only its start-up code of (see mods/mod_info.hpp); they are
+//     listed with what they say about themselves, and an optimization mod is marked as not compatible (mods/optimization_mods.hpp).
 class ModsScreen : public Screen {
 public:
     ModsScreen(ScreenNavigator& navigator, ScreenServices& services);
@@ -67,22 +71,41 @@ protected:
     void init() override;
 
 private:
+    // The two kinds of mods the screen holds: Falcon's own .wasm mods (the ones that really run, sandboxed) and the JVM mods the launcher installs, which are only
+    // listed and read. The second kind is behind a dropdown, since it is not what the screen is for any more.
+    enum class Section { Wasm, Java };
+    void setSection(Section section);
+    void updateSectionButtons();
     void populate();
+    void populateWasm();
     void showDetails();
+    void showWasmDetails();
+    void renderWasm(GuiGraphics& graphics);
+    void refreshWasm();  // (reads the host's list again after enable/disable/reload)
     [[nodiscard]] const jvm::ModReport* reportOf(std::size_t index);
 
     ScreenServices& services_;
     std::vector<Listed> mods_;
     std::vector<std::unique_ptr<Texture2D>> icons_;  // by mod; made when first drawn
     std::vector<std::optional<jvm::ModReport>> reports_;  // by mod: what the VM found in its start-up code (made when the mod is first selected)
+    std::vector<wasm::ModEntry> wasmMods_;  // Falcon's own mods, as the host last reported them
     ModsLayout layout_;
     ScrollList* list_ = nullptr;
     ScrollList* descriptions_ = nullptr;
     Button* website_ = nullptr;
     Button* issues_ = nullptr;
-    std::vector<std::size_t> shown_;  // the mods that match the search, in the list's order
-    std::string filter_;              // the search text, lower case
-    int selected_ = -1;               // a mod (an index into mods_), or -1
+    Button* enable_ = nullptr;   // (a Falcon mod: switch it on or off now)
+    Button* reload_ = nullptr;   // (a Falcon mod: load it again, after a new build of it)
+    Button* sectionWasm_ = nullptr;
+    Button* sectionJava_ = nullptr;
+    Button* sectionMore_ = nullptr;  // the dropdown itself: "Java Mods (JVM Mods) ▾"
+    Section section_ = Section::Wasm;
+    bool javaOpen_ = false;  // whether the JVM section has been opened from the dropdown
+    std::vector<std::size_t> shown_;       // the mods that match the search, in the list's order
+    std::vector<std::size_t> wasmShown_;   // the same for Falcon's own mods
+    std::string filter_;                   // the search text, lower case
+    int selected_ = -1;                    // a mod (an index into mods_), or -1
+    int wasmSelected_ = -1;                // an index into wasmMods_, or -1
 };
 
 }  // namespace falcon

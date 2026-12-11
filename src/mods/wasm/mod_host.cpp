@@ -1,0 +1,742 @@
+#include "mod_internal.hpp"
+
+#include "falcon/util/log.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <system_error>
+
+// The mods of the folder, loaded and kept: the rules of unloading (a mod's registrations go with it), the event fan-out, the settings file, and the budget each event
+// is given. Nothing here runs on another thread: every call into a module happens on the game's own thread, so a host function never races the renderer.
+
+namespace falcon::wasm {
+namespace {
+
+constexpr std::uint32_t kModStackBytes = 64u * 1024u;  // the interpreter's value stack for a module's calls (not the module's memory)
+constexpr std::size_t kMaxCommandsPerMod = 32;
+
+std::filesystem::path configFileFor(const std::filesystem::path& dir, const std::string& id) { return dir / (id + ".json"); }
+
+nlohmann::json readConfigFile(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return nlohmann::json::object();
+    const nlohmann::json parsed = nlohmann::json::parse(in, nullptr, /*allow_exceptions=*/false);
+    return parsed.is_object() ? parsed : nlohmann::json::object();
+}
+
+void writeConfigFile(const std::filesystem::path& file, const nlohmann::json& json) {
+    std::error_code ignored;
+    std::filesystem::create_directories(file.parent_path(), ignored);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out << json.dump(2) << '\n';
+}
+
+// Whether a mod starts switched on: the player's saved answer, or on for one that has never been seen (a mod in the folder is one they installed).
+bool savedEnabled(const std::filesystem::path& file) {
+    const nlohmann::json json = readConfigFile(file);
+    const auto it = json.find("enabled");
+    return it == json.end() || !it->is_boolean() || it->get<bool>();
+}
+
+}  // namespace
+
+// ---- one mod -----------------------------------------------------------------------------------------------------------------------
+
+Mod::Mod(ModEntry entry, std::filesystem::path configPath, SandboxLimits limits)
+    : entry_(std::move(entry)), configPath_(std::move(configPath)), limits_(limits) {}
+
+Mod::~Mod() { unload(); }
+
+bool Mod::load(std::vector<std::uint8_t> bytes, const std::vector<HostFunction>& table, std::string& error) {
+    unload();
+    bytes_ = std::move(bytes);
+    entry_.state = ModState::Refused;
+    if (!runtime_.create(this, kModStackBytes, error)) return false;
+    if (!runtime_.load(bytes_.data(), bytes_.size(), error)) return false;
+    if (!runtime_.link(table, error)) return false;
+    // The export the client calls. A module without it still loads (and may be useful later), but it will never hear of anything.
+    hasHandler_ = runtime_.hasFunction(kEventExport);
+    if (!hasHandler_) falcon::log::line("[mod:%s] it exports no %s, so it will never be called\n", entry_.manifest.id.c_str(), kEventExport);
+    entry_.state = ModState::Loaded;
+    loadConfig();
+    const auto started = std::chrono::steady_clock::now();
+    fire(kEventInit, kApiVersion, 0);
+    entry_.initMillis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    if (entry_.state != ModState::Loaded) {  // (it broke while starting)
+        error = entry_.reason;
+        return false;
+    }
+    return true;
+}
+
+void Mod::unload() {
+    runtime_.destroy();
+    hasHandler_ = false;
+    // What it registered goes with it: a block already in the world stays (its id no longer names a type, as with a resource pack the player removed), but nothing new
+    // can be placed and its HUD and keys are gone from now on.
+    blocks_.clear();
+    items_.clear();
+    keys_.clear();
+    commands_.clear();
+    hud_.clear();
+    clearEvent();
+    bytes_.clear();
+    bytes_.shrink_to_fit();
+}
+
+void Mod::setDeadline(int millis) { deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(millis); }
+
+bool Mod::wants(int event) const {
+    const std::uint32_t bit = permissionForEvent(event);
+    return bit == 0 || permission(bit);
+}
+
+std::uint32_t permissionForEvent(int event) {
+    switch (event) {
+        case kEventInit:
+        case kEventTick:
+        case kEventFrame:
+            return 0;  // the mod's own life cycle, always allowed
+        case kEventKeyPressed:
+        case kEventKeyReleased:
+        case kEventKeyHeld:
+            return kPermKeys;
+        case kEventCommand:
+            return kPermCommands;
+        case kEventChatReceived:
+        case kEventChatSent:
+            return kPermChat;
+        default:
+            return kPermEvents;
+    }
+}
+
+std::int32_t Mod::fire(int event, std::int32_t a0, std::int32_t a1) {
+    if (entry_.state != ModState::Loaded || !hasHandler_) return kErrUnavailable;
+    if (!wants(event)) return kErrPermission;
+    setDeadline(event == kEventInit || event == kEventWorldLoad ? limits_.initBudgetMillis : limits_.eventBudgetMillis);
+    event_ = event;
+    std::int32_t result = kOk;
+    std::string error;
+    const auto started = std::chrono::steady_clock::now();
+    const bool called = runtime_.call(kEventExport, event, a0, a1, result, error);
+    const double millis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    if (event == kEventTick || event == kEventFrame) entry_.tickMillis = entry_.tickMillis * 0.9 + millis * 0.1;
+    clearEvent();
+    if (!called) {
+        // A trap: a division by zero, an access outside its memory, an `unreachable`, an unresolved import or a stack overflow. The module is unloaded and logged; the
+        // client keeps running, which is the whole point of the sandbox (docs/mods/sandbox.md).
+        entry_.state = ModState::Trapped;
+        entry_.reason = error.empty() ? "it trapped" : error;
+        falcon::log::line("[mod:%s] stopped: %s\n", entry_.manifest.id.c_str(), entry_.reason.c_str());
+        unload();
+        return kErrInternal;
+    }
+    return result;
+}
+
+// ---- memory the mod passed -----------------------------------------------------------------------------------------------------------
+
+bool Mod::readMemory(const void* mem, std::uint32_t memSize, std::uint32_t ptr, std::uint32_t len, std::string& out) const {
+    out.clear();
+    if (len == 0) return true;
+    if (mem == nullptr) return false;
+    if (static_cast<std::uint64_t>(ptr) + len > memSize) return false;
+    out.assign(static_cast<const char*>(mem) + ptr, len);
+    return true;
+}
+
+std::int32_t Mod::writeMemory(void* mem, std::uint32_t memSize, std::uint32_t ptr, std::uint32_t cap, const std::string& text) const {
+    if (mem == nullptr) return kErrUnavailable;
+    if (ptr > memSize) return kErrRange;
+    const std::uint32_t room = std::min<std::uint32_t>(cap, memSize - ptr);
+    if (text.size() > room) return kErrFull;
+    if (!text.empty()) std::memcpy(static_cast<std::uint8_t*>(mem) + ptr, text.data(), text.size());
+    return static_cast<std::int32_t>(text.size());
+}
+
+// ---- what a mod registers -------------------------------------------------------------------------------------------------------------
+
+std::string Mod::namespaced(const std::string& name) const {
+    std::string path = name;
+    if (const std::size_t colon = path.find(':'); colon != std::string::npos) path.erase(0, colon + 1);
+    // A mod's registrations are always in its own namespace, whatever it passed: two mods cannot take each other's names, and neither can take the game's.
+    return entry_.manifest.id + ":" + path;
+}
+
+std::int32_t Mod::registerBlock(const std::string& id, float hardness, float resistance, int light, bool requiresTool, bool noOcclusion) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (entry_.manifest.apiVersion > kApiVersion) return kErrUnavailable;
+    if (blocks_.size() >= limits_.maxBlocks) return kErrFull;
+    const std::string full = namespaced(id);
+    if (full.size() <= entry_.manifest.id.size() + 1) return kErrInvalid;
+    for (const ModBlockDef& existing : blocks_) {
+        if (existing.id == full) return kErrInvalid;
+    }
+    ModBlockDef block;
+    block.id = full;
+    block.hardness = std::clamp(hardness, 0.0f, 50.0f);
+    block.resistance = std::clamp(resistance, 0.0f, 1200.0f);
+    block.light = std::clamp(light, 0, 15);
+    block.requiresTool = requiresTool;
+    block.noOcclusion = noOcclusion;
+    blocks_.push_back(std::move(block));
+    falcon::log::line("[mod:%s] block %s\n", entry_.manifest.id.c_str(), full.c_str());
+    return static_cast<std::int32_t>(blocks_.size() - 1);
+}
+
+std::int32_t Mod::registerItem(const std::string& id, int maxStack, int maxDamage, int rarity, const std::string& blockId) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (items_.size() >= limits_.maxItems) return kErrFull;
+    const std::string full = namespaced(id);
+    if (full.size() <= entry_.manifest.id.size() + 1) return kErrInvalid;
+    for (const ModItemDef& existing : items_) {
+        if (existing.id == full) return kErrInvalid;
+    }
+    ModItemDef item;
+    item.id = full;
+    item.blockId = blockId;
+    item.maxStack = std::clamp(maxStack <= 0 ? 64 : maxStack, 1, 64);
+    item.maxDamage = std::clamp(maxDamage, 0, 100000);
+    item.rarity = std::clamp(rarity, 0, 3);
+    items_.push_back(std::move(item));
+    falcon::log::line("[mod:%s] item %s\n", entry_.manifest.id.c_str(), full.c_str());
+    return static_cast<std::int32_t>(items_.size() - 1);
+}
+
+std::int32_t Mod::registerKey(const std::string& name, const std::string& category, int defaultKey, bool mouse) {
+    if (const std::int32_t status = requirePermission(kPermKeys); status != kOk) return status;
+    if (keys_.size() >= limits_.maxKeys) return kErrFull;
+    if (name.empty() || name.size() > 128) return kErrInvalid;
+    ModKeyDef key;
+    key.name = name;
+    key.category = category.empty() ? "key.categories.misc" : category;
+    key.defaultKey = defaultKey < 0 ? 0 : defaultKey;
+    key.mouse = mouse;
+    keys_.push_back(std::move(key));
+    return static_cast<std::int32_t>(keys_.size() - 1);
+}
+
+std::int32_t Mod::registerCommand(const std::string& name, const std::string& usage) {
+    if (const std::int32_t status = requirePermission(kPermCommands); status != kOk) return status;
+    if (commands_.size() >= kMaxCommandsPerMod) return kErrFull;
+    if (name.empty() || name.size() > 64) return kErrInvalid;
+    for (const char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) return kErrInvalid;  // (the chat's own command names)
+    }
+    for (const ModCommandDef& existing : commands_) {
+        if (existing.name == name) return kErrInvalid;
+    }
+    commands_.push_back(ModCommandDef{name, usage.substr(0, 64), entry_.manifest.id});
+    return static_cast<std::int32_t>(commands_.size() - 1);
+}
+
+void Mod::addHud(HudCommand command) {
+    if (hud_.size() >= limits_.maxHudCommands) return;
+    if (command.kind == HudCommand::Kind::Sprite && command.text.size() > 256) return;
+    hud_.push_back(std::move(command));
+}
+
+void Mod::setEventNumber(int field, std::int32_t value) {
+    if (field >= 0 && field < 5) numbers_[field] = value;
+}
+
+void Mod::setEventText(int field, std::string value) {
+    if (field >= 0 && field < 5) texts_[field] = std::move(value);
+}
+
+void Mod::clearEvent() {
+    event_ = -1;
+    for (std::int32_t& number : numbers_) number = 0;
+    for (std::string& text : texts_) text.clear();
+}
+
+std::int32_t Mod::eventNumber(int field) const { return field >= 0 && field < 5 ? numbers_[field] : 0; }
+
+const std::string& Mod::eventText(int field) const {
+    static const std::string empty;
+    return field >= 0 && field < 5 ? texts_[field] : empty;
+}
+
+// ---- settings -------------------------------------------------------------------------------------------------------------------------
+
+void Mod::loadConfig() {
+    config_.clear();
+    const nlohmann::json json = readConfigFile(configPath_);
+    const auto it = json.find("settings");
+    if (it == json.end() || !it->is_object()) return;
+    for (const auto& [key, value] : it->items()) {
+        if (!value.is_object()) continue;
+        ModConfigValue setting;
+        const std::string kind = value.value("kind", "number");
+        if (kind == "flag") {
+            setting.kind = ModConfigValue::Kind::Flag;
+            setting.flag = value.value("flag", false);
+        } else if (kind == "text") {
+            setting.kind = ModConfigValue::Kind::Text;
+            setting.text = value.value("text", std::string());
+            if (setting.text.size() > limits_.maxConfigValueBytes) setting.text.resize(limits_.maxConfigValueBytes);
+        } else {
+            setting.kind = ModConfigValue::Kind::Number;
+            setting.number = value.value("number", 0.0);
+        }
+        config_[key] = std::move(setting);
+    }
+}
+
+void Mod::saveConfig() const {
+    nlohmann::json json = readConfigFile(configPath_);  // (so that the on/off flag the host keeps is not lost)
+    if (!json.is_object()) json = nlohmann::json::object();
+    nlohmann::json settings = nlohmann::json::object();
+    for (const auto& [key, value] : config_) {
+        nlohmann::json entry = {{"kind", value.kind == ModConfigValue::Kind::Flag ? "flag" : value.kind == ModConfigValue::Kind::Text ? "text" : "number"}};
+        if (value.kind == ModConfigValue::Kind::Flag) entry["flag"] = value.flag;
+        else if (value.kind == ModConfigValue::Kind::Text) entry["text"] = value.text;
+        else entry["number"] = value.number;
+        settings[key] = std::move(entry);
+    }
+    json["id"] = entry_.manifest.id;
+    json["settings"] = std::move(settings);
+    writeConfigFile(configPath_, json);
+}
+
+void Mod::configSet(const std::string& key, ModConfigValue value) {
+    if (key.empty() || key.size() > 64) return;
+    if (value.kind == ModConfigValue::Kind::Text && value.text.size() > limits_.maxConfigValueBytes) value.text.resize(limits_.maxConfigValueBytes);
+    config_[key] = std::move(value);
+    saveConfig();  // (a small file; a mod that sets a value every tick is bounded by the event budget, not by this)
+}
+
+const ModConfigValue* Mod::configGet(const std::string& key) const {
+    const auto it = config_.find(key);
+    return it == config_.end() ? nullptr : &it->second;
+}
+
+// ---- the folder of mods ---------------------------------------------------------------------------------------------------------------
+
+struct ModHost::Impl {
+    struct Found {
+        ModEntry entry;
+        std::unique_ptr<Mod> mod;  // null unless it is loaded
+    };
+
+    std::vector<std::filesystem::path> folders;
+    std::filesystem::path configDir;
+    SandboxLimits limits;
+    ModBridge bridge;
+    std::vector<Found> found;
+    mutable std::vector<ModEntry> view;  // what mods() shows: the entries with the live state of the loaded ones
+    std::vector<HudCommand> hud;
+    std::string scanError;
+    bool worldOpen = false;  // (so that kEventWorldLoad is delivered once when a world appears)
+
+    void refresh() const {
+        view.clear();
+        view.reserve(found.size());
+        for (const Found& item : found) {
+            ModEntry entry = item.entry;
+            if (item.mod) {
+                const ModEntry& live = item.mod->entry();
+                entry.state = live.state;
+                entry.reason = live.reason;
+                entry.initMillis = live.initMillis;
+                entry.tickMillis = live.tickMillis;
+                entry.blocks = item.mod->blocks().size();
+                entry.items = item.mod->items().size();
+                entry.keys = item.mod->keys().size();
+            }
+            view.push_back(std::move(entry));
+        }
+    }
+
+    // Loads the module of an entry that is already known good (the sandbox was checked when the folder was scanned).
+    bool load(Found& item) {
+        std::string error;
+        auto bytes = readModuleBytes(item.entry.file, limits, error);  // (not const: the module takes the bytes over)
+        if (!bytes) {
+            item.entry.state = ModState::Refused;
+            item.entry.reason = error;
+            return false;
+        }
+        auto mod = std::make_unique<Mod>(item.entry, configFileFor(configDir, item.entry.manifest.id), limits);
+        mod->setBridge(&bridge);
+        if (!mod->load(std::move(*bytes), hostFunctions(), error)) {
+            // A module that traps while starting is Trapped (it ran); anything else never ran, so it is Refused.
+            item.entry.state = mod->entry().state == ModState::Trapped ? ModState::Trapped : ModState::Refused;
+            item.entry.reason = error.empty() ? "it could not be loaded" : error;
+            falcon::log::line("[mod:%s] not loaded: %s\n", item.entry.manifest.id.c_str(), item.entry.reason.c_str());
+            return false;
+        }
+        item.entry.state = ModState::Loaded;
+        item.entry.reason.clear();
+        item.mod = std::move(mod);
+        return true;
+    }
+
+    void unload(Found& item) {
+        if (!item.mod) return;
+        item.mod.reset();
+        item.entry.state = ModState::Disabled;
+        item.entry.reason.clear();
+        item.entry.blocks = item.entry.items = item.entry.keys = 0;
+    }
+
+    // Depends first: a mod that says it needs another is loaded after it (a missing one is only a line in the log).
+    void orderByDependency() {
+        std::vector<std::size_t> order;
+        std::vector<bool> done(found.size(), false), active(found.size(), false);
+        std::function<void(std::size_t)> visit = [&](std::size_t index) {
+            if (done[index] || active[index]) return;  // (a cycle keeps the file order)
+            active[index] = true;
+            for (const std::string& dependency : found[index].entry.manifest.depends) {
+                for (std::size_t other = 0; other < found.size(); ++other) {
+                    if (found[other].entry.manifest.id == dependency) visit(other);
+                }
+            }
+            active[index] = false;
+            done[index] = true;
+            order.push_back(index);
+        };
+        for (std::size_t index = 0; index < found.size(); ++index) visit(index);
+        std::vector<Found> sorted;
+        sorted.reserve(found.size());
+        for (const std::size_t index : order) sorted.push_back(std::move(found[index]));
+        found = std::move(sorted);
+        // A dependency that is not in the folder at all is worth a line: the mod will probably not work.
+        for (const Found& item : found) {
+            for (const std::string& dependency : item.entry.manifest.depends) {
+                bool present = false;
+                for (const Found& other : found) present = present || other.entry.manifest.id == dependency;
+                if (!present) falcon::log::line("[mod:%s] it needs '%s', which is not installed\n", item.entry.manifest.id.c_str(), dependency.c_str());
+            }
+        }
+    }
+
+    // Every loaded mod that wants this event, with the details the caller sets first. `eventArg` is the event's a0.
+    template <class Setup>
+    void fireAll(int event, Setup&& setup) {
+        for (Found& item : found) {
+            Mod* mod = item.mod.get();
+            if (mod == nullptr || !mod->wants(event)) continue;
+            setup(*mod);
+            fire(*mod, event, eventArg);
+        }
+    }
+
+    std::int32_t eventArg = 0;  // the a0 of the next fireAll
+
+    // Every call into a module goes through here, so that the game can tell (busy()) that it must not start another one.
+    std::int32_t fire(Mod& mod, int event, std::int32_t a0 = 0) {
+        ++depth;
+        const std::int32_t result = mod.fire(event, a0, 0);
+        --depth;
+        return result;
+    }
+    int depth = 0;
+};
+
+ModHost::ModHost(std::vector<std::filesystem::path> folders, std::filesystem::path configDir) : impl_(std::make_unique<Impl>()) {
+    impl_->folders = std::move(folders);
+    impl_->configDir = std::move(configDir);
+}
+
+ModHost::~ModHost() = default;
+
+void ModHost::scan() {
+    impl_->found.clear();
+    impl_->hud.clear();
+    impl_->scanError.clear();
+    // A build without the interpreter still reads the folder: a .wasm the player put there is listed, with the reason it cannot run, rather than the screen pretending
+    // there is nothing there (-DFALCON_WASM_MODS=OFF).
+    const bool hasRuntime = Runtime::compiledIn();
+    if (!hasRuntime) impl_->scanError = "this build of Falcon has no WebAssembly runtime";
+    std::error_code ec;
+    std::vector<std::filesystem::path> files;
+    for (const std::filesystem::path& folder : impl_->folders) {
+        if (!std::filesystem::is_directory(folder, ec)) continue;
+        std::vector<std::filesystem::path> here;
+        for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            if (it->path().extension() != ".wasm") continue;
+            here.push_back(it->path());
+        }
+        ec.clear();
+        std::sort(here.begin(), here.end());
+        for (const std::filesystem::path& file : here) files.push_back(file);
+    }
+    for (const std::filesystem::path& file : files) {
+        Impl::Found item;
+        item.entry.file = file;
+        std::string error;
+        const auto bytes = readModuleBytes(file, impl_->limits, error);
+        if (!bytes) {
+            item.entry.state = ModState::Refused;
+            item.entry.reason = error;
+            impl_->found.push_back(std::move(item));
+            falcon::log::line("[mods] %s: refused, %s\n", file.filename().string().c_str(), error.c_str());
+            continue;
+        }
+        const ModuleFile module = inspectModule(*bytes);
+        for (const ModuleImport& entry : module.imports) item.entry.imports.push_back(entry.module + "." + entry.name);
+        item.entry.exports = module.exports;
+        item.entry.memoryPages = module.memoryPagesMax;
+        // The reasons, in the order a player can act on them: a broken file, no manifest, a manifest this client cannot use, a build without the interpreter (every import
+        // of a mod is "missing" there, so the sandbox's own message would be the wrong thing to say), and only then the sandbox's checks.
+        std::string refusal = module.error;
+        if (refusal.empty() && module.manifestJson.empty()) refusal = "it has no falcon.mod manifest section";
+        if (refusal.empty()) {
+            if (auto manifest = parseManifest(module.manifestJson, error)) {
+                item.entry.manifest = std::move(*manifest);
+                if (item.entry.manifest.apiVersion > kApiVersion) {
+                    refusal = "it is for api version " + std::to_string(item.entry.manifest.apiVersion) + ", and this client speaks " + std::to_string(kApiVersion);
+                } else if (!hasRuntime) {
+                    refusal = impl_->scanError + " (FALCON_WASM_MODS=OFF)";
+                } else {
+                    refusal = checkSandbox(module, impl_->limits, hostFunctionNames());
+                    for (const Impl::Found& other : impl_->found) {
+                        if (refusal.empty() && other.entry.manifest.id == item.entry.manifest.id) refusal = "another mod already calls itself '" + item.entry.manifest.id + "'";
+                    }
+                }
+            } else {
+                refusal = error;
+            }
+        }
+        if (!refusal.empty()) {
+            item.entry.state = ModState::Refused;
+            item.entry.reason = refusal;
+            const std::string name = item.entry.manifest.id.empty() ? file.filename().string() : item.entry.manifest.id;
+            falcon::log::line("[mods] %s: refused, %s\n", name.c_str(), refusal.c_str());
+            impl_->found.push_back(std::move(item));
+            continue;
+        }
+        item.entry.enabled = savedEnabled(configFileFor(impl_->configDir, item.entry.manifest.id));
+        impl_->found.push_back(std::move(item));
+    }
+    impl_->orderByDependency();
+    for (Impl::Found& item : impl_->found) {
+        if (item.entry.state == ModState::Refused) continue;
+        if (item.entry.enabled) {
+            impl_->load(item);
+        } else {
+            item.entry.state = ModState::Disabled;
+        }
+    }
+    impl_->refresh();
+    std::size_t loaded = 0;
+    for (const ModEntry& entry : impl_->view) loaded += entry.state == ModState::Loaded ? 1 : 0;
+    std::string where;
+    for (const std::filesystem::path& folder : impl_->folders) where += (where.empty() ? "" : ", ") + folder.string();
+    falcon::log::line("mods (wasm): %zu loaded of %zu in %s (%s)\n", loaded, impl_->view.size(), where.c_str(), Runtime::backend());
+}
+
+void ModHost::reload() {
+    // The on/off flags are in each mod's own config file, so a scan reads them back: what the player turned off stays off.
+    scan();
+}
+
+bool ModHost::setEnabled(const std::string& id, bool on) {
+    for (Impl::Found& item : impl_->found) {
+        if (item.entry.manifest.id != id) continue;
+        if (item.entry.enabled == on) return true;
+        item.entry.enabled = on;
+        std::filesystem::path file = configFileFor(impl_->configDir, id);
+        nlohmann::json json = readConfigFile(file);
+        json["id"] = id;
+        json["enabled"] = on;
+        writeConfigFile(file, json);
+        if (on) {
+            impl_->load(item);
+        } else {
+            impl_->unload(item);
+        }
+        impl_->refresh();
+        return true;
+    }
+    return false;
+}
+
+bool ModHost::reloadMod(const std::string& id) {
+    for (Impl::Found& item : impl_->found) {
+        if (item.entry.manifest.id != id) continue;
+        impl_->unload(item);
+        item.entry.enabled = true;  // (Reload means: load it now)
+        const bool loaded = impl_->load(item);
+        impl_->refresh();
+        return loaded;
+    }
+    return false;
+}
+
+const std::vector<ModEntry>& ModHost::mods() const {
+    impl_->refresh();
+    return impl_->view;
+}
+
+const ModEntry* ModHost::find(const std::string& id) const {
+    impl_->refresh();
+    for (const ModEntry& entry : impl_->view) {
+        if (entry.manifest.id == id) return &entry;
+    }
+    return nullptr;
+}
+
+const SandboxLimits& ModHost::limits() const { return impl_->limits; }
+bool ModHost::runtimeAvailable() const { return Runtime::compiledIn(); }
+bool ModHost::busy() const { return impl_->depth > 0; }
+const std::string& ModHost::scanError() const { return impl_->scanError; }
+const std::vector<std::filesystem::path>& ModHost::folders() const { return impl_->folders; }
+
+void ModHost::setBridge(ModBridge bridge) {
+    impl_->bridge = std::move(bridge);
+    for (Impl::Found& item : impl_->found) {
+        if (item.mod) item.mod->setBridge(&impl_->bridge);
+    }
+}
+
+void ModHost::tick() {
+    // A world coming into view is what kEventWorldLoad is: the bridge says whether one is open, so the mods hear it once, from here, rather than from every place in
+    // the game that can open a world.
+    const bool open = impl_->bridge.worldOpen && impl_->bridge.worldOpen();
+    if (open != impl_->worldOpen) {
+        impl_->worldOpen = open;
+        if (open) worldLoaded();
+    }
+    impl_->fireAll(kEventTick, [](Mod&) {});
+}
+
+void ModHost::frame(double partialTick) {
+    impl_->hud.clear();
+    for (Impl::Found& item : impl_->found) {
+        if (item.mod) item.mod->clearHud();
+    }
+    // a0 of kEventFrame: how far into the current tick this frame is, in thousandths (so a mod can move something smoothly).
+    impl_->eventArg = static_cast<std::int32_t>(std::clamp(partialTick, 0.0, 1.0) * 1000.0);
+    impl_->fireAll(kEventFrame, [](Mod&) {});
+    impl_->eventArg = 0;
+    for (Impl::Found& item : impl_->found) {
+        if (!item.mod) continue;
+        for (const HudCommand& command : item.mod->hud()) impl_->hud.push_back(command);
+    }
+}
+
+void ModHost::worldLoaded() { impl_->fireAll(kEventWorldLoad, [](Mod&) {}); }
+void ModHost::worldSaved() { impl_->fireAll(kEventWorldSave, [](Mod&) {}); }
+
+void ModHost::chatReceived(const std::string& text, const std::string& sender) {
+    impl_->fireAll(kEventChatReceived, [&](Mod& mod) {
+        mod.setEventText(kTextText, text);
+        mod.setEventText(kTextSender, sender);
+    });
+}
+
+void ModHost::chatSent(const std::string& text) {
+    impl_->fireAll(kEventChatSent, [&](Mod& mod) { mod.setEventText(kTextText, text); });
+}
+
+void ModHost::blockBroken(int x, int y, int z, const std::string& block) {
+    impl_->fireAll(kEventBlockBroken, [&](Mod& mod) {
+        mod.setEventNumber(kFieldX, x);
+        mod.setEventNumber(kFieldY, y);
+        mod.setEventNumber(kFieldZ, z);
+        mod.setEventText(kTextBlock, block);
+    });
+}
+
+void ModHost::blockPlaced(int x, int y, int z, const std::string& block) {
+    impl_->fireAll(kEventBlockPlaced, [&](Mod& mod) {
+        mod.setEventNumber(kFieldX, x);
+        mod.setEventNumber(kFieldY, y);
+        mod.setEventNumber(kFieldZ, z);
+        mod.setEventText(kTextBlock, block);
+    });
+}
+
+void ModHost::itemUsed(const std::string& item) { impl_->fireAll(kEventItemUsed, [&](Mod& mod) { mod.setEventText(kTextItem, item); }); }
+
+void ModHost::playerHurt(float amount) {
+    impl_->fireAll(kEventPlayerHurt, [&](Mod& mod) { mod.setEventNumber(kFieldAmount, static_cast<std::int32_t>(amount * 100.0f)); });  // (hundredths of a heart)
+}
+
+void ModHost::dimensionChanged(const std::string& dimension) { impl_->fireAll(kEventDimensionChange, [&](Mod& mod) { mod.setEventText(kTextDetail, dimension); }); }
+
+void ModHost::screenOpened(const std::string& screen) { impl_->fireAll(kEventScreenOpened, [&](Mod& mod) { mod.setEventText(kTextDetail, screen); }); }
+
+void ModHost::keyEvent(const std::string& name, bool pressed) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr) continue;
+        const std::vector<ModKeyDef>& keys = mod->keys();
+        for (std::size_t index = 0; index < keys.size(); ++index) {
+            if (keys[index].name == name) impl_->fire(*mod, pressed ? kEventKeyPressed : kEventKeyReleased, static_cast<std::int32_t>(index));
+        }
+    }
+}
+
+void ModHost::keyHeld(const std::string& name) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr) continue;
+        const std::vector<ModKeyDef>& keys = mod->keys();
+        for (std::size_t index = 0; index < keys.size(); ++index) {
+            if (keys[index].name == name) impl_->fire(*mod, kEventKeyHeld, static_cast<std::int32_t>(index));
+        }
+    }
+}
+
+bool ModHost::runCommand(const std::string& line) {
+    std::string text = line;
+    while (!text.empty() && text.front() == '/') text.erase(0, 1);
+    if (text.empty()) return false;
+    const std::size_t space = text.find(' ');
+    const std::string name = text.substr(0, space);
+    const std::string arguments = space == std::string::npos ? std::string() : text.substr(space + 1);
+    bool answered = false;
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr) continue;
+        const std::vector<ModCommandDef>& commands = mod->commands();
+        for (std::size_t index = 0; index < commands.size(); ++index) {
+            if (commands[index].modId + ":" + commands[index].name != name) continue;  // (a mod's commands are namespaced like everything else)
+            mod->setEventText(kTextText, arguments);
+            impl_->fire(*mod, kEventCommand, static_cast<std::int32_t>(index));
+            answered = true;
+        }
+    }
+    return answered;
+}
+
+std::vector<ModBlockDef> ModHost::blocks() const {
+    std::vector<ModBlockDef> out;
+    for (const Impl::Found& item : impl_->found) {
+        if (!item.mod) continue;
+        for (const ModBlockDef& block : item.mod->blocks()) out.push_back(block);
+    }
+    return out;
+}
+
+std::vector<ModItemDef> ModHost::items() const {
+    std::vector<ModItemDef> out;
+    for (const Impl::Found& item : impl_->found) {
+        if (!item.mod) continue;
+        for (const ModItemDef& entry : item.mod->items()) out.push_back(entry);
+    }
+    return out;
+}
+
+std::vector<ModKeyDef> ModHost::keys() const {
+    std::vector<ModKeyDef> out;
+    for (const Impl::Found& item : impl_->found) {
+        if (!item.mod) continue;
+        for (const ModKeyDef& key : item.mod->keys()) out.push_back(key);
+    }
+    return out;
+}
+
+const std::vector<HudCommand>& ModHost::hud() const { return impl_->hud; }
+
+}  // namespace falcon::wasm

@@ -384,7 +384,9 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     };
     h.chat = [this](const StyledText& text, bool overlay) {
         (void)overlay;
-        addChatMessage(toLegacy(text));
+        const std::string line = toLegacy(text);
+        addChatMessage(line);
+        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(line, std::string());  // (who said it is not in the packet this reads)
     };
     h.health = [this](float health, int food, float saturation) {
         if (health < vitals_.health) {  // hurt: the view tilts for half a second (the server does not say from where)
@@ -669,13 +671,16 @@ void GameSession::renderTestMobs(const std::array<double, 3>& camPos) {
 }
 
 std::string GameSession::enchantmentName(int id, int level) const {
-    const std::string* name = remote_ ? remote_->enchantmentName(id) : nullptr;
+    if (!remote_) {  // a table played here: `id` is the number of the enchantment in this world's own registry
+        const EnchantmentRegistry* registry = enchantments_ ? enchantments_.get() : nullptr;
+        const std::string* local = registry != nullptr ? registry->idOf(id) : nullptr;
+        if (local == nullptr) return "?";
+        const EnchantmentDef* def = registry->find(*local);
+        return enchantmentDisplayName(*local, level, services_.language, def != nullptr ? def->maxLevel : 0);
+    }
+    const std::string* name = remote_->enchantmentName(id);
     if (name == nullptr) return "?";
-    std::string path = *name;
-    if (path.compare(0, 10, "minecraft:") == 0) path.erase(0, 10);
-    std::string text = services_.language.get("enchantment.minecraft." + path);
-    if (level != 1 || path == "channeling") text += " " + services_.language.get("enchantment.level." + std::to_string(level));
-    return text;
+    return enchantmentDisplayName(*name, level, services_.language);
 }
 
 // FALCON_TEST_CONTAINER=generic_9x3 (or furnace, crafting, hopper, generic_3x3, shulker_box, ...): once the world is ready a container of that kind opens with a few stacks in it

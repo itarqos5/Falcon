@@ -82,4 +82,61 @@ std::vector<ModKeyMapping> modKeyMappings(const jvm::ModHost* host) {
     return out;
 }
 
+// ---- Falcon's own mods (mods/wasm/) -------------------------------------------------------------------------------------------------
+// The same three shapes, filled from what the loaded .wasm mods registered. They are already namespaced ("examplemod:ruby"), so nothing here has to add a namespace:
+// what the mod's manifest said its id was is the namespace of everything it made.
+
+std::vector<ExtraBlock> modExtraBlocks(const wasm::ModHost* host) {
+    std::vector<ExtraBlock> out;
+    if (host == nullptr) return out;
+    for (const wasm::ModBlockDef& block : host->blocks()) {
+        out.push_back(ExtraBlock{block.id, block.hardness, block.resistance, block.light, block.requiresTool, block.noOcclusion, block.sound});
+    }
+    return out;
+}
+
+std::vector<ExtraItem> modExtraItems(const wasm::ModHost* host) {
+    std::vector<ExtraItem> out;
+    if (host == nullptr) return out;
+    for (const wasm::ModItemDef& item : host->items()) {
+        const auto [ns, path] = split(item.id);
+        ExtraItem entry;
+        entry.name = item.id;
+        entry.translationKey = (item.blockId.empty() ? "item." : "block.") + ns + "." + path;
+        entry.itemModel = item.id;
+        entry.maxStack = item.maxStack;
+        entry.maxDamage = item.maxDamage;
+        entry.rarity = item.rarity == 3 ? Rarity::Epic : item.rarity == 2 ? Rarity::Rare : item.rarity == 1 ? Rarity::Uncommon : Rarity::Common;
+        entry.fireResistant = item.fireResistant;
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
+std::vector<CreativeTabs::ExtraEntry> modCreativeEntries(const wasm::ModHost* host, const Language& language) {
+    std::vector<CreativeTabs::ExtraEntry> out;
+    if (host == nullptr) return out;
+    for (const wasm::ModItemDef& item : host->items()) {
+        // Where a .wasm mod's items are listed: the ingredients tab (a block or an item made by hand is a building thing), and the search tab under what the
+        // language or the mod calls it. A mod cannot say which tab it wants yet (docs/mods/limitations.md).
+        const auto [ns, path] = split(item.id);
+        const std::string key = (item.blockId.empty() ? "item." : "block.") + ns + "." + path;
+        out.push_back({"minecraft:ingredients", item.id, language.get(key)});
+    }
+    return out;
+}
+
+std::vector<ModKeyMapping> modKeyMappings(const wasm::ModHost* host) {
+    std::vector<ModKeyMapping> out;
+    if (host == nullptr) return out;
+    for (const wasm::ModKeyDef& key : host->keys()) {
+        ModKeyMapping mapping;
+        mapping.name = key.name;
+        mapping.category = key.category;
+        mapping.defaultKey = key.defaultKey <= 0 && !key.mouse ? KeyId::unbound() : key.mouse ? KeyId::mouse(key.defaultKey) : KeyId::keyboard(key.defaultKey);
+        out.push_back(std::move(mapping));
+    }
+    return out;
+}
+
 }  // namespace falcon

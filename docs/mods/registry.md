@@ -1,0 +1,86 @@
+# Blocks, items, models and textures
+
+`register_block` and `register_item` ([api-reference.md](api-reference.md)) add a block and an item to the game's own tables. They are the same tables the game's blocks
+are in and the same ones the JVM mods' content lands in, so a mod block is a real block: it can be placed, broken, collides, is lit, drops itself, and is in the
+creative search tab.
+
+## Names
+
+A mod's registrations are always in its own namespace, whatever it passes:
+
+| The mod asks for | It gets |
+|---|---|
+| `"ruby_block"` | `examplemod:ruby_block` |
+| `"ruby"` | `examplemod:ruby` |
+| `"minecraft:stone"` | `examplemod:stone` (a mod cannot take another namespace's name) |
+
+Two mods cannot collide, and a mod cannot shadow the game. Registering the same name twice from one mod is `FALCON_E_INVALID`. Caps: 64 blocks and 64 items per mod.
+
+## A block
+
+```
+register_block(id ptr, id len, hardness (f32), resistance (f32), light (0..15), flags) -> handle
+```
+
+- `hardness`: how long it takes to break (`BlockBehaviour.Properties.destroyTime`). 0 or less with the `instant` flag is instant.
+- `resistance`: explosion resistance.
+- `light`: the light it gives off, 0..15.
+- `flags`: bit 0 = it needs the right tool to drop anything; bit 1 = it is not a full cube (no face culling between its neighbours, no skylight shielding).
+- Its sound set is `stone`.
+
+The block gets one state (a full cube, or a smaller model of your own) and its own id. What it looks like is a **model**, which a mod brings as a resource pack (below).
+
+## An item
+
+```
+register_item(id ptr, id len, maxStack, maxDamage, rarity, blockHandle) -> handle
+```
+
+- `maxStack` 1..64, `maxDamage` 0..100000 (a tool: 0 is none), `rarity` 0 common, 1 uncommon, 2 rare, 3 epic.
+- `blockHandle`: the handle `register_block` returned, for an item that places a block (a block item), or -1.
+
+An item's model is `assets/<modid>/items/<name>.json`, as the game's own items are (`ItemRegistry` reads `itemModel`). The translation key is
+`item.<modid>.<name>`, or `block.<modid>.<name>` for a block item: without a language line the raw key is what the tooltip shows, so ship one (below).
+
+## The mod's own assets: a resource pack in the mod's folder
+
+Falcon reads `<game dir>/mods/<modid>/` as a resource pack. Put a `pack.mcmeta` and an `assets/` folder in it, and it appears in **Options > Resource Packs** as
+`<modid>`; turn it on once. It is an ordinary pack, so what goes in it is what the game expects:
+
+```
+<game dir>/mods/
+├── examplemod.wasm
+└── examplemod/
+    ├── pack.mcmeta
+    └── assets/
+        ├── examplemod/
+        │   ├── blockstates/ruby_block.json      {"variants":{"":{"model":"examplemod:block/ruby_block"}}}
+        │   ├── models/block/ruby_block.json     {"parent":"block/cube_all","textures":{"all":"examplemod:block/ruby_block"}}
+        │   ├── models/item/ruby_block.json      {"parent":"examplemod:block/ruby_block"}
+        │   ├── models/item/ruby.json            {"parent":"item/generated","textures":{"layer0":"examplemod:item/ruby"}}
+        │   ├── textures/block/ruby_block.png
+        │   ├── textures/item/ruby.png
+        │   └── lang/en_us.json                  {"block.examplemod.ruby_block":"Ruby Block","item.examplemod.ruby":"Ruby"}
+        └── (the game's own assets are under assets/minecraft/)
+```
+
+`pack.mcmeta` is `{"pack":{"pack_format":46,"description":"Example Mod"}}` (any format number: an unknown one only makes the pack show a warning). **Nothing of the
+mod's code is involved**: a resource pack is data, and it cannot run anything, which is why the models are honest JSON and pictures rather than the mod drawing its own.
+
+Without the pack the block still exists and can be placed; it is drawn with the missing-texture cube, and its item with the "no model" sprite.
+
+## A tint
+
+An item model can name a tint index the way the game's do (`"tintindex"` on an element face), and it resolves against the game's own tints. A mod cannot yet supply a
+tint of its own per item: [limitations.md](limitations.md).
+
+## Where the items are listed
+
+A mod's items go into the **Ingredients** tab of the creative inventory, and into the **Search** tab under their translated name and their id. Which tab a mod wants
+them in is not in the API yet.
+
+## What a block a mod made can do
+
+It is one block state: it can be broken (and drops itself), placed, pushed, lit, and it collides like a full cube (or, with the "not a full cube" flag, like a small
+model whose shape is a cube - the collision shape is not customisable yet). Public block tags are not applied to it, and it has no behaviours of its own (no
+redstone, no containers, no growth): the block set is the game's own, closed, and a mod extends it by adding a block, not by changing how blocks work.

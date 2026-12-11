@@ -1,6 +1,7 @@
 #include "falcon/game/mods_screen.hpp"
 
 #include "falcon/assets/image.hpp"
+#include "falcon/mods/wasm/runtime.hpp"  // (what the Mods screen says about the runtime a mod runs in)
 #include "falcon/platform/dialog.hpp"
 #include "falcon/text/text_layout.hpp"
 
@@ -164,6 +165,51 @@ private:
     int labelWidth_;
 };
 
+// One of Falcon's own mods in the list: its name and version, a badge for what state it is in, and the reason it is not running when there is one.
+class WasmRow : public ScrollList::Entry {
+public:
+    WasmRow(const Font& font, const wasm::ModEntry& mod, int width) : Entry(kRowHeight), name_(mod.manifest.name), version_(mod.manifest.version) {
+        switch (mod.state) {
+            case wasm::ModState::Loaded:
+                badge_ = {"Running", 0xFF0E3A1Eu, 0xFF2B7C4Bu};
+                break;
+            case wasm::ModState::Disabled:
+                badge_ = {"Off", 0xFF2A2A2Au, 0xFF4B4B4Bu};
+                break;
+            case wasm::ModState::Trapped:
+                badge_ = {"Stopped", 0xFF550E0Eu, 0xFF7C2B2Bu};
+                break;
+            case wasm::ModState::Refused:
+                badge_ = {"Refused", 0xFF552A0Eu, 0xFF7C4B2Bu};
+                break;
+        }
+        const std::string summary = mod.state == wasm::ModState::Loaded ? (mod.manifest.description.empty() ? "A Falcon mod (WebAssembly)" : mod.manifest.description) : mod.reason;
+        lines_ = wrapText(font, summary.substr(0, summary.find('\n')), std::max(20, width - 8));
+        while (lines_.size() > 2) lines_.pop_back();
+    }
+
+    void render(GuiGraphics& graphics, const Rect& r, int, int, const ScrollList::RowState&) override {
+        const Font& font = graphics.font();
+        const int textX = r.x + 4;
+        std::string title = name_;
+        if (!version_.empty()) title += " " + version_;
+        const int badgeWidth = font.width(badge_.text) + 6;
+        graphics.text(ellipsize(font, title, std::max(20, r.width - badgeWidth - 12)), static_cast<float>(textX), static_cast<float>(r.y + 3), kModWhite);
+        const int badgeX = r.x + r.width - badgeWidth - 6;
+        graphics.fill(badgeX, r.y + 2, badgeX + badgeWidth, r.y + 2 + kBadgeHeight, badge_.outline);
+        graphics.fill(badgeX + 1, r.y + 3, badgeX + badgeWidth - 1, r.y + kBadgeHeight + 1, badge_.fill);
+        graphics.text(badge_.text, static_cast<float>(badgeX + 3), static_cast<float>(r.y + 3), kModWhite, /*shadow=*/false);
+        for (std::size_t i = 0; i < lines_.size(); ++i) {
+            graphics.text(lines_[i], static_cast<float>(textX), static_cast<float>(r.y + 15 + static_cast<int>(i) * Font::kLineHeight), kModSummary);
+        }
+    }
+
+private:
+    std::string name_, version_;
+    ModsScreen::Badge badge_;
+    std::vector<std::string> lines_;
+};
+
 }  // namespace
 
 ModsLayout computeModsLayout(int width, int height) {
@@ -173,7 +219,8 @@ ModsLayout computeModsLayout(int width, int height) {
     l.titleX = l.paneWidth / 2;
     const int searchWidth = std::min(200, l.paneWidth - 16);
     l.search = {(l.paneWidth - searchWidth) / 2, 22, searchWidth, 20};
-    l.list = {0, 48, l.paneWidth, std::max(20, height - 36 - 48)};
+    l.sections = {2, 46, l.paneWidth - 4, 18};
+    l.list = {0, 68, l.paneWidth, std::max(20, height - 36 - 68)};
     l.headerX = l.rightPaneX;
     const int buttonWidth = std::min(200, l.paneWidth / 2 - 2);
     l.website = {l.rightPaneX + l.paneWidth / 4 - buttonWidth / 2, 84, buttonWidth, 20};
@@ -227,6 +274,52 @@ ModsScreen::ModsScreen(ScreenNavigator& navigator, ScreenServices& services) : S
     icons_.resize(mods_.size());
     reports_.resize(mods_.size());
     if (!mods_.empty()) selected_ = 0;
+    refreshWasm();
+}
+
+// Falcon's own mods, as the host has them now (after a scan, an enable or a reload).
+void ModsScreen::refreshWasm() {
+    wasmMods_.clear();
+    if (services_.wasmMods) wasmMods_ = services_.wasmMods->mods();
+    if (wasmSelected_ >= static_cast<int>(wasmMods_.size())) wasmSelected_ = wasmMods_.empty() ? -1 : 0;
+    if (wasmSelected_ < 0 && !wasmMods_.empty()) wasmSelected_ = 0;
+}
+
+void ModsScreen::setSection(Section section) {
+    // Pressing the section that is already chosen closes the dropdown again (only Falcon's own mods are left, as before).
+    if (section == section_ && section == Section::Wasm) javaOpen_ = false;
+    section_ = section;
+    if (section == Section::Java) javaOpen_ = true;
+    updateSectionButtons();
+    populate();
+}
+
+void ModsScreen::updateSectionButtons() {
+    if (sectionWasm_ == nullptr || sectionJava_ == nullptr || sectionMore_ == nullptr) return;
+    const ModsLayout& l = layout_;
+    // The row is split in two, never overlapped: the wide button says which mods are listed, and the narrow one at the right is the dropdown that opens the other kind.
+    // Closed: "WASM Mods (Falcon Mods)" and a small "Java +"; open: "WASM Mods" and "JVM Mods", the two sections side by side.
+    const int gap = 4;
+    const int moreWidth = javaOpen_ ? (l.sections.width - gap - 2) * 2 / 5 : 44;
+    sectionWasm_->visible = true;
+    sectionWasm_->x = l.sections.x;
+    sectionWasm_->width = l.sections.width - 2 - moreWidth - gap;
+    sectionWasm_->setMessage(javaOpen_ ? "WASM Mods" : "WASM Mods (Falcon Mods)");
+    sectionMore_->visible = !javaOpen_;
+    sectionMore_->x = l.sections.x + l.sections.width - 2 - moreWidth;
+    sectionMore_->width = moreWidth;
+    sectionMore_->setMessage("Java +");
+    sectionJava_->visible = javaOpen_;
+    sectionJava_->x = sectionMore_->x;
+    sectionJava_->width = moreWidth;
+    sectionJava_->setMessage("JVM Mods");
+    // A button in a screen cannot be dimmed without also being unusable; the chosen section is the one drawn in the text colour.
+    if (enable_ == nullptr || website_ == nullptr) return;
+    enable_->visible = section_ == Section::Wasm && wasmSelected_ >= 0 && static_cast<std::size_t>(wasmSelected_) < wasmMods_.size();
+    reload_->visible = enable_->visible;
+    if (enable_->visible) enable_->setMessage(wasmMods_[static_cast<std::size_t>(wasmSelected_)].enabled ? "Disable" : "Enable");
+    website_->visible = section_ == Section::Java && selected_ >= 0 && static_cast<std::size_t>(selected_) < mods_.size() && !mods_[static_cast<std::size_t>(selected_)].info.homepage.empty();
+    issues_->visible = section_ == Section::Java && selected_ >= 0 && static_cast<std::size_t>(selected_) < mods_.size() && !mods_[static_cast<std::size_t>(selected_)].info.issues.empty();
 }
 
 // What the VM makes of a Fabric or Quilt mod's start-up code (a few milliseconds); nothing for the others, and for a mod Falcon does not support.
@@ -259,6 +352,10 @@ const Texture2D& ModsScreen::iconTexture(std::size_t index, GuiGraphics& graphic
 
 void ModsScreen::showDetails() {
     if (descriptions_ == nullptr) return;
+    if (section_ == Section::Wasm) {
+        showWasmDetails();
+        return;
+    }
     descriptions_->clearEntries();
     const bool any = selected_ >= 0 && static_cast<std::size_t>(selected_) < mods_.size();
     if (website_ != nullptr) website_->visible = any && !mods_[static_cast<std::size_t>(selected_)].info.homepage.empty();
@@ -316,6 +413,11 @@ void ModsScreen::populate() {
     if (list_ == nullptr) return;
     list_->clearEntries();
     shown_.clear();
+    wasmShown_.clear();
+    if (section_ == Section::Wasm) {
+        populateWasm();
+        return;
+    }
     for (std::size_t i = 0; i < mods_.size(); ++i) {
         if (!matches(mods_[i].info, filter_)) continue;
         shown_.push_back(i);
@@ -329,6 +431,29 @@ void ModsScreen::populate() {
     if (row < 0) {
         row = shown_.empty() ? -1 : 0;
         selected_ = shown_.empty() ? -1 : static_cast<int>(shown_[0]);
+    }
+    list_->setSelectedIndex(row);
+    if (row >= 0) list_->scrollToEntry(row);
+    showDetails();
+}
+
+// Falcon's own mods: the ones the search matches, in the order the host reported them (a mod's id, which a search looks in as well).
+void ModsScreen::populateWasm() {
+    if (list_ == nullptr) return;
+    for (std::size_t i = 0; i < wasmMods_.size(); ++i) {
+        const wasm::ModEntry& mod = wasmMods_[i];
+        const std::string haystack = lowered(mod.manifest.name + " " + mod.manifest.id + " " + mod.manifest.description + " " + mod.manifest.author);
+        if (!filter_.empty() && haystack.find(filter_) == std::string::npos) continue;
+        wasmShown_.push_back(i);
+        list_->addEntry<WasmRow>(font(), mod, std::max(20, list_->width - 8));
+    }
+    int row = -1;
+    for (std::size_t k = 0; k < wasmShown_.size(); ++k) {
+        if (static_cast<int>(wasmShown_[k]) == wasmSelected_) row = static_cast<int>(k);
+    }
+    if (row < 0) {
+        row = wasmShown_.empty() ? -1 : 0;
+        wasmSelected_ = wasmShown_.empty() ? -1 : static_cast<int>(wasmShown_[0]);
     }
     list_->setSelectedIndex(row);
     if (row >= 0) list_->scrollToEntry(row);
@@ -349,12 +474,16 @@ void ModsScreen::init() {
     list_ = nullptr;
     descriptions_ = nullptr;
     website_ = issues_ = nullptr;
-    if (mods_.empty()) {
-        addCenteredLabel("No mods found", width_ / 2, height_ / 2 - 14, 0xFFFFFFu);
-        addCenteredLabel("Mods you install from the launcher are put in", width_ / 2, height_ / 2 - 2, 0xAAAAAAu);
-        addCenteredLabel(services_.modsDir.string(), width_ / 2, height_ / 2 + 8, 0xAAAAAAu);
-        return;
-    }
+    enable_ = reload_ = nullptr;
+    // The row of sections: Falcon's own mods, and the VM's behind a dropdown (they are only listed: Falcon does not run them).
+    const int halfWidth = std::max(60, (l.sections.width - 6) / 2);
+    sectionWasm_ = &addButton("WASM Mods (Falcon Mods)", {l.sections.x, l.sections.y, l.sections.width - 2, l.sections.height}, [this] { setSection(Section::Wasm); });
+    sectionJava_ = &addButton("Java Mods (JVM Mods)", {l.sections.x + halfWidth + 4, l.sections.y, halfWidth, l.sections.height}, [this] { setSection(Section::Java); });
+    sectionMore_ = &addButton("Java Mods (JVM Mods) +", {l.sections.x + halfWidth + 4, l.sections.y, halfWidth, l.sections.height}, [this] {
+        javaOpen_ = true;
+        updateSectionButtons();
+        populate();
+    });
     EditBox& search = addEditBox(l.search, "Search...", 64);
     search.setText(filter_);
     search.onChange = [this](const std::string& value) {
@@ -370,10 +499,32 @@ void ModsScreen::init() {
     issues_ = &addButton("Issues", l.issues, [this] {
         if (selected_ >= 0) openWebAddress(mods_[static_cast<std::size_t>(selected_)].info.issues);
     });
+    // The two buttons that act on a Falcon mod: switch it on or off now, or load this file again (a new build of it).
+    enable_ = &addButton("Disable", l.website, [this] {
+        if (wasmSelected_ < 0 || static_cast<std::size_t>(wasmSelected_) >= wasmMods_.size() || !services_.wasmMods) return;
+        const wasm::ModEntry& mod = wasmMods_[static_cast<std::size_t>(wasmSelected_)];
+        (void)services_.wasmMods->setEnabled(mod.manifest.id, !mod.enabled);  // (a mod that cannot be loaded is listed with its reason instead)
+        // What a mod registers lands in the registries when a world is opened, so a mod switched on with new blocks or items shows them in the next world (its HUD,
+        // keys and events work at once). docs/mods/hot-reload.md says so too.
+        refreshWasm();
+        populate();
+    });
+    reload_ = &addButton("Reload", l.issues, [this] {
+        if (wasmSelected_ < 0 || static_cast<std::size_t>(wasmSelected_) >= wasmMods_.size() || !services_.wasmMods) return;
+        (void)services_.wasmMods->reloadMod(wasmMods_[static_cast<std::size_t>(wasmSelected_)].manifest.id);  // (if it cannot be loaded again, it is listed as Refused)
+        refreshWasm();
+        populate();
+    });
     list_->onSelectionChanged = [this](int row) {
-        selected_ = row >= 0 && static_cast<std::size_t>(row) < shown_.size() ? static_cast<int>(shown_[static_cast<std::size_t>(row)]) : -1;
+        if (section_ == Section::Wasm) {
+            wasmSelected_ = row >= 0 && static_cast<std::size_t>(row) < wasmShown_.size() ? static_cast<int>(wasmShown_[static_cast<std::size_t>(row)]) : -1;
+        } else {
+            selected_ = row >= 0 && static_cast<std::size_t>(row) < shown_.size() ? static_cast<int>(shown_[static_cast<std::size_t>(row)]) : -1;
+        }
+        updateSectionButtons();
         showDetails();
     };
+    updateSectionButtons();
     populate();
     setFocus(&search);  // typing searches, as in Mod Menu
 }
@@ -381,6 +532,10 @@ void ModsScreen::init() {
 void ModsScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) {
     ui().drawBackdrop(graphics, width_, height_, time.deltaTicks);
     Screen::render(graphics, mouseX, mouseY, time);
+    if (section_ == Section::Wasm) {
+        renderWasm(graphics);
+        return;
+    }
     if (mods_.empty()) return;
     const ModsLayout& l = layout_;
     if (shown_.empty()) {  // (the search matches nothing)
@@ -402,6 +557,112 @@ void ModsScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const Fra
     if (!mod.info.version.empty()) graphics.text(ellipsize(f, "Version: " + mod.info.version, maxWidth), static_cast<float>(textX), static_cast<float>(l.headerY + 12), kModDescription);
     const std::string by = joined(mod.info.authors, ", ");
     if (!by.empty()) graphics.text(ellipsize(f, "by " + by, maxWidth), static_cast<float>(textX), static_cast<float>(l.headerY + 23), kModDescription);
+}
+
+// What the selected Falcon mod says about itself, on the right: what state it is in, what it asked to be allowed to do, what it registered, and the file it came from.
+void ModsScreen::showWasmDetails() {
+    if (descriptions_ == nullptr) return;
+    descriptions_->clearEntries();
+    const bool any = wasmSelected_ >= 0 && static_cast<std::size_t>(wasmSelected_) < wasmMods_.size();
+    const int width = descriptions_->width - 14;  // (a row of the list, less the scrollbar)
+    const auto gap = [&] { descriptions_->addEntry<LinesEntry>(std::vector<std::string>{}, kModWhite); };
+    const auto heading = [&](const char* text) { descriptions_->addEntry<LinesEntry>(std::vector<std::string>{text}, kModWhite); };
+    if (services_.wasmMods && !services_.wasmMods->runtimeAvailable()) {
+        descriptions_->addEntry<LinesEntry>(wrapped(font(), "This build of Falcon has no WebAssembly runtime: a .wasm mod cannot run in it (the build was made with FALCON_WASM_MODS=OFF).", width), kModWarning);
+        gap();
+    }
+    if (!any) {
+        // Nothing selected (an empty folder): what a Falcon mod is, and where they go.
+        descriptions_->addEntry<LinesEntry>(wrapped(font(), "A Falcon mod is a .wasm file in the mods folder, with a falcon.mod manifest section saying what it is and what it "
+                                                           "wants to be allowed to do.", width), kModDescription);
+        gap();
+        descriptions_->addEntry<LinesEntry>(wrapped(font(), "It runs inside an interpreter Falcon embeds (wasm3). It has no files, no network, no processes and no system "
+                                                           "calls of any kind: everything it can do is one of Falcon's own host functions, and what it may not use is refused.",
+                                                   width), kModDescription);
+        gap();
+        descriptions_->addEntry<FactEntry>(font(), "Folder", services_.modsDir.string(), width);
+        if (services_.wasmMods) descriptions_->addEntry<FactEntry>(font(), "Runtime", wasm::Runtime::backend(), width);
+        return;
+    }
+    const wasm::ModEntry& mod = wasmMods_[static_cast<std::size_t>(wasmSelected_)];
+    if (!mod.manifest.description.empty()) {
+        descriptions_->addEntry<LinesEntry>(wrapped(font(), mod.manifest.description, width), kModDescription);
+        gap();
+    }
+    if (mod.state != wasm::ModState::Loaded) {
+        heading(mod.state == wasm::ModState::Trapped ? "It stopped:" : mod.state == wasm::ModState::Disabled ? "It is switched off." : "It was not run:");
+        descriptions_->addEntry<LinesEntry>(wrapped(font(), mod.reason.empty() ? std::string("(no reason was given)") : mod.reason, width), kModWarning);
+        gap();
+    }
+    const std::vector<std::string> permissions = wasm::permissionNames(mod.manifest.permissionBits);
+    heading("What it may do:");
+    if (permissions.empty()) {
+        descriptions_->addEntry<LinesEntry>(std::vector<std::string>{"Nothing but its own HUD-free events: it asked for no permission."}, kModDescription);
+    } else {
+        std::vector<std::string> lines;
+        for (const std::string& permission : permissions) lines.push_back("  " + permission);
+        descriptions_->addEntry<LinesEntry>(std::move(lines), kModDescription);
+    }
+    if (!mod.manifest.unknownPermissions.empty()) {
+        std::vector<std::string> unknown;
+        for (const std::string& name : mod.manifest.unknownPermissions) unknown.push_back("  " + name + " (this client does not know it)");
+        descriptions_->addEntry<LinesEntry>(std::move(unknown), kModWarning);
+    }
+    gap();
+    heading("Details:");
+    const auto detailsAdd = [&](const char* label, const std::string& value) {
+        if (!value.empty()) descriptions_->addEntry<FactEntry>(font(), label, value, width);
+    };
+    detailsAdd("Mod ID", mod.manifest.id);
+    detailsAdd("Version", mod.manifest.version);
+    detailsAdd("Author", mod.manifest.author);
+    detailsAdd("API", "version " + std::to_string(mod.manifest.apiVersion) + " (this client speaks " + std::to_string(wasm::kApiVersion) + ")");
+    detailsAdd("Blocks", mod.blocks == 0 ? std::string() : std::to_string(mod.blocks));
+    detailsAdd("Items", mod.items == 0 ? std::string() : std::to_string(mod.items));
+    detailsAdd("Keys", mod.keys == 0 ? std::string() : std::to_string(mod.keys));
+    detailsAdd("Memory", mod.memoryPages == 0 ? std::string() : std::to_string(mod.memoryPages * 64) + " KiB at most");
+    detailsAdd("Imports", mod.imports.empty() ? std::string("none") : std::to_string(mod.imports.size()) + " host function(s)");
+    detailsAdd("File", mod.file.filename().string());
+    if (mod.state == wasm::ModState::Loaded && mod.initMillis > 0.0) {
+        char timing[64];
+        std::snprintf(timing, sizeof(timing), "%.1f ms to start, %.2f ms a tick", mod.initMillis, mod.tickMillis);
+        detailsAdd("Time", timing);
+    }
+    gap();
+    descriptions_->addEntry<LinesEntry>(wrapped(font(), "Its registrations are named after its id (" + mod.manifest.id + ":...), so switching it off takes them out again.", width), kModSummary);
+}
+
+// The header of the right pane for a Falcon mod: its name, version and state, and who wrote it.
+void ModsScreen::renderWasm(GuiGraphics& graphics) {
+    const ModsLayout& l = layout_;
+    if (wasmShown_.empty()) {
+        const std::string none = wasmMods_.empty() ? "No Falcon mods found" : "No mods match";
+        graphics.text(none, static_cast<float>(l.list.x + (l.list.width - graphics.textWidth(none)) / 2), static_cast<float>(l.list.y + 12), kModDescription);
+        if (wasmMods_.empty()) {
+            const std::string hint = "Put a .wasm mod in";
+            graphics.text(hint, static_cast<float>(l.list.x + (l.list.width - graphics.textWidth(hint)) / 2), static_cast<float>(l.list.y + 30), kModSummary);
+            const std::string folder = ellipsize(font(), services_.modsDir.string(), l.list.width - 4);
+            graphics.text(folder, static_cast<float>(l.list.x + (l.list.width - graphics.textWidth(folder)) / 2), static_cast<float>(l.list.y + 40), kModSummary);
+        }
+        return;
+    }
+    if (wasmSelected_ < 0 || static_cast<std::size_t>(wasmSelected_) >= wasmMods_.size()) return;
+    const wasm::ModEntry& mod = wasmMods_[static_cast<std::size_t>(wasmSelected_)];
+    const Font& f = font();
+    graphics.fill(l.headerX, l.headerY, l.headerX + kIconSize, l.headerY + kIconSize, 0xFF1E1E1Eu);
+    const std::string mark = "W";
+    graphics.text(mark, static_cast<float>(l.headerX + (kIconSize - f.width(mark)) / 2), static_cast<float>(l.headerY + 12), kModWhite);
+    const int textX = l.headerX + 36, maxWidth = std::max(20, l.paneWidth - 36 - 4);
+    Badge state{"Running", 0xFF0E3A1Eu, 0xFF2B7C4Bu};
+    if (mod.state == wasm::ModState::Disabled) state = {"Off", 0xFF2A2A2Au, 0xFF4B4B4Bu};
+    else if (mod.state == wasm::ModState::Trapped) state = {"Stopped", 0xFF550E0Eu, 0xFF7C2B2Bu};
+    else if (mod.state == wasm::ModState::Refused) state = {"Refused", 0xFF552A0Eu, 0xFF7C4B2Bu};
+    const int stateWidth = badgeWidth(f, state);
+    const std::string name = ellipsize(f, mod.manifest.name, std::max(20, maxWidth - stateWidth - 4));
+    graphics.text(name, static_cast<float>(textX), static_cast<float>(l.headerY + 1), kModWhite);
+    drawBadge(graphics, f, textX + f.width(name) + 4, l.headerY, state);
+    if (!mod.manifest.version.empty()) graphics.text(ellipsize(f, "Version: " + mod.manifest.version, maxWidth), static_cast<float>(textX), static_cast<float>(l.headerY + 12), kModDescription);
+    if (!mod.manifest.author.empty()) graphics.text(ellipsize(f, "by " + mod.manifest.author, maxWidth), static_cast<float>(textX), static_cast<float>(l.headerY + 23), kModDescription);
 }
 
 }  // namespace falcon

@@ -260,18 +260,19 @@ void test_mod_content_in_the_game() {
 }
 
 void test_mods_layout() {
-    // 854 x 480 at GUI scale 2: 427 x 240 units, laid out as Mod Menu's ModsScreen does.
+    // 854 x 480 at GUI scale 2: 427 x 240 units, laid out as Mod Menu's ModsScreen does, with the row of the two sections above the list.
     const falcon::ModsLayout l = falcon::computeModsLayout(427, 240);
     CHECK(l.paneWidth == 205 && l.rightPaneX == 222 && l.titleX == 102 && l.titleY == 8);
     CHECK((l.search == falcon::Rect{8, 22, 189, 20}));
-    CHECK((l.list == falcon::Rect{0, 48, 205, 156}));            // down to 36 above the bottom
+    CHECK((l.sections == falcon::Rect{2, 46, 201, 18}));         // (Falcon's mods, and the VM's behind a dropdown)
+    CHECK((l.list == falcon::Rect{0, 68, 205, 136}));            // down to 36 above the bottom
     CHECK((l.descriptions == falcon::Rect{222, 108, 205, 96}));  // the same bottom
     CHECK(l.headerX == 222 && l.headerY == 48);
     CHECK((l.website == falcon::Rect{223, 84, 100, 20}) && (l.issues == falcon::Rect{325, 84, 100, 20}));
     CHECK((l.folder == falcon::Rect{59, 212, 150, 20}) && (l.done == falcon::Rect{217, 212, 150, 20}));
     // A wide window: the search box and the buttons stop at 200.
     const falcon::ModsLayout wide = falcon::computeModsLayout(960, 540);
-    CHECK(wide.paneWidth == 472 && wide.search.width == 200 && wide.website.width == 200 && wide.list.height == 540 - 36 - 48);
+    CHECK(wide.paneWidth == 472 && wide.search.width == 200 && wide.website.width == 200 && wide.list.height == 540 - 36 - 68);
 }
 
 void test_optimization_mods() {
