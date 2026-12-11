@@ -4,6 +4,9 @@
 
 #include <fstream>
 #include <iterator>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 
 namespace falcon {
@@ -11,10 +14,19 @@ namespace {
 
 // Adds the entries of every copy of lang/<code>.json (the game's, then each pack's, a later one
 // overriding single keys). Returns false if there was no usable file at all.
-std::vector<std::string>& modNamespaces() {
-    static std::vector<std::string> namespaces;
-    return namespaces;
+// The mods' namespaces are written when a reload is asked for (main thread) and read while the language is loaded on a worker thread, and a mod's pack may come or go
+// in between. A lock here deadlocked the client at start-up (a plain std::mutex shared between the main thread and a pool worker), so the list is an immutable snapshot
+// swapped whole: a reader takes the pointer it finds and keeps it, and never waits on the writer.
+using ModNamespaceList = std::vector<std::string>;
+
+std::atomic<std::shared_ptr<const ModNamespaceList>>& modNamespacesSlot() {
+    static std::atomic<std::shared_ptr<const ModNamespaceList>> slot{std::make_shared<const ModNamespaceList>()};
+    return slot;
 }
+
+std::shared_ptr<const ModNamespaceList> modNamespacesSnapshot() { return modNamespacesSlot().load(std::memory_order_acquire); }
+
+std::vector<std::string> modNamespacesCopy() { return *modNamespacesSnapshot(); }
 
 bool mergeLanguageFile(const ResourceManager& resources, const std::string& ns, const std::string& code, std::unordered_map<std::string, std::string>& entries) {
     const ResourceLocation loc(ns, "lang/" + code + ".json");
@@ -33,16 +45,20 @@ bool mergeLanguageFile(const ResourceManager& resources, const std::string& ns, 
 
 bool mergeLanguageFiles(const ResourceManager& resources, const std::string& code, std::unordered_map<std::string, std::string>& entries) {
     const bool valid = mergeLanguageFile(resources, "minecraft", code, entries);
-    for (const std::string& ns : modNamespaces()) mergeLanguageFile(resources, ns, code, entries);  // (a mod without this language is not an error)
+    for (const std::string& ns : modNamespacesCopy()) mergeLanguageFile(resources, ns, code, entries);  // (a mod without this language is not an error)
     return valid;
 }
 
 }  // namespace
 
-void Language::setModNamespaces(std::vector<std::string> namespaces) { modNamespaces() = std::move(namespaces); }
+void Language::setModNamespaces(std::vector<std::string> namespaces) {
+    modNamespacesSlot().store(std::make_shared<const ModNamespaceList>(std::move(namespaces)), std::memory_order_release);
+}
+
+std::vector<std::string> Language::modNamespaces() { return modNamespacesCopy(); }
 
 void Language::mergeMods(const ResourceManager& resources, std::string_view code) {
-    for (const std::string& ns : modNamespaces()) {
+    for (const std::string& ns : modNamespacesCopy()) {
         mergeLanguageFile(resources, ns, "en_us", entries_);
         if (code != "en_us" && !code.empty()) mergeLanguageFile(resources, ns, std::string(code), entries_);
     }
