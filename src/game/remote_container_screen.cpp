@@ -4,6 +4,7 @@
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
 #include "falcon/world/block_containers.hpp"
+#include "falcon/world/stations.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -82,10 +83,70 @@ void RemoteContainerScreen::selectTrade(int index) {
     if (menu_.onSelectTrade) menu_.onSelectTrade(index);  // (the server puts what the offer costs into the two slots)
 }
 
+// ---- the work stations ----
+
+// StonecutterScreen: the recipes are a page of 4 x 4 buttons, 16 wide and 18 high, from (52, 14).
+int RemoteContainerScreen::cutterCellAt(double x, double y) const {
+    if (menu_.kind() != RemoteMenuKind::Stonecutter) return -1;
+    const int total = static_cast<int>(menu_.cutterResults.size());
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const int i = (cutterScroll_ + r) * 4 + c;
+            if (i >= total) break;
+            const double bx = leftPos_ + 52 + c * 16, by = topPos_ + 14 + r * 18;
+            if (x >= bx && x < bx + 16 && y >= by && y < by + 18) return i;
+        }
+    }
+    return -1;
+}
+
+// LoomScreen: the patterns are a page of 4 x 4 pictures, 14 x 14, from (60, 13).
+int RemoteContainerScreen::loomCellAt(double x, double y) const {
+    if (menu_.kind() != RemoteMenuKind::Loom) return -1;
+    const int total = static_cast<int>(menu_.loomChoices.size());
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const int i = (loomScroll_ + r) * 4 + c;
+            if (i >= total) break;
+            const double bx = leftPos_ + 60 + c * 14, by = topPos_ + 13 + r * 14;
+            if (x >= bx && x < bx + 14 && y >= by && y < by + 14) return i;
+        }
+    }
+    return -1;
+}
+
+// BeaconScreen: two rows of three 22 x 22 power buttons. The row of button frames baked into the picture is the second one (its pixels are at
+// (38, 108)); the game's class is not on this PC to copy the first row from, so it is drawn directly above it.
+int RemoteContainerScreen::beaconPowerAt(double x, double y) const {
+    if (menu_.kind() != RemoteMenuKind::Beacon) return -1;
+    for (int i = 0; i < 6; ++i) {
+        const double bx = leftPos_ + 38 + (i % 3) * 22, by = topPos_ + (i < 3 ? 64 : 108);
+        if (x >= bx && x < bx + 22 && y >= by && y < by + 22) return i;
+    }
+    return -1;
+}
+
+bool RemoteContainerScreen::beaconConfirmAt(double x, double y) const {
+    return menu_.kind() == RemoteMenuKind::Beacon && x >= leftPos_ + 164 && x < leftPos_ + 182 && y >= topPos_ + 107 && y < topPos_ + 125;
+}
+bool RemoteContainerScreen::beaconCancelAt(double x, double y) const {
+    return menu_.kind() == RemoteMenuKind::Beacon && x >= leftPos_ + 190 && x < leftPos_ + 208 && y >= topPos_ + 107 && y < topPos_ + 125;
+}
+
 bool RemoteContainerScreen::mouseScrolled(double x, double y, double dy) {
     if (hasRecipeBook() && book_.scrolledPage(x, y, dy, width_, height_)) return true;
     if (menu_.kind() == RemoteMenuKind::Merchant && menu_.offers.size() > 7) {
         scrollOff_ = std::clamp(scrollOff_ - static_cast<int>(dy > 0 ? 1 : -1), 0, static_cast<int>(menu_.offers.size()) - 7);
+        return true;
+    }
+    if (menu_.kind() == RemoteMenuKind::Stonecutter && menu_.cutterResults.size() > 16) {
+        const int rows = (static_cast<int>(menu_.cutterResults.size()) + 3) / 4;
+        cutterScroll_ = std::clamp(cutterScroll_ - static_cast<int>(dy > 0 ? 1 : -1), 0, rows - 4);
+        return true;
+    }
+    if (menu_.kind() == RemoteMenuKind::Loom && menu_.loomChoices.size() > 16) {
+        const int rows = (static_cast<int>(menu_.loomChoices.size()) + 3) / 4;
+        loomScroll_ = std::clamp(loomScroll_ - static_cast<int>(dy > 0 ? 1 : -1), 0, rows - 4);
         return true;
     }
     return ContainerScreen::mouseScrolled(x, y, dy);
@@ -149,6 +210,35 @@ bool RemoteContainerScreen::mouseClicked(double x, double y, int button) {
             return true;
         }
     }
+    if (menu_.kind() == RemoteMenuKind::Stonecutter && button == 0) {
+        const int cell = cutterCellAt(x, y);
+        if (cell >= 0) {
+            if (menu_.onRecipeSelected) menu_.onRecipeSelected(cell);  // (the session puts what it makes in the result slot)
+            return true;
+        }
+    }
+    if (menu_.kind() == RemoteMenuKind::Loom && button == 0) {
+        const int cell = loomCellAt(x, y);
+        if (cell >= 0) {
+            if (menu_.onPatternSelected) menu_.onPatternSelected(cell);
+            return true;
+        }
+    }
+    if (menu_.kind() == RemoteMenuKind::Beacon && button == 0) {
+        const int power = beaconPowerAt(x, y);
+        if (power >= 0) {
+            if (menu_.onBeaconPower) menu_.onBeaconPower(power);
+            return true;
+        }
+        if (beaconConfirmAt(x, y)) {
+            if (menu_.onBeaconConfirm) menu_.onBeaconConfirm();
+            return true;
+        }
+        if (beaconCancelAt(x, y)) {  // BeaconScreen's cancel: the window shuts, and the payment stays in the beacon
+            session().requestContainerClose();
+            return true;
+        }
+    }
     if (menu_.kind() == RemoteMenuKind::Enchanting && button == 0) {
         const int which = enchantButtonAt(x, y);
         if (which >= 0) {
@@ -181,8 +271,7 @@ std::vector<SlotView> RemoteContainerScreen::slotViews() {
 void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
     if (hasRecipeBook()) book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY, session().advancedTooltips());
     const auto picture = [&](const char* name) { g.blit(g.textures().get(name), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256); };
-    switch (menu_.kind()) {
-        case RemoteMenuKind::Chest: {  // ContainerScreen: the top (the rows) and the bottom (the inventory) of the same picture
+    switch (menu_.kind()) {        case RemoteMenuKind::Chest: {  // ContainerScreen: the top (the rows) and the bottom (the inventory) of the same picture
             const Texture2D& texture = g.textures().get("gui/container/generic_54.png");
             const int rowsHeight = menu_.rows() * 18 + 17;
             g.blit(texture, leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, rowsHeight, 256, 256);
@@ -268,6 +357,42 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
             }
             break;
         }
+        case RemoteMenuKind::Stonecutter: {  // StonecutterScreen: the item, the list of what it can be cut into, and the chosen one
+            picture("gui/container/stonecutter.png");
+            drawCutterRecipes(g, mouseX, mouseY);
+            break;
+        }
+        case RemoteMenuKind::Loom: {  // LoomScreen: the banner, dye and pattern item, the patterns to pick from, and what they make
+            picture("gui/container/loom.png");
+            drawLoomPatterns(g, mouseX, mouseY);
+            if (menu_.localLoom() && !menu_.slot(3).hasItem() && (menu_.slot(0).hasItem() || menu_.slot(1).hasItem())) {
+                g.blitSprite("container/loom/error", leftPos_ + 138, topPos_ + 52, 26, 26);  // nothing can be made of these
+            }
+            break;
+        }
+        case RemoteMenuKind::Grindstone: {  // GrindstoneScreen: the two things, the wheel and what they make
+            picture("gui/container/grindstone.png");
+            if (menu_.localGrindstone() && !menu_.slot(2).hasItem() && (menu_.slot(0).hasItem() || menu_.slot(1).hasItem())) {
+                g.blitSprite("container/grindstone/error", leftPos_ + 92, topPos_ + 29, 28, 21);
+            }
+            break;
+        }
+        case RemoteMenuKind::Smithing: {  // SmithingScreen: the template, the base and the addition, and what they make
+            picture("gui/container/smithing.png");
+            if (menu_.localSmithing() && !menu_.slot(3).hasItem() && (menu_.slot(0).hasItem() || menu_.slot(1).hasItem() || menu_.slot(2).hasItem())) {
+                g.blitSprite("container/smithing/error", leftPos_ + 99, topPos_ + 33, 28, 21);
+            }
+            break;
+        }
+        case RemoteMenuKind::Cartography: {  // CartographyTableScreen: the map, what is put with it, and the result
+            picture("gui/container/cartography_table.png");
+            break;
+        }
+        case RemoteMenuKind::Beacon: {  // BeaconScreen: the two rows of powers, the payment and the confirm and cancel buttons
+            picture("gui/container/beacon.png");
+            drawBeaconPowers(g, mouseX, mouseY);
+            break;
+        }
     }
 }
 
@@ -328,6 +453,101 @@ void RemoteContainerScreen::drawTrades(GuiGraphics& g, int mouseX, int mouseY) {
     if (!tip.empty()) g.setItemTooltip(tip, mouseX, mouseY);
 }
 
+// StonecutterScreen: a page of 4 x 4 recipe buttons from (52, 14), 16 x 18 each with the result drawn in it, and the scroller from (119, 15).
+// A click on one chooses it; the session then puts what it makes in the result slot on the right.
+void RemoteContainerScreen::drawCutterRecipes(GuiGraphics& g, int mouseX, int mouseY) {
+    ItemIcons& icons = session().itemIcons();
+    const int total = static_cast<int>(menu_.cutterResults.size());
+    std::vector<TooltipLine> tip;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const int i = (cutterScroll_ + r) * 4 + c;
+            if (i >= total) break;
+            const int x = leftPos_ + 52 + c * 16, y = topPos_ + 14 + r * 18;
+            const bool selected = i == menu_.cutterSelected;
+            const bool over = cutterCellAt(mouseX, mouseY) == i;
+            g.blitSprite(selected ? "container/stonecutter/recipe_selected" : over ? "container/stonecutter/recipe_highlighted" : "container/stonecutter/recipe",
+                         x, y, 16, 18);
+            const ItemStack& result = menu_.cutterResults[static_cast<std::size_t>(i)];
+            drawItemStack(g, icons, result, x, y + 1);
+            if (over && !result.isEmpty()) tip.push_back({itemDisplayName(result, services_.language), 0xFFFFFFFFu});
+        }
+    }
+    // The scroller: 15 high in a 56 high track, its travel shared over the rows that are out of view.
+    const int rows = (total + 3) / 4;
+    if (rows > 4) {
+        const int travel = std::min(41, (cutterScroll_ * 41) / (rows - 4));
+        g.blitSprite("container/stonecutter/scroller", leftPos_ + 119, topPos_ + 15 + travel, 12, 15);
+    } else {
+        g.blitSprite("container/stonecutter/scroller_disabled", leftPos_ + 119, topPos_ + 15, 12, 15);
+    }
+    if (!tip.empty()) g.setItemTooltip(tip, mouseX, mouseY);
+}
+
+// LoomScreen: a page of 4 x 4 pattern pictures from (60, 13), 14 x 14 each, the pattern's own picture (textures/entity/banner) over a button
+// sprite, and the scroller from (118, 14).
+void RemoteContainerScreen::drawLoomPatterns(GuiGraphics& g, int mouseX, int mouseY) {
+    const int total = static_cast<int>(menu_.loomChoices.size());
+    std::vector<TooltipLine> tip;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const int i = (loomScroll_ + r) * 4 + c;
+            if (i >= total) break;
+            const int x = leftPos_ + 60 + c * 14, y = topPos_ + 13 + r * 14;
+            const RemoteMenu::PatternChoice& choice = menu_.loomChoices[static_cast<std::size_t>(i)];
+            const bool selected = i == menu_.loomSelected;
+            const bool over = loomCellAt(mouseX, mouseY) == i;
+            g.blitSprite(selected ? "container/loom/pattern_selected" : over ? "container/loom/pattern_highlighted" : "container/loom/pattern", x, y, 14, 14);
+            try {  // the pattern's own picture, a white mask over the button
+                const Texture2D& pattern = g.textures().get("entity/banner/" + choice.assetId + ".png");
+                g.blit(pattern, x + 1, y + 1, 0.0f, 0.0f, 12, 12, pattern.width(), pattern.height());
+            } catch (const std::exception&) {
+            }
+            if (over) tip.push_back({text(choice.nameKey), choice.unlocked ? 0xFFFFFFFFu : 0xFF808080u});
+        }
+    }
+    const int rows = (total + 3) / 4;
+    if (rows > 4) {
+        const int travel = std::min(41, (loomScroll_ * 41) / (rows - 4));
+        g.blitSprite("container/loom/scroller", leftPos_ + 119, topPos_ + 14 + travel, 12, 15);
+    } else {
+        g.blitSprite("container/loom/scroller_disabled", leftPos_ + 119, topPos_ + 14, 12, 15);
+    }
+    if (!tip.empty()) g.setItemTooltip(tip, mouseX, mouseY);
+}
+
+// BeaconScreen: the six powers as two rows of three buttons (the second row is the one whose button frames are in the picture, at (38, 108); the
+// first is drawn directly above it), the confirm and cancel buttons. A power the pyramid is too low for is drawn disabled, and the one that was
+// chosen (as the power the beacon gives, or at level 4 as its second one) is drawn selected. Only a beacon of this world has its choices here; a
+// server's window shows the payment slot alone.
+void RemoteContainerScreen::drawBeaconPowers(GuiGraphics& g, int mouseX, int mouseY) {
+    const int level = menu_.data(0);
+    std::vector<TooltipLine> tip;
+    if (menu_.localBeacon()) {
+        for (int i = 0; i < 6; ++i) {
+            const BeaconPower& power = beaconPowers()[static_cast<std::size_t>(i)];
+            const int x = leftPos_ + 38 + (i % 3) * 22, y = topPos_ + (i < 3 ? 64 : 108);
+            const bool allowed = level >= power.level;
+            const bool chosen = menu_.data(1) == i + 1 || menu_.data(2) == i + 1;
+            const bool over = beaconPowerAt(mouseX, mouseY) == i;
+            g.blitSprite(!allowed                           ? "container/beacon/button_disabled"
+                         : chosen                          ? "container/beacon/button_selected"
+                         : over                            ? "container/beacon/button_highlighted"
+                                                           : "container/beacon/button",
+                         x, y, 22, 22);
+            try {
+                const Texture2D& icon = g.textures().get("mob_effect/" + power.id + ".png");
+                g.blit(icon, x + 3, y + 3, 0.0f, 0.0f, 16, 16, icon.width(), icon.height(), allowed ? 0xFFFFFFFFu : 0xFF707070u);
+            } catch (const std::exception&) {
+            }
+            if (over) tip.push_back({text("effect.minecraft." + power.id), allowed ? 0xFFFFFFFFu : 0xFF808080u});
+        }
+        g.blitSprite("container/beacon/confirm", leftPos_ + 164, topPos_ + 107, 18, 18);
+        g.blitSprite("container/beacon/cancel", leftPos_ + 190, topPos_ + 107, 18, 18);
+    }
+    if (!tip.empty()) g.setItemTooltip(tip, mouseX, mouseY);
+}
+
 void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {
     if (menu_.kind() == RemoteMenuKind::Merchant) {  // the villager's name (with its level) over the slots, "Trades" over the list, "Inventory" in its place
         std::string title = title_;
@@ -383,7 +603,9 @@ void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {
     const int titleX = menu_.kind() == RemoteMenuKind::Anvil ? 60 : centered ? (imageWidth_ - g.textWidth(title_)) / 2 : 8;  // (the anvil's title is beside its hammer)
     g.text(title_, static_cast<float>(leftPos_ + titleX), static_cast<float>(topPos_ + 6), kLabelColor, /*shadow=*/false);
     const std::string inventory = text("container.inventory");
-    g.text(inventory, static_cast<float>(leftPos_ + 8), static_cast<float>(topPos_ + imageHeight_ - 94), kLabelColor, /*shadow=*/false);
+    // (the beacon's window is 230 wide and its inventory 36 in: BeaconScreen puts the label there)
+    const int inventoryX = menu_.kind() == RemoteMenuKind::Beacon ? 36 : 8;
+    g.text(inventory, static_cast<float>(leftPos_ + inventoryX), static_cast<float>(topPos_ + imageHeight_ - 94), kLabelColor, /*shadow=*/false);
 }
 
 }  // namespace falcon

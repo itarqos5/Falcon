@@ -132,6 +132,59 @@ public:
     [[nodiscard]] bool mayPlace(const ItemStack& stack) const override { return !stack.isEmpty() && stack.type().name == "blaze_powder"; }
 };
 
+// A result that tells the menu it was taken (the game gives each of its result slots an onTake: the inputs are spent there, and the
+// grindstone pays its experience).
+class HookResultSlot final : public Slot {
+public:
+    using Slot::Slot;
+    std::function<void()> onTaken;
+    [[nodiscard]] bool mayPlace(const ItemStack&) const override { return false; }
+    void onTake(const MenuPlayer& player, const ItemStack& taken) override {
+        Slot::onTake(player, taken);
+        if (onTaken) onTaken();
+    }
+};
+
+// The loom's first slot: a banner.
+class LoomBannerSlot final : public Slot {
+public:
+    LoomBannerSlot(Container& owner, int slotNumber, int px, int py, const RemoteMenu& menu) : Slot(owner, slotNumber, px, py), menu_(menu) {}
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override { return menu_.isBannerItem ? menu_.isBannerItem(stack) : !stack.isEmpty(); }
+
+private:
+    const RemoteMenu& menu_;
+};
+
+// Its second slot: a dye (#minecraft:loom_dyes).
+class LoomDyeSlot final : public Slot {
+public:
+    LoomDyeSlot(Container& owner, int slotNumber, int px, int py, const RemoteMenu& menu) : Slot(owner, slotNumber, px, py), menu_(menu) {}
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override { return menu_.isLoomDyeItem ? menu_.isLoomDyeItem(stack) : !stack.isEmpty(); }
+
+private:
+    const RemoteMenu& menu_;
+};
+
+// Its third slot: the pattern item that the chosen pattern needs (the patterns of #minecraft:banner_pattern/no_item_required need none).
+class LoomPatternSlot final : public Slot {
+public:
+    LoomPatternSlot(Container& owner, int slotNumber, int px, int py, const RemoteMenu& menu) : Slot(owner, slotNumber, px, py), menu_(menu) {}
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override { return menu_.isPatternItem ? menu_.isPatternItem(stack) : !stack.isEmpty(); }
+
+private:
+    const RemoteMenu& menu_;
+};
+
+// A beacon's payment slot: an ingot, a gem or a netherite ingot (#minecraft:beacon_payment_items).
+class BeaconPaymentSlot final : public Slot {
+public:
+    BeaconPaymentSlot(Container& owner, int slotNumber, int px, int py, const RemoteMenu& menu) : Slot(owner, slotNumber, px, py), menu_(menu) {}
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override { return menu_.isBeaconPayment ? menu_.isBeaconPayment(stack) : !stack.isEmpty(); }
+
+private:
+    const RemoteMenu& menu_;
+};
+
 }  // namespace
 
 bool remoteMenuKindOf(const std::string& typeName, RemoteMenuKind& kind, int& rows) {
@@ -152,6 +205,12 @@ bool remoteMenuKindOf(const std::string& typeName, RemoteMenuKind& kind, int& ro
     if (typeName == "anvil") { kind = RemoteMenuKind::Anvil; return true; }
     if (typeName == "enchantment") { kind = RemoteMenuKind::Enchanting; return true; }
     if (typeName == "merchant") { kind = RemoteMenuKind::Merchant; return true; }
+    if (typeName == "stonecutter") { kind = RemoteMenuKind::Stonecutter; return true; }
+    if (typeName == "loom") { kind = RemoteMenuKind::Loom; return true; }
+    if (typeName == "grindstone") { kind = RemoteMenuKind::Grindstone; return true; }
+    if (typeName == "smithing") { kind = RemoteMenuKind::Smithing; return true; }
+    if (typeName == "cartography_table") { kind = RemoteMenuKind::Cartography; return true; }
+    if (typeName == "beacon") { kind = RemoteMenuKind::Beacon; return true; }
     return false;
 }
 
@@ -263,8 +322,100 @@ RemoteMenu::RemoteMenu(MenuPlayer player, RemoteMenuKind kind, int rows, int con
                 for (int c = 0; c < 3; ++c) addSlot(std::make_unique<Slot>(*store_, 1 + r * 3 + c, 30 + c * 18, 17 + r * 18));
             }
             break;
+        case RemoteMenuKind::Stonecutter:  // StonecutterMenu: the item on the left, what the chosen recipe makes on the right
+            containerSlots_ = 2;
+            bindContainer(storage);
+            if (local) {
+                localStonecutter_ = true;
+                owned_.onChanged = [this] { slotsChanged(); };
+            }
+            addSlot(std::make_unique<Slot>(*store_, 0, 20, 33));
+            if (local) {
+                auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 143, 33);
+                result->onTaken = [this] {
+                    if (onCutterTaken) onCutterTaken();
+                };
+                addSlot(std::move(result));
+            } else {
+                addSlot(std::make_unique<ResultOnlySlot>(*store_, 1, 143, 33));
+            }
+            break;
+        case RemoteMenuKind::Loom:  // LoomMenu: the banner, the dye and the pattern item on the left, what they make on the right
+            containerSlots_ = 4;
+            bindContainer(storage);
+            if (local) {
+                localLoom_ = true;
+                owned_.onChanged = [this] { slotsChanged(); };
+            }
+            addSlot(std::make_unique<LoomBannerSlot>(*store_, 0, 13, 26, *this));
+            addSlot(std::make_unique<LoomDyeSlot>(*store_, 1, 33, 26, *this));
+            addSlot(std::make_unique<LoomPatternSlot>(*store_, 2, 23, 45, *this));
+            if (local) {
+                auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 143, 57);
+                result->onTaken = [this] {
+                    if (onLoomTaken) onLoomTaken();
+                };
+                addSlot(std::move(result));
+            } else {
+                addSlot(std::make_unique<ResultOnlySlot>(*store_, 3, 143, 57));
+            }
+            break;
+        case RemoteMenuKind::Grindstone:  // GrindstoneMenu: the two things ground on the left, the one they make on the right
+            containerSlots_ = 3;
+            bindContainer(storage);
+            if (local) {
+                localGrindstone_ = true;
+                owned_.onChanged = [this] { slotsChanged(); };
+            }
+            addSlot(std::make_unique<Slot>(*store_, 0, 49, 19));
+            addSlot(std::make_unique<Slot>(*store_, 1, 49, 40));
+            if (local) {
+                auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 129, 34);
+                result->onTaken = [this] {
+                    if (onGrindstoneTaken) onGrindstoneTaken();
+                };
+                addSlot(std::move(result));
+            } else {
+                addSlot(std::make_unique<ResultOnlySlot>(*store_, 2, 129, 34));
+            }
+            break;
+        case RemoteMenuKind::Smithing:  // SmithingMenu: the template, the base and the addition in a row, what they make beside them
+            containerSlots_ = 4;
+            bindContainer(storage);
+            if (local) {
+                localSmithing_ = true;
+                owned_.onChanged = [this] { slotsChanged(); };
+            }
+            addSlot(std::make_unique<Slot>(*store_, 0, 8, 48));
+            addSlot(std::make_unique<Slot>(*store_, 1, 26, 48));
+            addSlot(std::make_unique<Slot>(*store_, 2, 44, 48));
+            if (local) {
+                auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 98, 48);
+                result->onTaken = [this] {
+                    if (onSmithingTaken) onSmithingTaken();
+                };
+                addSlot(std::move(result));
+            } else {
+                addSlot(std::make_unique<ResultOnlySlot>(*store_, 3, 98, 48));
+            }
+            break;
+        case RemoteMenuKind::Cartography:  // CartographyTableMenu: the map, what is added to it, and what it becomes
+            containerSlots_ = 3;
+            bindContainer(storage);
+            addSlot(std::make_unique<Slot>(*store_, 0, 15, 15));
+            addSlot(std::make_unique<Slot>(*store_, 1, 15, 52));
+            addSlot(std::make_unique<ResultOnlySlot>(*store_, 2, 145, 39));
+            break;
+        case RemoteMenuKind::Beacon:  // BeaconMenu: one payment slot under the picture, the rest of the window is the powers
+            containerSlots_ = 1;
+            bindContainer(storage);
+            if (local) localBeacon_ = true;
+            addSlot(std::make_unique<BeaconPaymentSlot>(*store_, 0, 136, 110, *this));
+            break;
     }
-    addStandardInventorySlots(*player_.inventory, kind == RemoteMenuKind::Merchant ? 108 : 8, inventoryTop);
+    const int inventoryX = kind == RemoteMenuKind::Merchant ? 108 : kind == RemoteMenuKind::Beacon ? 36 : 8;
+    if (kind == RemoteMenuKind::Beacon) inventoryTop = 137;
+    addStandardInventorySlots(*player_.inventory, inventoryX, inventoryTop);
 }
 
 void RemoteMenu::bindContainer(Container* storage) {
@@ -293,8 +444,36 @@ void RemoteMenu::updateCraftingResult() {
 void RemoteMenu::slotsChanged() {
     if (localCrafting_) updateCraftingResult();
     if (updating_) return;  // (putting the result in must not ask for the result again)
-    if (localEnchanting_ && onSlotsChanged) onSlotsChanged();
-    if (localAnvil_ && onSlotsChanged) onSlotsChanged();
+    if ((localEnchanting_ || localAnvil_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_) && onSlotsChanged) onSlotsChanged();
+}
+
+// StonecutterMenu: the result slot shows the chosen recipe's result (the session works it out from the input and the recipe).
+void RemoteMenu::setCutterResult(const ItemStack& result) {
+    updating_ = true;
+    slots_[1]->set(result);
+    updating_ = false;
+}
+
+// LoomMenu: the banner the three slots make, named after its last layer (BannerItem's name). `variantName` is what the item is called
+// once the pattern is on it; nothing draws the layers yet.
+void RemoteMenu::setLoomResult(const ItemStack& result, const std::string& variantName) {
+    updating_ = true;
+    slots_[3]->set(result);
+    if (!result.isEmpty()) slots_[3]->getItem().variantName = variantName;
+    updating_ = false;
+}
+
+void RemoteMenu::setGrindstoneResult(const ItemStack& result, int experience) {
+    updating_ = true;
+    slots_[2]->set(result);
+    grindstoneExperience_ = result.isEmpty() ? 0 : experience;
+    updating_ = false;
+}
+
+void RemoteMenu::setSmithingResult(const ItemStack& result) {
+    updating_ = true;
+    slots_[3]->set(result);
+    updating_ = false;
 }
 
 // AnvilMenu.createResult's answer: the result slot, the levels it costs (the window's first ContainerData number) and how many of the
@@ -312,25 +491,29 @@ void RemoteMenu::setAnvilResult(const ItemStack& result, int cost, int materials
 // inputs — but not for its result, which the game's ResultContainer throws away with the window.
 void RemoteMenu::removed() {
     ContainerMenu::removed();
-    if (!localCrafting_ && !localEnchanting_ && !localAnvil_) return;
+    if (!localCrafting_ && !localEnchanting_ && !localAnvil_ && !localStonecutter_ && !localLoom_ && !localGrindstone_ && !localSmithing_) return;
     resultSlots_.clearContent();
+    const auto clearOwned = [this] {
+        owned_.onChanged = nullptr;
+        clearContainer(owned_);
+        owned_.onChanged = [this] { slotsChanged(); };
+    };
     if (localCrafting_) {
         craftSlots_.onChanged = nullptr;  // (putting the grid back away must not work out recipes)
         clearContainer(craftSlots_);
         craftSlots_.onChanged = [this] { slotsChanged(); };
     }
-    if (localEnchanting_) {
-        owned_.onChanged = nullptr;
-        clearContainer(owned_);
-        owned_.onChanged = [this] { slotsChanged(); };
-    }
+    if (localEnchanting_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_) clearOwned();
     if (localAnvil_) {
-        owned_.onChanged = nullptr;
-        clearContainer(owned_);
-        owned_.onChanged = [this] { slotsChanged(); };
+        clearOwned();
         anvilMaterialsUsed_ = 0;
         data_[0] = 0;
     }
+    grindstoneExperience_ = 0;
+    cutterSelected = -1;
+    loomSelected = -1;
+    cutterResults.clear();
+    loomChoices.clear();
 }
 
 int RemoteMenu::imageHeight() const {
@@ -338,6 +521,7 @@ int RemoteMenu::imageHeight() const {
         case RemoteMenuKind::Chest: return 114 + rows_ * 18;
         case RemoteMenuKind::Shulker: return 167;
         case RemoteMenuKind::Hopper: return 133;
+        case RemoteMenuKind::Beacon: return 219;
         default: return 166;
     }
 }
@@ -394,6 +578,61 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
             if (!moveItemStackTo(stack, 0, 2, false)) return ItemStack();
         } else if (!moveItemStackTo(stack, 3, 39, false)) {
             return ItemStack();
+        }
+    } else if (localStonecutter_) {
+        // StonecutterMenu.quickMoveStack: the result into the inventory, and anything else into the one input slot.
+        if (index == 1) {
+            if (!moveItemStackTo(stack, 2, 38, true)) return ItemStack();
+            slot.onQuickCraft(stack, original);
+        } else if (index == 0) {
+            if (!moveItemStackTo(stack, 2, 38, false)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 0, 1, false)) {
+            return ItemStack();
+        }
+    } else if (localLoom_) {
+        // LoomMenu.quickMoveStack: the result into the inventory, and the inventory into the banner, dye or pattern slot by what the stack is.
+        if (index == 3) {
+            if (!moveItemStackTo(stack, 4, 40, true)) return ItemStack();
+            slot.onQuickCraft(stack, original);
+        } else if (index < 3) {
+            if (!moveItemStackTo(stack, 4, 40, false)) return ItemStack();
+        } else if (isBannerItem && isBannerItem(stack)) {
+            if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
+        } else if (isLoomDyeItem && isLoomDyeItem(stack)) {
+            if (!moveItemStackTo(stack, 1, 2, false)) return ItemStack();
+        } else if (isPatternItem && isPatternItem(stack)) {
+            if (!moveItemStackTo(stack, 2, 3, false)) return ItemStack();
+        } else if (index < 31) {
+            if (!moveItemStackTo(stack, 31, 40, false)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 4, 31, false)) {
+            return ItemStack();
+        }
+    } else if (localGrindstone_) {
+        // ItemCombinerMenu.quickMoveStack (as the anvil's): the result out, the inventory into the two inputs, an input back out.
+        if (index == 2) {
+            if (!moveItemStackTo(stack, 3, 39, true)) return ItemStack();
+            slot.onQuickCraft(stack, original);
+        } else if (index < 2) {
+            if (!moveItemStackTo(stack, 3, 39, false)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 0, 2, false)) {
+            return ItemStack();
+        }
+    } else if (localSmithing_) {
+        // SmithingMenu.quickMoveStack: the result out, the inventory into the three inputs (the first that takes it), an input back out.
+        if (index == 3) {
+            if (!moveItemStackTo(stack, 4, 40, true)) return ItemStack();
+            slot.onQuickCraft(stack, original);
+        } else if (index < 3) {
+            if (!moveItemStackTo(stack, 4, 40, false)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 0, 3, false)) {
+            return ItemStack();
+        }
+    } else if (localBeacon_) {
+        // BeaconMenu.quickMoveStack: the payment into the inventory, and anything the beacon takes into its slot.
+        if (index == 0) {
+            if (!moveItemStackTo(stack, 1, 37, false)) return ItemStack();
+        } else if (isBeaconPayment && isBeaconPayment(stack)) {
+            if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
         }
     } else if (kind_ == RemoteMenuKind::BrewingStand) {
         // BrewingStandMenu.quickMoveStack: from a slot of the stand into the inventory, and from the inventory into the powder
@@ -473,7 +712,10 @@ ItemStack RemoteMenu::quickMoveStack(int index) {
     const bool furnaceKind = kind_ == RemoteMenuKind::Furnace || kind_ == RemoteMenuKind::BlastFurnace || kind_ == RemoteMenuKind::Smoker;
     const bool brewingKind = kind_ == RemoteMenuKind::BrewingStand;
     if (localMerchant_) return quickMoveMerchant(index);
-    if (localCrafting_ || localEnchanting_ || localAnvil_ || (furnaceKind && (isFuel || canSmelt)) || (brewingKind && isBrewIngredient)) return quickMoveLocal(index);
+    if (localCrafting_ || localEnchanting_ || localAnvil_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_ || localBeacon_ ||
+        (furnaceKind && (isFuel || canSmelt)) || (brewingKind && isBrewIngredient)) {
+        return quickMoveLocal(index);
+    }
     Slot& slot = *slots_[static_cast<std::size_t>(index)];
     if (!slot.hasItem()) return original;
     ItemStack& stack = slot.getItem();

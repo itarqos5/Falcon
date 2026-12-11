@@ -27,6 +27,7 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "blast_furnace") return StorageKind::BlastFurnace;
     if (name == "smoker") return StorageKind::Smoker;
     if (name == "brewing_stand") return StorageKind::BrewingStand;
+    if (name == "beacon") return StorageKind::Beacon;
     return StorageKind::None;
 }
 
@@ -53,6 +54,7 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::BlastFurnace:
         case StorageKind::Smoker: return 3;
         case StorageKind::BrewingStand: return 5;  // three bottles, the ingredient and the blaze powder
+        case StorageKind::Beacon: return 1;        // the payment
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -104,7 +106,8 @@ NbtTag BlockStorages::toNbt() const {
             slots.push_back(std::move(s));
         }
         if (slots.empty() && !isFurnaceKind(storage->kind) &&  // (an empty chest is the same as none)
-            !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0))) {
+            !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0)) &&
+            !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty()))) {
             continue;
         }
         NbtTag t = NbtTag::compound();
@@ -121,6 +124,10 @@ NbtTag BlockStorages::toNbt() const {
         if (storage->kind == StorageKind::BrewingStand) {
             t.put("brewTime", integer(storage->brewing.brewTime)).put("fuel", integer(storage->brewing.fuel));
         }
+        if (storage->kind == StorageKind::Beacon) {
+            const BeaconState& b = storage->beacon;
+            t.put("beaconLevel", integer(b.level)).put("primary", NbtTag::ofString(b.primary)).put("secondary", NbtTag::ofString(b.secondary));
+        }
         list.push_back(std::move(t));
     }
     return NbtTag::ofList(std::move(list));
@@ -131,7 +138,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::ModContainer)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Beacon)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -156,6 +163,11 @@ void BlockStorages::fromNbt(const NbtTag& list) {
         if (kind == StorageKind::BrewingStand) {
             storage.brewing.brewTime = static_cast<int>(t.getInt("brewTime"));
             storage.brewing.fuel = static_cast<int>(t.getInt("fuel"));
+        }
+        if (kind == StorageKind::Beacon) {
+            storage.beacon.level = static_cast<int>(t.getInt("beaconLevel"));
+            storage.beacon.primary = t.getString("primary");
+            storage.beacon.secondary = t.getString("secondary");
         }
     }
 }

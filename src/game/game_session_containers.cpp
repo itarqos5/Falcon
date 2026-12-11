@@ -11,7 +11,8 @@
 #include <string>
 
 // GameSession: the blocks of a world played here that hold items or open a window: a crafting table, chests (single and double), barrels, shulker boxes, hoppers, dispensers and droppers,
-// the player's ender chest, furnaces, blast furnaces and smokers that burn fuel and cook, and the anvil (whose own rules and window work are in game_session_anvil.cpp).
+// the player's ender chest, furnaces, blast furnaces and smokers that burn fuel and cook, and the anvil (whose own rules and window work are in game_session_anvil.cpp). The stonecutter,
+// loom, grindstone, smithing table and beacon, and the three blocks that still say what they need (the cartography table, the lectern and the crafter), are game_session_stations.cpp's.
 
 namespace falcon {
 
@@ -89,9 +90,28 @@ void GameSession::connectChest(int x, int y, int z) {
 // A block that held items was taken away or turned into another block: what it held falls out (Containers.dropContents), and the other half of a double chest is a single chest again.
 void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z) {
     if (registry_->state(old).block == registry_->state(now).block) return;
+    // The window of a station belongs to its block: when that block goes (the game's menus ask stillValid every tick), the window shuts.
+    if (openStoragePos_ && *openStoragePos_ == std::array<int, 3>{x, y, z}) containerCloseRequested_ = true;
+    // A beacon has a block entity of its own even before its window is opened (BeaconBlockEntity): it is put down with its pyramid's level already counted,
+    // and a block of the pyramid being put down or broken counts it again, so that its beam is there without anyone having to look at it.
+    if (registry_->type(now).name == "beacon") {
+        storages_.ensure({x, y, z}, StorageKind::Beacon).beacon.level = beaconLevelAt(x, y, z);
+    } else {
+        const auto isBase = [&](Block b) {
+            return blockTags_ != nullptr && blockTags_->contains("#minecraft:beacon_base_blocks", static_cast<std::size_t>(registry_->state(b).block));
+        };
+        if (isBase(old) || isBase(now)) {
+            for (int dy = 1; dy <= 4; ++dy) {
+                if (registry_->type(renderer_.level().block(x, y + dy, z)).name != "beacon") continue;
+                storages_.ensure({x, y + dy, z}, StorageKind::Beacon).beacon.level = beaconLevelAt(x, y + dy, z);
+                break;
+            }
+        }
+    }
     // A block a mod registered that holds items is not flagged as a block entity by the registry: its behaviour says it holds them.
     const StorageKind kind = behaviours_ ? storageKindOf(*registry_, *behaviours_, old) : storageKindOf(registry_->type(old).name);
-    if (kind == StorageKind::None || (!registry_->state(old).has(kStateBlockEntity) && kind != StorageKind::ModContainer)) return;
+    // (a mod's container and a beacon keep their things whether or not the registry flags the state as one with a block entity)
+    if (kind == StorageKind::None || (!registry_->state(old).has(kStateBlockEntity) && kind != StorageKind::ModContainer && kind != StorageKind::Beacon)) return;
     if (kind == StorageKind::Chest) {
         const std::string_view type = registry_->get(old, "type");
         const int facing = directionOf(registry_->get(old, "facing"));
@@ -207,19 +227,43 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         if (!openEnchantingTable(x, y, z)) addChatMessage("\xC2\xA7" "7The game's enchantment files are missing: this table offers nothing.");
         return true;
     }
+    // The work stations (game_session_stations.cpp): each opens the game's own window for it.
+    if (name == "stonecutter") {  // StonecutterBlock.useWithoutItem
+        if (!openStonecutter(x, y, z)) addChatMessage("\xC2\xA7" "7The game's recipe files are missing: this stonecutter has nothing to cut.");
+        return true;
+    }
+    if (name == "loom") {  // LoomBlock.useWithoutItem
+        if (!openLoom(x, y, z)) addChatMessage("\xC2\xA7" "7The game's banner patterns are missing: this loom has none to offer.");
+        return true;
+    }
+    if (name == "grindstone") {  // GrindstoneBlock.useWithoutItem
+        openGrindstone(x, y, z);
+        return true;
+    }
+    if (name == "smithing_table") {  // SmithingTableBlock.useWithoutItem
+        if (!openSmithingTable(x, y, z)) addChatMessage("\xC2\xA7" "7The game's smithing recipes are missing: this table makes nothing.");
+        return true;
+    }
+    if (name == "beacon") {  // BeaconBlock.useWithoutItem
+        openBeacon(x, y, z);
+        return true;
+    }
+    if (name == "cartography_table" || name == "lectern" || name == "crafter") {
+        // What each of these still needs: a map's own data for the cartography table (its item only says which map, the pixels are the world's),
+        // a book's pages for the lectern, and a tick of the block for the crafter's redstone-driven crafting. A window that could do nothing of
+        // its own is not shown; the chat says what is missing.
+        if (!unsupportedHint_) {
+            addChatMessage(name == "cartography_table" ? "\xC2\xA7" "7Falcon does not keep a map's own data yet, so this table cannot copy, zoom or lock one."
+                              : name == "lectern"        ? "\xC2\xA7" "7Falcon does not keep a book's pages yet, so this lectern has none to show."
+                                                         : "\xC2\xA7" "7Falcon has no tick of its own for the crafter yet, so it cannot craft by redstone.");
+        }
+        unsupportedHint_ = true;
+        return true;
+    }
     int modSlots = 0;
     std::string modTitle;
     const StorageKind kind = behaviours_ ? storageKindOf(*registry_, *behaviours_, block, &modSlots, &modTitle) : storageKindOf(name);
-    if (kind == StorageKind::None) {
-        static const char* const kNotYet[] = {"beacon", "grindstone", "loom", "stonecutter", "cartography_table", "smithing_table", "lectern", "crafter"};
-        for (const char* part : kNotYet) {
-            if (name != part) continue;
-            if (!unsupportedHint_) addChatMessage("\xC2\xA7" "7Falcon cannot show this window yet.");
-            unsupportedHint_ = true;
-            return true;
-        }
-        return false;
-    }
+    if (kind == StorageKind::None) return false;  // (every block that opens a window of its own is answered above; the rest is a plain right click)
     const std::array<int, 3> pos = {x, y, z};
     const auto blockedAbove = [this](int bx, int by, int bz) { return registry_->state(renderer_.level().block(bx, by + 1, bz)).has(kStateOpaqueCube); };
     switch (kind) {
@@ -278,6 +322,8 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             openLocalMenu(RemoteMenuKind::Chest, std::clamp((modSlots + 8) / 9, 1, 6), &storage.items, false, text(modTitle), kind, &pos);
             return true;
         }
+        case StorageKind::Beacon:  // (a beacon's window is opened above: its payment slot is the block's and its powers are not a container)
+            break;
         case StorageKind::None: break;
     }
     return false;

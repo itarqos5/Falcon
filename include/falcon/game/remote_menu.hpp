@@ -8,8 +8,28 @@
 namespace falcon {
 
 // The containers of a server that Falcon can show: a chest, a barrel, an ender chest or a shulker box (rows of nine), a dispenser or dropper (3 x 3), a hopper, a furnace, a blast
-// furnace, a smoker, a brewing stand, a crafting table, an anvil, an enchanting table and a villager's trades. Each is drawn from the game's own picture, with slots where the game puts them.
-enum class RemoteMenuKind { Chest, Shulker, Dispenser, Hopper, Furnace, BlastFurnace, Smoker, BrewingStand, Crafting, Anvil, Enchanting, Merchant };
+// furnace, a smoker, a brewing stand, a crafting table, an anvil, an enchanting table and a villager's trades; and the work stations of a world played here: the
+// stonecutter, the loom, the grindstone, the smithing table, the cartography table and the beacon. Each is drawn from the game's own picture, with slots where the game puts them.
+enum class RemoteMenuKind {
+    Chest,
+    Shulker,
+    Dispenser,
+    Hopper,
+    Furnace,
+    BlastFurnace,
+    Smoker,
+    BrewingStand,
+    Crafting,
+    Anvil,
+    Enchanting,
+    Merchant,
+    Stonecutter,
+    Loom,
+    Grindstone,
+    Smithing,
+    Cartography,
+    Beacon,
+};
 
 // The kind (and for a chest the number of rows) of a menu type of the game's registry ("generic_9x3", "furnace", ...); false for a type that is not shown.
 [[nodiscard]] bool remoteMenuKindOf(const std::string& typeName, RemoteMenuKind& kind, int& rows);
@@ -30,7 +50,7 @@ public:
     [[nodiscard]] int rows() const { return rows_; }
     [[nodiscard]] int containerSlots() const { return containerSlots_; }
     [[nodiscard]] int imageHeight() const;
-    [[nodiscard]] int imageWidth() const { return kind_ == RemoteMenuKind::Merchant ? 276 : 176; }
+    [[nodiscard]] int imageWidth() const { return kind_ == RemoteMenuKind::Merchant ? 276 : kind_ == RemoteMenuKind::Beacon ? 230 : 176; }
 
     // A crafting table this game works out itself (a world played here): its own 3 x 3 grid, which the recipe book's page fills. A server's crafting table has no such grid
     // here (the server holds it), so it has no page either.
@@ -88,6 +108,58 @@ public:
     // How many of the second slot the result in it spends (AnvilMenu's repairItemCountCost), for AnvilMenu.onTake.
     [[nodiscard]] int anvilMaterialsUsed() const { return anvilMaterialsUsed_; }
 
+    // ---- the work stations of a world played here (game_session_stations.cpp): the stonecutter, the loom, the grindstone, the smithing table and the beacon ----
+    //
+    // Each of them is a window the game itself does the work of, so the session works its result out and puts it in (setCutterResult, ...), and is
+    // told when it is taken (onCutterTaken, ...): the levels, the items spent and anything the player is paid.
+    [[nodiscard]] bool localStonecutter() const { return localStonecutter_; }
+    // What the stonecutter's list shows, in the game's order (what each recipe makes), and which one is chosen (the result slot shows it).
+    std::vector<ItemStack> cutterResults;
+    int cutterSelected = -1;
+    std::function<void(int)> onRecipeSelected;  // a click in the stonecutter's list (StonecutterMenu's setSelectedRecipeIndex)
+    std::function<void()> onCutterTaken;        // the result was taken (the recipe's input is spent)
+    void setCutterResult(const ItemStack& result);
+
+    [[nodiscard]] bool localLoom() const { return localLoom_; }
+    // The patterns the window offers, with what draws each (textures/entity/banner/<asset>.png) and what names it, and which is chosen.
+    struct PatternChoice {
+        std::string id;        // "minecraft:bricks"
+        std::string assetId;   // "bricks"
+        std::string nameKey;   // "block.minecraft.banner.bricks"
+        bool unlocked = true;  // (the list holds the patterns the player may pick; a data pack's pattern the game does not give away is not here)
+    };
+    std::vector<PatternChoice> loomChoices;
+    int loomSelected = -1;
+    std::function<void(int)> onPatternSelected;  // a click in the loom's list (LoomMenu's selectedBannerPatternIndex)
+    std::function<void()> onLoomTaken;           // the result was taken (a banner, a dye and, if it needs one, a pattern item are spent)
+    void setLoomResult(const ItemStack& result, const std::string& variantName);
+    // The loom's three slot rules (BannerItem, #minecraft:loom_dyes, and a pattern item), set by the session: unset (a server's loom) takes anything.
+    std::function<bool(const ItemStack&)> isBannerItem;
+    std::function<bool(const ItemStack&)> isLoomDyeItem;
+    std::function<bool(const ItemStack&)> isPatternItem;
+
+    [[nodiscard]] bool localGrindstone() const { return localGrindstone_; }
+    std::function<void()> onGrindstoneTaken;   // the result was taken: the two inputs go, the experience is paid
+    void setGrindstoneResult(const ItemStack& result, int experience);
+    [[nodiscard]] int grindstoneExperience() const { return grindstoneExperience_; }
+
+    [[nodiscard]] bool localSmithing() const { return localSmithing_; }
+    std::function<void()> onSmithingTaken;     // the result was taken: one of each of the three inputs goes
+    void setSmithingResult(const ItemStack& result);
+
+    // A beacon of this world (BeaconMenu): the payment slot is the block's, and the numbers the window shows are the game's: 0 the pyramid level,
+    // 1 the chosen primary power and 2 the secondary one (0 for none; otherwise the power's number in the list of the session, plus one).
+    [[nodiscard]] bool localBeacon() const { return localBeacon_; }
+    std::function<void(int)> onBeaconPower;  // a click on one of the six power buttons (its number in beaconPowers())
+    std::function<void()> onBeaconConfirm;   // the confirm button: the payment is spent and the powers applied
+    // What the beacon's payment slot takes (#minecraft:beacon_payment_items), set by the session: unset takes anything.
+    std::function<bool(const ItemStack&)> isBeaconPayment;
+    void setBeaconData(int level, int primary, int secondary) {
+        data_[0] = level;
+        data_[1] = primary;
+        data_[2] = secondary;
+    }
+
     ItemStack quickMoveStack(int index) override;
     void slotsChanged() override;
     void removed() override;
@@ -110,7 +182,13 @@ private:
     bool localEnchanting_ = false;  // an enchanting table of this world: its two slots go back to the player when it is closed
     bool localAnvil_ = false;       // an anvil of this world: its two inputs go back to the player when it is closed, its result does not
     bool localMerchant_ = false;    // a villager of this world: its two cost slots are the offer's, and cannot be touched
+    bool localStonecutter_ = false;  // a stonecutter of this world: one input slot, and a result the session works out from the chosen recipe
+    bool localLoom_ = false;         // a loom of this world: a banner, a dye, a pattern item and the banner they make
+    bool localGrindstone_ = false;   // a grindstone of this world: two inputs and the worn, unenchanted item they make
+    bool localSmithing_ = false;     // a smithing table of this world: a template, a base, an addition and what they make
+    bool localBeacon_ = false;       // a beacon of this world: its payment slot is the block's, its powers are chosen here
     int anvilMaterialsUsed_ = 0;    // what the result in the anvil's result slot spends of the second slot
+    int grindstoneExperience_ = 0;  // what taking the grindstone's result pays
     bool updating_ = false;
     int data_[kDataSize] = {};
 };

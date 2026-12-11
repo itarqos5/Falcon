@@ -129,6 +129,7 @@ void test_menu_click_hook();
 void test_remote_menu();
 void test_local_containers();
 void test_anvil();
+void test_stations();  // (test_items_stations.cpp: the stonecutter, loom, grindstone, smithing table and beacon rules)
 void test_recipe_book();
 void test_recipe_book_filter();
 void test_recipe_book_craft_all();

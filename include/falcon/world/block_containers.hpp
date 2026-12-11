@@ -18,7 +18,7 @@ namespace falcon {
 
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -65,6 +65,13 @@ struct BrewingState {
     int fuel = 0;      // brews left of the powder in the fuel slot (20 when a piece is lit)
 };
 
+// What a beacon keeps (BeaconBlockEntity): the four layers of its pyramid that are whole (0..4) and the powers chosen for it (the effect ids
+// without their namespace, "" for none). Its payment item is its one slot.
+struct BeaconState {
+    int level = 0;
+    std::string primary, secondary;
+};
+
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
@@ -74,6 +81,7 @@ struct BlockStorage {
     SimpleContainer items;  // a furnace: 0 what is cooked, 1 the fuel, 2 the output; a brewing stand: 0-2 the bottles, 3 the ingredient, 4 the powder
     FurnaceState furnace;
     BrewingState brewing;
+    BeaconState beacon;
 };
 
 // Every such block that has been used or filled, by position. Saved with the world.

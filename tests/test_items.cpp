@@ -502,6 +502,7 @@ test_menu_click_hook();
     test_remote_menu();
     test_local_containers();
     test_anvil();
+    test_stations();
     test_recipe_book();
     test_recipe_book_filter();
     test_recipe_book_craft_all();

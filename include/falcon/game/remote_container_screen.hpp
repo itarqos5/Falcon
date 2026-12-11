@@ -38,6 +38,17 @@ private:
     [[nodiscard]] int tradeRowAt(double x, double y) const;  // the offer in the list under the point (its number), or -1
     void selectTrade(int index);
     void drawTrades(GuiGraphics& graphics, int mouseX, int mouseY);
+    // ---- the work stations (stonecutter, loom, beacon) ----
+    [[nodiscard]] int cutterCellAt(double x, double y) const;  // the stonecutter recipe under the point (its number), or -1
+    [[nodiscard]] int loomCellAt(double x, double y) const;    // the loom pattern under the point (its number), or -1
+    [[nodiscard]] int beaconPowerAt(double x, double y) const;  // one of the beacon's six power buttons (0-5), or -1
+    [[nodiscard]] bool beaconConfirmAt(double x, double y) const;
+    [[nodiscard]] bool beaconCancelAt(double x, double y) const;
+    void drawCutterRecipes(GuiGraphics& graphics, int mouseX, int mouseY);
+    void drawLoomPatterns(GuiGraphics& graphics, int mouseX, int mouseY);
+    void drawBeaconPowers(GuiGraphics& graphics, int mouseX, int mouseY);
+    int cutterScroll_ = 0;  // the first stonecutter row in view
+    int loomScroll_ = 0;    // the first loom row in view
 
     // ---- the recipe book (a crafting table of this game's own) ----
     [[nodiscard]] bool hasRecipeBook() const { return menu_.kind() == RemoteMenuKind::Crafting && menu_.localCrafting(); }
