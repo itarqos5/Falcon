@@ -231,6 +231,10 @@ std::vector<BoxFace> boxFaces(double u, double v, double x, double y, double z, 
 
 }  // namespace
 
+// ItemTransform.apply for a model a display shows: translation in sixteenths, rotation X then Y then Z in degrees, then the scale, about the
+// middle of the model. No left-hand mirroring: a display is not held in a hand.
+Matrix4f itemTransformMatrix(const DisplayTransform& t) { return applyTransform(t, false).toFloat(); }
+
 HandRenderer::HandRenderer(const ResourceManager& resources, BlockModels& models, ItemIcons& icons)
     : models_(models), icons_(icons), armShader_("hand", kArmVertex, kArmFragment) {
     uProj_ = armShader_.uniform("uProj");
@@ -344,12 +348,13 @@ float HandRenderer::equipProgress(double partialTick, bool offhand) const {
 // ---------------------------------------------------------------------------------------------------------------
 // Held items
 
-HandRenderer::HeldModel HandRenderer::buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties) {
+HandRenderer::HeldModel HandRenderer::buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties, const std::string& resolveContext) {
     HeldModel model;
     // Resolve the item for the hand, not the menu: a spear then gives its 3D in-hand model (with its own texture and transform)
     // instead of its flat icon. The in-hand model is the same for either hand; only its display transform differs (read below).
-    // A compass resolves to the picture for the needle's place round its dial.
-    const ResolvedItemModel& resolved = icons_.resolved(stack.type().itemModel, "firstperson_righthand", properties);
+    // A compass resolves to the picture for the needle's place round its dial. A display entity resolves for its own context, so an item
+    // shown in a frame ("fixed") gets what the game puts in a frame rather than what it puts in a hand.
+    const ResolvedItemModel& resolved = icons_.resolved(stack.type().itemModel, resolveContext, properties);
     if (resolved.empty || resolved.parts.empty()) return model;
     const auto push = [&](std::vector<MeshVertex>& out, const std::array<std::array<float, 3>, 4>& pos, const std::array<std::array<float, 2>, 4>& uv,
                           int layer, std::uint32_t rgb, float shade) {
@@ -382,6 +387,7 @@ HandRenderer::HeldModel HandRenderer::buildHeldModel(const ItemStack& stack, con
             model.thirdRight = info->transform("thirdperson_righthand");
             model.thirdLeft = info->transform("thirdperson_lefthand");
             if (!model.thirdLeft.present) model.thirdLeft = model.thirdRight;
+            model.display = info->display;  // every context the model file names, for a display entity to pick from
             first = false;
         }
         if (part.special == "trident") {
@@ -459,6 +465,115 @@ HandRenderer::HeldModel HandRenderer::buildHeldModel(const ItemStack& stack, con
     }
     model.empty = model.vertices.empty();
     return model;
+}
+
+namespace {
+
+// The four corners of a face of a block, counter-clockwise seen from outside, as min (0) or max (1) of the cube on each axis: the mesher's own
+// table, repeated here because a display draws one block rather than a section. (world/mesher.cpp, kFaceCorners.)
+constexpr int kBlockFaceCorners[kFaceCount][4][3] = {
+    /* east  */ {{1, 1, 1}, {1, 0, 1}, {1, 0, 0}, {1, 1, 0}},
+    /* west  */ {{0, 1, 0}, {0, 0, 0}, {0, 0, 1}, {0, 1, 1}},
+    /* up    */ {{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}},
+    /* down  */ {{0, 0, 1}, {0, 0, 0}, {1, 0, 0}, {1, 0, 1}},
+    /* south */ {{0, 1, 1}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}},
+    /* north */ {{1, 1, 0}, {1, 0, 0}, {0, 0, 0}, {0, 1, 0}},
+};
+// The picture coordinates a point of a block has on a face (the mesher's naturalUv): textures line up from block to block, which a display of a
+// single block does not need, but the orientation of the picture (which way the grass on a grass block's side runs) is the same.
+std::array<float, 2> blockFaceUv(int face, float x, float y, float z) {
+    switch (face) {
+        case kDown: return {x, 1.0f - z};
+        case kUp: return {x, z};
+        case kNorth: return {1.0f - x, 1.0f - y};
+        case kSouth: return {x, 1.0f - y};
+        case kWest: return {z, 1.0f - y};
+        default: return {1.0f - z, 1.0f - y};  // east
+    }
+}
+
+}  // namespace
+
+// The quads of one block state, as a BlockDisplayRenderer would draw it: the state's own model where it has one (stairs, slabs, fences, a turned
+// log), and a plain cube's six faces where the state is a whole cube — the mesher merges those instead of keeping quads, so they are made here.
+// The returned quads keep their tint index and layer; blockDisplayModel tints them for each display's own place.
+const std::vector<ModelQuad>& HandRenderer::blockQuads(Block state) {
+    const auto id = static_cast<std::uint16_t>(stateId(state));
+    if (const auto it = blockQuads_.find(id); it != blockQuads_.end()) return it->second;
+    std::vector<ModelQuad> quads;
+    const StateRender& sr = models_.render(state);
+    if (sr.kind == RenderKind::Cube) {
+        for (int face = 0; face < kFaceCount; ++face) {
+            ModelQuad q;
+            q.layer = sr.faceLayer[static_cast<std::size_t>(face)];
+            q.tint = sr.faceTint[static_cast<std::size_t>(face)];
+            q.face = static_cast<std::uint8_t>(face);
+            q.shade = true;
+            q.cullFace = -1;  // (a display's block is alone: no neighbour hides a face)
+            for (int i = 0; i < 4; ++i) {
+                const int* corner = kBlockFaceCorners[face][i];
+                const float x = corner[0] ? 1.0f : 0.0f, y = corner[1] ? 1.0f : 0.0f, z = corner[2] ? 1.0f : 0.0f;
+                q.pos[static_cast<std::size_t>(i)] = {x, y, z};
+                q.uv[static_cast<std::size_t>(i)] = blockFaceUv(face, x, y, z);
+            }
+            quads.push_back(q);
+        }
+    } else if (sr.kind == RenderKind::Model) {
+        for (const ModelPart& part : sr.parts) {
+            // The state's models pick between alternatives by where they stand (a fence's post); a display has no chunk position to weigh, so
+            // the first alternative is used, which is what the game's blockstate gives a state with no weighted variants.
+            if (part.variants.empty() || !part.variants.front().quads) continue;
+            for (const ModelQuad& q : *part.variants.front().quads) quads.push_back(q);
+        }
+    }
+    return blockQuads_.emplace(id, std::move(quads)).first->second;
+}
+
+// A block state's model for a display: the quads above, lit by the way each face looks (BlockModelLighter.getDirectionalBrightness) and tinted
+// for where the display stands.
+HandRenderer::DisplayModel HandRenderer::blockDisplayModel(Block state, int x, int y, int z) {
+    DisplayModel model;
+    const StateRender& sr = models_.render(state);
+    if (sr.kind == RenderKind::Nothing || sr.kind == RenderKind::Fluid) return model;  // (air, or water and lava: nothing a block display shows here)
+    const std::uint32_t tint = models_.tintColor(sr, x, y, z);
+    for (const ModelQuad& q : blockQuads(state)) {
+        const std::uint32_t rgb = q.tint >= 0 ? tint : 0xFFFFFFu;
+        const float shade = q.shade ? faceShade(q.shadeFace >= 0 ? q.shadeFace : q.face) : 1.0f;
+        for (int i = 0; i < 4; ++i) {
+            MeshVertex v{};
+            v.x = static_cast<std::int16_t>(std::lround(static_cast<double>(q.pos[static_cast<std::size_t>(i)][0]) * kMeshScale));
+            v.y = static_cast<std::int16_t>(std::lround(static_cast<double>(q.pos[static_cast<std::size_t>(i)][1]) * kMeshScale));
+            v.z = static_cast<std::int16_t>(std::lround(static_cast<double>(q.pos[static_cast<std::size_t>(i)][2]) * kMeshScale));
+            v.layer = static_cast<std::int16_t>(q.layer);
+            v.u = static_cast<std::int16_t>(std::lround(static_cast<double>(q.uv[static_cast<std::size_t>(i)][0]) * kMeshScale));
+            v.v = static_cast<std::int16_t>(std::lround(static_cast<double>(q.uv[static_cast<std::size_t>(i)][1]) * kMeshScale));
+            v.r = static_cast<std::uint8_t>((rgb >> 16) & 0xFF);
+            v.g = static_cast<std::uint8_t>((rgb >> 8) & 0xFF);
+            v.b = static_cast<std::uint8_t>(rgb & 0xFF);
+            v.shade = static_cast<std::uint8_t>(std::lround(std::clamp(shade, 0.0f, 1.0f) * 255.0f));
+            model.vertices.push_back(v);
+        }
+    }
+    model.empty = model.vertices.empty();
+    return model;
+}
+
+// An item's model as an ItemDisplayRenderer draws it: the held item's own vertices, resolved for the display's context, with the display
+// transform that context gives (ItemDisplayContext.fixed stands it up, ground lays it flat, head wears it).
+HandRenderer::DisplayModel HandRenderer::displayModel(const ItemStack& stack, const std::string& context) {
+    DisplayModel out;
+    if (stack.isEmpty()) return out;
+    std::string key = ItemIcons::iconKey(stack) + "|" + context;
+    auto it = displayModels_.find(key);
+    if (it == displayModels_.end()) {
+        const HeldModel& built = buildHeldModel(stack, ItemModelProperties{}, context);
+        DisplayModel model;
+        model.vertices = built.vertices;
+        if (const auto found = built.display.find(context); found != built.display.end()) model.transform = found->second;
+        model.empty = built.empty;
+        it = displayModels_.emplace(std::move(key), std::move(model)).first;
+    }
+    return it->second;
 }
 
 const HandRenderer::HeldModel& HandRenderer::modelFor(const ItemStack& stack, const ItemModelProperties& properties) {

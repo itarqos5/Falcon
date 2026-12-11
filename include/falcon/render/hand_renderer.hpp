@@ -12,6 +12,7 @@
 #include "falcon/world/mesher.hpp"
 
 #include <array>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +25,9 @@ class WorldRenderer;
 [[nodiscard]] std::array<float, 3> entityLightColor(int sky, int block, float gamma);
 // What the sky does to the light of everything drawn apart from the world meshes (its factor and colour, the ambient light): set each frame from the day cycle.
 void setEntitySkyLight(float factor, const std::array<float, 3>& color, const std::array<float, 3>& ambient);
+// ItemTransform.apply for a model a display shows (a display context's translation in sixteenths, rotation X then Y then Z, and scale), about the
+// middle of the model. A display is not held in a hand, so no left-hand mirroring is applied.
+[[nodiscard]] Matrix4f itemTransformMatrix(const DisplayTransform& transform);
 
 // What the hand needs to know about the frame.
 struct HandFrame {
@@ -97,6 +101,20 @@ public:
     void renderBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<FallingBlock>& falling, const std::vector<PrimedTnt>& tnt, const std::array<double, 3>& cam,
                              double partialTick);
 
+    // ---- display entities (world/display.hpp): the same models, placed by the display rather than by a hand ----
+    // What an ItemDisplayRenderer or a BlockDisplayRenderer draws, in the model's own 0..1 space.
+    struct DisplayModel {
+        std::vector<MeshVertex> vertices;
+        DisplayTransform transform;  // how the display context holds an item (not used for a block)
+        bool empty = true;
+    };
+    // The item's model resolved for a display context ("ground", "fixed", "head", "gui", "thirdperson_righthand", ...; the value a display's
+    // ItemDisplayContext names): the same vertices a held item of it uses, and the display transform that context gives them (ItemTransform).
+    DisplayModel displayModel(const ItemStack& stack, const std::string& context);
+    // A block state as a BlockDisplayRenderer draws it: the state's own model (so stairs, slabs and turned logs are right, not the item's), with
+    // the tint of the biome at (x, y, z), in the state's own 0..1 space. Empty for air and for what only exists as a fluid here.
+    DisplayModel blockDisplayModel(Block state, int x, int y, int z);
+
     // For tests: the progress values the animation has now (the main hand unless `offhand` is asked).
     [[nodiscard]] float swingProgress(double partialTick, bool offhand = false) const;
     [[nodiscard]] float equipProgress(double partialTick, bool offhand = false) const;
@@ -108,10 +126,13 @@ private:
         DisplayTransform ground;      // lying in the world
         DisplayTransform thirdRight;  // in the right hand of the player seen from outside
         DisplayTransform thirdLeft;   // and in the left
+        // Every context the model file says something about, by its name ("fixed", "head", "gui", ...): what an item display asks for.
+        std::map<std::string, DisplayTransform> display;
         bool empty = true;
     };
     const HeldModel& modelFor(const ItemStack& stack, const ItemModelProperties& properties = {});
-    HeldModel buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties);
+    HeldModel buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties, const std::string& resolveContext = "firstperson_righthand");
+    const std::vector<ModelQuad>& blockQuads(Block state);
     void drawArm(const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeve);
 
     BlockModels& models_;
@@ -127,6 +148,10 @@ private:
     gl::GLint uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1;
     gl::GLuint armVao_ = 0, armVbo_ = 0;
     std::unordered_map<std::string, HeldModel> heldModels_;
+    std::unordered_map<std::string, DisplayModel> displayModels_;  // the same models, resolved for a display context
+    // The quads of a block state's model, as a display draws it (a plain cube's six faces made into quads too), tint index and layer kept so that
+    // each display of it can be tinted for where it stands.
+    std::unordered_map<std::uint16_t, std::vector<ModelQuad>> blockQuads_;
     std::optional<EntityPart> tridentEntity_;  // the held trident's entity model (the game draws it with code)
     std::array<float, 3> fogColor_ = {0.0f, 0.0f, 0.0f};
     std::array<float, 2> fogRange_ = {1.0e9f, 1.0e9f};
