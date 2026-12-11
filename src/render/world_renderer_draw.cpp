@@ -615,8 +615,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     gl::Disable(gl::BLEND);
     gl::BindVertexArray(0);
 
-    // The bits a broken block threw, the rain or the snow, and a flash of lightning: quads over the world, tested against it (a bit behind a wall is hidden) and blended into it.
-    // Drawn after the terrain, so they never appear through it.
+    // The rain or the snow, and a flash of lightning: quads over the world, tested against it (a drop behind a wall is hidden) and blended into it.
+    // Drawn after the terrain, so they never appear through it. (The bits a broken block throws are the particle engine's, drawn by the session after this.)
     {
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const float dt = lastFrameSeconds_ > 0.0 ? static_cast<float>(std::min(0.1, now - lastFrameSeconds_)) : 0.0f;
@@ -639,18 +639,9 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             checkWorldGl("mob shadows");
         }
         shadows_.clear();  // (the session adds them again next frame; nothing is kept when none was drawn)
-        if (!bits_.empty() || precipOn || boltOn) {
+        if (precipOn || boltOn) {
             const std::array<float, 3> right = {view.m[0], view.m[4], view.m[8]};
-            const std::array<float, 3> up = {view.m[1], view.m[5], view.m[9]};
             sprites_.begin(viewProj, fogColor, fogRange, precipOn || (boltOn && weatherTexture.id() != 0) ? weatherTexture : cloudTexture_, &models_.pictures(), lightmapTex_);
-            for (const BlockBit& b : bits_) {
-                const float s = b.size;  // (SingleQuadParticle.getQuadSize: the same size all its life)
-                const std::array<float, 3> c = {b.pos[0] - static_cast<float>(camera.x), b.pos[1] - static_cast<float>(camera.y), b.pos[2] - static_cast<float>(camera.z)};
-                const auto corner = [&](float sr, float su) {
-                    return std::array<float, 3>{c[0] + right[0] * sr * s + up[0] * su * s, c[1] + right[1] * sr * s + up[1] * su * s, c[2] + right[2] * sr * s + up[2] * su * s};
-                };
-                sprites_.quad(corner(-1.0f, -1.0f), corner(1.0f, -1.0f), corner(1.0f, 1.0f), corner(-1.0f, 1.0f), b.u0, b.v0, b.u0 + 0.25f, b.v0 + 0.25f, b.tint, 1.0f, b.layer, true);
-            }
             if (precipOn) {  // the drops (or the flakes) round the player, out to the Weather Radius: thin streaks that fall, each in its own place
                 const auto hash = [](unsigned n) {
                     n = (n ^ 61u) ^ (n >> 16);
@@ -703,33 +694,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 }
             }
             sprites_.end();
-            checkWorldGl("bits/rain/bolt");
+            checkWorldGl("rain/bolt");
         }
-        // (the bits fall whatever was drawn: Particle.tick's gravity of 0.04 a tick and friction of 0.98, and where they land)
-        const float bitTicks = static_cast<float>(dt * 20.0);
-        const float bitFriction = std::pow(0.98f, bitTicks);
-        const float bitLanding = std::pow(0.7f, bitTicks);  // (a particle lying on the ground is slowed to 70% a tick)
-        for (BlockBit& bit : bits_) {
-            bit.life -= dt;
-            bit.velocity[1] -= 0.8f * dt;  // (0.04 a tick, gravity 1.0)
-            bit.pos[0] += bit.velocity[0] * dt;
-            bit.pos[1] += bit.velocity[1] * dt;
-            bit.pos[2] += bit.velocity[2] * dt;
-            bit.velocity[0] *= bitFriction;
-            bit.velocity[1] *= bitFriction;  // (Particle.tick damps all three, so the fall is the game's 0.98^t, not bare gravity)
-            bit.velocity[2] *= bitFriction;
-            const int groundX = static_cast<int>(std::floor(bit.pos[0])), groundZ = static_cast<int>(std::floor(bit.pos[2]));
-            const int groundY = static_cast<int>(std::floor(bit.pos[1]));
-            const float floor = std::floor(bit.pos[1]);
-            if (level_.block(groundX, groundY, groundZ) != Block::Air) {  // it fell into a solid block: on top of that one
-                bit.pos[1] = floor + 1.02f;
-                bit.velocity = {bit.velocity[0] * bitLanding, 0.0f, bit.velocity[2] * bitLanding};
-            } else if (level_.block(groundX, groundY - 1, groundZ) != Block::Air && bit.pos[1] - floor < 0.05f) {  // resting on the block below
-                bit.pos[1] = floor + 0.02f;
-                bit.velocity = {bit.velocity[0] * bitLanding, 0.0f, bit.velocity[2] * bitLanding};
-            }
-        }
-        bits_.erase(std::remove_if(bits_.begin(), bits_.end(), [](const BlockBit& b) { return b.life <= 0.0f; }), bits_.end());
     }
 
     static const bool checkErrors = std::getenv("FALCON_GL_CHECK") != nullptr;  // (a debugging aid: reports the first OpenGL error the world drawing causes)

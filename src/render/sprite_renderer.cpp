@@ -101,13 +101,13 @@ void SpriteRenderer::init() {
 }
 
 void SpriteRenderer::begin(const Matrix4f& viewProj, const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const Texture2D& picture,
-                           const TextureArray2D* blockPictures, gl::GLuint lightmap) {
+                           const TextureArray2D* blockPictures, gl::GLuint lightmap, bool fullbright) {
     vertices_.clear();
     shader_.use();
     gl::UniformMatrix4fv(uViewProj_, 1, 0, viewProj.m.data());
     gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
     gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
-    gl::Uniform1f(uFullbright_, 0.0f);
+    gl::Uniform1f(uFullbright_, fullbright ? 1.0f : 0.0f);
     picture.bind(0);
     gl::Uniform1i(uPicture_, 0);
     if (blockPictures != nullptr) blockPictures->bind(1);
@@ -136,10 +136,16 @@ void SpriteRenderer::pushQuad(const std::array<float, 3>& p0, const std::array<f
     add(p3, u0, v1);
 }
 
-void SpriteRenderer::end(bool writeDepth) {
+void SpriteRenderer::end(bool writeDepth, SpriteBlend blend) {
     if (vertices_.empty()) return;
     gl::Enable(gl::BLEND);
-    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    // Alpha over the world, or added to it: the particle engine's sparks and flames give off light instead of covering what is behind them
+    // (ParticleEngine draws its ADDITIVE-typed sheets with glBlendFunc(SRC_ALPHA, ONE)).
+    if (blend == SpriteBlend::Additive) {
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE, gl::ONE, gl::ONE);
+    } else {
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    }
     gl::DepthMask(writeDepth ? 1 : 0);
     gl::Disable(gl::CULL_FACE);
     shader_.use();

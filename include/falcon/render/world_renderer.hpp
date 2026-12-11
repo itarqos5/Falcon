@@ -171,9 +171,6 @@ public:
     // twin) is the same either way. Call whenever an option changes; a call with the same values does nothing.
     void setSkyElements(bool sky, bool sun, bool moon, bool stars);
     // The clouds (the Clouds option): off, a flat layer (fast) or that layer with a second one under it (fancy), out to `distanceChunks` chunks. Call every frame with the options.
-    // The bits a broken block throws (Video Settings' Particles: 0 for none, 4 for Decreased, 8 for All), out of the block's own picture at (x, y, z). They fly, fall and are
-    // gone in about a second, drawn with the world's fog and light like the world.
-    void spawnBlockBits(int x, int y, int z, Block block, int count);
     // Mipmap Levels (0: the block pictures are drawn at their own size, the sharpest and the cheapest; 1 to 4: the smaller copies of themselves the game makes, which far away
     // blocks are drawn from). Call with the option; it costs nothing when the level has not changed.
     void setBlockTextureMipmaps(int levels);
@@ -248,6 +245,11 @@ public:
     // (the hand of a first-person view is at the camera, where the fog never reaches it anyway).
     void drawHeld(const Matrix4f& mvp, const std::vector<MeshVertex>& vertices, const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f},
                   const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f}, const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f});
+    // The quads with a picture on them (the clouds, the rain, a mob's shadow), for something else that draws into the world with its own matrix: a
+    // text display pushes the font's glyph quads through it, one billboard at a time (begin, the quads, end).
+    [[nodiscard]] SpriteRenderer& sprites() { return sprites_; }
+    // The light map texture the sprite pass wants (sky light across, block light down), for a caller that begins that pass itself.
+    [[nodiscard]] gl::GLuint lightmapTexture() const { return lightmapTex_; }
     // The view and projection of the last frame drawn (the world is drawn relative to the camera): for drawing other things in it.
     [[nodiscard]] const Matrix4f& viewProjection() const { return lastViewProj_; }
     // The far plane the last frame was drawn with (a shader pack's depth reconstruction needs it).
@@ -473,25 +475,16 @@ private:
     int cloudMapWidth_ = 0, cloudMapHeight_ = 0;
     Texture2D rainTexture_;
     Texture2D snowTexture_;  // (a biome under the snow line gets the flakes)
-    // A bit of a block thrown by breaking one: where it is, how it moves, how long it has left and which part of the picture it shows.
-    struct BlockBit {
-        std::array<float, 3> pos, velocity;
-        float life = 0.0f, maxLife = 1.0f, size = 0.1f, u0 = 0.0f, v0 = 0.0f, layer = 0.0f;
-        std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
-    };
-    std::vector<BlockBit> bits_;
     std::vector<std::array<float, 3>> rainQuads_;  // (where each drop is this frame: x, y, z of its top)
     float rainLevel_ = 0.0f;
     bool snow_ = false;
     int rainRadius_ = 10;
     double boltX_ = 0.0, boltY_ = 0.0, boltZ_ = 0.0;  // the last strike, and the seconds it is still lit for
     double boltSecondsLeft_ = 0.0;
-    double lastFrameSeconds_ = 0.0;  // (the frame before this one: what the bits fall by)
-    unsigned bitSeed_ = 12345u;
+    double lastFrameSeconds_ = 0.0;  // (the frame before this one: what the weather falls by)
     int blockMipLevels_ = -1;  // (the Mipmap Levels the block pictures were set to: -1, not set yet)
     float chunkFadeSeconds_ = 0.0f;
     std::vector<std::array<double, 4>> shadows_;      // x, y, z of where a mob stands, and how wide its shadow is
-    [[nodiscard]] float bitRandom();
     bool cloudsOn_ = false, cloudsThick_ = false;
     int cloudDistance_ = 128;
     [[nodiscard]] bool lightmapSkyChanged() const;

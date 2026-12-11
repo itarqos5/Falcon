@@ -530,11 +530,6 @@ WorldRenderer::~WorldRenderer() {
 }
 
 // The attribute layout of a MeshVertex, pointing at whatever arena buffer is bound. Re-run after the arena grows.
-float WorldRenderer::bitRandom() {  // (a small generator of its own, so a bit's flight does not touch the world's randomness)
-    bitSeed_ = bitSeed_ * 1664525u + 1013904223u;
-    return static_cast<float>((bitSeed_ >> 8) & 0xFFFFu) / 65535.0f;
-}
-
 void WorldRenderer::setIris(IrisPipeline* pipeline) {
     if (pipeline == iris_) return;
     iris_ = pipeline;
@@ -551,34 +546,6 @@ void WorldRenderer::setBlockTextureMipmaps(int levels) {
     gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
     gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAX_LEVEL, wanted);
     gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, wanted > 0 ? gl::NEAREST_MIPMAP_LINEAR : gl::NEAREST);
-}
-
-void WorldRenderer::spawnBlockBits(int x, int y, int z, Block block, int count) {
-    if (count <= 0) return;
-    // A broken block's particles: one for every quarter-block cell of the block's shape (a full cube is 4 x 4 x 4, 64 of
-    // them), set off away from the middle by its own offset, and made of the model's "particle" picture - a grass block throws dirt, a log
-    // throws its bark - not of the block's top face or its name.
-    const float layer = static_cast<float>(models_.render(block).particleLayer);
-    // The game's cells: each of the 64 quarter cells in turn (i * count / 64 steps, so "decreased" keeps them spread over the block), the
-    // particle at the cell's middle and thrown along the cell's offset from the block's middle.
-    for (int i = 0; i < 64; ++i) {
-        if ((i * count) / 64 == ((i + 1) * count) / 64) continue;
-        const int cx = i & 3, cy = (i >> 2) & 3, cz = i >> 4;
-        const float fx = static_cast<float>(cx) / 4.0f + 0.125f, fy = static_cast<float>(cy) / 4.0f + 0.125f, fz = static_cast<float>(cz) / 4.0f + 0.125f;
-        BlockBit bit;
-        bit.pos = {static_cast<float>(x) + fx, static_cast<float>(y) + fy, static_cast<float>(z) + fz};
-        // Particle: the offset, then a random +/-0.4 on each axis.
-        bit.velocity = {(fx - 0.5f) + (bitRandom() - 0.5f) * 0.8f, (fy - 0.5f) + (bitRandom() - 0.5f) * 0.8f, (fz - 0.5f) + (bitRandom() - 0.5f) * 0.8f};
-        // Particle: the life is 4 / (0.1 to 1) ticks, so between a fifth of a second and two (TerrainParticle keeps the full opacity to the end).
-        bit.maxLife = (4.0f / (bitRandom() * 0.9f + 0.1f)) / 20.0f;
-        bit.life = bit.maxLife;
-        bit.size = 0.05f;  // (TextureSheetParticle's quad size of 0.1, halved by TerrainParticle)
-        bit.u0 = std::floor(bitRandom() * 4.0f) * 0.25f;
-        bit.v0 = std::floor(bitRandom() * 4.0f) * 0.25f;
-        bit.layer = layer;
-        bit.tint = {0.6f, 0.6f, 0.6f};  // (TerrainParticle: the picture dimmed to 60%)
-        bits_.push_back(bit);
-    }
 }
 
 void WorldRenderer::setSkyElements(bool sky, bool sun, bool moon, bool stars) {

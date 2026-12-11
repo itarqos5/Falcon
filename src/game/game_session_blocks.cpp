@@ -178,7 +178,11 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     // Video Settings' Particles: the particles of a broken block, taken from the model's own particle picture (64 for a full
     // cube; Decreased keeps a few, Minimal none). On a server that event comes with the server's answer, so it is not done twice here.
     const int bits = services_.options.particles == ParticleStatus::All ? 64 : services_.options.particles == ParticleStatus::Decreased ? 21 : 0;
-    if (!remote_) renderer_.spawnBlockBits(x, y, z, broken, bits);
+    if (!remote_ && bits > 0) {
+        // The particle engine throws them: the block's own "particle" picture (a grass block throws dirt, a log its bark), dimmed to 60% (TerrainParticle).
+        const std::array<float, 3> dim{0.6f, 0.6f, 0.6f};
+        particles_.spawnBlockBits(x, y, z, static_cast<int>(models_.render(broken).particleLayer), dim, bits);
+    }
     if (!survival || remote_ || !gameRuleOn("block_drops")) return;  // (on a server the loot is the server's)
     const ItemStack tool = inventory_.selectedItem();
     collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
