@@ -113,7 +113,12 @@ std::string usageText() {
            "  --connect <host[:port]> join a server (one that does not check accounts) at start-up; --username <name> says who as\n"
            "  --drop-from <blocks>    Lift the player that far once the world is ready and let them fall (to test fall damage)\n"
            "  --vitals <h>,<f>,<l>,<p>  What the survival bars show: health (20 = full), food (20), level, progress 0..1 (for screenshots)\n"
+           "  --title <t>[|<sub>][@<in>,<stay>,<out>]  The big text over the HUD once the world is open, and its times in ticks (default 10,70,20)\n"
+           "  --actionbar <text>      The line above the hotbar once the world is open; it lasts sixty ticks (for screenshots)\n"
+           "  --bossbar <id>:<p>[:<colour>[:<style>]]  A bar at the top of the screen: progress 0..1, colour pink/blue/red/green/yellow/purple/white,\n"
+           "                          style progress/notched_6/notched_10/notched_12/notched_20 (repeatable; for screenshots)\n"
            "  --effect <id>[,<s>[,<level>]]  Put a status effect on the player at start-up (regeneration, speed ...), for screenshots and tests\n"
+           "  --particles <name>:<n>:<s>  Burst <n> of the game's <name> particles in front of the player for <s> seconds (flame:40:4), for screenshots\n"
            "  --hurt <type>:<n>@<s>   Damage every mob of that type when <s> seconds are up (repeatable; ender_dragon:100@6)\n"
            "  --time <ticks>          The time of day once the world is ready (0 sunrise, 6000 noon, 18000 midnight); the clock stops there (for screenshots)\n"
            "  --weather <kind[:ticks]>  The weather once the world is ready: clear, rain or thunder, for that many ticks (for screenshots; the rain then runs\n"
@@ -305,8 +310,59 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
                 from = comma + 1;
             }
             o.vitals = values;
+        } else if (arg == "--title") {  // TITLE[|SUBTITLE][@FADEIN,STAY,FADEOUT], for a screenshot of the big text (the times are ticks)
+            const std::string v = nextValue(i, argc, argv);
+            ScriptedTitle title;
+            std::string text = v;
+            if (const auto at = text.rfind('@'); at != std::string::npos) {
+                const std::string times = text.substr(at + 1);
+                text.erase(at);
+                int values[3] = {10, 70, 20};
+                std::size_t from = 0;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const std::size_t comma = times.find(',', from);
+                    if (comma == std::string::npos && k + 1 < 3) throw std::invalid_argument("--title expects TITLE[|SUBTITLE][@FADEIN,STAY,FADEOUT], got " + v);
+                    values[k] = std::stoi(times.substr(from, comma == std::string::npos ? std::string::npos : comma - from));
+                    from = comma + 1;
+                }
+                title.fadeIn = values[0];
+                title.stay = values[1];
+                title.fadeOut = values[2];
+            }
+            const auto bar = text.find('|');
+            title.title = text.substr(0, bar);
+            if (bar != std::string::npos) title.subtitle = text.substr(bar + 1);
+            o.title = std::move(title);
+        } else if (arg == "--actionbar") {  // the line above the hotbar, for a screenshot
+            o.actionBar = nextValue(i, argc, argv);
+        } else if (arg == "--bossbar") {  // ID:PROGRESS[:COLOUR[:STYLE]], for a screenshot of one bar or a stack of them
+            const std::string v = nextValue(i, argc, argv);
+            std::vector<std::string> parts;
+            for (std::size_t from = 0; from <= v.size();) {
+                const std::size_t colon = v.find(':', from);
+                parts.push_back(v.substr(from, colon == std::string::npos ? std::string::npos : colon - from));
+                if (colon == std::string::npos) break;
+                from = colon + 1;
+            }
+            if (parts.size() < 2 || parts.size() > 4 || parts[0].empty()) throw std::invalid_argument("--bossbar expects ID:PROGRESS[:COLOUR[:STYLE]], got " + v);
+            ScriptedBossBar bar;
+            bar.id = parts[0];
+            bar.progress = std::stof(parts[1]);
+            if (parts.size() > 2) {
+                BossBarColor color;
+                if (!parseBossBarColor(parts[2], color)) throw std::invalid_argument("--bossbar: no colour called " + parts[2]);
+                bar.color = bossBarColorNumber(color);
+            }
+            if (parts.size() > 3) {
+                BossBarStyle style;
+                if (!parseBossBarStyle(parts[3], style)) throw std::invalid_argument("--bossbar: no style called " + parts[3]);
+                bar.style = bossBarStyleNumber(style);
+            }
+            o.bossBars.push_back(std::move(bar));
         } else if (arg == "--effect") {  // for screenshots of the effect icons: --effect regeneration,30,1 (30 seconds at level II; the time defaults to 30, the level to I)
             o.effects.push_back(nextValue(i, argc, argv));
+        } else if (arg == "--particles") {  // for screenshots of the particle engine: --particles flame:40:4 (40 a frame in front of the player, for 4 seconds)
+            o.particles = nextValue(i, argc, argv);
         } else if (arg == "--time") {
             o.dayTime = std::stoll(nextValue(i, argc, argv));
         } else if (arg == "--weather") {  // --weather clear|rain|thunder[:TICKS]: the state the world is put in once it is ready (for screenshots of the rain)

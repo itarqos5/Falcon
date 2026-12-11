@@ -34,3 +34,6 @@ void testAnimals();
 void testWeather();
 void testDispensers();
 void testXpOrbs();
+void testDisplays();
+void testParticles();
+void testOverlays();

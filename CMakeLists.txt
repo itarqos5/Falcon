@@ -423,6 +423,7 @@ add_library(falcon_core
     src/world/minecart.cpp
     src/world/item_entity.cpp
     src/world/xp_orb.cpp
+    src/world/display.cpp
     src/world/day_cycle.cpp
     src/world/weather.cpp
     src/world/mob.cpp
@@ -462,6 +463,7 @@ add_library(falcon_core
     src/render/world_renderer.cpp
     src/render/lod_renderer.cpp
     src/render/sprite_renderer.cpp
+    src/render/particle_system.cpp
     src/world/server_list.cpp
     src/worldgen/random.cpp
     src/worldgen/json_tree.cpp
@@ -534,6 +536,7 @@ add_library(falcon_core
     src/game/command_tree.cpp
     src/game/game_commands.cpp
     src/game/game_rules.cpp
+    src/game/overlays.cpp
     src/game/creative_tabs.cpp
     src/game/creative_inventory.cpp
     src/game/item_names.cpp
@@ -559,6 +562,7 @@ add_library(falcon_core
     src/game/game_session_effects.cpp
     src/game/game_session_weather.cpp
     src/game/game_session_render.cpp
+    src/game/game_session_displays.cpp
     src/game/fps_test.cpp
     src/game/game_session_debug.cpp
     src/game/game_session_mods.cpp

@@ -177,6 +177,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_) {
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
+    // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
+    // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
+    particles_.init();
+    particles_.setResources(&resources_);
+    particles_.setLightSource([this](int x, int y, int z, int& sky, int& block) { renderer_.lightAtWithCarried(x, y, z, sky, block); });
     // What Falcon's own mods may reach of this world (mods/wasm/): the same things the VM mods are given, and the three that write (a block, an item dropped, chat).
     if (services_.wasmMods) services_.wasmMods->setBridge(wasmBridge());
     enchantmentSeed_ = static_cast<int>(rng_());  // (a new world's enchanting seed; the save carries it from then on)
@@ -772,6 +777,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     openTestAnimals();
     testDispenser();
     wearTestItem();
+    spawnTestDisplays();
     const int distance = renderDistance();
     renderer_.setBrightness(effectiveGamma());  // (night vision lifts the Brightness option to its maximum, blindness takes it away)
     renderer_.setEffectLight(hasEffect("night_vision") ? 1.0f : 0.0f, effectLightScale());
@@ -916,6 +922,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
     if (active || keepTicking) tickPlayer(frameSeconds, active);  // (a pinned camera, for screenshots, freezes the player, not the world)
     if (active || keepTicking) tickHud(frameSeconds);
+    tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does
         lastSaveTicks_ = playerAgeTicks_;
         save();

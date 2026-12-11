@@ -190,6 +190,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderFishingRod(cam);
         renderPotions(camPos);
         renderTestMobs(camPos);
+        renderDisplays(camPos);  // the block, item and text displays, and the entities a mod spawned
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);
@@ -287,6 +288,13 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         }
     };
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);
+    // The particles over the finished world and under the hand, where the game draws its ParticleEngine: the frame is drawn between the tick it is on and the
+    // next one (partialTick_), sorted back to front and blended over the water and glass as well as the stone (they are drawn after every layer of the world).
+    if (ready_) {
+        particles_.setBrightness(effectiveGamma());
+        const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
+        particles_.render(renderer_.viewProjection(), camPos, cameraFogColor, cameraFogRange, models_.pictures(), renderer_.lightmapTexture(), static_cast<float>(partialTick_));
+    }
     if (ready_ && target_) renderer_.drawSelection(cam, framebufferWidth, framebufferHeight, target_->x, target_->y, target_->z);
     if (ready_ && digPos_ && destroyStage(digProgress_) >= 0) renderer_.drawBreakOverlay(cam, framebufferWidth, framebufferHeight, (*digPos_)[0], (*digPos_)[1], (*digPos_)[2], destroyStage(digProgress_));
     if (ready_ && (showHitboxes_ || showChunkBorders_)) renderer_.drawDebugLines(cam, framebufferWidth, framebufferHeight, debugGizmos());  // (after the entities: the lines are not drawn into the depth)
@@ -513,7 +521,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     drawFireOverlay(g, guiWidth, guiHeight);
     drawPortalOverlay(g, guiWidth, guiHeight);
     drawSpyglassOverlay(g, guiWidth, guiHeight);
-    drawBossBar(g, guiWidth, guiHeight);
+    drawBossBars(g, guiWidth, guiHeight);
 
     // F1 hides the crosshair and the hotbar (the debug screen stays, which is what people take screenshots with).
     if (!hudHidden_ && !usingSpyglass_) {
@@ -531,6 +539,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
             }
         }
         if (info_.gameType != 3) drawHotbar(g, guiWidth, guiHeight);  // (a spectator has no hotbar: no inventory)
+        drawActionBar(g, guiWidth, guiHeight);  // the server's or a mod's line just over the hotbar
         if (survivalBars()) drawSurvivalBars(g, guiWidth, guiHeight);
         drawEffectIcons(g, guiWidth);
         drawNameTags(g, guiWidth, guiHeight, camera());

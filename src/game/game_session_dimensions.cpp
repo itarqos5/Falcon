@@ -68,6 +68,7 @@ void GameSession::stashDimension() {
     DimensionState& dim = dims_[static_cast<std::size_t>(dimension_)];
     dim.items = itemEntities_.items();
     dim.orbs = xpOrbs_.orbs();
+    dim.displays = displays_.all();  // (a display belongs to the level it was summoned in, as the game's entities do)
     dim.boats = savedBoats();
     dim.minecarts = savedMinecarts();
     dim.hangings = savedHangings();
@@ -92,6 +93,7 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     if (dim.containers.type != NbtTag::Type::Compound) storages_.clear();
     for (const ItemEntity& item : dim.items) itemEntities_.items().push_back(item);
     xpOrbs_.setOrbs(dim.orbs);
+    displays_.setDisplays(dim.displays);
     loadBoats(dim.boats);
     loadMinecarts(dim.minecarts);
     loadHangings(dim.hangings);
@@ -112,6 +114,7 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     world.skylight = dimension != 1;
     world.lods = dimension == 0;
     renderer_.enterDimension(std::move(world));
+    particles_.clear();  // (they belonged to the dimension that was just left)
     renderer_.setEdits(dim.edits);
     edits_ = dim.edits;  // (the world's edits as far as the rest of the session goes: the debug screen, the saving)
     player_.setPosition(x, y, z);

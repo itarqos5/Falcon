@@ -599,10 +599,20 @@ int Client::run() {
     bool testRailsLaid = false;
     bool testMinecartSpawned = false;
     std::optional<std::array<float, 4>> pendingVitals = options_.vitals;
+    // What a mod would put over the HUD, for screenshots of it: the big text, the action bar line and the boss bars (--title, --actionbar, --bossbar).
+    std::optional<ScriptedTitle> pendingTitle = options_.title;
+    std::optional<std::string> pendingActionBar = options_.actionBar;
+    std::vector<ScriptedBossBar> pendingBossBars = options_.bossBars;
     std::vector<std::string> pendingEffects = options_.effects;  // --effect (applied once the world is ready)
     std::optional<long long> pendingTime = options_.dayTime;
     std::optional<std::string> pendingWeather = options_.weather;
     std::optional<double> pendingDropFrom = options_.dropFrom;
+    std::optional<std::string> pendingParticles = options_.particles;  // --particles NAME:COUNT:SECONDS
+    std::string particleName;                                          // the burst the aid is putting in front of the player just now
+    int particleCount = 0;
+    double particlesLeft = 0.0;                                        // seconds of the burst still to come
+    double particleLogAge = 0.0;                                       // (its line in the log, once a second)
+    bool particlesUsed = false;
     navigator.setHoldShift(options_.holdShift);
     bool leftWorld = false;  // a world was played and then quit (a --capture run then no longer waits for one)
     services.startWorld = [&worldToStart](const std::string& folder) { worldToStart = folder; };
@@ -1114,6 +1124,19 @@ int Client::run() {
             session->setVitals(vitals);
             pendingVitals.reset();
         }
+        if (session != nullptr && session->ready() && !pendingBossBars.empty()) {  // --bossbar ID:PROGRESS[:COLOUR[:STYLE]]
+            for (const ScriptedBossBar& bar : pendingBossBars) {
+                session->overlays().addBossBar(bar.id, bar.id, bar.progress, bossBarColorFromNumber(bar.color), bossBarStyleFromNumber(bar.style));
+            }
+            pendingBossBars.clear();
+        }
+        if (session != nullptr && session->ready() && pendingActionBar) {  // --actionbar TEXT: shown again once its three seconds are up, so a capture at any moment has it (the title is not: its fade is what a capture is for)
+            if (!session->overlays().actionBar().visible()) session->overlays().showActionBar(*pendingActionBar);
+        }
+        if (session != nullptr && session->ready() && pendingTitle) {  // --title TITLE[|SUBTITLE][@FADEIN,STAY,FADEOUT]
+            session->overlays().showTitle(pendingTitle->title, pendingTitle->subtitle, pendingTitle->fadeIn, pendingTitle->stay, pendingTitle->fadeOut);
+            pendingTitle.reset();
+        }
         if (session != nullptr && session->ready() && !pendingEffects.empty()) {  // --effect ID[,SECONDS[,AMPLIFIER]]
             for (const std::string& spec : pendingEffects) {
                 std::string id = spec;
@@ -1133,6 +1156,45 @@ int Client::run() {
         if (session != nullptr && session->ready() && pendingTime) {  // --time
             session->setDayTime(*pendingTime, true);
             pendingTime.reset();
+        }
+        if (session != nullptr && session->ready() && pendingParticles) {  // --particles NAME:COUNT:SECONDS
+            const std::string spec = *pendingParticles;
+            const auto first = spec.find(':');
+            const auto second = first == std::string::npos ? std::string::npos : spec.find(':', first + 1);
+            if (first == std::string::npos || second == std::string::npos || first == 0) {
+                falcon::log::line("--particles: expected NAME:COUNT:SECONDS, got '%s'\n", spec.c_str());
+            } else {
+                particleName = spec.substr(0, first);
+                particleCount = std::max(1, std::atoi(spec.substr(first + 1, second - first - 1).c_str()));
+                particlesLeft = std::atof(spec.substr(second + 1).c_str());
+                particlesUsed = true;
+                // (Read once here: a name this game's assets do not have would otherwise be a burst of nothing and a silent screenshot.)
+                if (!session->particles().hasSprites(particleName)) falcon::log::line("--particles: no particles/%s.json in these assets\n", particleName.c_str());
+            }
+            pendingParticles.reset();
+        }
+        if (session != nullptr && session->ready() && particlesLeft > 0.0) {
+            // The burst goes where the camera looks, three blocks out, a little spread, and lives the second the engine gives it: what a screenshot and a
+            // numeric picture diff of the particle engine need (a plume that is there for the frame and gone a second later).
+            const Player& player = session->player();
+            const std::array<double, 3> eye = player.eye();
+            const double yaw = static_cast<double>(player.yaw) * 0.017453292519943295, pitch = static_cast<double>(player.pitch) * 0.017453292519943295;
+            const std::array<double, 3> forward = {-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+            session->particles().spawn(particleName, eye[0] + forward[0] * 2.5, eye[1] + forward[1] * 2.5 + 0.5, eye[2] + forward[2] * 2.5, forward[0] * 0.02,
+                                       forward[1] * 0.02 + 0.05, forward[2] * 0.02, particleCount, 0.35f, 0.03f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}, true);
+            particlesLeft -= frameMillis / 1000.0;
+        }
+        if (session != nullptr && (particlesUsed || std::getenv("FALCON_PARTICLE_LOG") != nullptr)) {  // (the log a capture is checked against: the count rises and falls)
+            particleLogAge += frameMillis / 1000.0;
+            if (particleLogAge >= 1.0 || (particlesUsed && particlesLeft <= 0.0 && session->particles().count() == 0)) {
+                particleLogAge = 0.0;
+                if (particlesUsed && particlesLeft <= 0.0 && session->particles().count() == 0) {
+                    particlesUsed = false;  // (the last line said they are all gone)
+                    falcon::log::line("particles: 0 alive, the burst is over\n");
+                } else {
+                    falcon::log::line("particles: %zu alive (%.1f s of the burst left)\n", session->particles().count(), particlesLeft);
+                }
+            }
         }
         if (session != nullptr && session->ready() && pendingWeather) {  // --weather clear|rain|thunder[:ticks]
             std::string kind = *pendingWeather;

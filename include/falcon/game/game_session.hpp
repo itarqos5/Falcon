@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <utility>
 
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/game/advancements.hpp"
@@ -12,6 +13,7 @@
 #include "falcon/game/screen_services.hpp"
 #include "falcon/game/hotbar_hud.hpp"
 #include "falcon/game/mining.hpp"
+#include "falcon/game/overlays.hpp"
 #include "falcon/game/survival_hud.hpp"
 #include "falcon/net/multiplayer_client.hpp"
 #include "falcon/game/world_sounds.hpp"
@@ -20,6 +22,7 @@
 #include "falcon/platform/system_info.hpp"
 #include "falcon/game/remote_menu.hpp"
 #include "falcon/render/mob_renderer.hpp"
+#include "falcon/render/particle_system.hpp"
 #include "falcon/render/player_body.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/world/minecart.hpp"
@@ -31,6 +34,7 @@
 #include "falcon/world/world_save.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/xp_orb.hpp"
+#include "falcon/world/display.hpp"
 #include "falcon/world/mob.hpp"
 #include "falcon/platform/window.hpp"
 #include "falcon/render/block_icons.hpp"
@@ -113,6 +117,12 @@ public:
 
     // The chat log and history. The chat screen draws it focused and adds to it; the HUD draws it faded.
     [[nodiscard]] ChatComponent& chat() { return chat_; }
+
+    // ---- what is drawn over the HUD (game/overlays.hpp) ----
+    // The big title and subtitle, the action bar line above the hotbar, and the boss bars at the top: a mod (and a server) sets them here and the HUD
+    // draws them. They run on the client's own 20 ticks a second, while a menu is open too (Gui.tick), which is the tick a mod is given as well.
+    [[nodiscard]] Overlays& overlays() { return overlays_; }
+    [[nodiscard]] const Overlays& overlays() const { return overlays_; }
     // Handles a line the player typed into the chat: remembers it, then shows it (a "/..." is treated as a command).
     void chatInput(const std::string& text);
     // Plays on a server instead of in a world of this computer (the server must not check accounts: online-mode=false). False and `error` when it cannot be reached.
@@ -178,6 +188,8 @@ public:
 
     [[nodiscard]] Player& player() { return player_; }
     [[nodiscard]] WorldRenderer& renderer() { return renderer_; }
+    // The particles of this world: what a mod asks for a burst of them (ParticleSystem::spawn, the game's ParticleEngine.add).
+    [[nodiscard]] ParticleSystem& particles() { return particles_; }
     [[nodiscard]] const std::optional<BlockHit>& target() const { return target_; }
 
     // ---- items ----
@@ -277,6 +289,20 @@ public:
     [[nodiscard]] ItemEntities& itemEntities() { return itemEntities_; }
     // The experience orbs lying in the world (world/xp_orb.hpp).
     [[nodiscard]] XpOrbs& xpOrbs() { return xpOrbs_; }
+
+    // ---- displays (world/display.hpp): block, item and text displays, and the generic entity a mod spawns ----
+    // Puts a display in the world and gives it an id (the one on the display passed in is replaced). Nothing here is saved: a display lives
+    // while the game runs, and a mod that wants its displays back is the one that has to spawn them again.
+    int spawnDisplay(Display display) { return displays_.spawn(std::move(display)).id; }
+    // Display.updateData by id: the new payload and transformation, eased from what is drawn now over the ticks it asks for. The position stays
+    // (move() is the display's other half). False for an id that is not there.
+    bool updateDisplay(int id, Display display) { return displays_.update(id, std::move(display)); }
+    bool moveDisplay(int id, double x, double y, double z) { return displays_.move(id, x, y, z); }
+    bool removeDisplay(int id) { return displays_.remove(id); }
+    void clearDisplays() { displays_.clear(); }
+    [[nodiscard]] const std::vector<Display>& displays() const { return displays_.all(); }
+    [[nodiscard]] Display* findDisplay(int id) { return displays_.find(id); }
+
     // The mobs of this world (null on a server: its mobs are the server's).
     [[nodiscard]] Mobs* mobSim() { return mobSim_.get(); }
     // Punches every mob of one type for `amount` (--hurt): the covered-up frames are cleared first, so a script can land one blow after
@@ -374,6 +400,8 @@ private:
     void drawFireOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
     // The 20 ticks a second of the HUD (the fading name of the held item).
     void tickHud(double seconds);
+    // The 20 ticks a second of what is drawn over the HUD (the title's and the action bar's countdowns); these run while a menu is open too, as Gui.tick does.
+    void tickOverlays(double seconds);
     // ---- world sounds ----
     // Plays a sound of the world; `at` (a place in the world) makes it fade with the distance from the player's head (linear, over 16 blocks).
     void playWorldSound(const std::string& event, SoundSource source, float volume, float pitch, const std::array<double, 3>* at = nullptr);
@@ -542,6 +570,15 @@ private:
     [[nodiscard]] std::vector<SavedBoat> savedBoats() const;
     void loadBoats(const std::vector<SavedBoat>& boats);
 
+    // ---- displays (game_session_displays.cpp) ----
+    // One game tick of the displays: Display.interpolateDisplay's clock runs down, and a mod entity's own tick is called.
+    void tickDisplays();
+    // The displays of this frame, for the pass that runs after the terrain and before the see-through blocks: a block state's model or an
+    // item's, placed by the display's transformation, and a text display's glyphs on a billboard of the font's own atlas.
+    void renderDisplays(const std::array<double, 3>& camPos);
+    // FALCON_TEST_DISPLAYS (a test aid): one of each kind three blocks in front of the player, once the world is ready.
+    void spawnTestDisplays();
+
     // ---- minecarts put down in a world of this computer (game_session_minecarts.cpp) ----
     struct LocalMinecart {
         MinecartBody body;
@@ -661,6 +698,7 @@ private:
         NbtTag mobs, containers;
         std::vector<ItemEntity> items;
         std::vector<XpOrb> orbs;
+        std::vector<Display> displays;  // the displays belong to the level they were summoned in, as the game's entities do
         std::vector<SavedBoat> boats;
         std::vector<SavedMinecart> minecarts;
         std::vector<SavedHanging> hangings;
@@ -703,7 +741,8 @@ private:
     void makeExitPortal(bool active);
     void drawPortalOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
     void drawSpyglassOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
-    void drawBossBar(GuiGraphics& g, int guiWidth, int guiHeight);
+    // Every boss bar at the top of the screen, the Ender Dragon's own fight among them (BossHealthOverlay.render).
+    void drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight);
     void tickPortal();
     void tickDragonFight();
     void attackMob(int id);  // the player hits a mob: the damage the held item and the attack cooldown give, the knockback, the sounds
@@ -734,8 +773,7 @@ private:
     void wasmModKeyEvent(const KeyId& key, bool pressed);
     [[nodiscard]] wasm::ModBridge wasmBridge();
     // The mods, unless one is already running: a host call that comes back to the world (a mod placing a block, say) must not deliver an event into it again.
-    [[nodiscard]] wasm::ModHost* wasmMods();
-    void tickTime();  // the clock: a tick of the day, unless the game rule advance_time is off
+    [[nodiscard]] wasm::ModHost* wasmMods();    void tickTime();  // the clock: a tick of the day, unless the game rule advance_time is off
     void tickWeather();  // the weather: a tick of the cycle (unless advance_weather is off), the eased levels, the bolts and the rain's sound (game_session_weather.cpp)
     // The y of the highest block of a column that is not air (kMinY - 1 for a column of nothing, or one that is not loaded): where a bolt comes
     // down, and the ground a strike sets fire to.
@@ -759,9 +797,10 @@ private:
     [[nodiscard]] int entityUnderCrosshair(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
     void drawNameTags(GuiGraphics& g, int guiWidth, int guiHeight, const Camera& cam);
     void drawPlayerList(GuiGraphics& g, int guiWidth);
-    // The server's sidebar (Gui.renderScoreboardSidebar) and its big text (Gui.renderTitle).
+    // The server's sidebar (Gui.renderScoreboardSidebar), its big text (Gui.renderTitle) and the action bar line (Gui.renderOverlayMessage).
     void drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight);
     void drawTitles(GuiGraphics& g, int guiWidth, int guiHeight);
+    void drawActionBar(GuiGraphics& g, int guiWidth, int guiHeight);
     // A flint and steel or a fire charge used on a block (TNT goes off, a campfire or candle lights, else a fire starts next to it). True if it did something.
     bool useFireStarter(const std::string& item, const BlockHit& hit);
     void interact(double dt, bool active);
@@ -804,6 +843,7 @@ private:
     // on their own for that.
     std::shared_ptr<const worldgen::BiomeRegistry> remoteBiomes_;
     WorldRenderer renderer_;
+    ParticleSystem particles_;  // the particles of this world (render/particle_system.hpp), ticked with it and drawn over it
     Player player_;
 
     Inventory inventory_;
@@ -823,6 +863,10 @@ private:
     std::mt19937 rng_{std::random_device{}()};
     ItemEntities itemEntities_;
     XpOrbs xpOrbs_;
+    Displays displays_;
+    // A 1x1 white picture, made the first time a text display needs a background: the sprite pass draws quads with a picture, and a plain
+    // colour is a quad of this.
+    Texture2D displayQuadTexture_;
     std::array<DimensionState, 3> dims_;
     int dimension_ = 0;
     Arrival arrival_;
@@ -903,6 +947,9 @@ private:
     double systemMemoryAge_ = 1.0e9;
     bool advancedTooltips_ = false;
     int modGuiWidth_ = 427, modGuiHeight_ = 240, modFramebufferWidth_ = 854, modFramebufferHeight_ = 480;  // the window, as the mods are told of it
+    // The mod entities the displays ticked in this game tick, and the mods that own the title and the action bar line: one line each, as in the game.
+    std::vector<int> pendingModEntityTicks_;
+    std::string modTitleOwner_, modActionBarOwner_;
     bool showHitboxes_ = false;      // F3 + B
     bool showChunkBorders_ = false;  // F3 + G
     int droppedCount_ = 0;
@@ -919,11 +966,10 @@ private:
     int previousGameType_ = -1;
     bool hudHidden_ = false;
     ChatComponent chat_;
-    // The big text a server sets: Gui's title state, in seconds (Gui.setTimes takes ticks; 10, 70 and 20 of them are the default).
-    StyledText titleText_, subtitleText_;
-    bool titleShown_ = false;
-    std::chrono::steady_clock::time_point titleAt_{};
-    double titleFadeIn_ = 0.5, titleStay_ = 3.5, titleFadeOut_ = 1.0;
+    // What is drawn over the HUD: the big text, the action bar line and the boss bars (game/overlays.hpp). They tick while a menu is open too, as the
+    // game's Gui does, so a title a mod puts up does not freeze behind the pause menu.
+    Overlays overlays_;
+    double overlayTickAccumulator_ = 0.0;
     const Font* chatFont_ = nullptr;  // grabbed from the HUD's graphics, so a message can be wrapped when sent
     bool sneakLatched_ = false;   // "toggle" mode for Sneak and Sprint
     bool sprintLatched_ = false;

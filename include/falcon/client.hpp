@@ -59,6 +59,22 @@ struct ScriptedPacks {
     std::vector<std::string> ids;
     double seconds = 0.0;
 };
+// --title TITLE[|SUBTITLE][@FADEIN,STAY,FADEOUT]: the big text a mod or a server would set, for a screenshot of it. The times are ticks (the game's own
+// 10, 70 and 20 unless they are given).
+struct ScriptedTitle {
+    std::string title;
+    std::string subtitle;
+    int fadeIn = 10;
+    int stay = 70;
+    int fadeOut = 20;
+};
+// --bossbar ID:PROGRESS[:COLOR[:STYLE]]: one bar at the top of the screen, as a mod's add would make it (the id is the name shown over it too).
+struct ScriptedBossBar {
+    std::string id;
+    float progress = 0.0f;
+    int color = 0;  // BossBarColor's number: 0 pink, 1 blue, 2 red, 3 green, 4 yellow, 5 purple, 6 white
+    int style = 0;  // BossBarStyle's number: 0 the bar, 1 six notches, 2 ten, 3 twelve, 4 twenty
+};
 
 struct ClientOptions {
     std::optional<std::filesystem::path> assetsDir;  // --assets <dir>
@@ -88,7 +104,11 @@ struct ClientOptions {
     std::optional<long long> dayTime;                  // --time TICKS: the time of day (0 sunrise, 6000 noon, 18000 midnight), and the clock stops there (for screenshots)
     std::optional<std::string> weather;                // --weather clear|rain|thunder[:TICKS]: the weather the world is put in once it is ready (for screenshots)
     std::optional<std::array<float, 4>> vitals;        // --vitals HEALTH,FOOD,LEVEL,PROGRESS: what the survival bars show (health in half hearts: 20 is full)
+    std::optional<ScriptedTitle> title;                // --title TITLE[|SUBTITLE][@FADEIN,STAY,FADEOUT]: the big text over the HUD once the world is open (for screenshots)
+    std::optional<std::string> actionBar;              // --actionbar TEXT: the line above the hotbar once the world is open (for screenshots)
+    std::vector<ScriptedBossBar> bossBars;             // --bossbar ID:PROGRESS[:COLOR[:STYLE]] (repeatable): the boss bars at the top of the screen
     std::vector<std::string> effects;                  // --effect ID[,SECONDS[,AMPLIFIER]] (repeatable): a status effect put on the player at start-up (for screenshots)
+    std::optional<std::string> particles;              // --particles NAME:COUNT:SECONDS: burst that many named particles in front of the player, for that long
     std::vector<ScriptedScroll> scrolls;               // --scroll X,Y,DY@S
     std::vector<ScriptedText> typed;                   // --type TEXT@S
     std::vector<ScriptedKey> keys;                     // --key CODE@S (256 = Escape)
