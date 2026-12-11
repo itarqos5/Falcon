@@ -142,6 +142,7 @@ void Mobs::despawn(const MobTick& in) {
         const int mcx = chunkOf(fl(m.x));
         const int mcz = chunkOf(fl(m.z));
         if (in.isChunkRendered && !in.isChunkRendered(mcx, mcz)) {
+            if (m.tamed) continue;  // (a tamed animal waits where it was left for the player to come back for it)
             m.health = 0.0f;
             m.deathTime = 100;  // (gone: despawn in unrendered chunks)
             continue;
