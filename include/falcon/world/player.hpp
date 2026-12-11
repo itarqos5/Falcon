@@ -96,6 +96,11 @@ public:
     // Gliding with elytra. Before each tick the caller says whether a glider is worn and can still take a
     // Point of wear; the player keeps the glide itself. A jump in the air starts it, landing (or a ladder) ends it.
     bool gliderEquipped = false;
+    // The two effects that change the way the body falls: slow falling makes gravity 0.01 and takes the fall damage away, and levitation pulls the
+    // body up 0.05 * (level + 1) a tick (LivingEntity.getEffectiveGravity, LivingEntity.travel). The session sets both when the effects come and go;
+    // `levitation` is the amplifier, -1 while that effect is not running.
+    bool slowFalling = false;
+    int levitation = -1;
     bool fallFlying = false;
     int fallFlyTicks = 0;
     bool gliderDamageDue = false;  // set when the worn glider has lost a point of durability (every 20 ticks in the air): the caller takes it and wears the item
@@ -109,7 +114,7 @@ public:
         return d;
     }
     [[nodiscard]] bool isFallFlying() const { return fallFlying; }
-    [[nodiscard]] bool canGlide() const { return !onGround && gliderEquipped; }  // (no levitation here, and the player is never a passenger of this body)
+    [[nodiscard]] bool canGlide() const { return !onGround && gliderEquipped && levitation < 0; }  // (the game opens no wings under levitation; the player is never a passenger of this body)
     // Where the player looks as a vector.
     [[nodiscard]] std::array<double, 3> lookVector() const;
 

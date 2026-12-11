@@ -331,8 +331,10 @@ void Player::checkFallDamage(double movedY, Block landedOn) {
         } else {
             distance = fallDistance * static_cast<double>(1.0f - collisionShapes().fallDistanceReduction(landedOn));
         }
-        // Player.causeFallDamage: creative and spectator take none. LivingEntity.calculateFallDamage:
-        if (hurts && !canFly) {
+        // Player.causeFallDamage: creative and spectator take none. Slow falling and levitation take none either: the fall distance never builds up under the
+        // one (gravity is 0.01) and is thrown away under the other, so the game never hurts for a landing while they run.
+        // LivingEntity.calculateFallDamage:
+        if (hurts && !canFly && !slowFalling && levitation < 0) {
             const int damage = mthFloor((distance + 1.0E-6 - attributes.safeFallDistance) * static_cast<double>(multiplier) * attributes.fallDamageMultiplier);
             if (damage > 0) lastFallDamage = damage;
         }

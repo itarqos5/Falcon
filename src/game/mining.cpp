@@ -28,15 +28,17 @@ bool MiningRules::correctForDrops(const ItemStack& tool, Block block) const {
     return false;
 }
 
-float MiningRules::destroySpeed(const ItemStack& tool, Block block, bool onGround, bool eyesInWater) const {
+float MiningRules::destroySpeed(const ItemStack& tool, Block block, bool onGround, bool eyesInWater, float digSpeedMultiplier, float efficiencyBonus) const {
     float speed = toolSpeed(tool, block);
+    if (speed > 1.0f) speed += efficiencyBonus;  // Player.getDigSpeed: efficiency only speeds up a tool that is already faster than hands
     if (eyesInWater) speed *= 0.2f;  // the submerged mining speed attribute
     if (!onGround) speed /= 5.0f;
+    speed *= digSpeedMultiplier;  // haste and mining fatigue (Player.getDigSpeed)
     return speed;
 }
 
-float MiningRules::progressPerTick(const ItemStack& tool, Block block, bool onGround, bool eyesInWater) const {
-    return destroyProgress(hardness(block), destroySpeed(tool, block, onGround, eyesInWater), correctForDrops(tool, block));
+float MiningRules::progressPerTick(const ItemStack& tool, Block block, bool onGround, bool eyesInWater, float digSpeedMultiplier, float efficiencyBonus) const {
+    return destroyProgress(hardness(block), destroySpeed(tool, block, onGround, eyesInWater, digSpeedMultiplier, efficiencyBonus), correctForDrops(tool, block));
 }
 
 }  // namespace falcon

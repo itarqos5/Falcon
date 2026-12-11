@@ -1,6 +1,7 @@
 #include "falcon/world/player.hpp"
 #include "player_internal.hpp"
 
+#include "falcon/game/effect_rules.hpp"
 #include "falcon/world/fluids.hpp"
 
 #include <algorithm>
@@ -253,9 +254,10 @@ bool Player::tryToStartFallFlying() {
     return false;
 }
 
-// The parts of LivingEntity.travel that are not here, because the system behind them is not ported: the levitation and slow-falling effects (so the air's gravity is the plain one),
-// the dolphin's grace in water, and the 0.2 lift of walking over powder snow in leather boots (powder snow has no stand-on collision shape yet). Everything else was checked
-// against 26.3: getFrictionInfluencedSpeed's 0.6 test and 0.21600002, computeModifiedFriction, the 0.91/0.98 air drag, 0.54600006 in water, and the lava's 0.5/0.8 by depth.
+// The parts of LivingEntity.travel that are still not here, because the system behind them is not ported: the 0.2 lift of walking over powder snow in leather
+// boots (powder snow has no stand-on collision shape yet). Everything else was checked against 26.3: getFrictionInfluencedSpeed's 0.6 test and 0.21600002,
+// computeModifiedFriction, the 0.91/0.98 air drag, 0.54600006 in water, and the lava's 0.5/0.8 by depth. The levitation and slow-falling effects are here:
+// see slowFalling and levitation in player.hpp, set by the session from the effect amplifiers.
 
 // Walking, falling and creative flight.
 void Player::travelInAir(Vec3 input) {
@@ -264,8 +266,10 @@ void Player::travelInAir(Vec3 input) {
     const float friction = onGround ? computeModifiedFriction(registry.state(blockAt(below.x, below.y, below.z)).friction, static_cast<float>(attributes.frictionModifier)) : 1.0f;
     const Vec3 v = handleRelativeFrictionAndCalculateMovement(input, friction);
     double ny = v.y;
+    // LivingEntity.getEffectiveGravity: slow falling makes the fall a hundredth of the usual, so the body drifts down.
+    const double gravity = effectGravity(attributes.gravity, slowFalling);
     if (level_->isLoaded(below.x, below.z)) {
-        ny -= attributes.gravity;
+        ny -= gravity;
     } else if (y > static_cast<double>(kMinY)) {
         ny = -0.1;  // the ground has not arrived yet: sink slowly
     } else {
@@ -278,6 +282,8 @@ void Player::travelInAir(Vec3 input) {
     vx = v.x * static_cast<double>(horizontal);
     vy = ny * static_cast<double>(vertical);
     vz = v.z * static_cast<double>(horizontal);
+    // LivingEntity.travel: levitation pulls the vertical speed toward its lift (0.05 * (level + 1) a tick) a fifth of the way each tick, after the move.
+    if (levitation >= 0) vy += (effectLevitationLift(levitation) - vy) * 0.2;
 }
 
 Player::Vec3 Player::fluidFallingAdjustedMovement(double gravity, bool falling, Vec3 v) const {
@@ -340,7 +346,8 @@ void Player::travelInLava(Vec3 input, double gravity, bool falling, double yBefo
 void Player::travelInFluid(Vec3 input) {
     const bool falling = vy <= 0.0;
     const double yBefore = y;
-    const double gravity = attributes.gravity;
+    // (LivingEntity.getEffectiveGravity applies in the fluids too: slow falling keeps a swimmer from sinking fast.)
+    const double gravity = effectGravity(attributes.gravity, slowFalling);
     if (inWater) {
         travelInWater(input, gravity, falling, yBefore);
     } else {

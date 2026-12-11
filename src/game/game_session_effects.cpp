@@ -1,12 +1,20 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
+#include "falcon/game/effect_rules.hpp"
+
 #include <algorithm>
 #include <cmath>
 
 // GameSession: the status effects on the player. Eating a golden apple or drinking a potion gives them (the consumable component's on_consume_effects, read into the
-// item's data), a hand-made one can be given with --effect, and each tick they count down and do what they do. The ones that only change how the world looks or sounds
-// (night vision, invisibility, blindness, nausea, darkness, glowing, levitation and the rest of the movement ones) are kept and shown with an icon but nothing else yet.
+// item's data), a hand-made one can be given with --effect, and each tick they count down and do what they do.
+//
+// Done: speed, slowness and jump boost (the movement attributes), strength (the attack damage), haste and mining fatigue (the dig speed), regeneration, poison,
+// wither, hunger, absorption, instant health, instant damage, saturation, resistance, fire resistance, water breathing (drowning), health boost (the hearts),
+// levitation and slow falling (the fall, in Player::travelInAir), dolphin's grace (water movement), night vision, blindness and darkness (the light and the fog),
+// invisibility (the body in third person) and luck (the loot tables' weights).
+// Kept and shown with an icon but doing nothing yet: nausea, glowing, conduit power, hero of the village, breath of the nautilus, bad omen, trial omen, raid omen,
+// infested, oozing, weaving, wind charged, weakness and the rest of the game's 40.
 
 namespace falcon {
 
@@ -74,6 +82,9 @@ int GameSession::effectAmplifier(const std::string& id) const {
 
 // The attributes an effect changes, worked out from the player's own each time one comes or goes (LivingEntity.onEffectUpdated recomputes the modifiers).
 // Movement speed is multiplied: +20% a level of Speed, -15% a level of Slowness (the game's own multiply_total modifiers); Jump Boost adds 0.1 a level.
+// Dolphin's Grace is WATER_MOVEMENT_EFFICIENCY set to 1 (the "effect.dolphins_grace" modifier, ADD_VALUE), which is what lets a swimmer keep their speed
+// under water; Health Boost is MAX_HEALTH +4 a level, so the hearts go up and, when it ends, the game takes off whatever was above the new maximum.
+// Levitation and slow falling are not attributes: the session hands them to the body, which does the falling.
 void GameSession::applyEffectAttributes() {
     const int speed = effectAmplifier("speed");
     const int slow = effectAmplifier("slowness");
@@ -83,6 +94,39 @@ void GameSession::applyEffectAttributes() {
     if (slow >= 0) movement *= 1.0 - 0.15 * (slow + 1);
     player_.attributes.movementSpeed = movement;
     player_.attributes.jumpStrength = baseJumpStrength_ + (jump >= 0 ? 0.1 * (jump + 1) : 0.0);
+    player_.attributes.waterMovementEfficiency = hasEffect("dolphins_grace") ? 1.0 : 0.0;
+    player_.slowFalling = hasEffect("slow_falling");
+    player_.levitation = effectAmplifier("levitation");
+    vitals_.maxHealth = effectMaxHealth(effectAmplifier("health_boost"));
+    vitals_.health = std::min(vitals_.health, vitals_.maxHealth);
+}
+
+// Player.getDigSpeed's two effects: haste 1 + 0.2 a level, then mining fatigue's own table. MiningRules does the multiplying, so that it stays a question of
+// the tool and the block and never has to know who is digging.
+float GameSession::digSpeedMultiplier() const {
+    return effectDigSpeedMultiplier(effectAmplifier("haste"), effectAmplifier("mining_fatigue"));
+}
+
+// The Brightness option with the two effects that change it: night vision pushes it to its maximum (NightVisionMobEffect, which is how the game makes the light
+// map stop being dark at all), blindness takes it away. Darkness is not here: it dims the light and pulls the fog in (effectLightScale, see renderWorld).
+float GameSession::effectiveGamma() const {
+    if (hasEffect("night_vision")) return 1.0f;
+    if (hasEffect("blindness")) return 0.0f;
+    return static_cast<float>(services_.options.gamma);
+}
+
+// How much of its light the world keeps: 1 with nothing running, less under blindness and darkness (the game's "darken world" of LightTexture). A simplification:
+// the game darkens the light map and its screen effects separately, and the pulsing of the Warden's darkness is not modelled.
+float GameSession::effectLightScale() const {
+    float scale = 1.0f;
+    if (hasEffect("blindness")) scale = std::min(scale, 0.35f);
+    if (hasEffect("darkness")) scale = std::min(scale, 0.5f);
+    return scale;
+}
+
+// The luck the loot tables roll with (LootPoolEntryContainer.getWeight): 1 a level of Luck, 0 without it.
+float GameSession::lootLuck() const {
+    return effectLuck(effectAmplifier("luck"));
 }
 
 // The effects' own tick, once a game tick. The intervals are the game's: regeneration heals a point every 50 ticks (halved a level), poison hurts a point every 25
