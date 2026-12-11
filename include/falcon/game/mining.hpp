@@ -23,10 +23,15 @@ public:
     [[nodiscard]] float toolSpeed(const ItemStack& tool, Block block) const;
     // A block that needs no tool always is; otherwise the first rule that names the block and says (true or false) decides.
     [[nodiscard]] bool correctForDrops(const ItemStack& tool, Block block) const;
-    // The tool's speed, a fifth of it when the digger is not on the ground, another fifth with the eyes under water.
-    [[nodiscard]] float destroySpeed(const ItemStack& tool, Block block, bool onGround, bool eyesInWater) const;
+    // The tool's speed, a fifth of it when the digger is not on the ground, another fifth with the eyes under water, times `digSpeedMultiplier` (the haste and
+    // mining fatigue of the one digging, Player.getDigSpeed; 1 when there is none, so the rules stay a question of the tool and the block). `efficiencyBonus`
+    // is what the tool's efficiency adds (EnchantmentHelper.getBlockEfficiency: level * level + 1), which the game adds to a tool that is faster than bare
+    // hands before the effect's multiplier.
+    [[nodiscard]] float destroySpeed(const ItemStack& tool, Block block, bool onGround, bool eyesInWater, float digSpeedMultiplier = 1.0f,
+                                     float efficiencyBonus = 0.0f) const;
     // How much of the block one tick of digging removes (0 for an unbreakable block, enormous for hardness 0).
-    [[nodiscard]] float progressPerTick(const ItemStack& tool, Block block, bool onGround, bool eyesInWater) const;
+    [[nodiscard]] float progressPerTick(const ItemStack& tool, Block block, bool onGround, bool eyesInWater, float digSpeedMultiplier = 1.0f,
+                                       float efficiencyBonus = 0.0f) const;
     [[nodiscard]] float hardness(Block block) const { return registry_.state(block).hardness; }
 
 private:

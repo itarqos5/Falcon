@@ -2,6 +2,7 @@
 
 #include "falcon/text/language.hpp"
 #include "falcon/ui/gui_graphics.hpp"
+#include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_stack.hpp"
 
 #include <string>
@@ -16,11 +17,13 @@ namespace falcon {
 // item's own name in `defaultRgb` (its rarity colour).
 [[nodiscard]] StyledText itemNameStyled(const ItemStack& stack, const Language& language, std::uint32_t defaultRgb);
 
-// ItemStack.getTooltipLines for the lines Falcon knows: the name in the colour of its rarity; for tools and armor the
+// ItemStack.getTooltipLines for the lines Falcon knows: the name in the colour of its rarity; what an enchanting table put on it
+// ("Sharpness III", in the order the game's tooltip_order tag gives, the curses in red); for tools and armor the
 // "When in Main Hand:" attribute lines; with `advanced` (F3 + H) the item id and the durability. `extra` lines (the blue creative
-// tab names) go right after the name, like the game inserts them.
+// tab names) go right after the name, like the game inserts them. `enchantments` (may be null) is read for that order.
 [[nodiscard]] std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language& language, bool advanced,
-                                                        const std::vector<TooltipLine>& extra = {});
+                                                        const std::vector<TooltipLine>& extra = {},
+                                                        const EnchantmentRegistry* enchantments = nullptr);
 
 // 5592405 and friends: the colours the tooltip lines use (ChatFormatting).
 inline constexpr std::uint32_t kTooltipGray = 0xFFAAAAAAu;

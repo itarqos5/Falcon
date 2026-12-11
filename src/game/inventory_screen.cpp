@@ -211,7 +211,7 @@ std::vector<TooltipLine> CreativeScreen::tooltipLines(const SlotView& view) {
         }
         for (const CreativeTab* tab : tabs_->tabsContaining(stack)) extra.push_back({tabName(*tab), kTooltipBlue});
     }
-    return itemTooltipLines(stack, services_.language, session().advancedTooltips(), extra);
+    return itemTooltipLines(stack, services_.language, session().advancedTooltips(), extra, session().loadedEnchantments());
 }
 
 bool CreativeScreen::mouseClicked(double x, double y, int button) {
