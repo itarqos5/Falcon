@@ -105,6 +105,22 @@ FetchContent_Declare(miniaudio
 
 FetchContent_MakeAvailable(glfw nlohmann_json stb_image stb_image_write stb_vorbis miniaudio)
 
+# wasm3 (MIT, ~9k lines of C99): the interpreter Falcon's own mods run in (src/mods/wasm/, docs/mods/). It has no operating system interface of its own - no WASI is
+# compiled in, and a module's only imports are the "falcon" host functions - which is what makes a mod sandboxable. Only its library is used, not its command-line tool
+# (SOURCE_SUBDIR), and no machine-specific code generation (BUILD_NATIVE would put -march=native into a distributed binary).
+option(FALCON_WASM_MODS "Load WebAssembly mods (fetches the wasm3 interpreter at configure time)" ON)
+if(FALCON_WASM_MODS)
+    set(BUILD_WASI "none" CACHE STRING "" FORCE)
+    set(BUILD_NATIVE OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(wasm3
+        GIT_REPOSITORY https://github.com/wasm3/wasm3.git
+        GIT_TAG        v0.9.0
+        GIT_SHALLOW    TRUE
+        SOURCE_SUBDIR  source
+    )
+    FetchContent_MakeAvailable(wasm3)
+endif()
+
 # OpenSSL on a Mac is Homebrew's, in a prefix that is not searched by default.
 if(APPLE AND NOT OPENSSL_ROOT_DIR)
     foreach(_falcon_brew "/opt/homebrew/opt/openssl@3" "/usr/local/opt/openssl@3")
@@ -242,6 +258,11 @@ add_library(falcon_base
     src/assets/image.cpp
     src/mods/mod_info.cpp
     src/mods/optimization_mods.cpp
+    src/mods/wasm/manifest.cpp
+    src/mods/wasm/module_file.cpp
+    src/mods/wasm/runtime.cpp
+    src/mods/wasm/host_functions.cpp
+    src/mods/wasm/mod_host.cpp
     src/jvm/class_file.cpp
     src/jvm/vm.cpp
     src/jvm/interp.cpp
@@ -289,6 +310,12 @@ add_library(falcon_base
 )
 if(WIN32)
     target_link_libraries(falcon_base PRIVATE windowscodecs)  # the system's picture codecs, for the WebP pictures Modrinth serves
+endif()
+if(TARGET m3)
+    # The WebAssembly interpreter for Falcon's own mods (src/mods/wasm/). Without it the client still builds and runs: the Mods screen then says that this build has no
+    # WebAssembly runtime, and no .wasm mod is loaded (-DFALCON_WASM_MODS=OFF).
+    target_compile_definitions(falcon_base PRIVATE FALCON_HAS_WASM3=1)
+    target_link_libraries(falcon_base PRIVATE m3)
 endif()
 add_library(falcon::base ALIAS falcon_base)
 if(FALCON_VULKAN)
@@ -372,6 +399,7 @@ add_library(falcon_core
     src/resource_reloader.cpp
     src/packs/pack_repository.cpp
     src/packs/pack_selection_model.cpp
+    src/packs/server_packs.cpp
     src/world/level_summary.cpp
     src/world/new_world.cpp
     src/world/block_registry.cpp
@@ -392,9 +420,13 @@ add_library(falcon_core
     src/world/player.cpp
     src/world/player_movement.cpp
     src/world/boat.cpp
+    src/world/minecart.cpp
     src/world/item_entity.cpp
+    src/world/xp_orb.cpp
     src/world/day_cycle.cpp
+    src/world/weather.cpp
     src/world/mob.cpp
+    src/world/breeding.cpp
     src/world/mob_path.cpp
     src/world/mob_spawn.cpp
     src/world/random_ticks.cpp
@@ -408,7 +440,12 @@ add_library(falcon_core
     src/world/block_behaviours.cpp
     src/world/block_physics.cpp
     src/world/redstone.cpp
+    src/world/dispenser.cpp
     src/world/loot.cpp
+    src/world/trading.cpp
+    src/world/potions.cpp
+    src/world/enchantments.cpp
+    src/world/anvil.cpp
     src/world/chunk_cache.cpp
     src/world/lod_store.cpp
     src/world/raycast.cpp
@@ -456,6 +493,8 @@ add_library(falcon_core
     src/net/last_seen.cpp
     src/net/skin_fetcher.cpp
     src/net/server_commands.cpp
+    src/net/resource_pack.cpp
+    src/net/server_pack_downloader.cpp
     src/shaderpacks/modrinth.cpp
     src/audio/vorbis_impl.c
     src/audio/miniaudio_impl.cpp
@@ -500,15 +539,25 @@ add_library(falcon_core
     src/game/item_names.cpp
     src/game/game_session_player.cpp
     src/game/game_session_boats.cpp
+    src/game/game_session_minecarts.cpp
+    src/game/game_session_fishing.cpp
+    src/game/game_session_potions.cpp
+    src/game/game_session_hanging.cpp
     src/game/game_session_dimensions.cpp
     src/game/game_session_portals.cpp
     src/game/game_session_dragon.cpp
     src/game/game_session_buckets.cpp
+    src/game/game_session_dispensers.cpp
     src/game/game_session_remote.cpp
     src/game/game_session_blocks.cpp
     src/game/game_session_containers.cpp
+    src/game/game_session_trading.cpp
+    src/game/game_session_animals.cpp
+    src/game/game_session_enchanting.cpp
+    src/game/game_session_anvil.cpp
     src/game/game_session_use.cpp
     src/game/game_session_effects.cpp
+    src/game/game_session_weather.cpp
     src/game/game_session_render.cpp
     src/game/fps_test.cpp
     src/game/game_session_debug.cpp
@@ -535,7 +584,8 @@ add_library(falcon_core
 )
 add_library(falcon::core ALIAS falcon_core)
 if(WIN32)
-    target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi bcrypt)  # server status pings: sockets and the SRV lookup; the login of a server in online mode: RSA, AES, SHA
+    # server status pings: sockets and the SRV lookup; the login of a server in online mode: RSA, AES, SHA; a server's resource packs: the download
+    target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi bcrypt winhttp)
 elseif(APPLE)
     target_link_libraries(falcon_core PUBLIC resolv)  # the SRV lookup (res_query, in libresolv)
     # miniaudio plays through CoreAudio there, which is these frameworks; nothing else has to be installed.

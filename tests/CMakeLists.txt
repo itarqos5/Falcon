@@ -57,6 +57,16 @@ add_executable(falcon_logic_tests EXCLUDE_FROM_ALL test_logic.cpp test_logic_day
 target_sources(falcon_logic_tests PRIVATE test_logic_mob.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_random.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_end.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_hanging.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_effects.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_fishing.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_potions.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_enchanting.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_villagers.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_animals.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_weather.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_dispenser.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_xp_orbs.cpp)
 target_link_libraries(falcon_logic_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_logic_tests COMMAND falcon_logic_tests)
 
@@ -65,9 +75,16 @@ add_executable(falcon_net_tests EXCLUDE_FROM_ALL test_net_protocol.cpp)
 target_link_libraries(falcon_net_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_net_tests COMMAND falcon_net_tests)
 
+# Falcon's own mods (mods/wasm/): the manifest in a .wasm's custom section, the sandbox checks read from the bytes, and a whole mod the test builds from bytes that
+# registers a block and a key, draws a HUD line, and is switched off and on again. No game data and no graphics card; the half that runs a module is skipped when the
+# build has no WebAssembly runtime (-DFALCON_WASM_MODS=OFF).
+add_executable(falcon_mod_tests EXCLUDE_FROM_ALL test_mods_wasm.cpp)
+target_link_libraries(falcon_mod_tests PRIVATE falcon::base falcon_warnings)  # (falcon_base holds the mods and the runtime: no game code, no assets, no graphics card)
+add_test(NAME falcon_mod_tests COMMAND falcon_mod_tests)
+
 add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
-    DEPENDS falcon_tests falcon_worldgen_tests falcon_worldgen_chunk_tests falcon_item_tests falcon_world_tests falcon_net_tests falcon_lod_tests falcon_advancement_tests falcon_log_tests falcon_logic_tests falcon_jvm_tests
+    DEPENDS falcon_tests falcon_worldgen_tests falcon_worldgen_chunk_tests falcon_item_tests falcon_world_tests falcon_net_tests falcon_lod_tests falcon_advancement_tests falcon_log_tests falcon_logic_tests falcon_jvm_tests falcon_mod_tests
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     COMMENT "Running the unit tests"
     USES_TERMINAL
@@ -111,3 +128,10 @@ target_link_libraries(falcon_bench_chunks PRIVATE falcon::core falcon_warnings)
 # What the Nether's and the End's generators make (a look at the terrain without starting the game): tools/dim_probe.cpp
 add_executable(falcon_dim_probe EXCLUDE_FROM_ALL ../tools/dim_probe.cpp)
 target_link_libraries(falcon_dim_probe PRIVATE falcon::core falcon_warnings)
+
+# The resource packs a server sends: the packets that carry them, the SHA-1 a download is checked by, and the pack stack they go on
+# (no network and no graphics card).
+add_executable(falcon_net_pack_tests EXCLUDE_FROM_ALL test_net_server_packs.cpp)
+target_link_libraries(falcon_net_pack_tests PRIVATE falcon::core falcon_warnings)
+add_test(NAME falcon_net_pack_tests COMMAND falcon_net_pack_tests)
+add_dependencies(check falcon_net_pack_tests)

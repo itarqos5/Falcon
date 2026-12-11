@@ -15,6 +15,16 @@ int main() {
     testMobChase();
     testEndSpikes();
     testLegacyRandom();
+    testHangingPlacement();
+    testEffectRules();
+    testFishingBobber();
+    testBrewingPotions();
+    testEnchanting();
+    testVillagers();
+    testAnimals();
+    testWeather();
+    testDispensers();
+    testXpOrbs();
     if (g_logicFailures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_logicFailures);
         return 1;
