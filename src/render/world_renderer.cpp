@@ -400,6 +400,9 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/rain.png"))) {
         if (auto image = decodePng(*bytes); image && !image->empty()) rainTexture_ = Texture2D(*image, FilterMode::Nearest);
     }
+    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/snow.png"))) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) snowTexture_ = Texture2D(*image, FilterMode::Nearest);
+    }
     lineViewProj_ = lines_.uniform("uViewProj");
     crackViewProj_ = cracks_.uniform("uViewProj");
     crackTex_ = cracks_.uniform("uTex");

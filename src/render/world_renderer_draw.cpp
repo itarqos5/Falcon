@@ -241,7 +241,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         const std::array<float, 3> fogColor = underwater_ ? waterFogColor_ : skyState_.horizon;
         const std::array<float, 2> envFog = underwater_ ? std::array<float, 2>{waterFogStart_, waterFogEnd_} : std::array<float, 2>{envFogStart_, envFogEnd_};
         models_.uploadPending();  // the pictures the LODs use may be new
-        if (lightmapBrightness_ != brightness_ || lightmapSkyChanged()) updateLightmap();  // (the chunks below want it the same way)
+        if (lightmapStale()) updateLightmap();  // (the chunks below want it the same way)
         // (The chunks that are drawn: the circle of the render distance, and a ring round it while a zoom is up, see drawable(); the LODs are left out of as much of it as is really there.)
         lod_->render(view, camera.fov, aspect, camera.x, camera.y, camera.z, renderDistance, fogColor, envFog, lightmapTex_, drawRadius(renderDistance), playerChunkX_.load(), playerChunkZ_.load(),
                      chunkCircleReady(zoomReach_ > 0 ? renderDistance + 2 : renderDistance));
@@ -295,7 +295,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                       static_cast<float>(heldLightZ_ - kHeldLightSize / 2 - camera.z));
 
         // The light map picture (texture unit 2); made again only when the Brightness option changed.
-        if (lightmapBrightness_ != brightness_ || lightmapSkyChanged()) updateLightmap();
+        if (lightmapStale()) updateLightmap();
         gl::ActiveTexture(gl::TEXTURE0 + 2);
         gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
         gl::ActiveTexture(gl::TEXTURE0);
@@ -615,15 +615,18 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     gl::Disable(gl::BLEND);
     gl::BindVertexArray(0);
 
-    // The bits a broken block threw, and the rain: quads over the world, tested against it (a bit behind a wall is hidden) and blended into it. Drawn after the terrain, so
-    // they never appear through it.
+    // The bits a broken block threw, the rain or the snow, and a flash of lightning: quads over the world, tested against it (a bit behind a wall is hidden) and blended into it.
+    // Drawn after the terrain, so they never appear through it.
     {
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const float dt = lastFrameSeconds_ > 0.0 ? static_cast<float>(std::min(0.1, now - lastFrameSeconds_)) : 0.0f;
         lastFrameSeconds_ = now;
         const std::array<float, 3> fogColor = underwater_ ? waterFogColor_ : skyState_.horizon;
         const std::array<float, 2> fogRange = underwater_ ? std::array<float, 2>{waterFogStart_, waterFogEnd_} : std::array<float, 2>{envFogStart_, envFogEnd_};
-        const bool rainOn = rain_ && rainTexture_.id() != 0 && !underwater_;
+        // The picture the precipitation is drawn with: the game's own streaks, or its flakes where the biome under the camera is below the snow line.
+        const Texture2D& weatherTexture = snow_ && snowTexture_.id() != 0 ? snowTexture_ : rainTexture_;
+        const bool precipOn = rainLevel_ > 0.02f && weatherTexture.id() != 0 && !underwater_;
+        const bool boltOn = boltSecondsLeft_ > 0.0 && !underwater_;
         if (!shadows_.empty()) {  // the soft shadow under each mob, on the ground at its feet (drawn by the sprite shader's own blob: no picture is that)
             sprites_.begin(viewProj, fogColor, fogRange, cloudTexture_, nullptr, lightmapTex_);
             for (const std::array<double, 4>& s : shadows_) {
@@ -636,10 +639,10 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             checkWorldGl("mob shadows");
         }
         shadows_.clear();  // (the session adds them again next frame; nothing is kept when none was drawn)
-        if (!bits_.empty() || rainOn) {
+        if (!bits_.empty() || precipOn || boltOn) {
             const std::array<float, 3> right = {view.m[0], view.m[4], view.m[8]};
             const std::array<float, 3> up = {view.m[1], view.m[5], view.m[9]};
-            sprites_.begin(viewProj, fogColor, fogRange, rainOn ? rainTexture_ : cloudTexture_, &models_.pictures(), lightmapTex_);
+            sprites_.begin(viewProj, fogColor, fogRange, precipOn || (boltOn && weatherTexture.id() != 0) ? weatherTexture : cloudTexture_, &models_.pictures(), lightmapTex_);
             for (const BlockBit& b : bits_) {
                 const float s = b.size;  // (SingleQuadParticle.getQuadSize: the same size all its life)
                 const std::array<float, 3> c = {b.pos[0] - static_cast<float>(camera.x), b.pos[1] - static_cast<float>(camera.y), b.pos[2] - static_cast<float>(camera.z)};
@@ -648,7 +651,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 };
                 sprites_.quad(corner(-1.0f, -1.0f), corner(1.0f, -1.0f), corner(1.0f, 1.0f), corner(-1.0f, 1.0f), b.u0, b.v0, b.u0 + 0.25f, b.v0 + 0.25f, b.tint, 1.0f, b.layer, true);
             }
-            if (rainOn) {  // the drops round the player, out to the Weather Radius: thin streaks that fall, each in its own place
+            if (precipOn) {  // the drops (or the flakes) round the player, out to the Weather Radius: thin streaks that fall, each in its own place
                 const auto hash = [](unsigned n) {
                     n = (n ^ 61u) ^ (n >> 16);
                     n *= 9u;
@@ -658,26 +661,49 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                     return static_cast<float>(n & 0xFFFFu) / 65535.0f;
                 };
                 const float rainReach = static_cast<float>(std::max(3, rainRadius_));
-                const int drops = static_cast<int>(rainReach * rainReach * 2.2f) + 40;
+                // As many drops as the rain is strong: the level ramps from 0 to 1 over a second, so the drizzle of the first ticks is a
+                // handful of streaks and the storm is all of them.
+                const int drops = static_cast<int>((rainReach * rainReach * 2.2f + 40.0f) * rainLevel_);
+                // Snow falls slowly and drifts sideways; the rain comes down fast and straight.
+                const float fallSpeed = snow_ ? 4.0f : 16.0f;
+                const float height = snow_ ? 0.35f : 0.9f;
+                const float width = snow_ ? 0.09f : 0.055f;
                 for (int i = 0; i < drops; ++i) {
                     const float angle = hash(static_cast<unsigned>(i) * 3u + 1u) * 6.2831853f;
                     const float radius = std::sqrt(hash(static_cast<unsigned>(i) * 3u + 2u)) * rainReach;
                     const float x = static_cast<float>(camera.x) + std::cos(angle) * radius;
                     const float z = static_cast<float>(camera.z) + std::sin(angle) * radius;
-                    const float fall = std::fmod(hash(static_cast<unsigned>(i) * 3u + 3u) * 24.0f + static_cast<float>(now) * 16.0f, 24.0f);
+                    const float drift = snow_ ? std::sin(static_cast<float>(now) * 1.7f + static_cast<float>(i)) * 0.4f : 0.0f;
+                    const float fall = std::fmod(hash(static_cast<unsigned>(i) * 3u + 3u) * 24.0f + static_cast<float>(now) * fallSpeed, 24.0f);
                     const float y = static_cast<float>(camera.y) + 12.0f - fall;
-                    const float cx = x - static_cast<float>(camera.x), cz = z - static_cast<float>(camera.z);
-                    const float w = 0.055f, h = 0.9f;
-                    const std::array<float, 3> a = {cx - right[0] * w, y - static_cast<float>(camera.y), cz - right[2] * w};
-                    const std::array<float, 3> bq = {cx - right[0] * w, y - static_cast<float>(camera.y) - h, cz - right[2] * w};
-                    const std::array<float, 3> c = {cx + right[0] * w, y - static_cast<float>(camera.y) - h, cz + right[2] * w};
-                    const std::array<float, 3> d = {cx + right[0] * w, y - static_cast<float>(camera.y), cz + right[2] * w};
+                    const float cx = x - static_cast<float>(camera.x) + drift, cz = z - static_cast<float>(camera.z);
+                    const std::array<float, 3> a = {cx - right[0] * width, y - static_cast<float>(camera.y), cz - right[2] * width};
+                    const std::array<float, 3> bq = {cx - right[0] * width, y - static_cast<float>(camera.y) - height, cz - right[2] * width};
+                    const std::array<float, 3> c = {cx + right[0] * width, y - static_cast<float>(camera.y) - height, cz + right[2] * width};
+                    const std::array<float, 3> d = {cx + right[0] * width, y - static_cast<float>(camera.y), cz + right[2] * width};
                     const float u0 = static_cast<float>(i % 8) * 0.125f;
-                    sprites_.quad(a, bq, c, d, u0, 0.0f, u0 + 0.125f, 1.0f, {0.75f, 0.8f, 0.95f}, 0.4f);
+                    sprites_.quad(a, bq, c, d, u0, 0.0f, u0 + 0.125f, 1.0f, snow_ ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : std::array<float, 3>{0.75f, 0.8f, 0.95f}, 0.4f * rainLevel_);
+                }
+            }
+            if (boltOn) {  // a bolt: a bright streak from where it struck up into the cloud, fading out with the flash
+                // Seconds left, back in ticks and over the length of a flash: 1 on the frame of the strike, down to 0 as it goes out.
+                const double leftTicks = boltSecondsLeft_ * 20.0;
+                const float t = std::clamp(static_cast<float>(leftTicks / static_cast<double>(weather::kFlashTicks)), 0.0f, 1.0f);
+                boltSecondsLeft_ = std::max(0.0, boltSecondsLeft_ - static_cast<double>(dt));
+                const float bx = static_cast<float>(boltX_ - camera.x), by = static_cast<float>(boltY_ - camera.y), bz = static_cast<float>(boltZ_ - camera.z);
+                const float jitter = std::sin(static_cast<float>(now) * 40.0f) * 0.6f;  // (it flickers, as the game's bolt does)
+                for (int i = 0; i < 3; ++i) {
+                    const float w = 0.35f - 0.1f * static_cast<float>(i);
+                    const float lean = jitter * static_cast<float>(i) / 3.0f;
+                    const std::array<float, 3> a = {bx - right[0] * w + lean, by, bz - right[2] * w};
+                    const std::array<float, 3> bq = {bx - right[0] * w + lean, by + 80.0f, bz - right[2] * w};
+                    const std::array<float, 3> c = {bx + right[0] * w + lean, by + 80.0f, bz + right[2] * w};
+                    const std::array<float, 3> d = {bx + right[0] * w + lean, by, bz + right[2] * w};
+                    sprites_.quad(a, bq, c, d, 0.0f, 0.0f, 0.125f, 1.0f, {1.0f, 1.0f, 1.0f}, 0.85f * t);
                 }
             }
             sprites_.end();
-            checkWorldGl("bits/rain");
+            checkWorldGl("bits/rain/bolt");
         }
         // (the bits fall whatever was drawn: Particle.tick's gravity of 0.04 a tick and friction of 0.98, and where they land)
         const float bitTicks = static_cast<float>(dt * 20.0);
@@ -906,6 +932,14 @@ void WorldRenderer::updateLightmap() {
                 const float lift = (1.0f - inverted * inverted * inverted * inverted) / m;
                 for (float& c : color) c = c + (c * lift - c) * brightness_;
             }
+            // Night vision pulls every level toward full, so that even a cave and a moonless night are lit (a simplification of what the effect's screen pass does);
+            // blindness and darkness then keep only `effectDim_` of it.
+            if (effectNightVision_ > 0.0f) {
+                for (float& c : color) c += (1.0f - c) * effectNightVision_;
+            }
+            if (effectDim_ < 1.0f) {
+                for (float& c : color) c *= effectDim_;
+            }
             float* texel = &texels[(b * 16 + s) * 4];
             texel[0] = color[0];
             texel[1] = color[1];
@@ -918,6 +952,8 @@ void WorldRenderer::updateLightmap() {
     gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA16F), 16, 16, 0, gl::RGBA, gl::FLOAT, texels);
     gl::ActiveTexture(gl::TEXTURE0);
     lightmapBrightness_ = brightness_;
+    lightmapNightVision_ = effectNightVision_;
+    lightmapDim_ = effectDim_;
     lightmapSky_ = {skyState_.skyLightFactor, skyState_.skyLightColor[0], skyState_.skyLightColor[1], skyState_.skyLightColor[2],
                     skyState_.ambient[0], skyState_.ambient[1], skyState_.ambient[2]};
 }
@@ -1217,7 +1253,7 @@ void WorldRenderer::drawHeld(const Matrix4f& mvp, const std::vector<MeshVertex>&
     gl::Uniform1i(uTex_, 0);
     gl::Uniform1i(uHeldLight_, 1);      // (the sampler must not share unit 0 with the block textures, used or not)
     gl::Uniform1f(uHeldOn_, 0.0f);      // the held item is lit by its own vertices, not by the volume (its positions are model space)
-    if (lightmapBrightness_ != brightness_ || lightmapSkyChanged()) updateLightmap();
+    if (lightmapStale()) updateLightmap();
     gl::ActiveTexture(gl::TEXTURE0 + 2);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
     gl::ActiveTexture(gl::TEXTURE0);

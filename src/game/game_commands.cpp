@@ -310,17 +310,17 @@ void CommandRunner::run() {
         return;
     }
     if (command == "time") return timeCommand();
-    if (command == "weather") {  // /weather clear | rain | thunder: the drops the world draws round the player (the Weather Radius decides how far)
-        const std::string what = literals.size() > 1 ? literals[1] : std::string();
-        if (what == "rain" || what == "thunder") {
-            s.raining_ = true;
-            return say("It is raining.");
+    if (command == "weather") {  // /weather clear | rain | thunder [duration] (WeatherCommand): the counts the cycle runs on are set, not just the drops the world draws
+        const std::string what = has("thunder") ? "thunder" : has("rain") ? "rain" : has("clear") ? "clear" : std::string();
+        if (what.empty()) return fail("Usage: /weather clear|rain|thunder [duration]");
+        int ticks = 0;
+        if (find("duration") != nullptr) {
+            const auto parsed = daycycle::parseTime(arg("duration"));
+            if (!parsed) return fail("Invalid duration '" + arg("duration") + "'");
+            ticks = static_cast<int>(*parsed);
         }
-        if (what == "clear") {
-            s.raining_ = false;
-            return say("The weather is clear.");
-        }
-        return say(std::string("The weather is ") + (s.raining_ ? "rain" : "clear") + ".");
+        s.applyWeatherCommand(what, ticks);
+        return say(tr("commands.weather.set." + what));
     }
     unsupported("/" + command);
 }

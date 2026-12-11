@@ -1,0 +1,126 @@
+#include "falcon/world/weather.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace falcon::weather {
+
+namespace {
+
+// Mth.nextInt(random, bound): 0 up to bound, not including it. The lengths of the spells the cycle draws use it directly, as
+// advanceWeatherCycle does.
+int nextInt(std::mt19937& random, int bound) { return bound <= 1 ? 0 : static_cast<int>(random() % static_cast<unsigned>(bound)); }
+
+// The length of a new rain or thunder spell (advanceWeatherCycle's own constants): ten to twenty minutes of rain, and between
+// twenty minutes and two hours of clear sky before it comes back; three to ten minutes of thunder, and up to two hours between
+// spells. Ticks, at twenty a second.
+int rainSpell(std::mt19937& random, bool raining) { return raining ? nextInt(random, 12000) + 12000 : nextInt(random, 168000) + 12000; }
+int thunderSpell(std::mt19937& random, bool thundering) { return thundering ? nextInt(random, 12000) + 3600 : nextInt(random, 168000) + 12000; }
+
+float towards(float value, bool on) {
+    const float next = value + (on ? kLevelStep : -kLevelStep);
+    return std::clamp(next, 0.0f, 1.0f);
+}
+
+void towardsWhite(std::array<float, 3>& color, float amount) {
+    for (float& c : color) c = std::clamp(c + (1.0f - c) * amount, 0.0f, 1.0f);
+}
+
+}  // namespace
+
+Precipitation precipitation(float temperature, bool hasPrecipitation) {
+    if (!hasPrecipitation) return Precipitation::None;
+    return temperature < kSnowLine ? Precipitation::Snow : Precipitation::Rain;
+}
+
+bool tick(Weather& w, std::mt19937& random, bool cycle, bool skyLight) {
+    if (skyLight && cycle) {
+        if (w.clearWeatherTime > 0) {  // /weather clear asked for these ticks of clear sky: the cycle stands still for them
+            --w.clearWeatherTime;
+            w.raining = false;
+            w.thundering = false;
+        } else {
+            if (w.thunderTime > 0) {
+                --w.thunderTime;
+                if (w.thunderTime == 0) w.thundering = !w.thundering;  // the spell turned over: the next tick draws its length
+            } else {
+                w.thunderTime = thunderSpell(random, w.thundering);
+            }
+            if (w.rainTime > 0) {
+                --w.rainTime;
+                if (w.rainTime == 0) w.raining = !w.raining;
+            } else {
+                w.rainTime = rainSpell(random, w.raining);
+            }
+        }
+    }
+    // The client's levels ease towards the state rather than jump to it (ClientLevel.setRainLevel/setThunderLevel): a rain that starts
+    // is a drizzle for the first second, and one that stops leaves the ground wet for another.
+    w.rainLevel = towards(w.rainLevel, w.raining);
+    w.thunderLevel = towards(w.thunderLevel, w.thundering);
+    if (w.flashTicks > 0) --w.flashTicks;
+    return w.raining && w.thundering && nextInt(random, kStrikeOdds) == 0;
+}
+
+void setWeather(Weather& w, Kind kind, int durationTicks, std::mt19937& random) {
+    const bool rain = kind != Kind::Clear;
+    const bool thunder = kind == Kind::Thunder;
+    w.raining = rain;
+    w.thundering = thunder;
+    // The rain count runs the spell out: the duration that was asked for, or a fresh spell of it when there was none. The thunder count
+    // is left at zero unless a storm was asked for, so that the cycle draws its own the next tick and /weather rain does not leave a
+    // storm behind when the rain ends.
+    w.rainTime = durationTicks > 0 ? durationTicks : (rain ? rainSpell(random, true) : 0);
+    w.thunderTime = thunder ? (durationTicks > 0 ? durationTicks : thunderSpell(random, true)) : 0;
+    // A clear spell asks the cycle to stand still for its length (ServerLevelData.clearWeatherTime); anything else clears that.
+    w.clearWeatherTime = kind == Kind::Clear ? std::max(durationTicks, 0) : 0;
+}
+
+bool fallsOn(const Weather& w, Precipitation falls, bool seeSky) { return w.raining && seeSky && falls != Precipitation::None; }
+
+float skyLightFactor(float daylight, float rainLevel, float thunderLevel) {
+    return daylight * (1.0f - std::clamp(rainLevel, 0.0f, 1.0f) * 5.0f / 16.0f) * (1.0f - std::clamp(thunderLevel, 0.0f, 1.0f) * 5.0f / 16.0f);
+}
+
+float flash(const Weather& w) { return std::clamp(static_cast<float>(w.flashTicks) / static_cast<float>(kFlashTicks), 0.0f, 1.0f); }
+
+void applyToSky(daycycle::Sky& sky, const Weather& w) {
+    // ClientLevel.getSkyDarken: the rain and the thunder each take five sixteenths of the sky's light away, which is the light map's own
+    // factor: the whole world goes grey as a storm builds and comes back to itself as it passes.
+    const float dim = skyLightFactor(1.0f, w.rainLevel, w.thunderLevel);  // (exactly 1 in clear weather)
+    sky.skyLightFactor *= dim;
+    // The sky itself is dimmed with it (a storm's horizon is a grey haze, not the summer blue), and the sunrise glow is washed out.
+    const float grey = 1.0f - 0.45f * (1.0f - dim);  // 1 in clear weather, about 0.86 in a storm
+    for (float& c : sky.horizon) c = std::clamp(c * grey, 0.0f, 1.0f);
+    for (float& c : sky.zenith) c = std::clamp(c * grey, 0.0f, 1.0f);
+    sky.glow[3] *= grey;
+    sky.stars *= dim;  // (no stars through a storm)
+    const float bolt = flash(w);
+    if (bolt > 0.0f) {  // the world turns white for the ticks of the strike
+        towardsWhite(sky.horizon, bolt * 0.8f);
+        towardsWhite(sky.zenith, bolt * 0.8f);
+        sky.skyLightFactor += (1.0f - sky.skyLightFactor) * bolt;
+        sky.glow[3] = std::max(sky.glow[3], bolt);
+    }
+}
+
+int fishingStep(float rainRoll, bool rainingHere, float skyRoll, bool seeSky) {
+    int step = 1;
+    if (rainRoll < 0.25f && rainingHere) ++step;
+    if (skyRoll < 0.5f && !seeSky) --step;
+    return step;
+}
+
+std::optional<Strike> lightningTarget(double playerX, double playerZ, int radius, std::mt19937& random, const std::function<int(int, int)>& topAt, int minY, int maxY) {
+    const int reach = std::max(1, radius);
+    const auto pick = [&](int span) { return nextInt(random, span * 2 + 1) - span; };  // [-span, span], both ends included
+    const int x = static_cast<int>(std::floor(playerX)) + pick(reach);
+    const int z = static_cast<int>(std::floor(playerZ)) + pick(reach);
+    if (topAt == nullptr) return std::nullopt;
+    // A column of nothing at all (over the void, or a chunk that is not loaded: topAt answers minY - 1) gets no bolt.
+    const int top = topAt(x, z);
+    if (top < minY || top >= maxY) return std::nullopt;
+    return Strike{x, top, z};
+}
+
+}  // namespace falcon::weather

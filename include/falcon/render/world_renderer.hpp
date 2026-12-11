@@ -7,6 +7,7 @@
 #include "falcon/render/lod_renderer.hpp"
 #include "falcon/render/sprite_renderer.hpp"
 #include "falcon/world/day_cycle.hpp"
+#include "falcon/world/weather.hpp"
 #include "falcon/util/priority_pool.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/chunk_cache.hpp"
@@ -155,6 +156,14 @@ public:
     }
     // The Brightness option (0..1) that lifts the dark end of the light map.
     void setBrightness(float brightness) { brightness_ = brightness; }
+    // What the running effects do to the light (game_session_effects.cpp): night vision lifts every level of the light map toward full, and blindness and darkness
+    // take a part of it away (`dim`, 1 for none). The game's NightVisionMobEffect only pushes its Brightness option to the maximum, which still leaves a cave dark,
+    // so this is a simplification that looks close enough; the pulsing of the Warden's darkness is not modelled either. Call every frame: the light map picture is
+    // made again only when the values change.
+    void setEffectLight(float nightVision, float dim) {
+        effectNightVision_ = nightVision;
+        effectDim_ = dim;
+    }
     // The sky of this moment (world/day_cycle.hpp): its colours, the sun, the moon, the stars, and how much of the sky's light the night takes away. Call every frame.
     void setSky(const daycycle::Sky& sky) { skyState_ = sky; }
     // Which parts of the sky are drawn (the Sky page of Video Settings). With the sky off nothing above the horizon is drawn at all, and the world is drawn over the clear
@@ -172,11 +181,22 @@ public:
     void setChunkFade(double seconds) { chunkFadeSeconds_ = static_cast<float>(std::max(0.0, seconds)); }
     // The soft shadow under a mob, on the ground at its feet: the session adds one for each mob it draws and the renderer empties the list every frame.
     void addEntityShadow(double x, double y, double z, double width) { shadows_.push_back({x, y, z, width}); }
-    // Rain (or snow, but that is the picture's business): drops drawn round the player out to `radius` blocks, over the world. Off: none are drawn and the ones that were are gone.
-    void setWeather(bool rain, int radius) {
-        rain_ = rain;
+    // Rain (or snow): drops drawn round the player out to `radius` blocks, over the world, as many and as opaque as `level` (0..1, the
+    // weather's rainLevel: the game draws the drops it is in the middle of). `snow` draws the flakes instead of the streaks (the biome
+    // under the camera decides). Level 0: none are drawn and the ones that were are gone.
+    void setWeather(float level, bool snow, int radius) {
+        rainLevel_ = std::clamp(level, 0.0f, 1.0f);
+        snow_ = snow;
         rainRadius_ = radius;
-        if (!rain_) rainQuads_.clear();
+        if (rainLevel_ <= 0.0f) rainQuads_.clear();
+    }
+    // A bolt of lightning came down at (x, y, z) world coordinates and lights the sky for `ticks` (weather::kFlashTicks): a bright streak
+    // from the ground up into the cloud, the way LevelRenderer draws a LightningBolt entity.
+    void setLightning(double x, double y, double z, int ticks) {
+        boltX_ = x;
+        boltY_ = y;
+        boltZ_ = z;
+        boltSecondsLeft_ = static_cast<double>(std::max(ticks, 0)) * 0.05;  // (a game tick is a twentieth of a second)
     }
     void setClouds(bool on, bool thick, int distanceChunks) {
         cloudsOn_ = on;
@@ -452,6 +472,7 @@ private:
     std::vector<unsigned char> cloudCells_;
     int cloudMapWidth_ = 0, cloudMapHeight_ = 0;
     Texture2D rainTexture_;
+    Texture2D snowTexture_;  // (a biome under the snow line gets the flakes)
     // A bit of a block thrown by breaking one: where it is, how it moves, how long it has left and which part of the picture it shows.
     struct BlockBit {
         std::array<float, 3> pos, velocity;
@@ -460,8 +481,11 @@ private:
     };
     std::vector<BlockBit> bits_;
     std::vector<std::array<float, 3>> rainQuads_;  // (where each drop is this frame: x, y, z of its top)
-    bool rain_ = false;
+    float rainLevel_ = 0.0f;
+    bool snow_ = false;
     int rainRadius_ = 10;
+    double boltX_ = 0.0, boltY_ = 0.0, boltZ_ = 0.0;  // the last strike, and the seconds it is still lit for
+    double boltSecondsLeft_ = 0.0;
     double lastFrameSeconds_ = 0.0;  // (the frame before this one: what the bits fall by)
     unsigned bitSeed_ = 12345u;
     int blockMipLevels_ = -1;  // (the Mipmap Levels the block pictures were set to: -1, not set yet)
@@ -639,10 +663,15 @@ private:
     std::vector<float> commandOffsets_;
     gl::GLint uInstanced_ = -1;
 
-    // ---- The light map as a 16 x 16 picture (sky light x block light), made again when the Brightness option changes ----------------
+    // ---- The light map as a 16 x 16 picture (sky light x block light), made again when the Brightness option or an effect changes ----------------
     gl::GLuint lightmapTex_ = 0;
     gl::GLint uLightmap_ = -1;
     float lightmapBrightness_ = -1.0f;
+    float effectNightVision_ = 0.0f, effectDim_ = 1.0f;  // what the effects ask of the light (setEffectLight)
+    float lightmapNightVision_ = -1.0f, lightmapDim_ = -1.0f;  // and what the picture was made with
+    [[nodiscard]] bool lightmapStale() const {
+        return lightmapBrightness_ != brightness_ || lightmapNightVision_ != effectNightVision_ || lightmapDim_ != effectDim_ || lightmapSkyChanged();
+    }
     Matrix4f lastViewProj_ = Matrix4f::identity();
     float lastFarPlane_ = 512.0f;
     IrisPipeline* iris_ = nullptr;
