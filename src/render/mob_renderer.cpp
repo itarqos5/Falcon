@@ -456,6 +456,42 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     gl::BindVertexArray(0);
 }
 
+// A mod's own model box, posed the way LivingEntityRenderer poses a mob: the model's y-down space flipped and the feet dropped to the ground (the
+// translation is 1.501 blocks, and it is scaled with everything else, so a half-size model still stands on its feet), turned about the vertical axis,
+// and then put where the entity is. The box itself comes in the game's own model space, so a model lifted out of the game's format goes in as it is.
+void MobRenderer::renderModPart(const Matrix4f& viewProj, const std::array<double, 3>& cam, const EntityPart& part, const Texture2D& texture, const std::array<double, 3>& position,
+                                float yaw, float scale, const std::array<float, 3>& tint, const std::array<float, 3>& light, float hurt, const std::array<float, 3>& fogColor,
+                                const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
+    const double k = static_cast<double>(scale);
+    Xf entity = mul(scaling({-k, -k, k}), translation({0.0, -1.501, 0.0}));
+    entity = mul(rotY((180.0 - static_cast<double>(yaw)) * static_cast<double>(kDegrees)), entity);
+    entity = mul(translation({position[0] - cam[0], position[1] - cam[1], position[2] - cam[2]}), entity);
+    const std::array<bool, 7> all = {true, true, true, true, true, true, true};
+    std::vector<Vertex> vertices;
+    vertices.reserve(part.polygons.size() * 6);
+    collect(part, Xf{}, entity, all, vertices);
+    if (vertices.empty()) return;
+
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    shader_.use();
+    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+    gl::Uniform3f(uLight_, light[0], light[1], light[2]);
+    gl::Uniform1i(uSkin_, 0);
+    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
+    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
+    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
+    gl::Uniform3f(uTint_, tint[0], tint[1], tint[2]);
+    gl::Uniform1f(uHurt_, hurt > 0.0f ? 1.0f : 0.0f);
+    texture.bind(0);
+    gl::BindVertexArray(vao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), gl::STREAM_DRAW);
+    gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices.size()));
+    gl::BindVertexArray(0);
+}
+
 // The model of an item frame (block/template_item_frame: a few boxes) with its two pictures, read the first time one is drawn.
 void MobRenderer::loadFrame(FrameModel& frame, bool glow) {
     frame.tried = true;

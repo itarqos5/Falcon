@@ -71,7 +71,15 @@ public:
     // Draws a mob into the frame that was just drawn; `viewProj` is that frame's view and projection, `cam` where its camera is. Nothing happens for a type that is not supported
     // or whose files are missing.
     void render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
-                const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);    // An item frame: its wooden frame (the glow one has a different back) with the picture of what is in it, turned by `rotation` eighths of a turn; `position` is where the entity is
+                const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
+    // One box of a model a mod supplied (world/mod_entity.hpp's ModModelPart, turned into an EntityPart by modEntityPart): drawn the way a mob's own
+    // parts are, at `position` (the feet), turned by `yaw` (degrees, 0 faces south) and sized by `scale`, with its picture and its tint. `light` is
+    // the colour where it stands, and `hurt` (0..1) the red of a blow just taken. A model of several boxes is several calls, one per picture and tint;
+    // a picture that is not there is the caller's business, not this one's.
+    void renderModPart(const Matrix4f& viewProj, const std::array<double, 3>& cam, const EntityPart& part, const Texture2D& texture, const std::array<double, 3>& position, float yaw,
+                       float scale, const std::array<float, 3>& tint, const std::array<float, 3>& light, float hurt, const std::array<float, 3>& fogColor,
+                       const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
+    // An item frame: its wooden frame (the glow one has a different back) with the picture of what is in it, turned by `rotation` eighths of a turn; `position` is where the entity is
     // (the middle of the frame's plane), `yaw` the way it faces (0 is south). `icon` may be null for an empty frame. `itemLight` (null: the frame's own light) is the light the item
     // is drawn with: a glow item frame draws what it holds at full brightness (ItemFrameRenderer's 0xF000F0).
     void renderItemFrame(const Matrix4f& viewProj, const std::array<double, 3>& cam, bool glow, const std::array<double, 3>& position, float yaw, const Texture2D* icon, int rotation,
