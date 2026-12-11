@@ -8,13 +8,16 @@
 // Nothing here draws: the session reads `mobs()` and gives each one to MobRenderer. Nothing here knows about the session either: what a mob needs from the world it asks of `MobsHost`.
 
 #include "falcon/assets/nbt.hpp"
+#include "falcon/world/breeding.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/trading.hpp"
 
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -68,6 +71,20 @@ struct MobSpecies {
 [[nodiscard]] const MobSpecies* mobSpecies(const std::string& id);
 [[nodiscard]] const std::vector<MobSpecies>& allMobSpecies();
 
+// What a villager works with (world/trading.hpp): the profession one of the blocks within sixteen blocks gave it (Villager's POI claim,
+// Villager.assignProfessionWhenSpawned and VillagerProfession), the level its experience buys (Villager.setVillagerXp), the offers of that
+// level (Villager.updateTrades), and when it last restocked (Villager.restock: twice a day, 2400 ticks apart at the least).
+struct VillagerTrader {
+    std::string profession;                       // "" while it has no workstation ("none"); a "nitwit" never trades
+    int level = 0;                                // 1 novice .. 5 master, 0 until a workstation is claimed
+    int xp = 0;                                   // Villager.VILLAGER_XP
+    std::array<int, 3> workstation{-1, -1, -1};   // the block it works at (the game's JOB_SITE memory); -1 for none
+    std::vector<MerchantOffer> offers;            // the offers of every level it has reached, in the order it made them
+    int restocksToday = 0;
+    int lastRestock = 0;                          // game time of the last restock
+    int lastRestockDay = -1;                      // the day of it (the counter of the two a day)
+};
+
 struct Mob {
     int id = 0;
     const MobSpecies* species = nullptr;
@@ -86,6 +103,7 @@ struct Mob {
     float lastHurt = 0.0f;
     float limbSpeed = 0.0f, limbPos = 0.0f, limbSpeedO = 0.0f, limbPosO = 0.0f;  // The walk animation
     bool persistent = false;  // never despawns (a /summoned mob, a mob that was named)
+    std::optional<VillagerTrader> trader;  // a villager's job and offers; nothing for every other species
 
     // goals
     std::vector<std::array<int, 3>> path;
@@ -117,7 +135,25 @@ struct Mob {
     int burst = 0;  // blaze: fireballs left in this volley
     double stepDist = 0.0;  // how far it has walked since its last footstep sound
 
+    // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
+    // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
+    int growingAge = 0;
+    int love = 0;
+    // TamableAnimal: tamed ones keep near the player, sit down when told to, and wear a collar; a sheep's wool is its dye and whether it was shorn.
+    bool tamed = false;
+    bool sitting = false;
+    int collarColor = kWolfCollarRed;  // a dye index (DyeColor): a wolf's collar starts red
+    int woolColor = kSheepWoolWhite;
+    bool sheared = false;
+    int woolTimer = 0;  // a shorn sheep: ticks left before its wool comes back (on grass)
+    // What a baby took from its parents (Animal's attribute inheritance); 0 means "the species' own".
+    float baseSpeed = 0.0f;
+    float baseHealth = 0.0f;
+
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
+    [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
+    [[nodiscard]] float speedValue() const { return baseSpeed > 0.0f ? baseSpeed : species->speed; }
+    [[nodiscard]] float healthValue() const { return baseHealth > 0.0f ? baseHealth : species->health; }
     [[nodiscard]] Aabb box() const {
         const double h = static_cast<double>(width) / 2.0;
         return {x - h, y, z - h, x + h, y + static_cast<double>(height), z + h};
@@ -145,10 +181,14 @@ struct MobsHost {
     std::function<void(float amount, double fromX, double fromZ, float knockback)> hurtPlayer;
     std::function<void(double x, double y, double z, float power)> explode;
     std::function<void(ItemStack stack, double x, double y, double z)> dropItem;
-    std::function<void(int points)> addExperience;
+    // The experience a death or a birth pays, dropped at (x, y, z) as orbs the player has to walk into (ExperienceOrb.award), not paid
+    // straight into the bar.
+    std::function<void(int points, double x, double y, double z)> addExperience;
     std::function<void(int ticks)> burnPlayer;
     std::function<int(int x, int z)> surfaceY;                                  // the highest block of a column that is not air
     std::function<void(int x, int y, int z, int& sky, int& block)> light;      // the light stored at a cell (the sky light as it is by day)
+    // A block put down by a mob itself (a shorn sheep eats the grass it stands on); false when the world refused it.
+    std::function<bool(int x, int y, int z, Block)> setBlock;
 };
 
 // What a tick knows about the world and the player.
@@ -161,10 +201,14 @@ struct MobTick {
     bool playerTargetable = false;   // alive, in survival or adventure
     int difficulty = 2;              // 0 peaceful .. 3 hard
     long long dayTime = 0;
+    long long gameTime = 0;          // the ticks the world has run (when a villager restocked)
     float darkSteps = 0.0f;          // how many levels of sky light the night takes away
     int dimension = 0;               // 0 overworld, 1 the Nether, 2 the End
     bool spawnMobs = true, spawnMonsters = true, mobGriefing = true, daylightBurns = true;
     int renderDistance = 12;
+    const TradeData* trades = nullptr;  // the game's villager offers; null: villagers keep whatever profession they were saved with and make none
+    const EnchantmentRegistry* enchantments = nullptr;  // for the offers that come enchanted (may be null: those offers are not made)
+    const AnimalFoods* foods = nullptr;  // what each species eats (world/breeding.hpp); null: nothing is food and no animal breeds
     std::function<bool(int chunkX, int chunkZ)> isChunkVisible;
     std::function<bool(int chunkX, int chunkZ)> isChunkRendered;
 };
@@ -195,6 +239,23 @@ public:
     // A shot from outside (the player's bow, a dispenser): not used yet.
     void shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId);
 
+    // ---- the animals (world/breeding.hpp) ----
+    // What feeding an animal did (Animal.mobInteract's two branches): it fell in love, its baby grew a little, or it took nothing (a parent in its
+    // cooldown, one already in love, a grown animal of a species that does not breed).
+    enum class Fed : std::uint8_t { Nothing, InLove, Grown };
+    // AgeableMob.setAge from outside: a negative age makes a baby (its box halves with it), 6000 the cooldown after a baby.
+    void setAge(int id, int growingAge);
+    // Animal.mobInteract with a food. The caller uses one item up when this is not Nothing.
+    Fed feed(int id);
+    // TamableAnimal.tame, with the species' own chance (the caller has already used up the bone, the cod or the seeds). True when it worked.
+    bool tame(int id);
+    // TamableAnimal.setOrderedToSit: a tamed animal sits down where it is, or gets up and comes along.
+    void setSitting(int id, bool sitting);
+    // Sheep.shear: how many wool items it gives up (0 when it has none, or is a lamb), and it is left shorn.
+    int shear(int id);
+    // Sheep.setColor: a dye on a sheep. False when it already is that colour.
+    bool dye(int id, int color);
+
     // Saving: the mobs as they are and the chunks that already had their animals.
     [[nodiscard]] NbtTag toNbt() const;
     void fromNbt(const NbtTag& tag);
@@ -205,6 +266,13 @@ private:
     [[nodiscard]] int randomInt(int bound) { return bound <= 0 ? 0 : static_cast<int>(random() * static_cast<float>(bound)) % bound; }
 
     void tickMob(Mob& m, const MobTick& in);
+    // The job of a villager (Villager.customServerAiStep and the brain's "acquire job" behaviour): claim a free workstation within sixteen blocks
+    // when it has none, give the job up when the block is gone, restock twice a day.
+    void tickVillager(Mob& m, const MobTick& in);
+    // Villager.updateTrades: the offers of one level of its profession, added to the ones it already makes. False when there is no data for it.
+    bool addTrades(Mob& m, int level, const MobTick& in);
+    // Whether another live villager already works at this block (one job site, one villager).
+    [[nodiscard]] bool workstationClaimed(int selfId, const std::array<int, 3>& pos) const;
     void tickShots(const MobTick& in);
     void naturalSpawning(const MobTick& in);
     void populateChunks(const MobTick& in);
@@ -213,12 +281,20 @@ private:
     [[nodiscard]] int spawnableChunks(const MobTick& in) const;
     void die(Mob& m);
     int spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, bool monster);
+    // Animal.getBreedingPartner's end: the two go into the five-minute cooldown and a baby is queued, which `finishBirths` makes once every mob has
+    // thought this tick (a mob list that grows under its own loop is nothing to walk).
+    void breed(Mob& a, Mob& b);
+    void finishBirths();
+    // AgeableMob's box: a baby's is half of what the species' renderer says.
+    void applyAgeSize(Mob& m) const;
 
     MobsHost host_;
     std::vector<Mob> mobs_;
     std::vector<Projectile> shots_;
+    std::vector<std::array<int, 2>> births_;  // the ids of the pairs whose baby is still to be made this tick
     std::set<std::pair<int, int>> populated_;  // chunks whose animals have been placed
     std::mt19937_64 rng_;
+    std::mt19937 tradeRng_;  // the offers a villager draws (world/trading.hpp wants a 32-bit source)
     std::uniform_real_distribution<float> uniform_{0.0f, 1.0f};
     int nextId_ = 1;
     int pathBudget_ = 0;  // paths that may still be found this tick

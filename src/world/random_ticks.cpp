@@ -129,6 +129,9 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
                 for (int dy = 0; dy <= 1 && !water; ++dy) water = registry_.state(block(x + dx, y + dy, z + dz)).has(kStateWater);
             }
         }
+        // The rain waters it too (FarmBlock.randomTick's isRainingAt of the block above): a field with no water near it stays wet while
+        // it rains.
+        if (!water && host_.rainsAt) water = host_.rainsAt(x, y + 1, z);
         const int moisture = number(b, "moisture");
         if (water) {
             if (moisture < 7) put(x, y, z, registry_.with(b, "moisture", "7"));
@@ -147,26 +150,79 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
             put(x, y, z, registry_.with(b, "stage", "1"));
             return;
         }
-        const std::string species = name.substr(0, name.size() - 8);
-        const auto log = registry_.find(species + "_log"), leaves = registry_.find(species + "_leaves");
-        if (!log || !leaves) return;
-        const int height = 4 + nextInt(3);
-        for (int k = 1; k <= height + 1; ++k) {
-            if (!registry_.isAir(block(x, y + k, z)) && !endsWith(registry_.type(static_cast<int>(registry_.state(block(x, y + k, z)).block)).name, "_leaves")) return;
-        }
-        const Block leafBlock = registry_.with(*leaves, "persistent", "false");
-        for (int dy = height - 2; dy <= height + 1; ++dy) {
-            const int r = dy > height - 1 ? 1 : 2;
-            for (int dx = -r; dx <= r; ++dx) {
-                for (int dz = -r; dz <= r; ++dz) {
-                    if (std::abs(dx) == r && std::abs(dz) == r && (dy > height - 1 || nextInt(2) == 0)) continue;
-                    if (registry_.isAir(block(x + dx, y + dy, z + dz))) put(x + dx, y + dy, z + dz, leafBlock);
-                }
-            }
-        }
-        for (int k = 0; k < height; ++k) put(x, y + k, z, *log);
+        growSaplingTree(x, y, z, b);
         return;
     }
+}
+
+// SaplingBlock.growTree (through its TreeGrower): four to six logs with a cap of leaves, if the room is free. Shared by the
+// random tick above and by bone meal (boneMeal), which grows the tree a sapling holds at once.
+void BlockPhysics::growSaplingTree(int x, int y, int z, Block b) {
+    const std::string& name = registry_.type(static_cast<int>(registry_.state(b).block)).name;
+    const auto put = [this](int px, int py, int pz, Block block) {
+        if (host_.setBlock) host_.setBlock(px, py, pz, block);
+    };
+    const std::string species = name.substr(0, name.size() - 8);  // ("oak_sapling" -> "oak")
+    const auto log = registry_.find(species + "_log"), leaves = registry_.find(species + "_leaves");
+    if (!log || !leaves) return;
+    const int height = 4 + nextInt(3);
+    for (int k = 1; k <= height + 1; ++k) {
+        if (!registry_.isAir(block(x, y + k, z)) && !endsWith(registry_.type(static_cast<int>(registry_.state(block(x, y + k, z)).block)).name, "_leaves")) return;
+    }
+    const Block leafBlock = registry_.with(*leaves, "persistent", "false");
+    for (int dy = height - 2; dy <= height + 1; ++dy) {
+        const int r = dy > height - 1 ? 1 : 2;
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                if (std::abs(dx) == r && std::abs(dz) == r && (dy > height - 1 || nextInt(2) == 0)) continue;
+                if (registry_.isAir(block(x + dx, y + dy, z + dz))) put(x + dx, y + dy, z + dz, leafBlock);
+            }
+        }
+    }
+    for (int k = 0; k < height; ++k) put(x, y + k, z, *log);
+}
+
+// BoneMealItem: the blocks a piece of bone meal works on. A crop (CropBlock) and nether wart grow a stage or more; a sapling
+// becomes its tree, if the light is right (SaplingBlock.isBonemealSuccess wants a bright cell above it). Everything else --
+// grass, stems and fruit, moss, vines, bamboo -- is not grown here, and a dispenser throws the bone meal out instead.
+bool BlockPhysics::canBoneMeal(int x, int y, int z) const {
+    const Block b = block(x, y, z);
+    const BlockType& type = registry_.type(static_cast<int>(registry_.state(b).block));
+    const std::string& name = type.name;
+    const auto age = [&](const char* property) {
+        const std::string_view v = registry_.get(b, property);
+        return v.empty() ? 0 : std::atoi(std::string(v).c_str());
+    };
+    if (name == "wheat" || name == "carrots" || name == "potatoes" || name == "beetroots" || name == "nether_wart") return age("age") < maxOfProperty(type, "age");
+    if (endsWith(name, "_sapling")) {
+        int skyLight = 15, blockLight = 0;
+        if (host_.light) host_.light(x, y + 1, z, skyLight, blockLight);
+        return std::max(skyLight, blockLight) >= 9;
+    }
+    return false;
+}
+
+// BoneMealItem.applyBonemeal: one piece of bone meal goes on the block at (x, y, z). A crop takes two to five more of its
+// stages (CropBlock.getBonemealAgeIncrease is Mth.nextInt(random, 2, 5)); nether wart one (NetherWartBlock.performBonemeal);
+// a sapling becomes its tree at once. True when something grew, so the caller uses the bone meal up.
+bool BlockPhysics::boneMeal(int x, int y, int z) {
+    if (!canBoneMeal(x, y, z)) return false;
+    const Block b = block(x, y, z);
+    const BlockType& type = registry_.type(static_cast<int>(registry_.state(b).block));
+    const std::string& name = type.name;
+    const auto number = [&](const char* property) {
+        const std::string_view v = registry_.get(b, property);
+        return v.empty() ? 0 : std::atoi(std::string(v).c_str());
+    };
+    if (endsWith(name, "_sapling")) {
+        growSaplingTree(x, y, z, b);
+        return true;
+    }
+    const int maxAge = maxOfProperty(type, "age");
+    const int age = number("age");
+    const int grown = name == "nether_wart" ? age + 1 : std::min(maxAge, age + 2 + nextInt(4));
+    if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(std::min(maxAge, grown))));
+    return true;
 }
 
 }  // namespace falcon

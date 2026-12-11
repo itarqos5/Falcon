@@ -49,6 +49,16 @@ struct MobEffectSpec {
     float probability = 1.0f;
 };
 
+// What a bottle holds (the game's potion_contents component): the potion's type ("strength", "long_swiftness"), the effects it gives,
+// and the colour of its liquid. A potion, splash potion or lingering potion stack carries one (ItemStack::potion); it is not part of
+// what makes two stacks alike, any more than the name the components give them.
+struct PotionContents {
+    std::string type;                    // the potion's name without its namespace; "" for a bottle with nothing in it
+    std::vector<MobEffectSpec> effects;  // what drinking it applies (empty for water, mundane, thick and awkward)
+    int color = 0x385DC6;                // 0xRRGGBB: the average of the effects' colours (Potion.getColor), the water bottle's blue with none
+    [[nodiscard]] bool isEmpty() const { return type.empty(); }
+};
+
 // One rule of a tool's "tool" component: which blocks, how fast, and whether they drop. `blocks` is "#minecraft:mineable/pickaxe"
 // (a block tag) or a block id; the rule is data only (the tags are resolved where breaking is worked out).
 struct ToolRule {
@@ -78,6 +88,9 @@ struct ItemType {
     bool hasAttackModifiers = false;
     float armor = 0.0f;
     float armorToughness = 0.0f;
+    // The enchantable component's value: how good the enchanting table is to it (EnchantmentHelper.getEnchantmentCost adds up to
+    // twice value / 4). 0: the table has nothing to offer it.
+    int enchantability = 0;
     EquipSlot armorSlot = EquipSlot::None;      // the slot the armor attributes apply to
     EquipSlot equipSlot = EquipSlot::None;      // equippable.slot
     int fuelBurnTicks = 0;                      // cooking_fuel burn time: 0 = not a fuel
@@ -92,6 +105,10 @@ struct ItemType {
     int blockIndex = -1;                        // the block this item places (index into BlockRegistry::blocks()), or -1
     std::string useRemainder;                   // item left after using it ("bowl" for stews), empty if none
     std::string spawnEntity;                    // spawn egg: the entity type id it spawns ("zombie"), empty if not a spawn egg
+    // The "repairable" component: what repairs this item in an anvil, as the data writes it — "#minecraft:repairs_iron_armor" or
+    // "minecraft:phantom_membrane" (a comma-separated list when the component names several). Item.isValidRepairItem asks it; the tags
+    // are resolved where an anvil is used (world/anvil.hpp). Empty: nothing repairs it.
+    std::string repairItems;
 
     // The entity type a spawn egg spawns: the spawn_egg component's entity, or (fallback) the item name with
     // "_spawn_egg" stripped ("zombie_spawn_egg" -> "zombie"). Empty if this is not a spawn egg.

@@ -1,5 +1,7 @@
 #include "falcon/world/redstone.hpp"
 
+#include "falcon/world/dispenser.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <deque>
@@ -65,6 +67,8 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed) : level_(l
         else if (endsWith(n, "_trapdoor")) k = kTrapdoor;
         else if (endsWith(n, "_fence_gate")) k = kGate;
         else if (n == "tnt") k = kTnt;
+        else if (n == "detector_rail") k = kDetectorRail;
+        else if (n == "dispenser" || n == "dropper") k = kDispenser;
         kinds_[i] = k;
     }
 }
@@ -117,6 +121,11 @@ int Redstone::emitted(Block b, int x, int y, int z, int dir, bool direct) const 
         case kWoodPlate:
             if (!isTrue(b, "powered")) return 0;
             return !direct ? 15 : (dir == kU ? 15 : 0);
+        case kDetectorRail:
+            // DetectorRailBlock.getSignal: the rail gives 15 to every neighbour while a minecart stands on it (the cart's own tick sets the
+            // property, see GameSession::pressDetectorRail), and never strongly through a block.
+            if (!isTrue(b, "powered")) return 0;
+            return direct ? 0 : 15;
         case kTorch:
             if (!isTrue(b, "lit")) return 0;
             return direct ? (dir == kD ? 15 : 0) : (dir != kU ? 15 : 0);
@@ -213,7 +222,8 @@ bool Redstone::connectsTo(Block b, int dir) const {
         case kWoodPlate:
         case kTorch:
         case kWallTorch:
-        case kRedstoneBlock: return dir >= 0;
+        case kRedstoneBlock:
+        case kDispenser: return dir >= 0;  // (a dispenser is a solid block: dust runs to it and powers it)
         default: return false;
     }
 }
@@ -404,6 +414,21 @@ void Redstone::evaluate(int x, int y, int z) {
                 if (host_.primeTnt) host_.primeTnt(x, y, z);
             }
             return;
+        case kDispenser: {
+            // DispenserBlock.neighborChanged (which DropperBlock inherits): a signal that has just arrived sets `triggered` and
+            // schedules a tick four ticks out -- that tick is the firing (runScheduled below). A signal that stays on changes
+            // nothing more, so a held button fires the dispenser once. The block above counts as well, as in the game.
+            const bool powered = hasNeighborSignal(x, y, z) || hasNeighborSignal(x, y + 1, z);
+            switch (dispenseEdge(powered, isTrue(b, "triggered"))) {
+                case DispenseEdge::Fire:
+                    host_.setBlock(x, y, z, registry_.with(b, "triggered", "true"));
+                    schedule(x, y, z, 4);
+                    break;
+                case DispenseEdge::Clear: host_.setBlock(x, y, z, registry_.with(b, "triggered", "false")); break;
+                case DispenseEdge::None: break;
+            }
+            return;
+        }
         case kPiston: {  // a piston extends when powered and retracts when the signal goes away
             const bool powered = hasNeighborSignal(x, y, z);
             const bool extended = isTrue(b, "extended");
@@ -516,6 +541,11 @@ void Redstone::runScheduled(int x, int y, int z) {
                 host_.setBlock(x, y, z, registry_.with(b, "powered", "true"));
                 schedule(x, y, z, 2);
             }
+            return;
+        case kDispenser:
+            // DispenserBlock.tick: the four-tick tick that DispenserBlock.neighborChanged scheduled. It does not look at the
+            // power again (a pulse one tick long still fires once), and the item out is the session's to choose and throw.
+            if (host_.dispense) host_.dispense(x, y, z);
             return;
         default: return;
     }

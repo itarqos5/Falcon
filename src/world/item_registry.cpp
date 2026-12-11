@@ -83,7 +83,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------
 // The binary cache: the parsed items (without block links, which come from the block registry) in one small file.
 
-constexpr char kCacheMagic[4] = {'F', 'I', 'R', '4'};  // (the tables' format: a cache written by another version is rebuilt)
+constexpr char kCacheMagic[4] = {'F', 'I', 'R', '6'};  // (the tables' format: a cache written by another version is rebuilt)
 
 struct Fingerprint {
     std::uint64_t size[2] = {};
@@ -172,6 +172,7 @@ public:
             put(out, static_cast<std::uint8_t>(t.hasAttackModifiers));
             put(out, t.armor);
             put(out, t.armorToughness);
+            put(out, t.enchantability);
             put(out, static_cast<std::uint8_t>(t.armorSlot));
             put(out, static_cast<std::uint8_t>(t.equipSlot));
             put(out, t.fuelBurnTicks);
@@ -181,6 +182,7 @@ public:
             putString(out, t.consumeSound);
             put(out, static_cast<std::uint8_t>(t.consumeParticles));
             putString(out, t.spawnEntity);
+            putString(out, t.repairItems);
             put(out, static_cast<std::uint16_t>(t.consumeEffects.size()));
             for (const MobEffectSpec& e : t.consumeEffects) {
                 putString(out, e.id);
@@ -220,9 +222,10 @@ public:
                 t.toolRules.push_back(std::move(rule));
             }
             ok = get(in, t.attackDamageBonus) && get(in, t.attackSpeedBonus) && get(in, hasAttack) && get(in, t.armor) && get(in, t.armorToughness) &&
-                 get(in, armorSlot) && get(in, equipSlot) && get(in, t.fuelBurnTicks);
+                 get(in, t.enchantability) && get(in, armorSlot) && get(in, equipSlot) && get(in, t.fuelBurnTicks);
             std::uint8_t consumable = 0, consumeParticles = 0;
-            ok = ok && get(in, consumable) && get(in, t.consumeSeconds) && getString(in, t.consumeAnimation) && getString(in, t.consumeSound) && get(in, consumeParticles) && getString(in, t.spawnEntity);
+            ok = ok && get(in, consumable) && get(in, t.consumeSeconds) && getString(in, t.consumeAnimation) && getString(in, t.consumeSound) && get(in, consumeParticles) &&
+                 getString(in, t.spawnEntity) && getString(in, t.repairItems);
             std::uint16_t effectCount = 0;
             ok = ok && get(in, effectCount);
             if (!ok || effectCount > 64) return false;
@@ -325,6 +328,7 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::loadFromGameData(const fs::pat
                 t.itemModel = std::string(stripNamespace(c.value("minecraft:item_model", std::string("minecraft:") + name)));
                 t.rarity = rarityOf(c.value("minecraft:rarity", std::string("common")));
                 if (const auto g = c.find("minecraft:enchantment_glint_override"); g != c.end() && g->is_boolean()) t.glint = g->get<bool>();
+                if (const auto e = c.find("minecraft:enchantable"); e != c.end() && e->is_object()) t.enchantability = e->value("value", 0);
                 if (const auto f = c.find("minecraft:food"); f != c.end() && f->is_object()) {
                     FoodInfo food;
                     food.nutrition = f->value("nutrition", 0);
@@ -368,6 +372,25 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::loadFromGameData(const fs::pat
                     }
                 }
                 if (const auto e = c.find("minecraft:equippable"); e != c.end() && e->is_object()) t.equipSlot = slotOf(e->value("slot", std::string()));
+                // repairable: what repairs it at an anvil, kept as the data writes it ("#minecraft:repairs_iron_armor" or an item id, or a
+                // list of them, which goes in as one comma-separated string for the tag reader of world/anvil.cpp).
+                if (const auto rep = c.find("minecraft:repairable"); rep != c.end()) {
+                    if (rep->is_object()) {
+                        if (const auto items = rep->find("items"); items != rep->end()) {
+                            if (items->is_string()) {
+                                t.repairItems = items->get<std::string>();
+                            } else if (items->is_array()) {
+                                for (const json& repairEntry : *items) {
+                                    if (!repairEntry.is_string()) continue;
+                                    if (!t.repairItems.empty()) t.repairItems += ',';
+                                    t.repairItems += repairEntry.get<std::string>();
+                                }
+                            }
+                        }
+                    } else if (rep->is_string()) {
+                        t.repairItems = rep->get<std::string>();
+                    }
+                }
                 if (const auto fuel = c.find("minecraft:cooking_fuel"); fuel != c.end() && fuel->is_object()) {
                     if (fuel->contains("burn_time")) {
                         const json& bt = (*fuel)["burn_time"];
@@ -477,6 +500,7 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::makeMinimal(const BlockRegistr
     p.hasAttackModifiers = true;
     p.attackDamageBonus = 4.0f;
     p.attackSpeedBonus = -2.8f;
+    p.enchantability = 10;  // (the game's value for a diamond tool: the enchanting tests work on this one)
     const int chest = add("iron_chestplate", "item.minecraft.iron_chestplate", 1, 240);
     ItemType& c = reg->items_[static_cast<std::size_t>(chest)];
     c.armor = 6.0f;
@@ -489,6 +513,23 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::makeMinimal(const BlockRegistr
     const int shield = add("shield", "item.minecraft.shield", 1, 336);
     reg->items_[static_cast<std::size_t>(shield)].equipSlot = EquipSlot::OffHand;
     add("water_bucket", "item.minecraft.water_bucket", 1);
+    add("lava_bucket", "item.minecraft.lava_bucket", 1);
+    add("bucket", "item.minecraft.bucket", 16, 0);  // (16: a bucket does not stack in the game, but the tests of what a dispenser fires only need the item)
+    add("arrow", "item.minecraft.arrow");
+    add("flint_and_steel", "item.minecraft.flint_and_steel", 1, 64);
+    add("tnt", "item.minecraft.tnt");  // (a dispenser primed it in the tests; the built-in blocks have no TNT block to link)
+    // The bottles and what a brewing stand works with, so the brewing tests run without the game's files.
+    for (const char* bottle : {"potion", "splash_potion", "lingering_potion"}) {
+        const int index = add(bottle, (std::string("item.minecraft.") + bottle).c_str(), 1);
+        reg->items_[static_cast<std::size_t>(index)].consumable = std::string(bottle) == "potion";
+        reg->items_[static_cast<std::size_t>(index)].consumeAnimation = "drink";
+        reg->items_[static_cast<std::size_t>(index)].consumeSound = "entity.generic.drink";
+        reg->items_[static_cast<std::size_t>(index)].useRemainder = std::string(bottle) == "potion" ? "glass_bottle" : "";
+    }
+    add("glass_bottle", "item.minecraft.glass_bottle");
+    add("nether_wart", "item.minecraft.nether_wart");
+    add("blaze_powder", "item.minecraft.blaze_powder");
+    add("gunpowder", "item.minecraft.gunpowder");
     add("white_dye", "item.minecraft.white_dye");
     add("red_dye", "item.minecraft.red_dye");
     add("blue_dye", "item.minecraft.blue_dye");

@@ -25,21 +25,30 @@ public:
     BlockLoot(std::filesystem::path dataRoot, const BlockRegistry& registry);
     ~BlockLoot();
 
-    [[nodiscard]] std::vector<ItemStack> drops(Block block, const ItemStack& tool, std::mt19937& random) const;
+    // `luck` is the luck attribute of whoever broke the block (1 a level of the luck effect, 0 without it): LootPoolEntryContainer.getWeight adds
+    // luck * the entry's quality to the entry's weight, which is the one place luck changes a block's drop.
+    [[nodiscard]] std::vector<ItemStack> drops(Block block, const ItemStack& tool, std::mt19937& random, float luck = 0.0f) const;
+    // A table that is not a block's, by its path under data/minecraft/loot_table ("gameplay/fishing"): the game's fishing table rolls
+    // its fish, junk and treasure entries, and rolls those sub-tables in turn. `openWater` answers the fishing hook's own condition
+    // (entity_properties: type_specific/fishing_hook, in_open_water): over open water the treasure entries are drawn at all.
+    [[nodiscard]] std::vector<ItemStack> roll(const std::string& path, std::mt19937& random, float luck = 0.0f, bool openWater = false, const ItemStack& tool = ItemStack()) const;
 
 private:
     struct Context;
     [[nodiscard]] const nlohmann::json* table(const std::string& blockName) const;
+    [[nodiscard]] const nlohmann::json* tableAt(const std::string& path) const;
+    void runPools(const nlohmann::json& doc, Context& c, std::vector<ItemStack>& out, int depth) const;
     [[nodiscard]] const nlohmann::json* predicate(const std::string& id) const;
     [[nodiscard]] bool met(const nlohmann::json& condition, Context& c, int depth = 0) const;
     [[nodiscard]] bool allMet(const nlohmann::json& holder, const char* key, Context& c) const;
-    void runEntry(const nlohmann::json& entry, Context& c, std::vector<ItemStack>& out, bool conditionsChecked = false) const;
+    void runEntry(const nlohmann::json& entry, Context& c, std::vector<ItemStack>& out, bool conditionsChecked = false, int depth = 0) const;
     void applyModifiers(const nlohmann::json& modifiers, Context& c, ItemStack& stack) const;
     [[nodiscard]] int sampleCount(const nlohmann::json& provider, Context& c) const;
 
     std::filesystem::path root_;
     const BlockRegistry& registry_;
     mutable std::unordered_map<std::string, std::shared_ptr<nlohmann::json>> tables_;
+    mutable std::unordered_map<std::string, std::shared_ptr<nlohmann::json>> pathTables_;  // the ones asked for by path (roll)
     mutable std::unordered_map<std::string, std::shared_ptr<nlohmann::json>> predicates_;
 };
 

@@ -330,7 +330,7 @@ void BlockPhysics::checkBurnOut(int x, int y, int z, int chance, int age) {
     if (behaviours_->isTnt(index)) primeTnt(x, y, z);
 }
 
-// FireBlock.tick (minus rain, which Falcon has not got, and the damp biomes).
+// FireBlock.tick (the damp biomes are not modelled: a fire in the rain is the one difference the weather makes).
 void BlockPhysics::fireTick(int x, int y, int z) {
     const Reader at = [this](int a, int b, int c) { return block(a, b, c); };
     Block state = block(x, y, z);
@@ -345,11 +345,18 @@ void BlockPhysics::fireTick(int x, int y, int z) {
         host_.setBlock(x, y, z, Block::Air);
         return;
     }
+    // A fire the rain falls on goes out: FireBlock ages it three times as fast in the rain and it does not spread from there, so a
+    // storm clears what it catches soon after it starts.
+    const bool rainedOn = host_.rainsAt && host_.rainsAt(x, y, z);
     const Block below = block(x, y - 1, z);
     const std::string& belowName = registry_.type(below).name;
     const bool infiniburn = belowName == "netherrack" || belowName == "magma_block";  // #minecraft:infiniburn_overworld
     const int age = std::atoi(std::string(registry_.get(state, "age")).c_str());
-    const int newAge = std::min(15, age + nextInt(3) / 2);
+    if (rainedOn && nextInt(4) == 0) {  // a fire the rain reaches does not last: it goes out within a few ticks
+        host_.setBlock(x, y, z, Block::Air);
+        return;
+    }
+    const int newAge = std::min(15, age + nextInt(3) / 2 + (rainedOn ? 3 : 0));
     if (age != newAge) {
         state = registry_.with(state, "age", std::to_string(newAge));
         host_.setBlock(x, y, z, state);
@@ -371,6 +378,7 @@ void BlockPhysics::fireTick(int x, int y, int z) {
     checkBurnOut(x, y + 1, z, 250, age);
     checkBurnOut(x, y, z - 1, 300, age);
     checkBurnOut(x, y, z + 1, 300, age);
+    if (rainedOn) return;  // (nothing catches while it is wet: FireBlock spreads only out of the rain)
     for (int dx = -1; dx <= 1; ++dx) {
         for (int dz = -1; dz <= 1; ++dz) {
             for (int dy = -1; dy <= 4; ++dy) {

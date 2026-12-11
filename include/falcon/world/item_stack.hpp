@@ -5,8 +5,16 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 namespace falcon {
+
+// One of the enchantments on an item, the game's EnchantmentInstance: the enchantment's id ("minecraft:sharpness") and its level.
+// An item's enchantments are not part of what makes two stacks alike, any more than a bottle's contents are (see ItemStack).
+struct AppliedEnchantment {
+    std::string id;
+    int level = 1;
+};
 
 // The lodestone a compass is bound to (the game's LodestoneTracker component): the dimension and the block. A compass without
 // one points at the world spawn.
@@ -28,7 +36,16 @@ struct ItemStack {
     std::string variantName;  // the name those components give it ("Potion of Healing"); not part of what makes stacks alike
     bool charged = false;     // a crossbow with something loaded (the charged_projectiles component is there and not empty); not part of what makes stacks alike
     int tintColor = -1;       // 0xRRGGBB from the stack's own components (dyed leather, a potion with a colour of its own), or -1: the item model's own colour then
+    PotionContents potion;    // a potion, splash potion or lingering potion: what the bottle holds, named and coloured; not part of what makes stacks alike
+    // What an enchanting table (or a book) put on the item: "minecraft:sharpness" at level III and so on, in the order they were
+    // added (the tooltip sorts them). Their effects are worked out where they act (see world/enchantments.hpp); not part of what
+    // makes stacks alike, like the potion of a bottle.
+    std::vector<AppliedEnchantment> enchantments;
     LodestoneTracker lodestone;  // a compass bound to a lodestone: what its needle points at
+    // The game's repair_cost component: what this item has already been through at an anvil (0 for a new one, then 1, 3, 7, ...). The
+    // next operation on it costs that many levels more (see world/anvil.hpp). Not part of what makes two stacks alike here: Falcon
+    // compares the components it keeps, not this one.
+    int workPenalty = 0;
 
     ItemStack() = default;
     explicit ItemStack(Item i, int n = 1) : item(i), count(n) {}

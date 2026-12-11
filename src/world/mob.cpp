@@ -1,10 +1,13 @@
 #include "falcon/world/mob.hpp"
 
 #include "falcon/render/mob_renderer.hpp"
+#include "falcon/util/log.hpp"
 #include "falcon/world/player.hpp"
+#include "falcon/world/world_save.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace falcon {
 namespace {
@@ -158,7 +161,7 @@ const std::vector<MobSpecies>& allMobSpecies() { return makeSpecies(); }
 
 // ---------------------------------------------------------------------------------------------------------------
 
-Mobs::Mobs(MobsHost host, std::uint64_t seed) : host_(std::move(host)), rng_(seed ^ 0x6d6f62734d6f6273ull) {}
+Mobs::Mobs(MobsHost host, std::uint64_t seed) : host_(std::move(host)), rng_(seed ^ 0x6d6f62734d6f6273ull), tradeRng_(static_cast<std::mt19937::result_type>(seed ^ 0x7472616465526e67ull)) {}
 
 Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool persistent) {
     const MobSpecies* species = mobSpecies(type);
@@ -180,6 +183,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
+    if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     mobs_.push_back(std::move(m));
     return &mobs_.back();
 }
@@ -308,6 +312,8 @@ void Mobs::die(Mob& m) {
     const bool byPlayer = m.lastHurt < 0.0f;
     const bool hostile = m.species->kind != MobKind::Passive;
     if (host_.sound) host_.sound(std::string("entity.") + m.species->id + ".death", m.x, m.y + 0.5, m.z, 1.0f, 1.0f + (random() - random()) * 0.2f, hostile);
+    // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
+    if (m.baby()) return;
     if (host_.dropItem) {
         for (const MobDrop& drop : m.species->drops) {
             if (drop.item == nullptr) break;
@@ -318,7 +324,142 @@ void Mobs::die(Mob& m) {
             host_.dropItem(ItemStack(*item, n), m.x, m.y + 0.3, m.z);
         }
     }
-    if (byPlayer && host_.addExperience) host_.addExperience(m.species->xp > 1 ? m.species->xp : 1 + randomInt(3));
+    // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
+    // ExperienceOrb.award); it is not added to the bar from here.
+    if (byPlayer && host_.addExperience) host_.addExperience(m.species->xp > 1 ? m.species->xp : 1 + randomInt(3), m.x, m.y + 0.5, m.z);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The animals (world/breeding.hpp)
+
+// AgeableMob's box: a baby's is half of the size its species' renderer gives.
+void Mobs::applyAgeSize(Mob& m) const {
+    float w = 0.0f, h = 0.0f;
+    if (m.species == nullptr || !MobRenderer::sizeOf(m.species->id, w, h)) return;
+    const float scale = animalScale(m.growingAge);
+    m.width = w * scale;
+    m.height = h * scale;
+}
+
+// AgeableMob.setAge from outside: the age the animal is given, and the box that goes with it.
+void Mobs::setAge(int id, int growingAge) {
+    Mob* m = find(id);
+    if (m == nullptr) return;
+    m->growingAge = growingAge;
+    if (m->growingAge != 0) m->love = 0;
+    applyAgeSize(*m);
+}
+
+// Animal.mobInteract with a food: a grown animal that is not already in love and not in its cooldown falls in love (600 ticks of hearts), and a baby
+// grows a tenth of the way it had left. Anything else takes the food for nothing, which the caller answers by not using one up.
+Mobs::Fed Mobs::feed(int id) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead()) return Fed::Nothing;
+    if (m->baby()) {
+        m->growingAge += animalGrowthPerFeeding(m->growingAge);
+        if (m->growingAge >= 0) {  // (fed all the way up: it is grown now)
+            m->growingAge = 0;
+            applyAgeSize(*m);
+        }
+        falcon::log::line("animal: %s #%d grew a little (age %d)\n", m->species->id, m->id, m->growingAge);
+        return Fed::Grown;
+    }
+    if (!animalCanFallInLove(m->growingAge, m->love)) return Fed::Nothing;
+    m->love = kAnimalLoveTicks;
+    falcon::log::line("animal: %s #%d is in love\n", m->species->id, m->id);
+    return Fed::InLove;
+}
+
+// TamableAnimal.tame, with the chance of the species (Wolf, Cat and Ocelot one in three, Parrot one in ten, the ridden horse family one in three). The
+// caller rolls nothing: the attempt has already cost it the bone, the cod or the seeds, as the game does.
+bool Mobs::tame(int id) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead() || m->tamed) return false;
+    const AnimalRule* rule = animalRule(m->species->id);
+    if (rule == nullptr || rule->tameOneIn <= 0) return false;
+    if (randomInt(rule->tameOneIn) != 0) return false;  // (the game's smoke instead of hearts)
+    m->tamed = true;
+    m->sitting = false;
+    m->collarColor = std::string_view(m->species->id) == "wolf" ? kWolfCollarRed : kSheepWoolWhite;  // (a wolf's collar is red, a cat's white)
+    falcon::log::line("animal: %s #%d tamed\n", m->species->id, m->id);
+    return true;
+}
+
+void Mobs::setSitting(int id, bool sitting) {
+    Mob* m = find(id);
+    if (m == nullptr || !m->tamed) return;
+    m->sitting = sitting;
+    if (sitting) {
+        m->moveSpeed = 0.0f;
+        m->path.clear();
+        m->target = 0;
+    }
+    falcon::log::line("animal: %s #%d %s\n", m->species->id, m->id, sitting ? "sits down" : "comes along");
+}
+
+// Sheep.shear: one to three wool of its colour (Sheep.shear's 1 + random(3)), and it is left shorn until it has eaten some grass.
+int Mobs::shear(int id) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead() || std::string_view(m->species->id) != "sheep") return 0;
+    if (m->sheared || m->baby()) return 0;
+    m->sheared = true;
+    m->woolTimer = kSheepRegrowTicks / 2 + randomInt(kSheepRegrowTicks);
+    const int count = 1 + randomInt(3);
+    falcon::log::line("animal: sheep #%d shorn (%d wool)\n", m->id, count);
+    return count;
+}
+
+bool Mobs::dye(int id, int color) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead() || color < 0 || color >= static_cast<int>(kAnimalDyes.size())) return false;
+    const std::string_view species = m->species->id;
+    if (species == "sheep") {
+        if (m->woolColor == color) return false;
+        m->woolColor = color;
+    } else if (m->tamed && (species == "wolf" || species == "cat")) {  // (the collar of a tamed one: TamableAnimal's collar dye)
+        if (m->collarColor == color) return false;
+        m->collarColor = color;
+    } else {
+        return false;
+    }
+    falcon::log::line("animal: %s #%d dyed %s\n", m->species->id, m->id, kAnimalDyes[static_cast<std::size_t>(color)].name);
+    return true;
+}
+
+// Animal.spawnChildFromBreeding's first half: the two parents are done with their love and go into the five-minute cooldown, and the baby waits for the
+// end of this tick (see finishBirths).
+void Mobs::breed(Mob& a, Mob& b) {
+    a.love = b.love = 0;
+    a.growingAge = b.growingAge = kAnimalBreedCooldown;
+    births_.push_back({a.id, b.id});
+}
+
+// And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
+// twentieth either way), and the player paid the one to seven points a new animal is worth.
+void Mobs::finishBirths() {
+    for (const std::array<int, 2>& birth : births_) {
+        const Mob* a = find(birth[0]);
+        const Mob* b = find(birth[1]);
+        if (a == nullptr || b == nullptr || a->dead() || b->dead() || a->species != b->species) continue;
+        // Everything the baby needs of its parents is read before it is put into the list: that list is what holds them, and it may move.
+        const std::string type = a->species->id;
+        const int idA = a->id, idB = b->id;
+        const float speed = animalInherit(a->speedValue(), b->speedValue(), random());
+        const float healthMax = animalInherit(a->healthValue(), b->healthValue(), random());
+        const double x = (a->x + b->x) * 0.5, y = a->y, z = (a->z + b->z) * 0.5;
+        Mob* baby = spawn(type, x, y, z);
+        if (baby == nullptr) continue;
+        baby->growingAge = kAnimalBabyAge;
+        baby->baseSpeed = speed;
+        baby->baseHealth = healthMax;
+        baby->health = baby->healthValue();
+        applyAgeSize(*baby);
+        // Animal.spawnChildFromBreeding drops the one to seven points a new animal is worth as an ExperienceOrb between its parents.
+        if (host_.addExperience) host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), x, y + 0.5, z);
+        falcon::log::line("animal: %s #%d born of #%d and #%d at %.1f %.1f %.1f (speed %.2f, health %.1f)\n", baby->species->id, baby->id, idA, idB, baby->x, baby->y, baby->z,
+                          static_cast<double>(baby->speedValue()), static_cast<double>(baby->healthValue()));
+    }
+    births_.clear();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -434,8 +575,99 @@ struct MobBrain {
         m.headPitch *= 0.8f;
     }
 
+    // ---- the animals (world/breeding.hpp): Animal's love, FollowParentGoal and FollowOwnerGoal ----
+    // True when one of them moved the mob, so that the stroll stays out of the way. A tamed one that was told to sit does not move at all, whatever
+    // else it would like to do.
+    bool animalGoals() {
+        if (m.sitting) {
+            stop();
+            lookAhead();
+            return true;
+        }
+        if (animalRule(sp().id) == nullptr) return false;
+        if (m.baby()) return followParent();
+        if (m.love > 0) return seekPartner();
+        if (m.tamed) return followOwner();
+        return false;
+    }
+
+    // Animal.getBreedingPartner (what BreedGoal asks for): the nearest of its kind that is in love too, within eight blocks. At a block and a half the
+    // two make their baby; further off it walks to it, turning as it goes.
+    bool seekPartner() {
+        Mob* partner = nullptr;
+        const double reach = kAnimalLoveRange * kAnimalLoveRange;
+        double best = reach;
+        for (Mob& other : mobs.mobs_) {
+            if (&other == &m || other.dead() || other.species != m.species) continue;
+            if (!animalCanMate(m.growingAge, m.love, other.growingAge, other.love)) continue;
+            if (std::abs(other.y - m.y) > 4.0) continue;
+            const double ddx = other.x - m.x, ddz = other.z - m.z;
+            const double d2 = ddx * ddx + ddz * ddz;
+            if (d2 < best) {
+                best = d2;
+                partner = &other;
+            }
+        }
+        if (partner == nullptr) return false;  // (in love on its own: it wanders until one of its kind comes along)
+        if (best > kAnimalBreedDistance * kAnimalBreedDistance) {
+            walkTo(partner->x, partner->y, partner->z, 1.0f);
+            return true;
+        }
+        m.moveSpeed = 0.0f;
+        m.path.clear();
+        turnBody(yawTo(partner->x - m.x, partner->z - m.z), 30.0f);
+        lookAt(partner->x, partner->y + static_cast<double>(partner->height) * 0.5, partner->z);
+        mobs.breed(m, *partner);  // (the baby is made once every mob has thought: see Mobs::finishBirths)
+        return true;
+    }
+
+    // FollowParentGoal: a baby walks after the nearest grown one of its kind within eight blocks, and stops once it is within three, so that it is not
+    // left behind. With no grown one about it wanders like any animal.
+    bool followParent() {
+        const Mob* parent = nullptr;
+        double best = 64.0;
+        for (const Mob& other : mobs.mobs_) {
+            if (&other == &m || other.dead() || other.species != m.species || other.baby()) continue;
+            if (std::abs(other.y - m.y) > 4.0) continue;
+            const double ddx = other.x - m.x, ddz = other.z - m.z;
+            const double d2 = ddx * ddx + ddz * ddz;
+            if (d2 < best) {
+                best = d2;
+                parent = &other;
+            }
+        }
+        if (parent == nullptr) return false;
+        if (best < 9.0) return false;  // (near enough: it can look about on its own)
+        walkTo(parent->x, parent->y, parent->z, 1.0f);
+        return true;
+    }
+
+    // FollowOwnerGoal: a tamed animal keeps near the player — it comes past ten blocks and is put beside them past twelve — and a wolf or a cat that ran
+    // to the player's side turns its head to them as it stands there.
+    bool followOwner() {
+        if (distSq > kAnimalTeleportOwner * kAnimalTeleportOwner) {
+            if (++m.teleportTimer >= 10) {  // (FollowOwnerGoal waits between its tries at the spot beside the player)
+                m.teleportTimer = 0;
+                teleportNear(in.player[0], in.player[1], in.player[2]);
+            }
+            return true;
+        }
+        m.teleportTimer = 0;
+        if (distSq > kAnimalFollowOwner * kAnimalFollowOwner) {
+            walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+            return true;
+        }
+        if (distSq < 25.0) lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        return false;
+    }
+
     // ---- passive ----
     void passive() {
+        if (m.sitting) {  // (a tamed animal that was told to sit stays where it is)
+            stop();
+            lookAhead();
+            return;
+        }
         if (m.panic > 0) {
             --m.panic;
             if (m.pathIndex >= m.path.size()) {  // away: a point five to seven blocks off in a random direction
@@ -447,6 +679,7 @@ struct MobBrain {
             lookAhead();
             return;
         }
+        if (animalGoals()) return;
         if (m.pathIndex < m.path.size()) {
             follow(1.0f);
             if (++m.stuckTimer > 100) stop();
@@ -519,6 +752,7 @@ struct MobBrain {
         if (m.angry > 0) --m.angry;
         if (m.target == 0) {
             if (has(kMobCreeper)) m.fuseDir = -1;
+            if (animalGoals()) return;  // (a wolf or a llama in love, a tamed one that sits: it does not wander)
             wander();
             return;
         }
@@ -717,10 +951,10 @@ struct MobBrain {
         turnBody(desired, 6.0f);
         const double horizontal = std::sqrt(m.vx * m.vx + m.vz * m.vz);
         m.headPitch = std::clamp(static_cast<float>(-std::atan2(m.vy, std::max(horizontal, 0.05))) * kDegrees, -30.0f, 30.0f);
-        if (m.age % 10 == 0 && m.health < sp().health) {  // an end crystal within 32 blocks heals it (EnderDragon.checkCrystals)
+        if (m.age % 10 == 0 && m.health < m.healthValue()) {  // an end crystal within 32 blocks heals it (EnderDragon.checkCrystals)
             for (const Mob& other : mobs.mobs_) {
                 if ((other.species->traits & kMobCrystal) != 0 && !other.dead() && std::abs(other.x - m.x) < 32.0 && std::abs(other.y - m.y) < 40.0 && std::abs(other.z - m.z) < 32.0) {
-                    m.health = std::min(sp().health, m.health + 1.0f);
+                    m.health = std::min(m.healthValue(), m.health + 1.0f);
                     break;
                 }
             }
@@ -814,6 +1048,16 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     const bool flies = (sp.traits & kMobFlies) != 0;
     if ((sp.traits & kMobCrystal) != 0) return;  // (an end crystal hangs where it is until something hurts it)
 
+    // ---- AgeableMob's age, and Animal's love ----
+    // The age counts towards 0: a baby's up to being grown (twenty minutes), a parent's down through the five minutes it takes to be ready again. At 0
+    // it has grown up, and its box is the species' again.
+    if (m.growingAge != 0) {
+        m.growingAge += m.growingAge < 0 ? 1 : -1;
+        if (m.growingAge == 0) applyAgeSize(m);
+    }
+    if (m.growingAge != 0) m.love = 0;  // (Animal.aiStep: hearts are only for a grown animal that is not in a cooldown)
+    if (m.love > 0) --m.love;           // (the hearts of the game are particles Falcon does not draw: the clock is what matters)
+
     if (m.dead()) {  // the fall to its side: it lies there for a second, then it is gone
         ++m.deathTime;
         m.moveSpeed = 0.0f;
@@ -869,6 +1113,20 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     m.inLava = registry.state(atFeet).has(kStateLava) || registry.state(atBody).has(kStateLava);
 
     if (!m.dead()) {
+        // Sheep: a shorn one grows its wool back after a while, and eats the grass it stands on to do it (EatBlockGoal and Sheep.eat's turning the grass
+        // into dirt; Falcon checks what is under it instead of hunting for a grass block, and has its own timer for how long that takes).
+        if (m.sheared && std::string_view(sp.id) == "sheep" && !m.baby()) {
+            if (m.woolTimer > 0 && --m.woolTimer == 0) {
+                const int gx = fl(m.x), gy = fl(m.y - 0.5), gz = fl(m.z);
+                if (level.isLoaded(gx, gz) && std::string_view(registry.type(level.block(gx, gy, gz)).name) == "grass_block") {
+                    const auto dirt = registry.find("dirt");
+                    if (dirt && host_.setBlock) host_.setBlock(gx, gy, gz, *dirt);
+                    m.sheared = false;
+                } else {
+                    m.woolTimer = 200 + randomInt(200);  // (no grass under it yet: it tries again later)
+                }
+            }
+        }
         const bool fireImmune = (sp.traits & kMobFireImmune) != 0;
         if (m.inLava && !fireImmune) {
             if (m.age % 10 == 0) hurt(m.id, 4.0f, m.x, m.z, 0.0f, false);
@@ -928,7 +1186,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vy = 0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor);
         }
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
-        const float speed = sp.speed * m.moveSpeed;
+        const float speed = m.speedValue() * m.moveSpeed;
         // What a walking mob pushes itself with: Mob.setSpeed makes its forward input its speed too, and the input is 0.98 of that, so it speeds up by its speed times itself (a player's
         // input is 1, so a player speeds up by the speed alone): a zombie (0.23) walks at about 2.3 blocks a second, a panicking pig at about 4.
         const double input = static_cast<double>(speed) * 0.98;
@@ -988,6 +1246,102 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (host_.sound) host_.sound(std::string("entity.") + sp.id + ".step", m.x, m.y, m.z, 0.15f, 1.0f, sp.kind != MobKind::Passive);
         }
     }
+
+    if (m.trader) tickVillager(m, in);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The villagers' jobs
+
+// Whether another live villager already works at this block (the POI claim: one job site, one villager).
+bool Mobs::workstationClaimed(int selfId, const std::array<int, 3>& pos) const {
+    for (const Mob& other : mobs_) {
+        if (other.id == selfId || other.dead() || !other.trader) continue;
+        if (other.trader->workstation == pos) return true;
+    }
+    return false;
+}
+
+// Villager.updateTrades: the offers of one level of its profession, drawn from the game's trade sets, added to the ones it already makes.
+bool Mobs::addTrades(Mob& m, int level, const MobTick& in) {
+    if (in.trades == nullptr || !m.trader || m.trader->profession.empty()) return false;
+    std::vector<MerchantOffer> offers = in.trades->rollOffers(m.trader->profession, level, tradeRng_, in.enchantments);
+    if (offers.empty()) return false;
+    m.trader->offers.insert(m.trader->offers.end(), std::make_move_iterator(offers.begin()), std::make_move_iterator(offers.end()));
+    return true;
+}
+
+// The job of a villager, once a second: a free workstation within sixteen blocks gives it a profession and the two offers of a novice
+// (Villager.assignProfessionWhenSpawned and the "acquire_job" behaviour, PoiManager's sixteen-block search); a workstation that is gone takes
+// the job and its offers away; and a used-up offer comes back twice a day (Villager.restock, its restock timer and its two a day).
+void Mobs::tickVillager(Mob& m, const MobTick& in) {
+    if (!m.trader || in.level == nullptr || m.dead()) return;
+    VillagerTrader& trader = *m.trader;
+    const Level& level = *in.level;
+    const bool check = m.age % 20 == 0;
+
+    if (check && trader.profession.empty() && in.trades != nullptr) {
+        const int bx = fl(m.x), by = fl(m.y), bz = fl(m.z);
+        std::array<int, 3> best{-1, -1, -1};
+        std::string profession;
+        int bestDistance = std::numeric_limits<int>::max();
+        for (int dy = -4; dy <= 3; ++dy) {
+            for (int dz = -16; dz <= 16; ++dz) {
+                for (int dx = -16; dx <= 16; ++dx) {
+                    const int distance = dx * dx + dz * dz;
+                    if (distance > 16 * 16 || distance >= bestDistance) continue;
+                    if (!level.isLoaded(bx + dx, bz + dz)) continue;
+                    const Block block = level.block(bx + dx, by + dy, bz + dz);
+                    const char* job = professionOfWorkstation(blockRegistry().type(block).name);
+                    if (job == nullptr || *job == '\0') continue;
+                    const std::array<int, 3> pos{bx + dx, by + dy, bz + dz};
+                    if (workstationClaimed(m.id, pos)) continue;
+                    best = pos;
+                    bestDistance = distance;
+                    profession = job;
+                }
+            }
+        }
+        if (best[0] >= 0 && !profession.empty()) {  // a free job site: it takes the profession the block gives, and becomes a novice
+            trader.workstation = best;
+            trader.profession = profession;
+            trader.level = 1;
+            trader.xp = 0;
+            trader.offers.clear();
+            addTrades(m, 1, in);
+            falcon::log::line("villager #%d took the job of %s at %d %d %d\n", m.id, profession.c_str(), best[0], best[1], best[2]);
+        }
+    }
+
+    if (check && !trader.profession.empty() && trader.workstation[0] >= 0) {  // the job site is still there, and still the same job
+        const std::array<int, 3> pos = trader.workstation;
+        if (level.isLoaded(pos[0], pos[2])) {
+            const char* job = professionOfWorkstation(blockRegistry().type(level.block(pos[0], pos[1], pos[2])).name);
+            if (job == nullptr || *job == '\0' || trader.profession != job) {  // Villager loses its job when its workstation is gone
+                falcon::log::line("villager #%d lost the job of %s\n", m.id, trader.profession.c_str());
+                trader.profession.clear();
+                trader.level = 0;
+                trader.xp = 0;
+                trader.workstation = {-1, -1, -1};
+                trader.offers.clear();
+            }
+        }
+    }
+
+    if (trader.offers.empty()) return;
+    // Restock: twice a day, 2400 ticks apart, and only when something has been used (Villager.shouldRestock / restock).
+    const int day = static_cast<int>(in.gameTime / 24000);
+    if (trader.lastRestockDay != day) {
+        trader.lastRestockDay = day;
+        trader.restocksToday = 0;
+    }
+    if (trader.restocksToday >= 2 || in.gameTime - trader.lastRestock < 2400) return;
+    const bool used = std::any_of(trader.offers.begin(), trader.offers.end(), [](const MerchantOffer& offer) { return offer.uses > 0; });
+    if (!used) return;
+    for (MerchantOffer& offer : trader.offers) offer.resetUses();
+    ++trader.restocksToday;
+    trader.lastRestock = static_cast<int>(in.gameTime);
+    falcon::log::line("villager #%d restocked (%d of 2 today)\n", m.id, trader.restocksToday);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1100,6 +1454,7 @@ void Mobs::tick(const MobTick& in) {
         if (dx * dx + dz * dz > maxRenderDist * maxRenderDist && m.species->kind != MobKind::Passive) continue;
         tickMob(m, in);
     }
+    finishBirths();  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
     tickShots(in);
     despawn(in);
     mobs_.erase(std::remove_if(mobs_.begin(), mobs_.end(), [](const Mob& m) { return m.dead() && m.deathTime >= ((m.species->traits & kMobDragon) != 0 ? 200 : 20); }), mobs_.end());
@@ -1138,6 +1493,44 @@ NbtTag Mobs::toNbt() const {
         t.put("persistent", NbtTag::ofBool(m.persistent));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
+        // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
+        // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
+        t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
+        t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
+        t.put("Tame", NbtTag::ofBool(m.tamed));
+        t.put("Sitting", NbtTag::ofBool(m.sitting));
+        t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
+        t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
+        t.put("Sheared", NbtTag::ofBool(m.sheared));
+        if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
+        if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
+        if (m.trader) {  // a villager's job, its experience, its job site and its offers (Villager's own NBT: Profession, Xp, Offers)
+            const VillagerTrader& trader = *m.trader;
+            NbtTag job = NbtTag::compound();
+            if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
+            job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
+            if (trader.workstation[0] >= 0) {
+                NbtTag site;
+                site.type = NbtTag::Type::IntArray;
+                for (const int part : trader.workstation) site.numbers.push_back(part);
+                job.put("workstation", std::move(site));
+            }
+            std::vector<NbtTag> offers;
+            for (const MerchantOffer& offer : trader.offers) {
+                NbtTag o = NbtTag::compound();
+                o.put("a", stackToNbt(offer.costA)).put("b", stackToNbt(offer.costB)).put("result", stackToNbt(offer.result));
+                o.put("uses", NbtTag::ofInteger(NbtTag::Type::Int, offer.uses)).put("maxUses", NbtTag::ofInteger(NbtTag::Type::Int, offer.maxUses));
+                o.put("xp", NbtTag::ofInteger(NbtTag::Type::Int, offer.xp)).put("demand", NbtTag::ofInteger(NbtTag::Type::Int, offer.demand));
+                o.put("price", flt(static_cast<double>(offer.priceMultiplier)));
+                o.put("special", NbtTag::ofInteger(NbtTag::Type::Int, offer.specialPriceDiff)).put("rewardExp", NbtTag::ofBool(offer.rewardExp));
+                offers.push_back(std::move(o));
+            }
+            if (!offers.empty()) job.put("offers", NbtTag::ofList(std::move(offers)));
+            job.put("restocksToday", NbtTag::ofInteger(NbtTag::Type::Int, trader.restocksToday));
+            job.put("lastRestock", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestock));
+            job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
+            t.put("trader", std::move(job));
+        }
         list.push_back(std::move(t));
     }
     if (!list.empty()) root.put("mobs", NbtTag::ofList(std::move(list)));
@@ -1159,9 +1552,51 @@ void Mobs::fromNbt(const NbtTag& tag) {
             Mob* m = spawn(t.getString("id"), t.getDouble("x"), t.getDouble("y"), t.getDouble("z"), t.getBool("persistent"));
             if (m == nullptr) continue;
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
-            m->health = std::min(static_cast<float>(t.getDouble("health", static_cast<double>(m->health))), m->species->health);
             m->burn = static_cast<int>(t.getInt("burn"));
             m->angry = static_cast<int>(t.getInt("angry"));
+            m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
+            m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
+            m->tamed = t.getBool("Tame");
+            m->sitting = t.getBool("Sitting");
+            m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);
+            m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
+            m->sheared = t.getBool("Sheared");
+            if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
+            m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
+            m->baseHealth = static_cast<float>(t.getDouble("HealthAttr"));
+            m->health = std::min(static_cast<float>(t.getDouble("health", static_cast<double>(m->health))), m->healthValue());
+            applyAgeSize(*m);  // (a baby's box is half its species' again)
+            const NbtTag* job = t.get("trader");
+            if (job == nullptr || job->type != NbtTag::Type::Compound || !m->trader) continue;
+            VillagerTrader& trader = *m->trader;
+            trader.profession = job->getString("profession");
+            trader.level = static_cast<int>(job->getInt("level"));
+            trader.xp = static_cast<int>(job->getInt("xp"));
+            trader.restocksToday = static_cast<int>(job->getInt("restocksToday"));
+            trader.lastRestock = static_cast<int>(job->getInt("lastRestock"));
+            trader.lastRestockDay = static_cast<int>(job->getInt("lastRestockDay", -1));
+            trader.workstation = {-1, -1, -1};
+            if (const NbtTag* site = job->get("workstation"); site != nullptr && site->numbers.size() == 3) {
+                trader.workstation = {static_cast<int>(site->numbers[0]), static_cast<int>(site->numbers[1]), static_cast<int>(site->numbers[2])};
+            }
+            trader.offers.clear();
+            if (const NbtTag* offers = job->get("offers"); offers != nullptr) {
+                for (const NbtTag& o : offers->items) {
+                    MerchantOffer offer;
+                    if (const NbtTag* a = o.get("a")) offer.costA = stackFromNbt(*a);
+                    if (const NbtTag* b = o.get("b")) offer.costB = stackFromNbt(*b);
+                    if (const NbtTag* result = o.get("result")) offer.result = stackFromNbt(*result);
+                    if (offer.result.isEmpty()) continue;  // (an item this game does not know any more)
+                    offer.uses = static_cast<int>(o.getInt("uses"));
+                    offer.maxUses = static_cast<int>(o.getInt("maxUses", 1));
+                    offer.xp = static_cast<int>(o.getInt("xp"));
+                    offer.demand = static_cast<int>(o.getInt("demand"));
+                    offer.specialPriceDiff = static_cast<int>(o.getInt("special"));
+                    offer.priceMultiplier = static_cast<float>(o.getDouble("price"));
+                    offer.rewardExp = o.getBool("rewardExp", true);
+                    trader.offers.push_back(std::move(offer));
+                }
+            }
         }
     }
     if (const NbtTag* chunks = tag.get("populated"); chunks != nullptr) {

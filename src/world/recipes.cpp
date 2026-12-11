@@ -1,5 +1,7 @@
 #include "falcon/world/recipes.hpp"
 
+#include "falcon/util/log.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -223,7 +225,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '2'};
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '3'};
 }  // namespace
 
 class RecipeBuilder {
@@ -235,6 +237,7 @@ public:
         std::uint64_t registrySize = 0;
         std::int64_t registryTime = 0;
         std::int64_t recipeDirTime = 0;
+        std::int64_t brewingDirTime = 0;
         std::int64_t tagDirTime = 0;
         std::uint32_t itemCount = 0;
         bool operator==(const Fingerprint&) const = default;
@@ -246,6 +249,10 @@ public:
         if (ec) return std::nullopt;
         f.registryTime = static_cast<std::int64_t>(fs::last_write_time(dir / "registries.json", ec).time_since_epoch().count());
         f.recipeDirTime = static_cast<std::int64_t>(fs::last_write_time(dir / "data" / "minecraft" / "recipe", ec).time_since_epoch().count());
+        // (a game whose folder has no brewing recipes still caches: it just has none)
+        std::error_code brewEc;
+        const fs::path brewingDir = dir / "data" / "minecraft" / "recipe" / "brewing";
+        if (fs::is_directory(brewingDir, brewEc)) f.brewingDirTime = static_cast<std::int64_t>(fs::last_write_time(brewingDir, brewEc).time_since_epoch().count());
         f.tagDirTime = static_cast<std::int64_t>(fs::last_write_time(dir / "data" / "minecraft" / "tags" / "item", ec).time_since_epoch().count());
         f.itemCount = static_cast<std::uint32_t>(items.size());
         return f;
@@ -348,6 +355,16 @@ public:
             put(out, static_cast<std::int32_t>(r.cookingTime));
             put(out, r.experience);
         }
+        put(out, static_cast<std::uint32_t>(m.brewing_.size()));
+        for (const BrewingRecipe& r : m.brewing_) {
+            putString(out, r.id);
+            put(out, itemId(r.input));
+            putString(out, r.inputPotion);
+            put(out, static_cast<std::uint16_t>(r.reagent.size()));
+            out.write(reinterpret_cast<const char*>(r.reagent.data()), static_cast<std::streamsize>(r.reagent.size() * sizeof(std::uint16_t)));
+            put(out, itemId(r.output));
+            putString(out, r.outputPotion);
+        }
         out.close();
         if (out) {
             fs::rename(tmp, path, ec);
@@ -425,10 +442,24 @@ public:
             r.cookingTime = time;
             m.cooking_.push_back(std::move(r));
         }
+        if (!get(in, count) || count > 100000) return false;
+        for (std::uint32_t k = 0; k < count; ++k) {
+            BrewingRecipe r;
+            std::uint16_t input = 0, output = 0, reagents = 0;
+            if (!getString(in, r.id) || !get(in, input) || !getString(in, r.inputPotion) || !get(in, reagents) || reagents > 4096) return false;
+            r.reagent.resize(reagents);
+            in.read(reinterpret_cast<char*>(r.reagent.data()), static_cast<std::streamsize>(reagents * sizeof(std::uint16_t)));
+            if (!in) return false;
+            if (!get(in, output) || !getString(in, r.outputPotion)) return false;
+            r.input = static_cast<Item>(input);
+            r.output = static_cast<Item>(output);
+            m.brewing_.push_back(std::move(r));
+        }
         return true;
     }
 
-    // An ingredient: an item id, "#tag", or a list of them. False if it names nothing that exists.
+    // An ingredient: an item id, "#tag", a list of them, or the game's {"item": ...} / {"tag": ...} form (what a brewing
+    // recipe's reagent is written as). False if it names nothing that exists.
     bool ingredient(const json& node, Ingredient& out) const {
         std::vector<std::uint16_t> items;
         const std::function<void(const json&)> add = [&](const json& n) {
@@ -442,6 +473,13 @@ public:
                 }
             } else if (n.is_array()) {
                 for (const json& e : n) add(e);
+            } else if (n.is_object()) {
+                const bool isTag = n.contains("tag");
+                const char* key = isTag ? "tag" : "item";
+                if (!n.contains(key) || !n[key].is_string()) return;
+                std::string s = n[key].get<std::string>();
+                if (isTag && (s.empty() || s[0] != '#')) s.insert(s.begin(), '#');
+                add(json(s));
             }
         };
         add(node);
@@ -538,9 +576,52 @@ public:
         m_.cooking_.push_back(std::move(r));
     }
 
-    static void addShaped(RecipeManager& m, ShapedRecipe r) { m.shaped_.push_back(std::move(r)); }
-    static void addCooking(RecipeManager& m, CookingRecipe r) { m.cooking_.push_back(std::move(r)); }
+    // A brewing recipe (the game's type "minecraft:brewing"): a bottle holding one potion and one reagent make a bottle of
+    // another potion. Written as {"input": {"item": ..., "potion_contents": {"potions": ...}}, "reagent": {"item": ...},
+    // "output": {"id": ..., "components": {"minecraft:potion_contents": {"potion": ...}}}}.
+    void brewing(const std::string& id, const json& doc) const {
+        if (!doc.contains("input") || !doc["input"].is_object() || !doc.contains("reagent") || !doc.contains("output")) return;
+        const json& in = doc["input"];
+        if (!in.contains("item") || !in["item"].is_string()) return;
+        const auto bottle = items_.find(in["item"].get<std::string>());
+        if (!bottle) return;
+        Ingredient reagent;
+        if (!ingredient(doc["reagent"], reagent)) return;
+        const json& out = doc["output"];
+        const auto itemOut = out.contains("id") && out["id"].is_string() ? items_.find(out["id"].get<std::string>()) : std::nullopt;
+        if (!itemOut) return;
+        // The potion of a side: the input keeps it in its own potion_contents, the output under its components (where the key has its
+        // namespace, "minecraft:potion_contents"); either one string or a list of them.
+        const auto potionOf = [](const json& node) -> std::string {
+            if (!node.is_object()) return {};
+            const json* holder = &node;
+            if (const auto components = node.find("components"); components != node.end() && components->is_object()) holder = &*components;
+            for (auto it = holder->begin(); it != holder->end(); ++it) {
+                std::string_view key = it.key();
+                if (key.size() < 15 || key.substr(key.size() - 15) != "potion_contents" || !it.value().is_object()) continue;
+                for (const char* name : {"potion", "potions"}) {
+                    const auto value = it.value().find(name);
+                    if (value == it.value().end()) continue;
+                    if (value->is_string()) return value->get<std::string>();
+                    if (value->is_array() && !value->empty() && (*value)[0].is_string()) return (*value)[0].get<std::string>();
+                }
+            }
+            return {};
+        };
+        BrewingRecipe r;
+        r.id = id;
+        r.input = *bottle;
+        r.inputPotion = std::string(stripNamespace(potionOf(in)));
+        r.reagent = reagent.items;
+        r.output = *itemOut;
+        r.outputPotion = std::string(stripNamespace(potionOf(out)));
+        if (r.outputPotion.empty()) return;
+        m_.brewing_.push_back(std::move(r));
+    }
+
+    static void addShaped(RecipeManager& m, ShapedRecipe r) { m.shaped_.push_back(std::move(r)); }    static void addCooking(RecipeManager& m, CookingRecipe r) { m.cooking_.push_back(std::move(r)); }
     static void addShapeless(RecipeManager& m, ShapelessRecipe r) { m.shapeless_.push_back(std::move(r)); }
+    static void addBrewing(RecipeManager& m, BrewingRecipe r) { m.brewing_.push_back(std::move(r)); }
     static ItemTags& tags(RecipeManager& m) { return m.tags_; }
 
 private:
@@ -589,7 +670,23 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.cooking(id, CookingKind::Blasting, *doc);
         } else if (type == "smoking") {
             builder.cooking(id, CookingKind::Smoking, *doc);
+        } else if (type == "brewing") {
+            builder.brewing(id, *doc);
         }
+    }
+    // The game keeps its brewing recipes in a folder of their own (data/minecraft/recipe/brewing): 279 small files.
+    std::error_code brewEc;
+    const fs::path brewingRoot = root / "brewing";
+    std::vector<fs::path> brewFiles;
+    for (fs::directory_iterator it(brewingRoot, brewEc), end; !brewEc && it != end; it.increment(brewEc)) {
+        if (it->is_regular_file() && it->path().extension() == ".json") brewFiles.push_back(it->path());
+    }
+    std::sort(brewFiles.begin(), brewFiles.end());
+    for (const fs::path& file : brewFiles) {
+        const auto doc = readJson(file);
+        if (!doc || !doc->is_object()) continue;
+        if (std::string(stripNamespace(doc->value("type", std::string()))) != "brewing") continue;
+        builder.brewing(file.stem().string(), *doc);
     }
     if (manager->recipeCount() == 0) {
         error = "no crafting recipe could be read from " + root.string();
@@ -677,6 +774,23 @@ std::shared_ptr<const RecipeManager> RecipeManager::makeMinimal(const ItemRegist
     };
     cook("cobblestone", "stone", CookingKind::Smelting, 200, 0.1f);
     cook("cobblestone", "stone", CookingKind::Blasting, 200, 0.1f);  // (the game's blasting recipes say 200 too: the blast furnace goes through it twice as fast)
+
+    // Three brewing recipes (the game's own): a water bottle and nether wart make an awkward potion, that and blaze powder
+    // make one of strength, and gunpowder turns a potion of strength into a splash potion of it.
+    const auto brew = [&](const char* inputItem, const char* inputPotion, const char* reagent, const char* outputItem, const char* outputPotion) {
+        if (!items.find(inputItem) || !items.find(reagent) || !items.find(outputItem)) return;
+        BrewingRecipe r;
+        r.id = std::string(outputPotion) + "_from_" + inputPotion;
+        r.input = *items.find(inputItem);
+        r.inputPotion = inputPotion;
+        r.reagent = {itemId(*items.find(reagent))};
+        r.output = *items.find(outputItem);
+        r.outputPotion = outputPotion;
+        RecipeBuilder::addBrewing(*manager, std::move(r));
+    };
+    brew("potion", "water", "nether_wart", "potion", "awkward");
+    brew("potion", "awkward", "blaze_powder", "potion", "strength");
+    brew("potion", "strength", "gunpowder", "splash_potion", "strength");
     return manager;
 }
 

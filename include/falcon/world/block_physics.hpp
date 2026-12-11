@@ -62,6 +62,9 @@ public:
         std::function<PhysicsPlayer()> player;
         std::function<void(float)> hurtPlayer;
         std::function<void(int, int, int, int&, int&)> light;                                      // the sky and block light of a cell (crops and grass need some)
+        // Whether the weather falls on a block right now (Level.isRainingAt: the world's own answer, see world/weather.hpp): the rain
+        // waters farmland and puts fire out. Unset: no weather (a world with none, or a test).
+        std::function<bool(int, int, int)> rainsAt;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
         std::function<void()> beginBatch, endBatch;                                               // many block changes at once (an explosion)
     };
@@ -80,6 +83,11 @@ public:
     // Fire. canPlaceFireAt is BaseFireBlock.canBePlacedAt: the cell is empty and a fire could stand there.
     [[nodiscard]] bool canPlaceFireAt(int x, int y, int z) const;
     [[nodiscard]] Block fireStateAt(int x, int y, int z) const;  // BaseFireBlock.getState
+    // BoneMealItem: whether the block at (x, y, z) is one bone meal can grow (a crop, nether wart, or a sapling in the light),
+    // and the bone meal itself: the crop takes 2 to 5 more stages, nether wart one, a sapling becomes its tree. True when
+    // something grew (the caller uses one bone meal up); a dispenser throws the item out when this says no.
+    [[nodiscard]] bool canBoneMeal(int x, int y, int z) const;
+    bool boneMeal(int x, int y, int z);
     // TntBlock.prime: the block at (x, y, z) is replaced by primed TNT (the caller has already taken the block away).
     void primeTnt(int x, int y, int z, int fuse = 80);
     // A TNT-sized explosion at a point (power 4 for TNT).
@@ -120,6 +128,8 @@ private:
     void checkBurnOut(int x, int y, int z, int chance, int age);
     void lavaRandomTick(int x, int y, int z);
     void growthRandomTick(int x, int y, int z, Block b);  // grass, leaves, crops, cane, farmland, saplings (random_ticks.cpp)
+    // SaplingBlock.growTree: the tree of that species, four to six logs and their leaves, if there is room (random_ticks.cpp).
+    void growSaplingTree(int x, int y, int z, Block b);
     void randomTicks();
     [[nodiscard]] bool isFree(Block b) const;
     [[nodiscard]] bool canBurn(Block b) const;

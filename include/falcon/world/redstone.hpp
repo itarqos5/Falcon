@@ -26,6 +26,7 @@ public:
         std::function<void(const ItemStack&, double, double, double)> drop;                    // an item thrown out at a place
         std::function<void(int, int, int)> primeTnt;                                           // the TNT block there has been taken away: light it
         std::function<bool(const Aabb&, bool)> entityInside;                                  // anything in the box (the second flag: items count too)
+        std::function<void(int, int, int)> dispense;                                          // a dispenser or dropper whose four-tick tick has come: fire it
     };
 
     Redstone(const Level& level, Host host, std::uint32_t seed);
@@ -41,7 +42,7 @@ public:
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
 
 private:
-    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt };
+    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser };
 
     [[nodiscard]] Block block(int x, int y, int z) const { return level_.block(x, y, z); }
     [[nodiscard]] Kind kindOf(Block b) const { return kinds_[registry_.state(b).block]; }

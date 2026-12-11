@@ -1,5 +1,6 @@
 #include "falcon/world/loot.hpp"
 
+#include "falcon/game/effect_rules.hpp"
 #include "falcon/world/item_registry.hpp"
 
 #include <nlohmann/json.hpp>
@@ -37,6 +38,8 @@ struct BlockLoot::Context {
     Block block;
     const ItemStack& tool;
     std::mt19937& random;
+    bool openWater = false;  // the fishing hook's own condition (a bobber waiting over open water, or not)
+    float luck = 0.0f;       // LootContextParams luck: the luck effect, plus (for fishing) the luck of the sea on the rod
     [[nodiscard]] float unit() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(random); }
     [[nodiscard]] int between(int lo, int hi) { return hi <= lo ? lo : std::uniform_int_distribution<int>(lo, hi)(random); }
 };
@@ -47,6 +50,12 @@ BlockLoot::~BlockLoot() = default;
 const json* BlockLoot::table(const std::string& blockName) const {
     auto it = tables_.find(blockName);
     if (it == tables_.end()) it = tables_.emplace(blockName, readJson(root_ / "data" / "minecraft" / "loot_table" / "blocks" / (blockName + ".json"))).first;
+    return it->second.get();
+}
+
+const json* BlockLoot::tableAt(const std::string& path) const {
+    auto it = pathTables_.find(path);
+    if (it == pathTables_.end()) it = pathTables_.emplace(path, readJson(root_ / "data" / "minecraft" / "loot_table" / (path + ".json"))).first;
     return it->second.get();
 }
 
@@ -160,7 +169,19 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
         return true;
     }
     if (type == "enchantment_active_check") return false;
-    return true;  // survives_explosion, location_check, entity_properties ... and what is not known
+    // The fishing hook's own condition (gameplay/fishing rolls its treasure only when the bobber waits over open water).
+    if (type == "entity_properties") {
+        const auto pred = condition.find("predicate");
+        if (pred != condition.end() && pred->is_object()) {
+            for (const auto& [key, value] : pred->items()) {
+                if (key.find("fishing_hook") != std::string::npos && value.is_object() && value.contains("in_open_water")) {
+                    return c.openWater == value["in_open_water"].get<bool>();
+                }
+            }
+        }
+        return true;
+    }
+    return true;  // survives_explosion, location_check ... and what is not known
 }
 
 void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& stack) const {
@@ -178,6 +199,22 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 if (limit->contains("min")) stack.count = std::max(stack.count, sampleCount((*limit)["min"], c));
                 if (limit->contains("max")) stack.count = std::min(stack.count, sampleCount((*limit)["max"], c));
             }
+        } else if (type == "set_damage") {  // junk fished out of the water: worn boots, a worn rod
+            const auto damage = m.find("damage");
+            if (damage == m.end() || !stack.isDamageable()) continue;
+            float fraction = 0.0f;  // how much of the item's wear is gone (a float provider: uniform, constant ...)
+            if (damage->is_number()) {
+                fraction = damage->get<float>();
+            } else if (damage->is_object()) {
+                const auto number = [&](const char* key, double fallback) {
+                    const auto it = damage->find(key);
+                    return it != damage->end() && it->is_number() ? it->get<double>() : fallback;
+                };
+                const std::string provider = withoutNamespace(damage->value("type", std::string("constant")));
+                fraction = provider == "uniform" ? static_cast<float>(number("min", 0.0) + static_cast<double>(c.unit()) * (number("max", 0.0) - number("min", 0.0)))
+                                                 : static_cast<float>(number("value", 0.0));
+            }
+            stack.damage = static_cast<int>(std::lround(static_cast<double>(fraction) * static_cast<double>(stack.maxDamage())));
         } else if (type == "apply_bonus") {  // the fortune formulas at level 0
             const std::string formula = withoutNamespace(m.value("formula", std::string()));
             const json parameters = m.contains("parameters") && m["parameters"].is_object() ? m["parameters"] : json::object();
@@ -191,7 +228,7 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
     }
 }
 
-void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& out, bool conditionsChecked) const {
+void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& out, bool conditionsChecked, int depth) const {
     if (!entry.is_object() || (!conditionsChecked && !allMet(entry, "condition", c))) return;  // (a condition with a chance in it is rolled once, by whoever checks it first)
     const std::string type = withoutNamespace(entry.value("type", std::string()));
     const auto children = entry.find("children");
@@ -199,21 +236,24 @@ void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& 
         if (children == entry.end() || !children->is_array()) return;
         for (const json& child : *children) {
             if (child.is_object() && allMet(child, "condition", c)) {
-                runEntry(child, c, out, true);
+                runEntry(child, c, out, true, depth);
                 return;
             }
         }
     } else if (type == "group") {
         if (children != entry.end() && children->is_array()) {
-            for (const json& child : *children) runEntry(child, c, out);
+            for (const json& child : *children) runEntry(child, c, out, false, depth);
         }
     } else if (type == "sequence") {
         if (children != entry.end() && children->is_array()) {
             for (const json& child : *children) {
                 if (!child.is_object() || !allMet(child, "condition", c)) return;
-                runEntry(child, c, out, true);
+                runEntry(child, c, out, true, depth);
             }
         }
+    } else if (type == "loot_table") {  // a table that rolls another (the fishing table rolls its fish, junk and treasure ones)
+        const json* nested = depth > 8 ? nullptr : tableAt(withoutNamespace(entry.value("value", std::string())));
+        if (nested != nullptr) runPools(*nested, c, out, depth + 1);
     } else if (type == "item") {
         const auto item = itemRegistry().find(entry.value("name", std::string()));
         if (!item || *item == Item::Air) return;
@@ -221,21 +261,14 @@ void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& 
         if (const auto modifiers = entry.find("modifier"); modifiers != entry.end()) applyModifiers(*modifiers, c, stack);
         if (stack.count > 0) out.push_back(std::move(stack));
     }
-    // empty, tag, loot_table, dynamic: nothing a bare block gives
+    // empty, tag, dynamic: nothing a bare block (or a fishing hook) gives
 }
 
-std::vector<ItemStack> BlockLoot::drops(Block block, const ItemStack& tool, std::mt19937& random) const {
-    std::vector<ItemStack> out;
-    const json* doc = table(registry_.type(block).name);
-    if (doc == nullptr && registry_.type(block).name.find(':') != std::string::npos) {  // a mod's block has no table here: it drops its own item (a tool, when it needs one)
-        const Item own = itemRegistry().itemOfBlock(registry_.state(block).block);
-        if (own != Item::Air && (!registry_.state(block).has(kStateRequiresTool) || !tool.isEmpty())) out.push_back(ItemStack(own, 1));
-        return out;
-    }
-    if (doc == nullptr || !doc->is_object()) return out;
-    const auto pools = doc->find("pools");
-    if (pools == doc->end() || !pools->is_array()) return out;
-    Context c{block, tool, random};
+// The pools of a loot table, rolled: each entry that is picked by weight (luck weighing in) and run.
+void BlockLoot::runPools(const json& doc, Context& c, std::vector<ItemStack>& out, int depth) const {
+    if (!doc.is_object()) return;
+    const auto pools = doc.find("pools");
+    if (pools == doc.end() || !pools->is_array()) return;
     for (const json& pool : *pools) {
         if (!pool.is_object() || !allMet(pool, "condition", c)) continue;
         const auto entries = pool.find("entries");
@@ -244,28 +277,56 @@ std::vector<ItemStack> BlockLoot::drops(Block block, const ItemStack& tool, std:
         const int count = rolls == pool.end() ? 1 : sampleCount(*rolls, c);
         for (int roll = 0; roll < count; ++roll) {
             if (entries->size() == 1) {
-                runEntry((*entries)[0], c, out);
+                runEntry((*entries)[0], c, out, false, depth);
                 continue;
             }
-            // Several entries: each roll picks one by weight (among those whose conditions hold).
+            // Several entries: each roll picks one by weight (among those whose conditions hold). The weight is the entry's own plus luck * its quality
+            // (LootPoolEntryContainer.getWeight), and an entry that ends up at 0 is never picked.
             std::vector<const json*> candidates;
             int total = 0;
             for (const json& entry : *entries) {
                 if (!entry.is_object() || !allMet(entry, "condition", c)) continue;
+                const int weight = lootEntryWeight(entry.value("weight", 1), entry.value("quality", 0), c.luck);
+                if (weight <= 0) continue;
                 candidates.push_back(&entry);
-                total += std::max(1, entry.value("weight", 1));
+                total += weight;
             }
             if (candidates.empty()) continue;
             int pick = c.between(0, total - 1);
             for (const json* entry : candidates) {
-                pick -= std::max(1, entry->value("weight", 1));
+                pick -= lootEntryWeight(entry->value("weight", 1), entry->value("quality", 0), c.luck);
                 if (pick < 0) {
-                    runEntry(*entry, c, out, true);
+                    runEntry(*entry, c, out, true, depth);
                     break;
                 }
             }
         }
     }
+}
+
+std::vector<ItemStack> BlockLoot::drops(Block block, const ItemStack& tool, std::mt19937& random, float luck) const {
+    std::vector<ItemStack> out;
+    const json* doc = table(registry_.type(block).name);
+    if (doc == nullptr && registry_.type(block).name.find(':') != std::string::npos) {  // a mod's block has no table here: it drops its own item (a tool, when it needs one)
+        const Item own = itemRegistry().itemOfBlock(registry_.state(block).block);
+        if (own != Item::Air && (!registry_.state(block).has(kStateRequiresTool) || !tool.isEmpty())) out.push_back(ItemStack(own, 1));
+        return out;
+    }
+    Context c{block, tool, random};
+    c.luck = luck;
+    if (doc != nullptr) runPools(*doc, c, out, 0);
+    return out;
+}
+
+// A table asked for by its path: the game's fishing table and the fish, junk and treasure tables it rolls.
+std::vector<ItemStack> BlockLoot::roll(const std::string& path, std::mt19937& random, float luck, bool openWater, const ItemStack& tool) const {
+    std::vector<ItemStack> out;
+    const json* doc = tableAt(path);
+    if (doc == nullptr) return out;
+    Context c{Block::Air, tool, random};
+    c.luck = luck;
+    c.openWater = openWater;
+    runPools(*doc, c, out, 1);
     return out;
 }
 

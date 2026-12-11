@@ -9,6 +9,7 @@
 #include "falcon/world/block_tags.hpp"
 #include "falcon/world/item_registry.hpp"
 #include "falcon/world/loot.hpp"
+#include "falcon/world/minecart.hpp"
 #include "falcon/world/redstone.hpp"
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -252,6 +254,9 @@ void test_mining_real(const std::filesystem::path& dataDir, const BlockRegistry&
     CHECK(mining.correctForDrops(wooden, stone) && near(mining.progressPerTick(wooden, stone, true, false), 2.0f / 1.5f / 30.0f));
     CHECK(near(mining.progressPerTick(iron, stone, true, false), 6.0f / 1.5f / 30.0f));
     CHECK(near(mining.progressPerTick(wooden, stone, false, false), 2.0f / 1.5f / 30.0f / 5.0f));  // in the air: a fifth
+    // Haste and mining fatigue reach the dig speed as the one multiplier the player's effects hand it (Player.getDigSpeed): haste I is 1.2 times.
+    CHECK(near(mining.progressPerTick(wooden, stone, true, false, 1.2f), 2.0f / 1.5f / 30.0f * 1.2f));
+    CHECK(near(mining.progressPerTick(wooden, stone, true, false, 0.3f), 2.0f / 1.5f / 30.0f * 0.3f));
     // Iron ore needs a stone pickaxe; a wooden one digs it at its speed but gets no drops. Obsidian wants diamond. Bedrock never breaks; a flower is instant.
     CHECK(!mining.correctForDrops(wooden, b("iron_ore")) && mining.correctForDrops(stack("stone_pickaxe"), b("iron_ore")));
     CHECK(!mining.correctForDrops(iron, b("obsidian")) && mining.correctForDrops(diamond, b("obsidian")));
@@ -293,6 +298,7 @@ void test_redstone_real(const BlockRegistry& blocks) {
     Redstone* self = nullptr;
     bool plateInside = false;
     int primed = 0;
+    int dispensed = 0;
     Redstone::Host host;
     host.setBlock = [&](int x, int y, int z, Block block) {
         if (!level.setBlock(x, y, z, block)) return false;
@@ -300,6 +306,7 @@ void test_redstone_real(const BlockRegistry& blocks) {
         return true;
     };
     host.primeTnt = [&](int, int, int) { ++primed; };
+    host.dispense = [&](int, int, int) { ++dispensed; };
     host.entityInside = [&](const Aabb&, bool) { return plateInside; };
     Redstone redstone(level, host, 5);
     self = &redstone;
@@ -345,6 +352,28 @@ void test_redstone_real(const BlockRegistry& blocks) {
     put(14, 61, 3, "redstone_block");
     CHECK(primed == 1 && level.block(14, 61, 2) == air);
 
+    // A dispenser fires once on the rising edge of a signal, four ticks later, and not again while the signal is held.
+    put(10, 61, 6, "dispenser[facing=north]");
+    CHECK(dispensed == 0 && get(10, 61, 6, "triggered") == "false");
+    put(10, 61, 7, "redstone_block");
+    CHECK(dispensed == 0 && get(10, 61, 6, "triggered") == "true");  // (the signal is taken and a tick is put four ticks out)
+    for (int i = 0; i < 3; ++i) redstone.tick();
+    CHECK(dispensed == 0);
+    redstone.tick();
+    CHECK(dispensed == 1);
+    for (int i = 0; i < 10; ++i) redstone.tick();
+    CHECK(dispensed == 1);  // (a signal that stays on does not fire it again)
+    host.setBlock(10, 61, 7, air);
+    CHECK(get(10, 61, 6, "triggered") == "false");
+    put(10, 61, 7, "redstone_block");
+    for (int i = 0; i < 4; ++i) redstone.tick();
+    CHECK(dispensed == 2);  // (a second rising edge does)
+    // A dropper goes off the same way (DropperBlock inherits the dispenser's edge).
+    put(10, 61, 9, "dropper[facing=north]");
+    put(10, 61, 10, "redstone_block");
+    for (int i = 0; i < 4; ++i) redstone.tick();
+    CHECK(dispensed == 3);
+
     // A pressure plate under a lamp's neighbour: pressed while something stands on it.
     put(4, 61, 11, "redstone_lamp");
     put(5, 61, 11, "oak_pressure_plate[powered=false]");
@@ -375,8 +404,195 @@ void test_redstone_real(const BlockRegistry& blocks) {
     CHECK(redstone.use(4, 61, 14));
     for (int i = 0; i < 4; ++i) redstone.tick();
     CHECK(get(3, 62, 14, "lit") == "false");  // the lever powers the stone block strongly, so the torch on top goes out
+
+    // A detector rail gives 15 to what is beside it while a cart stands on it: the cart is what sets the rail's own "powered" property
+    // (GameSession::pressDetectorRail), so setting the property here is what the cart would do.
+    put(2, 61, 10, "redstone_lamp");
+    put(1, 61, 10, "detector_rail[powered=false,shape=north_south]");
+    CHECK(get(2, 61, 10, "lit") == "false");
+    put(1, 61, 10, "detector_rail[powered=true,shape=north_south]");
+    CHECK(get(2, 61, 10, "lit") == "true");
+    put(1, 61, 10, "detector_rail[powered=false,shape=north_south]");
+    for (int i = 0; i < 5; ++i) redstone.tick();  // (a lamp goes out four ticks after it loses its power, as RedstoneLampBlock does)
+    CHECK(get(2, 61, 10, "lit") == "false");
 }
 
+
+// The fishing rod's loot: gameplay/fishing.json and the fish, junk and treasure tables it rolls. The categories are the game's own
+// weights (junk 10, fish 85, treasure 5 only over open water), so the test counts what a thousand bites give each way.
+void test_fishing_loot_real(const std::filesystem::path& dataDir, const BlockRegistry& blocks, const ItemRegistry& items) {
+    const BlockLoot loot(dataDir, blocks);
+    std::mt19937 random(31);
+    const auto rolled = [&](bool openWater) {
+        int fish = 0, junk = 0, treasure = 0, empty = 0;
+        const std::initializer_list<const char*> kFish = {"cod", "salmon", "tropical_fish", "pufferfish"};
+        const std::initializer_list<const char*> kTreasure = {"name_tag", "saddle", "bow", "book", "nautilus_shell"};
+        for (int i = 0; i < 2000; ++i) {
+            const std::vector<ItemStack> caught = loot.roll("gameplay/fishing", random, 0.0f, openWater);
+            if (caught.empty()) {
+                ++empty;
+                continue;
+            }
+            const std::string& name = caught[0].type().name;
+            bool known = false;
+            for (const char* f : kFish) known = known || name == f;
+            if (known) {
+                ++fish;
+                continue;
+            }
+            bool treasureItem = false;
+            for (const char* t : kTreasure) treasureItem = treasureItem || name == t;
+            if (treasureItem) {
+                ++treasure;
+                continue;
+            }
+            ++junk;
+        }
+        return std::array<int, 4>{fish, junk, treasure, empty};
+    };
+    const std::array<int, 4> shore = rolled(false);   // a puddle, or a bobber over the sea floor
+    const std::array<int, 4> open = rolled(true);     // open water: the treasure entries are in the draw
+    CHECK(shore[3] == 0 && open[3] == 0);            // every bite gives something
+    CHECK(shore[2] == 0);                            // no treasure over water that is not open
+    CHECK(open[2] > 0);                              // and some over open water
+    CHECK(shore[0] > 1500 && open[0] > 1500);        // fish are most of it either way
+    CHECK(shore[1] > 0 && open[1] > 0);              // junk is possible either way
+    CHECK(open[2] < open[0] / 4);                    // treasure stays rare
+    // the fishing rod is an item the game's table names (a junk catch wears one)
+    CHECK(items.find("fishing_rod").has_value());
+}
+
+// Minecarts on rails (world/minecart.hpp): the rail's shapes, a rail joining the rails beside it, a cart held on the middle of the line and
+// slowed by its own friction, the push of a powered rail that redstone has lit, the hold of one that has none, the pull of a slope, and a cart
+// that runs off the end of its line falling.
+void test_minecart_real(const BlockRegistry& blocks) {
+    Level level;
+    level.putChunk({0, 0}, std::make_shared<Chunk>());
+    const Block stone = blocks.find("stone").value();
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) level.setBlock(x, 60, z, stone);
+    }
+    const auto b = [&](const char* text) {
+        const auto s = blocks.parse(text);
+        CHECK(s.has_value());
+        return s.value_or(Block::Air);
+    };
+    const RailSignal none = [](int, int, int) { return 0; };
+
+    // The four rails, their shapes, and which of them redstone pushes or a cart presses.
+    CHECK(railShapeOf(blocks, b("rail[shape=east_west]")) == RailShape::EastWest);
+    CHECK(railShapeOf(blocks, b("powered_rail[powered=true,shape=north_south]")) == RailShape::NorthSouth);
+    CHECK(!railShapeOf(blocks, stone).has_value() && !isRail(blocks, stone));
+    CHECK(railShapeRunsAlongZ(RailShape::NorthSouth) && !railShapeRunsAlongZ(RailShape::EastWest));
+    CHECK(railShapeAscends(RailShape::AscendingEast) && !railShapeAscends(RailShape::SouthEast));
+    CHECK(isPoweredRail(blocks, b("activator_rail[powered=false,shape=north_south]")) && isPoweredRail(blocks, b("powered_rail[powered=false,shape=north_south]")));
+    CHECK(!isPoweredRail(blocks, b("rail[shape=north_south]")) && isDetectorRail(blocks, b("detector_rail[powered=false,shape=east_west]")));
+
+    // RailBlock.updateDir: a rail put down between rails that run east-west runs that way; one with no neighbour keeps the game's default.
+    const auto at = [&](int x, int y, int z) { return level.block(x, y, z); };
+    level.setBlock(2, 61, 2, b("rail[shape=east_west]"));
+    level.setBlock(4, 61, 2, b("rail[shape=east_west]"));
+    CHECK(blocks.get(railStateForPlacement(blocks, b("rail[shape=north_south]"), 3, 61, 2, at), "shape") == "east_west");
+    CHECK(blocks.get(railStateForPlacement(blocks, b("rail[shape=east_west]"), 3, 61, 12, at), "shape") == "east_west");  // (no rail beside it)
+    CHECK(blocks.get(railStateForPlacement(blocks, stone, 3, 61, 2, at), "shape") == "");  // (not a rail: left as it was)
+
+    // A line of rails, and a cart put on it going east: the rail holds it on its line and its own friction slows it.
+    for (int x = 1; x <= 10; ++x) level.setBlock(x, 61, 2, b("rail[shape=east_west]"));
+    MinecartBody cart;
+    cart.x = 1.5;
+    cart.y = 61.0625;
+    cart.z = 2.7;  // (off the rail's line: the rail pulls it back to the middle)
+    cart.vx = 0.3;
+    cart.tick(level, none, false);
+    CHECK(cart.onRails && (cart.railCell == std::array<int, 3>{1, 61, 2}));
+    CHECK(std::abs(cart.z - 2.5) < 1.0e-9);
+    CHECK(std::abs(cart.y - 61.0625) < 1.0e-9);
+    CHECK(std::abs(cart.vx - 0.3 * 0.96) < 1.0e-9);
+    CHECK(cart.x > 1.5 && cart.x < 1.9 && std::abs(cart.yaw) < 0.01f);  // (a cart's own yaw: 0 is east)
+    // It rolls a few blocks and stops on its own: with a cart's friction (0.96 a tick) 0.3 a tick is worth about seven blocks.
+    for (int i = 0; i < 200; ++i) cart.tick(level, none, false);
+    CHECK(cart.onRails && cart.x > 6.0 && cart.x < 10.5 && std::abs(cart.vx) < 1.0e-3);
+    // A ridden cart keeps almost all of its speed a tick.
+    MinecartBody ridden;
+    ridden.x = 1.5;
+    ridden.y = 61.0625;
+    ridden.z = 2.5;
+    ridden.vx = 0.3;
+    ridden.tick(level, none, true);
+    CHECK(std::abs(ridden.vx - 0.3 * 0.997) < 1.0e-9);
+
+    // A powered rail that redstone lights starts a cart that stands still off the way it points, and adds to one that is moving.
+    level.setBlock(3, 61, 5, b("powered_rail[powered=false,shape=east_west]"));
+    const RailSignal lit = [](int x, int y, int z) { return x == 3 && y == 61 && z == 5 ? 15 : 0; };
+    MinecartBody launched;
+    launched.x = 3.5;
+    launched.y = 61.0625;
+    launched.z = 5.5;
+    launched.yaw = 0.0f;  // east
+    launched.tick(level, lit, false);
+    CHECK(launched.onPoweredRail && launched.poweredRailLit && launched.vx > 0.0 && launched.vx < 0.03);
+    MinecartBody pushed;
+    pushed.x = 3.5;
+    pushed.y = 61.0625;
+    pushed.z = 5.5;
+    pushed.vx = 0.3;
+    pushed.tick(level, lit, false);
+    CHECK(std::abs(pushed.vx - (0.3 * 0.96 + 0.06)) < 1.0e-9);
+    pushed.vx = 0.39;  // (the game rule max_minecart_speed holds it to 0.4 a tick)
+    pushed.tick(level, lit, false);
+    CHECK(std::abs(pushed.vx - MinecartBody::kMaxSpeed) < 1.0e-9);
+    // The same rail with no power holds a cart where it is on a slope (it does not roll back down).
+    level.setBlock(6, 61, 8, b("powered_rail[powered=false,shape=ascending_east]"));
+    MinecartBody held;
+    held.x = 6.5;
+    held.y = 61.5;
+    held.z = 8.5;
+    held.vx = 0.2;
+    held.tick(level, none, false);
+    CHECK(held.onRails && held.vx == 0.0);
+
+    // A plain rail that climbs toward -x (ascending_west) pulls a cart the other way, down its slope.
+    level.setBlock(7, 61, 11, b("rail[shape=ascending_west]"));
+    MinecartBody rolling;
+    rolling.x = 7.5;
+    rolling.y = 61.5;
+    rolling.z = 11.5;
+    rolling.tick(level, none, false);
+    CHECK(rolling.onRails && rolling.vx > 0.0 && std::abs(rolling.tilt) == 45.0f);
+
+    // A detector rail is the one a cart presses.
+    level.setBlock(9, 61, 13, b("detector_rail[powered=false,shape=east_west]"));
+    MinecartBody detector;
+    detector.x = 9.5;
+    detector.y = 61.0625;
+    detector.z = 13.5;
+    detector.tick(level, none, false);
+    CHECK(detector.onDetectorRail && !detector.onPoweredRail);
+
+    // Off the end of its line a cart falls (the rail at the next block is gone).
+    MinecartBody off;
+    off.x = 10.5;
+    off.y = 61.0625;
+    off.z = 2.5;
+    off.vx = 0.3;
+    off.tick(level, none, false);
+    off.tick(level, none, false);
+    off.tick(level, none, false);
+    CHECK(!off.onRails && off.y < 61.0625);
+
+    // The rider sits on the cart's own passenger attachment (0.1875 up, less the player's 0.6).
+    MinecartBody seat;
+    seat.x = 4.5;
+    seat.y = 62.0;
+    seat.z = -1.5;
+    const std::array<double, 3> where = seat.seat();
+    CHECK(where[0] == 4.5 && where[2] == -1.5 && std::abs(where[1] - (62.0 + 0.1875 - 0.6)) < 1.0e-12);
+    // A blow adds ten times its damage and shakes the cart; a cart heals a point of damage a tick.
+    seat.hurt(1.0f);
+    CHECK(seat.damage == 10.0f && seat.hurtTime == 10);
+    seat.tick(level, none, false);
+    CHECK(seat.damage == 9.0f && seat.hurtTime == 9);
+}
 
 int main() {
     const auto assets = locateAssets(std::nullopt);
@@ -400,9 +616,11 @@ int main() {
     installBlockRegistry(blocks);
     installItemRegistry(items);
     test_mining_real(dataDir, *blocks, *items);
+    test_fishing_loot_real(dataDir, *blocks, *items);
     test_block_physics_real(dataDir, *blocks);
     test_commands_real(dataDir, *blocks);
     test_redstone_real(*blocks);
+    test_minecart_real(*blocks);
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;

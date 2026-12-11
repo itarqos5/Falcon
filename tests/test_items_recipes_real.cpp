@@ -1,6 +1,9 @@
 // D:/Projects/Falcon/tests/items tests: recipes real.
 #include "test_items_support.hpp"
 
+#include "falcon/world/anvil.hpp"
+#include "falcon/world/enchantments.hpp"
+
 std::string craft(const RecipeManager& recipes, int w, int h, const std::vector<ItemStack>& grid) {
     const auto match = recipes.find(CraftingInput::fromGrid(w, h, grid));
     return match ? describe(match->result) : "-";
@@ -182,6 +185,44 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
     installBlockRegistry(blocks);
     installItemRegistry(items);
 
+    // The anvil's data: what repairs what (the items' repairable component and the item tags it names) and what a merge costs (each
+    // enchantment's anvil_cost).
+    {
+        std::string anvilError;
+        const auto materials = RepairMaterials::loadFromGameData(dataDir, *items, anvilError);
+        CHECK(materials != nullptr && materials->itemCount() > 20);
+        if (materials != nullptr) {
+            const auto item = [&](const char* name) { return items->find(name).value(); };
+            CHECK(materials->repairs(item("diamond_pickaxe"), item("diamond")) && !materials->repairs(item("diamond_pickaxe"), item("iron_ingot")));
+            CHECK(materials->repairs(item("leather_helmet"), item("leather")));   // (a repairs_* tag)
+            CHECK(materials->repairs(item("elytra"), item("phantom_membrane")));  // (one item, not a tag)
+            CHECK(!materials->repairs(item("stone"), item("stone")));
+            const auto enchantments = EnchantmentRegistry::loadFromGameData(dataDir, *items, anvilError);
+            CHECK(enchantments != nullptr);
+            if (enchantments != nullptr) {
+                ItemStack tool(item("diamond_pickaxe"));
+                ItemStack book(item("enchanted_book"));
+                applyEnchantment(book, "minecraft:mending", 1);
+                AnvilResult r = createAnvilResult(tool, book, "", "", enchantments.get(), materials.get());
+                CHECK(r.cost == 4 && enchantmentLevel(r.result, "minecraft:mending") == 1);  // mending's anvil_cost is 4
+                applyEnchantment(book, "minecraft:silk_touch", 1);
+                r = createAnvilResult(tool, book, "", "", enchantments.get(), materials.get());
+                CHECK(r.cost == 4 + 8 && enchantmentLevel(r.result, "minecraft:silk_touch") == 1);  // silk touch's is 8
+                // Repairing a worn pickaxe with one diamond: a quarter of its durability and one level.
+                tool.damage = 1561;
+                r = createAnvilResult(tool, ItemStack(item("diamond"), 2), "", "", enchantments.get(), materials.get());
+                CHECK(r.cost == 2 && r.materialsUsed == 2 && r.result.damage == 1561 - 2 * (1561 / 4));
+                // A sharpness sword and a smite book: the two share an exclusive set, so the book's enchantment is dropped and the try costs a level.
+                ItemStack sword(item("diamond_sword"));
+                applyEnchantment(sword, "minecraft:sharpness", 2);
+                ItemStack smite(item("enchanted_book"));
+                applyEnchantment(smite, "minecraft:smite", 2);
+                r = createAnvilResult(sword, smite, "", "", enchantments.get(), materials.get());
+                CHECK(r.cost == 1 && enchantmentLevel(r.result, "minecraft:smite") == 0 && enchantmentLevel(r.result, "minecraft:sharpness") == 2);
+            }
+        }
+    }
+
     // Recipes from the game's own files.
     const auto recipeStart = std::chrono::steady_clock::now();
     std::string recipeError;
@@ -198,6 +239,24 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
     CHECK(recipes->shapeless().size() == countOccurrences(recipeDir, "\"minecraft:crafting_shapeless\""));
     CHECK(recipes->transmute().size() + 1 == countOccurrences(recipeDir, "\"minecraft:crafting_transmute\""));  // (map_cloning has no fixed result)
     CHECK(recipes->tags().contains("planks") && recipes->tags().items("minecraft:planks").size() >= 12);
+    // The brewing recipes in their own folder under it: a bottle and an ingredient make a bottle of another potion.
+    CHECK(recipes->brewing().size() == countOccurrences(recipeDir / "brewing", "\"minecraft:brewing\""));
+    CHECK(recipes->brewing().size() > 200);
+    {
+        const auto bottles = items->find("potion");
+        const auto wart = items->find("nether_wart");
+        const auto gunpowder = items->find("gunpowder");
+        const auto splash = items->find("splash_potion");
+        if (bottles && wart && gunpowder && splash) {
+            const BrewingRecipe* awkward = recipes->findBrewing(*bottles, "water", *wart);
+            CHECK(awkward != nullptr && awkward->outputPotion == "awkward");
+            const BrewingRecipe* thrown = recipes->findBrewing(*bottles, "strength", *gunpowder);  // (gunpowder makes it the splash one)
+            CHECK(thrown != nullptr && thrown->output == *splash && thrown->outputPotion == "strength");
+            CHECK(recipes->findBrewing(*bottles, "awkward", *gunpowder) != nullptr);
+            CHECK(recipes->findBrewing(*bottles, "strength", *wart) == nullptr);  // (no recipe brews a potion of strength with wart)
+            CHECK(recipes->isBrewingIngredient(*wart) && !recipes->isBrewingIngredient(*items->find("diamond")));
+        }
+    }
     CHECK(recipes->tags().items("logs").size() > 40);  // nested tags are resolved
 
     const auto c2 = [&](std::vector<ItemStack> g) { return craft(*recipes, 2, 2, g); };
