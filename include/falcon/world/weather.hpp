@@ -68,6 +68,25 @@ void applyToSky(daycycle::Sky& sky, const Weather& w);
 // How bright the flash is this tick (0..1).
 [[nodiscard]] float flash(const Weather& w);
 
+// ---- the snow that falls ----
+// A snow layer is SnowLayerBlock: the `layers` property counts eighths of a block, 1 to 8 (8 is a whole block of snow).
+inline constexpr int kMaxSnowLayers = 8;
+// SnowLayerBlock.randomTick melts a layer where the block light is 12 or more (the game asks getBrightness(BLOCK) > 11).
+inline constexpr int kSnowMeltLight = 12;
+[[nodiscard]] bool snowMeltsInLight(int blockLight);
+
+// What one tick of the precipitation leaves of the snow at the top of a column (Level.handlePrecipitation, and
+// SnowLayerBlock.handlePrecipitation through it): while the sky over it gives snow the snow grows a layer, up to
+// `maxAccumulation` (the game rule max_snow_accumulation_height), and where the biome's precipitation is rain instead it
+// melts a layer. `layers` is what stands there now (0: bare ground, which takes the first layer; never more than
+// kMaxSnowLayers). A change of None leaves the snow as it was.
+enum class SnowChange : std::uint8_t { None, Added, Removed };
+struct SnowStep {
+    SnowChange change = SnowChange::None;
+    int layers = 0;  // the snow there afterwards
+};
+[[nodiscard]] SnowStep precipitationStep(Precipitation falls, int layers, int maxAccumulation);
+
 // FishingHook.catchingFish: how far the wait for a fish moves this tick. One; one more when the rain reaches the bobber (a quarter
 // of the ticks: `rainRoll` under 0.25) and one less when the sky is out of sight over it (half of them: `skyRoll` under 0.5).
 [[nodiscard]] int fishingStep(float rainRoll, bool rainingHere, float skyRoll, bool seeSky);

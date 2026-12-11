@@ -71,6 +71,15 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         decayLeaves(x, y, z, b);
         return;
     }
+    if (name == "snow") {  // SnowLayerBlock.randomTick: snow under a block light of 12 or more melts, a layer at a time
+        int skyLight = 0, blockLight = 0;
+        if (host_.light) host_.light(x, y, z, skyLight, blockLight);
+        else blockLight = 0;
+        if (!weather::snowMeltsInLight(blockLight)) return;
+        const int layers = number(b, "layers");
+        put(x, y, z, layers > 1 ? registry_.with(b, "layers", std::to_string(layers - 1)) : Block::Air);
+        return;
+    }
     if (name == "wheat" || name == "carrots" || name == "potatoes" || name == "beetroots" || name == "nether_wart") {  // CropBlock.randomTick
         const int maxAge = maxOfProperty(type, "age");
         const int age = number(b, "age");

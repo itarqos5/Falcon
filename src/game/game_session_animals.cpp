@@ -26,6 +26,9 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     const bool empty = held.isEmpty();
     const std::string itemName = empty ? std::string() : held.type().name;
     const std::array<double, 3> where = {mob->x, mob->y + static_cast<double>(mob->height) * 0.5, mob->z};
+    // Bucketable.bucketPlayer through AbstractFish.mobInteract: a water bucket on a fish has the fish in it, and the bucket of that fish is left
+    // in the hand. A fish has nothing else to say to anything.
+    if (itemName == "water_bucket" && !fishBucketItem(species).empty() && bucketFish(mobId, offhand)) return true;
     // Animal.usePlayerItem: one item of the stack is gone (nothing in creative).
     const auto useOne = [&] {
         if (creative()) return;

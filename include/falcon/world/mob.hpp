@@ -71,6 +71,12 @@ struct MobSpecies {
 [[nodiscard]] const MobSpecies* mobSpecies(const std::string& id);
 [[nodiscard]] const std::vector<MobSpecies>& allMobSpecies();
 
+// The bucket item a fish is carried in (MobBucketItem: a cod in a cod_bucket), and the other way round — the species a bucket holds, "" for a
+// bucket that holds no fish (a water bucket, an axolotl's). The game's own pairs: cod, salmon, pufferfish and tropical_fish. An axolotl's and a
+// tadpole's bucket have no species to put back here.
+[[nodiscard]] std::string fishBucketItem(const std::string& species);
+[[nodiscard]] std::string fishSpeciesOfBucket(const std::string& itemName);
+
 // What a villager works with (world/trading.hpp): the profession one of the blocks within sixteen blocks gave it (Villager's POI claim,
 // Villager.assignProfessionWhenSpawned and VillagerProfession), the level its experience buys (Villager.setVillagerXp), the offers of that
 // level (Villager.updateTrades), and when it last restocked (Villager.restock: twice a day, 2400 ticks apart at the least).

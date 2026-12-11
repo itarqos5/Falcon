@@ -111,6 +111,28 @@ int fishingStep(float rainRoll, bool rainingHere, float skyRoll, bool seeSky) {
     return step;
 }
 
+bool snowMeltsInLight(int blockLight) { return blockLight >= kSnowMeltLight; }
+
+// Level.handlePrecipitation through SnowLayerBlock: the snow grows a layer while it snows, up to the game rule's own height
+// (max_snow_accumulation_height, 1 by default: one layer of snow), and a warm enough biome melts one instead. Snow that has
+// piled up to kMaxSnowLayers stays where it is; a height of 0 or less lets none fall at all.
+SnowStep precipitationStep(Precipitation falls, int layers, int maxAccumulation) {
+    SnowStep out;
+    layers = std::clamp(layers, 0, kMaxSnowLayers);
+    const int limit = std::clamp(maxAccumulation, 0, kMaxSnowLayers);  // (the rule cannot ask for more than a whole block of it)
+    out.layers = layers;
+    if (falls == Precipitation::Snow) {
+        if (layers < limit) {
+            out.change = SnowChange::Added;
+            out.layers = layers + 1;
+        }
+    } else if (falls == Precipitation::Rain && layers > 0) {
+        out.change = SnowChange::Removed;
+        out.layers = layers - 1;
+    }
+    return out;
+}
+
 std::optional<Strike> lightningTarget(double playerX, double playerZ, int radius, std::mt19937& random, const std::function<int(int, int)>& topAt, int minY, int maxY) {
     const int reach = std::max(1, radius);
     const auto pick = [&](int span) { return nextInt(random, span * 2 + 1) - span; };  // [-span, span], both ends included

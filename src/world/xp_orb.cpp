@@ -34,6 +34,9 @@ std::vector<int> xpOrbSplit(int amount) {
     return out;
 }
 
+// Player.dropExperience: seven points a level, a hundred at most (the game caps what a death scatters even at level 30 and beyond).
+int deathXpPoints(int level) { return level <= 0 ? 0 : std::min(level * 7, 100); }
+
 Aabb xpOrbReach(const Aabb& playerBox) {
     return {playerBox.minX - 1.0, playerBox.minY - 1.0, playerBox.minZ - 1.0, playerBox.maxX + 1.0, playerBox.maxY + 1.0, playerBox.maxZ + 1.0};
 }

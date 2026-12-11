@@ -42,10 +42,22 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         e.xo = e.x;
         e.yo = e.y;
         e.zo = e.z;
-        const StateInfo& here = registry.state(level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z)));
+        const Block cell = level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z));
+        const StateInfo& here = registry.state(cell);
         if (here.has(kStateLava)) {  // the lava burns it up
             e.stack = ItemStack();
             continue;
+        }
+        // A flame burns a dropped item up too (ItemEntity is not fire immune: Entity.baseTick sets a body alight and an item does not
+        // last). It takes a second in the fire, so an item thrown through one on its way past survives; a fire that goes out lets it be.
+        const std::string& cellName = registry.type(cell).name;
+        if (cellName == "fire" || cellName == "soul_fire") {
+            if (++e.fireTicks >= ItemEntity::kFireTicks) {
+                e.stack = ItemStack();
+                continue;
+            }
+        } else if (e.fireTicks > 0) {
+            --e.fireTicks;
         }
         if (here.has(kStateWater)) {  // setUnderwaterMovement: floats up slowly
             e.vx *= 0.99;

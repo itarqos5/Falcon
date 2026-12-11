@@ -1,5 +1,7 @@
 #include "falcon/world/block_physics.hpp"
 
+#include "falcon/util/log.hpp"
+#include "falcon/world/cauldron.hpp"
 #include "falcon/world/player.hpp"
 
 #include <algorithm>
@@ -38,6 +40,7 @@ void BlockPhysics::tick() {
         runScheduled(pos[0], pos[1], pos[2]);
     }
     randomTicks();
+    precipitationTicks();
     modBlockTicks();
     for (FallingBlock& e : falling_) tickFalling(e);
     falling_.erase(std::remove_if(falling_.begin(), falling_.end(), [](const FallingBlock& e) { return e.id < 0; }), falling_.end());
@@ -87,6 +90,71 @@ void BlockPhysics::randomTicks() {
                 }
             }
         }
+    }
+}
+
+// The snow the sky piles up, and the cauldrons it fills (ServerLevel.tickChunk's precipitation pass, which reaches SnowLayerBlock
+// .handlePrecipitation and AbstractCauldronBlock.handlePrecipitation): the game looks at one random column of every chunk near the player each
+// tick, and this does the same for the chunks within two of the player. What the sky falls on is the first block of a column that is not air: a
+// snow layer there grows (up to the game rule max_snow_accumulation_height) or melts a layer where the biome's precipitation is rain instead,
+// and a cauldron fills. Bare ground takes the first layer of a snowfall. FALCON_SNOW_LOG=1 prints every change (a test aid, as
+// FALCON_WEATHER_LOG is).
+void BlockPhysics::precipitationTicks() {
+    if (!host_.precipitation || !host_.player) return;
+    static constexpr int kRadius = 2;
+    const PhysicsPlayer player = host_.player();
+    const int cx = chunkOf(blockFloor((player.box.minX + player.box.maxX) * 0.5));
+    const int cz = chunkOf(blockFloor((player.box.minZ + player.box.maxZ) * 0.5));
+    for (int dz = -kRadius; dz <= kRadius; ++dz) {
+        for (int dx = -kRadius; dx <= kRadius; ++dx) {
+            const int chunkX = cx + dx, chunkZ = cz + dz;
+            if (!level_.isLoaded(chunkX * 16, chunkZ * 16)) continue;
+            columnPrecipitation(chunkX * 16 + nextInt(16), chunkZ * 16 + nextInt(16));
+        }
+    }
+}
+
+void BlockPhysics::columnPrecipitation(int x, int z) {
+    static const bool log = std::getenv("FALCON_SNOW_LOG") != nullptr;  // (a test aid: every change the sky makes, with the numbers)
+    if (!level_.isLoaded(x, z)) return;
+    int y = kMaxY - 1;
+    Block top = Block::Air;
+    for (; y >= kMinY; --y) {
+        top = block(x, y, z);
+        if (!registry_.isAir(top)) break;
+    }
+    if (y < kMinY) return;
+    const weather::Precipitation falls = host_.precipitation(x, y + 1, z);  // (Level.isRainingAt over the top of the column)
+    if (falls == weather::Precipitation::None) return;
+    if (cauldron::isCauldron(registry_, top)) {
+        const cauldron::Contents before = cauldron::contentsOf(registry_, top);
+        const cauldron::Contents after = cauldron::precipitationStep(before, falls);
+        if (after == before) return;
+        host_.setBlock(x, y, z, cauldron::stateOf(registry_, after));
+        if (log) {
+            falcon::log::line("cauldron at %d %d %d: %d level(s) of %s (the sky fell on it)\n", x, y, z, after.level,
+                              after.fill == cauldron::Fill::Water ? "water" : after.fill == cauldron::Fill::PowderSnow ? "powder snow" : "nothing");
+        }
+        return;
+    }
+    if (registry_.type(top).name == "snow") {  // SnowLayerBlock: a layer on with the snow, a layer off where the rain falls instead
+        const int layers = std::atoi(std::string(registry_.get(top, "layers")).c_str());
+        const weather::SnowStep step = weather::precipitationStep(falls, layers, maxSnowAccumulation_);
+        if (step.change == weather::SnowChange::None) return;
+        host_.setBlock(x, y, z, step.layers > 0 ? registry_.with(top, "layers", std::to_string(step.layers)) : Block::Air);
+        if (log) {
+            falcon::log::line("snow at %d %d %d: %d layer(s) (%s)\n", x, y, z, step.layers, step.change == weather::SnowChange::Added ? "fallen" : "melted");
+        }
+        return;
+    }
+    // The first layer of a snowfall lies on the ground itself, where something solid stands under an open sky.
+    if (falls != weather::Precipitation::Snow || maxSnowAccumulation_ <= 0 || y + 1 >= kMaxY) return;
+    const StateInfo& ground = registry_.state(top);
+    if (!ground.has(kStateFullCollision) && !ground.has(kStateOpaqueCube)) return;
+    if (!registry_.isAir(block(x, y + 1, z))) return;
+    if (const auto snow = registry_.find("snow")) {
+        host_.setBlock(x, y + 1, z, registry_.with(*snow, "layers", "1"));
+        if (log) falcon::log::line("snow at %d %d %d: 1 layer (the first of the snowfall)\n", x, y + 1, z);
     }
 }
 
@@ -748,6 +816,7 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
     }
     if (host_.endBatch) host_.endBatch();
     if (host_.sound) host_.sound("entity.generic.explode", 4.0f, (1.0f + (nextFloat() - nextFloat()) * 0.2f) * 0.7f, cx, cy, cz);
+    if (host_.exploded) host_.exploded(cx, cy, cz, radius, cleared);
     return cleared;
 }
 

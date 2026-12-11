@@ -78,6 +78,11 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"ender_dragon", MobKind::Hostile, 200.0f, 0.4f, 10.0f, 150.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage | kMobDragon, 12000, {{{"dragon_egg", 0, 0, 1.0f}}}},
         {"end_crystal", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, kMobCrystal | kMobFireImmune | kMobNoFallDamage, 0, {{}}},
         {"ghast", MobKind::Hostile, 10.0f, 0.1f, 0.0f, 100.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage, 5, {{{"ghast_tear", 0, 1, 1.0f}, {"gunpowder", 0, 2, 1.0f}}}},
+        // The four fish a bucket carries (MobBucketItem). They are fish: no attack, no brain worth the name, and what a catch gives.
+        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"cod", 1, 1, 1.0f}}}},
+        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"salmon", 1, 1, 1.0f}}}},
+        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"pufferfish", 1, 1, 1.0f}}}},
+        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{}}},
     };
     return table;
 }
@@ -158,6 +163,28 @@ const MobSpecies* mobSpecies(const std::string& id) {
     return nullptr;
 }
 const std::vector<MobSpecies>& allMobSpecies() { return makeSpecies(); }
+
+// MobBucketItem's own pairs (the item a fish is carried in) and their way back.
+namespace {
+constexpr struct {
+    const char* species;
+    const char* bucket;
+} kFishBuckets[4] = {{"cod", "cod_bucket"}, {"salmon", "salmon_bucket"}, {"pufferfish", "pufferfish_bucket"}, {"tropical_fish", "tropical_fish_bucket"}};
+}  // namespace
+
+std::string fishBucketItem(const std::string& species) {
+    for (const auto& pair : kFishBuckets) {
+        if (species == pair.species) return pair.bucket;
+    }
+    return std::string();
+}
+
+std::string fishSpeciesOfBucket(const std::string& itemName) {
+    for (const auto& pair : kFishBuckets) {
+        if (itemName == pair.bucket) return pair.species;
+    }
+    return std::string();
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 

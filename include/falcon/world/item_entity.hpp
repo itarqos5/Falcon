@@ -15,12 +15,16 @@ struct ItemEntity {
     static constexpr double kSize = 0.25;
     static constexpr int kLifetimeTicks = 6000;
     static constexpr int kNeverPickUp = 32767;
+    // Ticks an item has to lie in a flame before it is gone (Entity.baseTick's fire on a body that is not fire immune). The game's own
+    // number is not readable from the data files here: a second is Falcon's, and lava takes an item at once.
+    static constexpr int kFireTicks = 20;
 
     ItemStack stack;
     double x = 0.0, y = 0.0, z = 0.0;  // the middle of the bottom of the box
     double vx = 0.0, vy = 0.0, vz = 0.0;
     double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for drawing between ticks
     int age = 0;
+    int fireTicks = 0;  // how long it has been in a flame (it burns away at kFireTicks)
     int pickupDelay = 10;  // ticks until the player may take it (a dropped block 10, a thrown item 40)
     int id = 0;
     bool onGround = false;

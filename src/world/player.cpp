@@ -36,10 +36,14 @@ Block Player::inBlockState() {
 Aabb Player::boundingBox() const { return makeBox(x, y, z, dimensionsOf(pose_)); }
 
 void Player::collectColliders(const Aabb& box, std::vector<Collider>& out) const {
-    forEachCollider<Collider>(*level_, box, [&](const Collider& c) {
-        out.push_back(c);
-        return false;
-    });
+    // (a player in the boots that walk on powder snow stands on that block instead of sinking into it: PowderSnowBlock.getCollisionShape)
+    forEachCollider<Collider>(
+        *level_, box,
+        [&](const Collider& c) {
+            out.push_back(c);
+            return false;
+        },
+        powderSnowBoots ? &powderSnowWalkableShape : nullptr);
 }
 
 bool Player::noCollision(const Aabb& box) const {

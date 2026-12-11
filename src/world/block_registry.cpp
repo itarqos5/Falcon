@@ -680,6 +680,15 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     BlockRegistryBuilder::states(*reg).back().friction = 0.98f;
     add("torch", kStateHasModel);
     BlockRegistryBuilder::states(*reg).back().emission = 14;
+    // The snow that falls and the four cauldrons (world/weather.hpp, world/cauldron.hpp): appended last, so the ids of everything above stay where
+    // the tests that name them expect them.
+    add("snow", kStateHasModel | kStateRandomTicks, {{"layers", {"1", "2", "3", "4", "5", "6", "7", "8"}}});
+    add("snow_block", solid);
+    add("powder_snow", kStateHasModel);
+    add("cauldron", kStateHasModel);
+    add("water_cauldron", kStateHasModel, {{"level", {"1", "2", "3"}}});
+    add("lava_cauldron", kStateHasModel);
+    add("powder_snow_cauldron", kStateHasModel, {{"level", {"1", "2", "3"}}});
     BlockRegistryBuilder::finish(*reg);
     return reg;
 }

@@ -101,6 +101,11 @@ public:
     // `levitation` is the amplifier, -1 while that effect is not running.
     bool slowFalling = false;
     int levitation = -1;
+    // Powder snow (world/powder_snow.hpp). `powderSnowBoots` is PowderSnowBlock.canEntityWalkOnPowderSnow: the boots of
+    // #minecraft:freeze_immune_wearables are on, so the block is a floor under the player instead of something to sink into. `freezeTime` is
+    // Entity.freezeTime, the ticks of cold taken; the session sets the first and steps the second every tick (GameSession::tickFreezing).
+    bool powderSnowBoots = false;
+    int freezeTime = 0;
     bool fallFlying = false;
     int fallFlyTicks = 0;
     bool gliderDamageDue = false;  // set when the worn glider has lost a point of durability (every 20 ticks in the air): the caller takes it and wears the item

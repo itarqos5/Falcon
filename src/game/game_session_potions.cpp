@@ -70,6 +70,9 @@ bool GameSession::fillBottle(ItemStack& stack, bool offhand) {
     const Level& world = renderer_.level();
     const auto look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    // BottleItem on a cauldron: one of its levels of water goes into the bottle (CauldronInteraction's own WATER entry, through
+    // AbstractCauldronBlock.useItemOn, which comes before the water a bottle is otherwise dipped in).
+    if (useCauldron(eye, look, offhand)) return true;
     // The first water source along the look, five blocks out (BottleItem looks at the fluid it is dipped in; the same reach as a bucket).
     std::array<int, 3> found = {-1, -1, -1};
     std::array<int, 3> previous = {static_cast<int>(std::floor(eye[0])), static_cast<int>(std::floor(eye[1])), static_cast<int>(std::floor(eye[2]))};

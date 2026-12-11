@@ -16,6 +16,10 @@ namespace falcon {
 // ExperienceOrb.award's loop: the value of each orb `amount` points are dropped as, largest first. Empty when there is nothing to drop.
 [[nodiscard]] std::vector<int> xpOrbSplit(int amount);
 
+// Player.dropExperience: what a death leaves on the ground — seven points for every level the player had, and a hundred at most. The
+// levels themselves are lost with the death (unless keep_inventory is on); this is only what the orbs are worth.
+[[nodiscard]] int deathXpPoints(int level);
+
 // What an orb is pulled to and what takes it: the player, as far as an orb cares.
 struct XpOrbTarget {
     Aabb reach;                    // the player's box grown by a block: an orb whose box meets it is taken

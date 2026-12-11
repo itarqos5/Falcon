@@ -6,6 +6,7 @@
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/weather.hpp"
 
 #include <algorithm>
 #include <array>
@@ -85,12 +86,18 @@ public:
         // Whether the weather falls on a block right now (Level.isRainingAt: the world's own answer, see world/weather.hpp): the rain
         // waters farmland and puts fire out. Unset: no weather (a world with none, or a test).
         std::function<bool(int, int, int)> rainsAt;
+        // What falls out of the sky on a cell right now, and of which kind (Level.isRainingAt through Biome.getPrecipitationAt): rain,
+        // snow, or nothing. The snow piles up and the cauldrons fill from it (precipitationTicks). Unset: nothing falls.
+        std::function<weather::Precipitation(int, int, int)> precipitation;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
         // The living things near an explosion besides the player (the mobs), and what it does to one: hurt it by `damage` and add
         // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.
         std::function<std::vector<PhysicsEntity>()> entities;
         std::function<void(int id, float damage, double pushX, double pushY, double pushZ)> hurtEntity;
         std::function<void()> beginBatch, endBatch;                                               // many block changes at once (an explosion)
+        // A bang has gone off: where, its power, and how many blocks it destroyed (a mod's kEventExplosion, and whatever else wants to know). Called once,
+        // at the end of explode(), after the blocks are down and the sound is played.
+        std::function<void(double x, double y, double z, float power, int blocks)> exploded;
     };
 
     BlockPhysics(const Level& level, std::shared_ptr<const BlockBehaviours> behaviours, ItemEntities& items, Host host, std::uint32_t seed);
@@ -144,6 +151,10 @@ public:
     // The game rule randomTickSpeed (3): how many blocks of each section get a random tick every game tick.
     void setRandomTickSpeed(int speed) { randomTickSpeed_ = std::max(0, speed); }
     [[nodiscard]] int randomTickSpeed() const { return randomTickSpeed_; }
+    // The game rule max_snow_accumulation_height (1): how many eighths of a block of snow the sky may pile up on a column. 0 lets none
+    // fall, and the tallest it can be asked for is a whole block (weather::kMaxSnowLayers).
+    void setMaxSnowAccumulationHeight(int layers) { maxSnowAccumulation_ = std::clamp(layers, 0, weather::kMaxSnowLayers); }
+    [[nodiscard]] int maxSnowAccumulationHeight() const { return maxSnowAccumulation_; }
     // The blocks of a mod that tick every game tick answer here (a machine): at most kMaxModBlockTicksPerTick of them a tick, those near the player.
     void setModBlockTickHost(ModBlockTickHost host) { modTicker_ = std::move(host); }
     // How many of them are known right now (a test aid: a placed machine is one).
@@ -168,6 +179,9 @@ private:
     void growSaplingTree(int x, int y, int z, Block b);
     void growTree(int x, int y, int z, const std::string& species);
     void randomTicks();
+    // The precipitation that reaches the ground (snow piling up and melting, cauldrons filling): a few columns near the player each tick.
+    void precipitationTicks();
+    void columnPrecipitation(int x, int z);
     // The blocks of a mod that tick every game tick: the ones the place hook saw, and a look over the chunks near the player now and then for the rest.
     void modBlockTicks();
     void rescanModTickBlocks();
@@ -198,6 +212,7 @@ private:
     int nextId_ = 1;
     int fireBlock_ = -1, soulFireBlock_ = -1;
     int randomTickSpeed_ = 3;
+    int maxSnowAccumulation_ = 1;  // the game rule max_snow_accumulation_height
     bool tntExplodes_ = true;
     int fireSpreadRadius_ = 128;
     ModBlockTickHost modTicker_;

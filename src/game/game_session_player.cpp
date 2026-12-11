@@ -12,6 +12,7 @@
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/potions.hpp"
+#include "falcon/world/powder_snow.hpp"
 #include "falcon/world/water_fog.hpp"
 #include "falcon/worldgen/underground.hpp"
 
@@ -173,6 +174,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         tickHealth();
         tickAir();
         tickBurning();
+        tickFreezing();
         tickEffects();
         if (ready_ && !remote_) itemEntities_.tick(renderer_.level(), [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); });  // (on a server the items are the server's: pumpRemote puts them there)
         if (ready_) tickDisplays();  // (a display is the client's own: a server's display entities come with its entities, and mods spawn theirs here)
@@ -191,6 +193,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickFishing();
         if (ready_ && !remote_) tickPotions();
         if (ready_) tickContainers();
+        if (ready_) tickBeacons();  // every 80 ticks a beacon hands its powers to whoever stands in its reach
         // The particles, twenty times a second like the world they are in (ParticleEngine.tick): they fly, fall onto the blocks below them and go out. On a
         // server too: what bursts there are the server's to ask for, but the particles themselves are the client's own. The emitters put this tick's particles
         // in first, so that everything in the pool has moved the same number of times.
@@ -536,6 +539,14 @@ void GameSession::die() {
     deathRequested_ = true;
     playWorldSound("entity.player.death", SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     if (remote_) return;  // (on a server what the player carried is dropped by it)
+    // Player.dropExperience: the levels are left on the ground as orbs — seven points a level, a hundred at most — and the bar goes back to
+    // nothing with them (`keep_inventory` keeps both the things carried and the levels).
+    if (!gameRuleOn("keep_inventory")) {
+        const int points = deathXpPoints(vitals_.level);
+        if (points > 0) awardExperienceOrbs(points, player_.x, player_.y + 0.5, player_.z);
+        vitals_.level = 0;
+        vitals_.progress = 0.0f;
+    }
     // Inventory.dropAll: everything the player carried is scattered where they died (unless the game rule keep_inventory is on).
     for (int slot = 0; slot < Inventory::kSize && !gameRuleOn("keep_inventory"); ++slot) {
         ItemStack& stack = inventory_.item(slot);
@@ -562,6 +573,7 @@ void GameSession::respawn() {
     ridingMinecartId_ = -1;
     exhaustion_ = 0.0f;
     airSupply_ = 300;
+    player_.freezeTime = 0;  // (the cold of powder snow is the body's: a new life starts warm)
     invulnerableTime_ = hurtTime_ = regenTimer_ = 0;
     lastHurt_ = 0.0f;
     lastHealthShown_ = displayHealth_ = static_cast<int>(vitals_.maxHealth);
@@ -631,8 +643,10 @@ void GameSession::tickHealth() {
     }
 }
 
-// Fire and lava: standing in a fire burns for 8 seconds (1 damage a second, 2 in soul fire), lava for 15 (4 a second); water puts it out. No flames are drawn on the
-// screen yet (the burning overlay).
+// Fire and lava: standing in a fire burns for 8 seconds (1 damage a second, 2 in soul fire), lava for 15 (4 a second); water puts it out. A
+// lava cauldron sets whatever stands in it alight for the same fifteen seconds, without the four points a tick of lava itself
+// (LavaCauldronBlock.entityInside calls Entity.lavaHurt, which is the fire and not the lava's own damage). No flames are drawn on the screen yet
+// (the burning overlay).
 void GameSession::tickBurning() {
     if (remote_) {  // on a server the flames come from its word that the player burns (the entity flags), and it does the damage
         burnTicks_ = selfOnFire_ ? 20 : 0;
@@ -643,16 +657,19 @@ void GameSession::tickBurning() {
         return;
     }
     const Aabb box = player_.boundingBox();
-    bool inFire = false, inSoulFire = false;
-    if (behaviours_) {
-        for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY - 1.0E-7)); ++y) {
-            for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX - 1.0E-7)); ++x) {
-                for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ - 1.0E-7)); ++z) {
-                    const int index = registry_->state(renderer_.level().block(x, y, z)).block;
-                    if (!behaviours_->isFire(index)) continue;
-                    inFire = true;
-                    inSoulFire = inSoulFire || registry_->type(index).name == "soul_fire";
+    bool inFire = false, inSoulFire = false, inLavaCauldron = false;
+    for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY - 1.0E-7)); ++y) {
+        for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX - 1.0E-7)); ++x) {
+            for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ - 1.0E-7)); ++z) {
+                const Block cell = renderer_.level().block(x, y, z);
+                if (behaviours_) {
+                    const int index = registry_->state(cell).block;
+                    if (behaviours_->isFire(index)) {
+                        inFire = true;
+                        inSoulFire = inSoulFire || registry_->type(cell).name == "soul_fire";
+                    }
                 }
+                if (registry_->type(cell).name == "lava_cauldron") inLavaCauldron = true;
             }
         }
     }
@@ -663,6 +680,8 @@ void GameSession::tickBurning() {
     } else if (inFire) {
         burnTicks_ = std::max(burnTicks_, 160);
         if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f, false, false, DamageKind::Fire);
+    } else if (inLavaCauldron) {
+        burnTicks_ = std::max(burnTicks_, 300);
     }
     if (burnTicks_ > 0) {
         if (player_.inWater) {
@@ -673,6 +692,39 @@ void GameSession::tickBurning() {
             --burnTicks_;
         }
     }
+}
+
+// Powder snow (world/powder_snow.hpp): Entity.freezeTime. The body in powder snow takes the cold a tick at a time — unless the boots of
+// #minecraft:freeze_immune_wearables are on, which also hold the player on top of the block instead of letting them sink — and at 140 ticks it
+// is frozen: a point of damage every 40 ticks from then on, while the game rule freeze_damage is on. Out of the snow the cold runs off twice as
+// fast as it built. Powder snow also puts a burning player out (PowderSnowBlock.entityInside).
+void GameSession::tickFreezing() {
+    const ItemStack& feet = inventory_.item(Inventory::kFeet);
+    const bool boots = !feet.isEmpty() && powdersnow::freezeImmuneBoots(feet.type().name);
+    player_.powderSnowBoots = boots;  // (the collision walk reads it: the block is a floor under those boots)
+    if (remote_ || dead_) {
+        player_.freezeTime = 0;
+        return;
+    }
+    const Aabb box = player_.boundingBox();
+    bool inPowderSnow = false;
+    for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY - 1.0E-7)) && !inPowderSnow; ++y) {
+        for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX - 1.0E-7)) && !inPowderSnow; ++x) {
+            for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ - 1.0E-7)); ++z) {
+                if (registry_->type(renderer_.level().block(x, y, z)).name == "powder_snow") {
+                    inPowderSnow = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (inPowderSnow && burnTicks_ > 0) {  // the snow puts the fire out
+        burnTicks_ = 0;
+        playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
+    }
+    const bool canFreeze = !boots && info_.gameType != 3;  // (a spectator is not in a body that freezes)
+    player_.freezeTime = powdersnow::freezeStep(player_.freezeTime, inPowderSnow, canFreeze);
+    if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f);
 }
 
 // The items the player's box, grown by a block either side and half a block up and down, touches are taken once their delay is over.

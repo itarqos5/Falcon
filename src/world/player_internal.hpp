@@ -142,8 +142,10 @@ inline float fluidHeightAt(const Level& level, const BlockRegistry& registry, in
 // Every block shape the box may touch (BlockCollisions): the box grown by a block on every side, but the outer shell
 // only counts for shapes that stick out of their block (fences). A chunk that is not loaded is a solid cube, so
 // nobody falls through the world while it is arriving. `fn` returns true to stop; the result says whether it did.
+// `shapeOf` (optional) chooses a block's shape instead of the shared table: the player's own walk uses it to stand on powder snow in the
+// boots that let them (powderSnowWalkableShape below).
 template <typename Collider, typename Fn>
-inline bool forEachCollider(const Level& level, const Aabb& box, Fn&& fn) {
+inline bool forEachCollider(const Level& level, const Aabb& box, Fn&& fn, VoxelShape (*shapeOf)(Block) = nullptr) {
     const CollisionShapes& shapes = collisionShapes();
     const int x0 = mthFloor(box.minX - 1.0E-7) - 1;
     const int y0 = mthFloor(box.minY - 1.0E-7) - 1;
@@ -156,7 +158,8 @@ inline bool forEachCollider(const Level& level, const Aabb& box, Fn&& fn) {
             for (int bx = x0; bx <= x1; ++bx) {
                 const int type = (bx == x0 || bx == x1 ? 1 : 0) + (by == y0 || by == y1 ? 1 : 0) + (bz == z0 || bz == z1 ? 1 : 0);
                 if (type == 3) continue;
-                VoxelShape shape = shapes.shape(level.block(bx, by, bz));
+                const Block here = level.block(bx, by, bz);
+                VoxelShape shape = shapeOf != nullptr ? shapeOf(here) : shapes.shape(here);
                 if (shape.empty()) {
                     if (type != 0 || by < kMinY || by >= kMaxY || level.isLoaded(bx, bz)) continue;
                     shape = shapes.unitCube();
@@ -175,6 +178,14 @@ inline bool forEachCollider(const Level& level, const Aabb& box, Fn&& fn) {
         }
     }
     return false;
+}
+
+// PowderSnowBlock.getCollisionShape for a body that can walk on powder snow (PowderSnowBlock.canEntityWalkOnPowderSnow: a player in the
+// boots of #minecraft:freeze_immune_wearables): that one block is a floor, and every other block keeps its own shape. Powder snow's own
+// collision data is empty, which is why anyone else sinks into it.
+inline VoxelShape powderSnowWalkableShape(Block b) {
+    if ((traitsOf(blockRegistry(), b) & kPowderSnow) != 0) return collisionShapes().unitCube();
+    return collisionShapes().shape(b);
 }
 
 }  // namespace player_detail

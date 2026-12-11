@@ -1,12 +1,21 @@
-// GameSession: buckets (BucketItem.use: an empty one scoops up a source of water or lava, a full one puts a source down; milk from a cow) and what water and lava do to each other when they
-// touch (LiquidBlock.shouldSpreadLiquid: lava next to water turns to obsidian if it is a source and to cobblestone if it flows; lava that runs down onto water makes stone).
+// GameSession: buckets (BucketItem.use: an empty one scoops up a source of water or lava, a full one puts a source down; milk from a cow; a bucket
+// of powder snow, and a bucket of a fish), what a bucket or a bottle does to a cauldron (AbstractCauldronBlock.useItemOn through
+// CauldronInteraction) and what water and lava do to each other when they touch (LiquidBlock.shouldSpreadLiquid: lava next to water turns to
+// obsidian if it is a source and to cobblestone if it flows; lava that runs down onto water makes stone).
 #include "falcon/game/game_session.hpp"
+#include "game_session_internal.hpp"
+
+#include "falcon/world/cauldron.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 namespace falcon {
+
+using namespace session;
+
 namespace {
 
 int fl(double v) { return static_cast<int>(std::floor(v)); }
@@ -65,6 +74,10 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
     const std::string name = bucketStack.type().name;
     const bool empty = name == "bucket";
     const bool lavaBucket = name == "lava_bucket";
+    // A cauldron takes a bucket before the fluid behind it does (AbstractCauldronBlock.useItemOn), and a bucket that holds a fish puts the fish
+    // back into the water instead of pouring anything (MobBucketItem.use).
+    if (useCauldron(eye, look, offhand)) return true;
+    if (!fishSpeciesOfBucket(name).empty()) return placeFish(eye, look, offhand);
     const Level& level = renderer_.level();
     // March along the look until something is hit: the cell and the one before it (which says which face).
     constexpr double kReach = 5.0;
@@ -123,6 +136,16 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
             swingArm(offhand);
             return true;
         }
+        // PowderSnowBlock's own BucketPickup: an empty bucket scoops up the powder snow, and the block is gone.
+        if (registry_->type(target).name == "powder_snow") {
+            const auto filled = itemRegistry().find("powder_snow_bucket");
+            if (!filled) return false;
+            setBlock(hit[0], hit[1], hit[2], Block::Air);
+            giveBack(*filled);
+            playWorldSound("item.bucket.fill_powder_snow", SoundSource::Blocks, 1.0f, 1.0f, &where);
+            swingArm(offhand);
+            return true;
+        }
         if (registry_->get(target, "waterlogged") == "true") {  // a waterlogged block gives up its water
             setBlock(hit[0], hit[1], hit[2], registry_->with(target, "waterlogged", "false"));
             if (const auto filled = fullItem(false)) giveBack(*filled);
@@ -172,6 +195,132 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
     }
     giveBack(*bucket);
     playWorldSound(lavaBucket ? "item.bucket.empty_lava" : "item.bucket.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+    swingArm(offhand);
+    return true;
+}
+
+// AbstractCauldronBlock.useItemOn: the first block the look meets within reach is the one clicked, and if it is a cauldron, what the hand holds
+// goes through CauldronInteraction (a bucket of water, lava or powder snow fills it; an empty bucket takes one level of water, all of the lava or
+// all of the powder snow; a glass bottle takes one level of water into a bottle). The state the cauldron is left in is the game's own.
+bool GameSession::useCauldron(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand) {
+    if (remote_) return false;  // (on a server the cauldron is the server's to change)
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (held.isEmpty()) return false;
+    const Level& level = renderer_.level();
+    std::array<int, 3> hit = {-1, -1, -1};
+    std::array<int, 3> previous = {fl(eye[0]), fl(eye[1]), fl(eye[2])};
+    for (double t = 0.0; t <= kReach; t += 0.02) {
+        const std::array<int, 3> cell{fl(eye[0] + look[0] * t), fl(eye[1] + look[1] * t), fl(eye[2] + look[2] * t)};
+        if (cell == previous) continue;
+        previous = cell;
+        if (cell[1] < kMinY || cell[1] >= kMaxY) break;
+        const Block b = level.block(cell[0], cell[1], cell[2]);
+        if (registry_->isAir(b) || registry_->state(b).has(kStateLiquid)) continue;  // (the line goes on through the air and the fluid)
+        hit = cell;  // (the first solid thing is what was clicked)
+        break;
+    }
+    if (hit[0] < 0) return false;
+    const Block target = level.block(hit[0], hit[1], hit[2]);
+    if (!cauldron::isCauldron(*registry_, target)) return false;
+    const cauldron::Contents before = cauldron::contentsOf(*registry_, target);
+    const cauldron::Interaction done = cauldron::interact(before, held.type().name);
+    if (!done.handled) return false;
+    const std::array<double, 3> where = {hit[0] + 0.5, hit[1] + 0.5, hit[2] + 0.5};
+    setBlock(hit[0], hit[1], hit[2], cauldron::stateOf(*registry_, done.contents));
+    if (!done.sound.empty()) playWorldSound(done.sound, SoundSource::Blocks, 1.0f, 1.0f, &where);
+    // The item the hand ends up with (a bottle of water is a potion whose contents say so, as BottleItem makes one). Creative keeps what it holds.
+    ItemStack made;
+    if (done.give == "potion") {
+        if (const auto bottle = itemRegistry().find("potion")) {
+            made = ItemStack(*bottle, 1);
+            made.potion = makePotionContents("water");
+            made.tintColor = made.potion.color;
+        }
+    } else if (!done.give.empty()) {
+        if (const auto item = itemRegistry().find(done.give)) made = ItemStack(*item, 1);
+    }
+    if (!creative() && !made.isEmpty()) {
+        if (held.count <= 1) {
+            held = made;
+        } else {
+            held.shrink(1);
+            if (!inventory_.add(made)) dropFromPlayer(made);
+        }
+    }
+    swingArm(offhand);
+    return true;
+}
+
+// MobBucketItem.use: the fish goes into the water the look meets (a source of water, as the bucket's own ray wants), the block of it is left
+// alone, and the empty bucket is left in the hand. A fish that came out of a bucket is persistent: it does not despawn behind the player.
+bool GameSession::placeFish(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand) {
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (remote_ || held.isEmpty()) return false;
+    const std::string species = fishSpeciesOfBucket(held.type().name);
+    if (species.empty() || mobSim_ == nullptr) return false;
+    const Level& level = renderer_.level();
+    std::array<int, 3> found = {-1, -1, -1};
+    std::array<int, 3> previous = {fl(eye[0]), fl(eye[1]), fl(eye[2])};
+    for (double t = 0.0; t <= kReach; t += 0.02) {
+        const std::array<int, 3> cell{fl(eye[0] + look[0] * t), fl(eye[1] + look[1] * t), fl(eye[2] + look[2] * t)};
+        if (cell == previous) continue;
+        if (cell[1] < kMinY || cell[1] >= kMaxY) break;
+        const Block b = level.block(cell[0], cell[1], cell[2]);
+        if (registry_->isAir(b)) {
+            previous = cell;
+            continue;
+        }
+        const StateInfo& info = registry_->state(b);
+        if (!info.has(kStateLiquid)) break;  // (a solid block is where the look stops)
+        if (info.has(kStateWater) && info.fluidLevel == 0) {  // (only a source takes a fish)
+            found = cell;
+            break;
+        }
+        previous = cell;
+    }
+    if (found[0] < 0) return false;
+    Mob* mob = mobSim_->spawn(species, found[0] + 0.5, found[1] + 0.5, found[2] + 0.5, /*persistent=*/true);
+    if (mob == nullptr) return false;
+    mob->yaw = mob->yawo = player_.yaw + 180.0f;  // (it faces the player, as a mob put down does)
+    const std::array<double, 3> where = {found[0] + 0.5, found[1] + 0.5, found[2] + 0.5};
+    playWorldSound("item.bucket.empty_fish", SoundSource::Neutral, 1.0f, 1.0f, &where);
+    if (const auto bucket = itemRegistry().find("bucket"); bucket && !creative()) {
+        if (held.count <= 1) {
+            held = ItemStack(*bucket, 1);
+        } else {
+            held.shrink(1);
+            ItemStack made(*bucket, 1);
+            if (!inventory_.add(made)) dropFromPlayer(made);
+        }
+    }
+    swingArm(offhand);
+    return true;
+}
+
+// Bucketable.bucketPlayer, which AbstractFish.mobInteract answers with: a water bucket on a fish has the fish in it (the mob is taken out of the
+// world, with no loot and no experience), and the bucket of that fish is left in the hand.
+bool GameSession::bucketFish(int mobId, bool offhand) {
+    if (remote_ || mobSim_ == nullptr || dead_) return false;
+    Mob* mob = mobSim_->find(mobId);
+    if (mob == nullptr || mob->species == nullptr || mob->dead()) return false;
+    const std::string bucket = fishBucketItem(mob->species->id);
+    if (bucket.empty()) return false;
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (held.isEmpty() || held.type().name != "water_bucket") return false;
+    const auto filled = itemRegistry().find(bucket);
+    if (!filled) return false;
+    const std::array<double, 3> where = {mob->x, mob->y + static_cast<double>(mob->height) * 0.5, mob->z};
+    mobSim_->remove([mobId](const Mob& m) { return m.id == mobId; });
+    playWorldSound("item.bucket.fill_fish", SoundSource::Neutral, 1.0f, 1.0f, &where);
+    if (!creative()) {
+        if (held.count <= 1) {
+            held = ItemStack(*filled, 1);
+        } else {
+            held.shrink(1);
+            ItemStack made(*filled, 1);
+            if (!inventory_.add(made)) dropFromPlayer(made);
+        }
+    }
     swingArm(offhand);
     return true;
 }
