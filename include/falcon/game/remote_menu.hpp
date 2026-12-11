@@ -8,10 +8,10 @@
 namespace falcon {
 
 // The containers of a server that Falcon can show: a chest, a barrel, an ender chest or a shulker box (rows of nine), a dispenser or dropper (3 x 3), a hopper, a furnace, a blast
-// furnace, a smoker, a crafting table, an anvil, an enchanting table and a villager's trades. Each is drawn from the game's own picture, with slots where the game puts them.
-enum class RemoteMenuKind { Chest, Shulker, Dispenser, Hopper, Furnace, BlastFurnace, Smoker, Crafting, Anvil, Enchanting, Merchant };
+// furnace, a smoker, a brewing stand, a crafting table, an anvil, an enchanting table and a villager's trades. Each is drawn from the game's own picture, with slots where the game puts them.
+enum class RemoteMenuKind { Chest, Shulker, Dispenser, Hopper, Furnace, BlastFurnace, Smoker, BrewingStand, Crafting, Anvil, Enchanting, Merchant };
 
-// The kind (and for a chest the number of rows) of a menu type of the game's registry ("generic_9x3", "furnace", ...); false for a type that is not shown ("brewing_stand").
+// The kind (and for a chest the number of rows) of a menu type of the game's registry ("generic_9x3", "furnace", ...); false for a type that is not shown.
 [[nodiscard]] bool remoteMenuKindOf(const std::string& typeName, RemoteMenuKind& kind, int& rows);
 
 // (The same windows are used for the blocks of a world played here: then `storage` is the block's own container, and a crafting table or a furnace works things out itself, see below.)
@@ -40,8 +40,9 @@ public:
     // The server says what a slot holds (the menu's own numbering). When it is one of the player's slots, the number of that slot in the Inventory is returned (so that what the
     // game keeps about the inventory can follow); otherwise -1.
     int setFromServer(int menuSlot, ItemStack stack);
-    // The numbers a menu shows (ContainerData): a furnace's burn time left, its total, cooking progress and its total; an anvil's cost; an enchanting table's three costs, the seed and
-    // the clue of each of the three (which enchantment, which level).
+    // The numbers a menu shows (ContainerData): a furnace's burn time left, its total, cooking progress and its total; a brewing stand's
+    // brew time left and how much fuel there is; an anvil's cost; an enchanting table's three costs, the seed and the clue of each of the
+    // three (which enchantment, which level).
     void setData(int index, int value) {
         if (index >= 0 && index < kDataSize) data_[index] = value;
     }
@@ -53,17 +54,39 @@ public:
     std::function<void(const std::string&)> onRename;
     std::function<void(int)> onButton;
     std::function<void(int)> onSelectTrade;  // an offer of a villager is chosen
+    // A container of this menu changed (EnchantmentMenu.slotsChanged: the offers of a table are worked out again for what is in the
+    // item slot; ItemCombinerMenu.slotsChanged: so is an anvil's result). The game's own menus use it; a server's says nothing until the
+    // server does.
+    std::function<void()> onSlotsChanged;
 
     // A villager's window (RemoteMenuKind::Merchant): the offers it makes and how far it is in its levels.
     std::vector<net::TradeOffer> offers;
     int traderLevel = 0, traderXp = 0;
     bool showProgress = false;
+    // A villager of this world (MerchantMenu): an offer is chosen by a click in the list, which fills the two cost slots with what it costs
+    // (updateSellingItem); the result can be taken when the player can pay for it (canTakeTrade), and taking it trades (onTradeTaken).
+    std::function<bool()> canTakeTrade;
+    std::function<void()> onTradeTaken;
+    [[nodiscard]] bool localMerchant() const { return localMerchant_; }
 
     // A furnace that the game runs here: what its fuel slot and shift-click accept (AbstractFurnaceMenu.isFuel / canSmelt), and what happens when something is taken out of the output (the
     // player is paid the experience of what was made). Unset (a server's furnace): anything goes into the input and the fuel slots.
     std::function<bool(const ItemStack&)> isFuel;
     std::function<bool(const ItemStack&)> canSmelt;
     std::function<void()> onOutputTaken;
+
+    // A brewing stand that the game runs here: what its ingredient slot takes (BrewingStandBlockEntity.canPlaceItem: an item some
+    // brewing recipe uses). Unset (a server's): anything goes in.
+    std::function<bool(const ItemStack&)> isBrewIngredient;
+
+    // An anvil that the game runs here (AnvilMenu): the session works the result out and puts it in (setAnvilResult), and is told when
+    // it is taken (onAnvilTaken: the levels, the materials the result spends and the anvil's own wear). `onSlotsChanged` is how the
+    // menu says that one of its two input slots changed, so that the result is worked out again.
+    [[nodiscard]] bool localAnvil() const { return localAnvil_; }
+    void setAnvilResult(const ItemStack& result, int cost, int materialsUsed);
+    std::function<void()> onAnvilTaken;
+    // How many of the second slot the result in it spends (AnvilMenu's repairItemCountCost), for AnvilMenu.onTake.
+    [[nodiscard]] int anvilMaterialsUsed() const { return anvilMaterialsUsed_; }
 
     ItemStack quickMoveStack(int index) override;
     void slotsChanged() override;
@@ -76,6 +99,7 @@ private:
     int containerSlots_ = 0;
     void bindContainer(Container* storage);
     ItemStack quickMoveLocal(int index);
+    ItemStack quickMoveMerchant(int index);
     void updateCraftingResult();
 
     Container* store_ = nullptr;  // the container the first containerSlots_ slots show
@@ -83,6 +107,10 @@ private:
     SimpleContainer craftSlots_{9};
     ResultContainer resultSlots_;
     bool localCrafting_ = false;
+    bool localEnchanting_ = false;  // an enchanting table of this world: its two slots go back to the player when it is closed
+    bool localAnvil_ = false;       // an anvil of this world: its two inputs go back to the player when it is closed, its result does not
+    bool localMerchant_ = false;    // a villager of this world: its two cost slots are the offer's, and cannot be touched
+    int anvilMaterialsUsed_ = 0;    // what the result in the anvil's result slot spends of the second slot
     bool updating_ = false;
     int data_[kDataSize] = {};
 };
