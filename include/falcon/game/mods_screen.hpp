@@ -82,6 +82,7 @@ private:
     void showWasmDetails();
     void renderWasm(GuiGraphics& graphics);
     void refreshWasm();  // (reads the host's list again after enable/disable/reload)
+    void reloadModResources();  // (a mod's own resource pack comes and goes with it: the store is read again and the packs reloaded)
     [[nodiscard]] const jvm::ModReport* reportOf(std::size_t index);
 
     ScreenServices& services_;

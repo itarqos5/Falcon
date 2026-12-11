@@ -14,6 +14,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -27,8 +28,8 @@ namespace falcon {
 // Everything that holds loaded resources, i.e. everything a resource pack can change.
 struct ReloadTargets {
     ResourceManager& resources;
-    // Not const: the packs a server sends are taken in from (or taken out of) the repository as the connection comes and goes, before a
-    // request is built (PackRepository::syncServerPacks).
+    // Not const: the packs a server sends and the packs the mods ship are taken in from (or taken out of) the repository as the connection comes and goes or a mod is
+    // switched on or off, before a request is built (PackRepository::syncServerPacks, syncModPacks).
     PackRepository& repository;
     Language& language;
     Font& font;
@@ -40,6 +41,9 @@ struct ReloadTargets {
     bool cppEditionBadge = true;  // keep regenerating the "C++ EDITION" title badge
     std::string languageCode = "en_us";  // the language that is loaded now
     ResourceManager::PackList basePacks;  // the mods' own assets: always on, under every pack the player selects
+    // The namespaces whose language files are merged as well as the game's (assets/<namespace>/lang/<code>.json): the mods' own, both the VM mods and the ones that ship a
+    // pack. Asked again for every request, because a mod's pack may come or go while the game runs (Language::setModNamespaces).
+    std::function<std::vector<std::string>()> modNamespaces;
 };
 
 // Applies a new selection of resource packs to the running client without ever stalling it.
@@ -72,8 +76,8 @@ public:
     // Main thread. `packIds` are as GameOptions::resourcePacks stores them, lowest priority first;
     // "vanilla" and packs that cannot be opened are skipped. `languageCode` is the selected
     // language ("de_de"). Does nothing if that is already live.
-    // The packs a server sent while the client is joined to it are added on top of them (the repository's serverPackIds(), which are not
-    // part of "packIds"), and the request is made again by update() when those come or go.
+    // The packs the mods ship are added just above those, and the packs a server sent while the client is joined to it (the repository's serverPackIds(), which are not part
+    // of "packIds") above both; the request is made again by update() when any of them come or go.
     void request(const std::vector<std::string>& packIds, const std::string& languageCode);
 
     // Main thread, once per frame before drawing. True in the frame in which the new resources
@@ -109,10 +113,11 @@ private:
     std::vector<const void*> latestPacks_;  // pack identities of the newest request (main thread)
     std::string latestLanguage_;            // its language
     std::string appliedLanguage_;           // the language that is live
-    // The packs the player selected, as last asked for: the packs a server sends are laid over them here (never in the options), so a
-    // request can be made again when the connection's ones change.
+    // The packs the player selected, as last asked for: the packs the mods ship and the ones a server sends are laid over them here (never in the
+    // options), so a request can be made again when those change.
     std::vector<std::string> playerIds_;
     std::uint64_t serverRevision_ = 0;  // the state of the server's packs the stack that was asked for was built from
+    std::uint64_t modRevision_ = 0;     // ... and of the packs the mods ship
 
     std::mutex mutex_;
     std::condition_variable wake_;

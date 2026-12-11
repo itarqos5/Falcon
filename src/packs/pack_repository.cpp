@@ -1,6 +1,7 @@
 #include "falcon/packs/pack_repository.hpp"
 
 #include "falcon/assets/zip_archive.hpp"
+#include "falcon/packs/mod_packs.hpp"
 #include "falcon/packs/server_packs.hpp"
 #include "falcon/util/text_util.hpp"
 
@@ -215,6 +216,7 @@ PackRepository PackRepository::load(const Language& language, const fs::path& as
     }
 
     repo.scanFolders();
+    repo.syncModPacks();     // (the packs the mods that are switched on ship, under every pack the player selects)
     repo.syncServerPacks();  // (none at start-up: a server's packs come with the connection)
     return repo;
 }
@@ -263,19 +265,22 @@ void PackRepository::scanFolders() {
 
 bool PackRepository::refresh() {
     syncServerPacks();  // (a server's pack may have come or gone)
-    std::map<std::string, std::pair<std::filesystem::path, std::string>> before;
-    for (const auto& [id, info] : packs_) {
-        if (id.rfind("file/", 0) == 0) before[id] = {info.path, info.description};
-    }
+    syncModPacks();     // (and a mod may have been switched on or off)
+    // What every pack of a folder or of a mod is, to see afterwards whether the list changed (the built-in ones never do).
+    const auto state = [this] {
+        std::map<std::string, std::pair<std::filesystem::path, std::string>> packs;
+        for (const auto& [id, info] : packs_) {
+            if (id.rfind("file/", 0) == 0 || info.mod) packs[id] = {info.path, info.description};
+        }
+        return packs;
+    };
+    const auto before = state();
     for (auto it = packs_.begin(); it != packs_.end();) {
-        it = it->first.rfind("file/", 0) == 0 ? packs_.erase(it) : std::next(it);
+        it = it->first.rfind("file/", 0) == 0 || it->second.mod ? packs_.erase(it) : std::next(it);
     }
     scanFolders();
-    std::map<std::string, std::pair<std::filesystem::path, std::string>> after;
-    for (const auto& [id, info] : packs_) {
-        if (id.rfind("file/", 0) == 0) after[id] = {info.path, info.description};
-    }
-    return before != after;
+    syncModPacks();
+    return before != state();
 }
 
 // The packs the server the client is joined to sent (ServerPackStore), as packs of this repository: a pack that came is listed, one the server
@@ -317,6 +322,50 @@ void PackRepository::syncServerPacks() {
     }
 }
 
+// The packs the mods that are switched on ship (ModPackStore), as packs of this repository: the mod's own folder, listed under its manifest's name, which cannot be turned off
+// or moved (it belongs to the mod, not to the player's look). What is in it has already been checked when the store read it: a folder that is malformed, linked elsewhere, too
+// big or not really that mod's never gets here.
+void PackRepository::syncModPacks() {
+    const std::vector<ModPack> shipped = ModPackStore::instance().packs();
+    std::set<std::string> present;
+    for (const ModPack& pack : shipped) {
+        const std::string id = modPackId(pack.modId);
+        present.insert(id);
+        if (const auto known = packs_.find(id); known != packs_.end()) {
+            known->second.path = pack.folder;
+            known->second.title = pack.title;
+            known->second.description = pack.description;
+            continue;
+        }
+        PackInfo p;
+        p.id = id;
+        p.path = pack.folder;
+        p.mod = true;
+        p.required = true;  // (the Resource Packs screen cannot take it off: it goes with the mod)
+        p.title = pack.title;
+        p.description = pack.description;
+        p.descriptionColor = kPackDescriptionColor;
+        std::optional<std::vector<unsigned char>> icon;
+        std::ifstream in(pack.folder / "pack.png", std::ios::binary);
+        if (in) icon = std::vector<unsigned char>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        p.icon = readIcon(icon);
+        packs_.emplace(p.id, std::move(p));
+    }
+    for (auto it = packs_.begin(); it != packs_.end();) {
+        it = it->second.mod && !present.contains(it->first) ? packs_.erase(it) : std::next(it);
+    }
+}
+
+std::vector<std::string> PackRepository::modPackIds() const {
+    std::vector<std::string> ids;
+    for (const auto& [id, info] : packs_) {
+        if (info.mod) ids.push_back(id);
+    }
+    return ids;  // (in id order; the reloader lays them over the player's own packs, and a server's over them)
+}
+
+std::uint64_t PackRepository::modPackRevision() const { return ModPackStore::instance().revision(); }
+
 std::vector<std::string> PackRepository::serverPackIds() const {
     std::vector<std::string> ids;
     for (const auto& [id, info] : packs_) {
@@ -353,6 +402,9 @@ std::shared_ptr<const ResourceSource> PackRepository::openSource(const std::stri
                             return zip ? zip->readText("pack.mcmeta") : std::nullopt;
                         }));
     }
+
+    // A mod's pack is a folder the store knows (and keeps to the game's namespace and the mod's own), so it is opened there.
+    if (info->mod) return ModPackStore::instance().openSource(id);
 
     constexpr std::string_view kFilePrefix = "file/";
     // A pack of a pack folder ("file/<name>") or one the server sent ("server/<hash>.zip"): both are where PackInfo says they are.

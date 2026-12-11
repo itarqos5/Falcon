@@ -1,5 +1,7 @@
 #include "falcon/audio/sound_registry.hpp"
 
+#include "falcon/text/language.hpp"
+
 #include <nlohmann/json.hpp>
 
 namespace falcon {
@@ -135,9 +137,13 @@ void SoundRegistry::merge(SoundRegistry later) {
 
 SoundRegistry SoundRegistry::load(const ResourceManager& resources) {
     SoundRegistry registry;
-    for (const std::string& text : resources.readAllText(ResourceLocation("minecraft", "sounds.json"))) {
-        registry.merge(parse(text));
-    }
+    // The game's own events, and then each mod's: a mod's sounds.json is assets/<modid>/sounds.json, beside its language file, and SoundManager reads every namespace's
+    // sounds.json rather than the game's alone. The namespaces are the ones the mods register (Language::setModNamespaces).
+    const auto mergeNamespace = [&registry, &resources](const std::string& ns) {
+        for (const std::string& text : resources.readAllText(ResourceLocation(ns, "sounds.json"))) registry.merge(parse(text));
+    };
+    mergeNamespace("minecraft");
+    for (const std::string& ns : Language::modNamespaces()) mergeNamespace(ns);
     return registry;
 }
 

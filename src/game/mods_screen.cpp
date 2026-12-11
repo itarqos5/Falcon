@@ -2,6 +2,7 @@
 
 #include "falcon/assets/image.hpp"
 #include "falcon/mods/wasm/runtime.hpp"  // (what the Mods screen says about the runtime a mod runs in)
+#include "falcon/packs/mod_packs.hpp"
 #include "falcon/platform/dialog.hpp"
 #include "falcon/text/text_layout.hpp"
 
@@ -277,6 +278,13 @@ ModsScreen::ModsScreen(ScreenNavigator& navigator, ScreenServices& services) : S
     refreshWasm();
 }
 
+// A mod's own resource pack comes and goes with it: the store reads the mods folders again (cheap: a folder that is not a pack is skipped), and the pack stack is built anew in the
+// background by the reloader, between two frames, so nothing stalls - switching a mod off puts the game's own picture back.
+void ModsScreen::reloadModResources() {
+    ModPackStore::instance().scan();
+    if (services_.packsChanged) services_.packsChanged();
+}
+
 // Falcon's own mods, as the host has them now (after a scan, an enable or a reload).
 void ModsScreen::refreshWasm() {
     wasmMods_.clear();
@@ -508,12 +516,14 @@ void ModsScreen::init() {
         // keys and events work at once). docs/mods/hot-reload.md says so too.
         refreshWasm();
         populate();
+        reloadModResources();  // (a mod's own pictures and words come and go with it, without leaving the world)
     });
     reload_ = &addButton("Reload", l.issues, [this] {
         if (wasmSelected_ < 0 || static_cast<std::size_t>(wasmSelected_) >= wasmMods_.size() || !services_.wasmMods) return;
         (void)services_.wasmMods->reloadMod(wasmMods_[static_cast<std::size_t>(wasmSelected_)].manifest.id);  // (if it cannot be loaded again, it is listed as Refused)
         refreshWasm();
         populate();
+        reloadModResources();  // (the folder may hold a new pack.mcmeta or new pictures)
     });
     list_->onSelectionChanged = [this](int row) {
         if (section_ == Section::Wasm) {

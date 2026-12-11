@@ -9,6 +9,13 @@ constexpr float kButtonClickVolume = 0.25f;  // SimpleSoundInstance.forUI(event,
 constexpr float kPitchMin = 0.5f;            // SoundEngine.PITCH_MIN / PITCH_MAX
 constexpr float kPitchMax = 2.0f;
 
+// The file an entry of sounds.json names: "block/beep" is the game's own assets/minecraft/sounds/block/beep.ogg, and a namespaced one ("mymod:block/beep", as a mod's
+// sounds.json lists it) is assets/mymod/sounds/block/beep.ogg - which is what lets a mod ship its own sound files instead of putting them among the game's.
+ResourceLocation soundFileFor(const std::string& name) {
+    const ResourceLocation id = ResourceLocation::parse(name);
+    return ResourceLocation(id.ns, "sounds/" + id.path + ".ogg");
+}
+
 }  // namespace
 
 SoundSystem::SoundSystem(const ResourceManager& resources, AudioEngine& engine,
@@ -26,7 +33,7 @@ SoundSystem::SoundSystem(const ResourceManager& resources, AudioEngine& engine,
 void SoundSystem::reloadResources(std::optional<SoundRegistry> registry, const ResourceManager& next) {
     if (registry) registry_ = std::move(*registry);
     for (auto it = cache_.begin(); it != cache_.end();) {
-        const ResourceLocation file("minecraft", "sounds/" + it->first + ".ogg");
+        const ResourceLocation file = soundFileFor(it->first);
         const bool changed = !it->second || resources_.providers(file) != next.providers(file);
         it = changed ? cache_.erase(it) : std::next(it);  // misses are forgotten too: they may exist now
     }
@@ -40,7 +47,7 @@ float SoundSystem::calculateVolume(float instanceVolume, SoundSource source) con
 std::shared_ptr<const PcmSound> SoundSystem::loadSound(const std::string& name) {
     if (const auto it = cache_.find(name); it != cache_.end()) return it->second;
     std::shared_ptr<const PcmSound> sound;
-    if (const auto bytes = resources_.readBytes(ResourceLocation("minecraft", "sounds/" + name + ".ogg"))) {
+    if (const auto bytes = resources_.readBytes(soundFileFor(name))) {
         if (auto decoded = decodeOgg(*bytes)) sound = std::make_shared<PcmSound>(std::move(*decoded));
     }
     cache_.emplace(name, sound);  // cache misses too, so a missing file is only tried once
@@ -67,7 +74,7 @@ SoundSystem::MusicStatus SoundSystem::startMusic(const std::string& event) {
     const auto picked = registry_.pick(event, rng_);
     if (!picked) return MusicStatus::NotStarted;
 
-    auto bytes = resources_.readBytes(ResourceLocation("minecraft", "sounds/" + picked->name + ".ogg"));
+    auto bytes = resources_.readBytes(soundFileFor(picked->name));
     if (!bytes) return MusicStatus::NotStarted;
     auto stream = OggStream::open(std::move(*bytes));
     if (!stream) return MusicStatus::NotStarted;

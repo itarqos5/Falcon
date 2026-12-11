@@ -1,4 +1,5 @@
 #include "falcon/resource_reloader.hpp"
+#include "falcon/packs/mod_packs.hpp"
 #include "falcon/util/log.hpp"
 
 #include "falcon/game/edition_badge.hpp"
@@ -100,6 +101,9 @@ ResourceReloader::~ResourceReloader() {
 }
 
 std::shared_ptr<const ResourceSource> ResourceReloader::sourceFor(const std::string& id) {
+    // A mod's pack is opened again for every stack that is built: a mod reloaded with new pictures in the same folder must bring them, and a cached pack would be the same
+    // object as before, so every reader would take the files for unchanged ones.
+    if (isModPackId(id)) return targets_.repository.openSource(id);
     if (const auto it = sources_.find(id); it != sources_.end()) return it->second;
     auto source = targets_.repository.openSource(id);
     if (source) sources_.emplace(id, source);  // reused next time, so an unchanged pack stays "the same"
@@ -108,16 +112,25 @@ std::shared_ptr<const ResourceSource> ResourceReloader::sourceFor(const std::str
 
 void ResourceReloader::request(const std::vector<std::string>& packIds, const std::string& languageCode) {
     if (&packIds != &playerIds_) playerIds_ = packIds;  // (update() asks again with the player's own ids, which are already here)
-    // The packs the server in play sent (ServerPackStore, through the repository): they are always on, above the player's own, and cannot be
-    // turned off while the connection lasts (ResourcePackManager: a required pack is at the top and cannot be disabled). They are not part
-    // of the player's selection, so they are added here and never written into the options.
+    // The namespaces whose language files are merged beside the game's: the mods' own. A mod's pack may come or go while the game runs, so this is asked again rather than
+    // kept (the language is loaded on the worker thread from what this leaves here).
+    if (targets_.modNamespaces) Language::setModNamespaces(targets_.modNamespaces());
+    // The packs that are not the player's to order: the mods' (ModPackStore: they come and go with the mods) over the player's own, and then the packs the server in play
+    // sent (ServerPackStore), which are on top and cannot be turned off while the connection lasts (ResourcePackManager: a required pack is at the top and cannot be
+    // disabled). Neither is part of the player's selection, so they are added here and never written into the options.
+    targets_.repository.syncModPacks();
     targets_.repository.syncServerPacks();
+    const std::vector<std::string> modIds = targets_.repository.modPackIds();
     const std::vector<std::string> serverIds = targets_.repository.serverPackIds();
     std::vector<std::string> wanted = packIds;
+    for (const std::string& id : modIds) {
+        if (std::find(wanted.begin(), wanted.end(), id) == wanted.end()) wanted.push_back(id);
+    }
     for (const std::string& id : serverIds) {
         if (std::find(wanted.begin(), wanted.end(), id) == wanted.end()) wanted.push_back(id);
     }
     serverRevision_ = targets_.repository.serverPackRevision();
+    modRevision_ = targets_.repository.modPackRevision();
 
     ResourceManager::PackList packs = targets_.basePacks;
     std::vector<std::string> ids;
@@ -127,10 +140,11 @@ void ResourceReloader::request(const std::vector<std::string>& packIds, const st
             ids.push_back(id);
             continue;
         }
-        // A pack that cannot be opened is left out (a saved selection may name one that is gone); a server's one is said out loud, since the
-        // player had nothing to do with it.
-        if (std::find(serverIds.begin(), serverIds.end(), id) != serverIds.end()) {
-            falcon::log::line("the server's resource pack %s could not be opened\n", id.c_str());
+        // A pack that cannot be opened is left out (a saved selection may name one that is gone); one that came with the connection or with a mod is said out loud, since
+        // the player had nothing to do with it.
+        if (std::find(serverIds.begin(), serverIds.end(), id) != serverIds.end() ||
+            std::find(modIds.begin(), modIds.end(), id) != modIds.end()) {
+            falcon::log::line("the resource pack %s could not be opened\n", id.c_str());
         }
     }
 
@@ -226,12 +240,26 @@ std::unique_ptr<ResourceReloader::Job> ResourceReloader::prepare(const Request& 
     tasks.push_back(guarded([&] { job->fontData = Font::prepare(next, kFontName); }));
 
     // English is always read, and the selected language on top of it: reload when either file
-    // comes from somewhere else now, or when another language was picked.
-    const auto langLoc = [](const std::string& code) { return ResourceLocation("minecraft", "lang/" + code + ".json"); };
-    if (request.language != request.previousLanguage || changed(langLoc("en_us")) || changed(langLoc(request.language))) {
+    // comes from somewhere else now, or when another language was picked. The mods' own language files count too (assets/<modid>/lang/...): a mod switched on at run time
+    // brings its translations with its pack, and there is no other file of the game's that changes then.
+    const std::vector<std::string> modNamespaces = targets_.modNamespaces ? targets_.modNamespaces() : std::vector<std::string>{};
+    const auto langLoc = [](const std::string& ns, const std::string& code) { return ResourceLocation(ns, "lang/" + code + ".json"); };
+    bool languageChanged = request.language != request.previousLanguage || changed(langLoc("minecraft", "en_us")) ||
+                           changed(langLoc("minecraft", request.language));
+    for (const std::string& ns : modNamespaces) {
+        if (languageChanged) break;
+        languageChanged = changed(langLoc(ns, "en_us")) || changed(langLoc(ns, request.language));
+    }
+    if (languageChanged) {
         tasks.push_back(guarded([&] { job->language = Language::load(next, request.language); }));
     }
-    if (changed(ResourceLocation("minecraft", "sounds.json"))) {
+    // The same for sounds.json: the game's, and a mod's own (assets/<modid>/sounds.json).
+    bool soundsChanged = changed(ResourceLocation("minecraft", "sounds.json"));
+    for (const std::string& ns : modNamespaces) {
+        if (soundsChanged) break;
+        soundsChanged = changed(ResourceLocation(ns, "sounds.json"));
+    }
+    if (soundsChanged) {
         tasks.push_back(guarded([&] { job->sounds = SoundRegistry::load(next); }));
     }
     if (changed(ResourceLocation("minecraft", "texts/splashes.txt"))) {
@@ -270,9 +298,11 @@ std::unique_ptr<ResourceReloader::Job> ResourceReloader::prepare(const Request& 
 }
 
 bool ResourceReloader::update() {
-    // The packs the server sent have come or gone (a download finished, or the server was left): the stack has to be built again without the
-    // player doing anything. It is the same request, with whatever the player had selected.
-    if (targets_.repository.serverPackRevision() != serverRevision_) request(playerIds_, latestLanguage_);
+    // The packs the server sent, or the packs the mods ship, have come or gone (a download finished, the server was left, a mod was switched on or off): the stack has to be
+    // built again without the player doing anything. It is the same request, with whatever the player had selected.
+    if (targets_.repository.serverPackRevision() != serverRevision_ || targets_.repository.modPackRevision() != modRevision_) {
+        request(playerIds_, latestLanguage_);
+    }
     {
         std::unique_ptr<Job> fresh;
         {

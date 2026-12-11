@@ -27,6 +27,9 @@ struct PackInfo {
     // A pack the server sent while this client is joined to it (ServerPack): it is above the player's own packs, cannot be turned off and is
     // gone when the server is left. Its file is in <game dir>/server-resource-packs.
     bool server = false;
+    // A pack a mod ships in its own folder (<mods>/<modid>/, next to the mod's .wasm; ModPackStore): it comes and goes with the mod, is above the player's own packs and
+    // under a server's, and is not the player's to order or turn off. It can only change the game's files and its own (mod_packs.hpp).
+    bool mod = false;
     PackCompatibility compatibility = PackCompatibility::Compatible;
     std::optional<Image> icon;    // decoded pack.png, if the pack has one
     std::filesystem::path path;   // a pack the player put in a folder: where it is (a folder or a .zip)
@@ -49,11 +52,16 @@ public:
     // Takes in the packs the server the client is joined to has sent, and takes away the ones it no longer has (they live in
     // <game dir>/server-resource-packs and are kept in the ServerPackStore). Called before the packs are loaded, and by refresh().
     void syncServerPacks();
+    // The same for the packs the mods ship (ModPackStore): a mod switched on or off at run time brings its pack or takes it away. Called beside syncServerPacks().
+    void syncModPacks();
     // The ids of those packs, in id order. Every one of them is laid over the player's selection (the resource reloader appends them), the
     // later ones above the earlier ones. Empty while no server sends one.
     [[nodiscard]] std::vector<std::string> serverPackIds() const;
+    // The ids of the mods' packs ("mod/<modid>"), in id order. The reloader puts them above the player's own packs and under the server's.
+    [[nodiscard]] std::vector<std::string> modPackIds() const;
     // Counts the changes to those packs, so that the reloader can tell that the stack it has is not the one that should be on.
     [[nodiscard]] std::uint64_t serverPackRevision() const;
+    [[nodiscard]] std::uint64_t modPackRevision() const;
     // The folders the packs are looked for in, the game's first: a pack of the same name in a later one is not listed.
     [[nodiscard]] std::vector<std::filesystem::path> packDirectories() const;
 
