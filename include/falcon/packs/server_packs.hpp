@@ -1,6 +1,6 @@
 #pragma once
 
-// The resource packs a server sends while the client is joined to it (ClientboundAddResourcePackPacket): where they are kept, and which of
+// The resource packs a server sends while the client is joined to it (ClientboundResourcePackPushPacket, the configuration phase's packet 9): where they are kept, and which of
 // them the game has to have on.
 //
 // Minecraft keeps them in <game dir>/server-resource-packs, named after their SHA-1, and they are part of the pack stack only while the

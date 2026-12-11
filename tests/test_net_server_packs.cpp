@@ -105,16 +105,39 @@ void writePlainComponent(Writer& w, const std::string& text) {
     w.data.insert(w.data.end(), text.begin(), text.end());
 }
 
-// ---- ClientboundSelectKnownPacksPacket / ServerboundSelectKnownPacksPacket ---------------------------
+// ---- ClientboundSelectKnownPacks / ServerboundSelectKnownPacks (configuration 15 and 7) --------------
+// KnownPack on the wire is three strings — namespace, id, version — and no hash (paper-26.3.jar, KnownPack.STREAM_CODEC); the list's count is a
+// VarInt in front of them (ByteBufCodecs.list()).
 void test_known_packs() {
-    Writer w;
-    writeKnownPacks(w, {{"minecraft:core", "26.3", kAbcHash}, {"file/My Pack.zip", "1", std::string(40, 'a')}});
-    Reader r(w.data);
+    // A body written the way the game writes it, byte for byte.
+    Writer raw;
+    raw.varint(2);
+    raw.string("minecraft");
+    raw.string("core");
+    raw.string("26.3");
+    raw.string("file");
+    raw.string("My Pack.zip");
+    raw.string("1");
+    Reader rawReader(raw.data);
     std::vector<KnownPack> packs;
-    CHECK(readKnownPacks(r, packs));
+    CHECK(readKnownPacks(rawReader, packs));
     CHECK(packs.size() == 2);
-    CHECK(packs[0].id == "minecraft:core" && packs[0].version == "26.3" && packs[0].hash == kAbcHash);
-    CHECK(r.left() == 0);
+    CHECK(packs[0].nameSpace == "minecraft" && packs[0].id == "core" && packs[0].version == "26.3");
+    CHECK(packs[1].nameSpace == "file" && packs[1].id == "My Pack.zip" && packs[1].version == "1");
+    CHECK(rawReader.left() == 0);  // (exactly three strings for each: a hash left over would be read as the next pack)
+
+    // The writer and the reader agree (one pack, byte for byte).
+    Writer one;
+    one.varint(1);
+    one.string("minecraft");
+    one.string("core");
+    one.string("26.3");
+    Writer written;
+    writeKnownPacks(written, {{"minecraft", "core", "26.3"}});
+    CHECK(written.data == one.data);
+    Reader back(written.data);
+    CHECK(readKnownPacks(back, packs) && packs.size() == 1 && packs[0].nameSpace == "minecraft");
+    CHECK(back.left() == 0);
 
     // The list the client answers with: none, when it has none of them.
     Writer answer;
@@ -124,19 +147,28 @@ void test_known_packs() {
     CHECK(readKnownPacks(empty, none));
     CHECK(none.empty());
 
-    // A count no server would send, and a body that stops in the middle of a pack.
+    // A count no server would send, a body that stops in the middle of a pack, and a pack with no id.
     Writer silly;
     silly.varint(100000);
     Reader tooMany(silly.data);
     CHECK(!readKnownPacks(tooMany, none));
     Writer cut;
     cut.varint(1);
-    cut.string("minecraft:core");
+    cut.string("minecraft");
     Reader truncated(cut.data);
     CHECK(!readKnownPacks(truncated, none));
+    Writer nameless;
+    nameless.varint(1);
+    nameless.string("minecraft");
+    nameless.string("");
+    nameless.string("26.3");
+    Reader namelessReader(nameless.data);
+    CHECK(!readKnownPacks(namelessReader, none));
 }
 
-// ---- ClientboundAddResourcePackPacket --------------------------------------------------------------
+// ---- ClientboundResourcePackPushPacket (configuration 9) -------------------------------------------
+// UUID, url (a string), hash (a string of at most 40 characters), required (a boolean), then the optional prompt: a boolean and, when there is
+// one, a network NBT tag (paper-26.3.jar, ClientboundResourcePackPushPacket.STREAM_CODEC with ComponentSerialization).
 void test_add_resource_pack() {
     const Uuid id = testUuid();
     Writer w;
@@ -191,12 +223,48 @@ void test_add_resource_pack() {
     Reader badHashReader(badHash.data);
     ServerResourcePackPush ignored;
     CHECK(!readServerResourcePackPush(badHashReader, ignored));
+    // The hash is at most 40 characters on the wire (stringUtf8(40)): a longer one is not a pack.
+    Writer longHash;
+    longHash.uuid(id);
+    longHash.string("https://example.invalid/pack.zip");
+    longHash.string(kAbcHash + std::string(1, 'a'));
+    longHash.boolean(false);
+    longHash.boolean(false);
+    Reader longHashReader(longHash.data);
+    ServerResourcePackPush tooLong;
+    CHECK(!readServerResourcePackPush(longHashReader, tooLong));
     const Bytes nothing;
     Reader nothingReader(nothing);
     CHECK(!readServerResourcePackPush(nothingReader, ignored));
 }
 
-// ---- ServerboundResourcePackPacket ------------------------------------------------------------------
+// ---- ClientboundResourcePackPopPacket (configuration 8) ---------------------------------------------
+// An optional UUID on the wire: a boolean and, when it is set, the id of the pack to take back; not set means every pack the server sent goes.
+void test_remove_resource_pack() {
+    const Uuid id = testUuid();
+    Writer named;
+    named.boolean(true);
+    named.uuid(id);
+    Reader namedReader(named.data);
+    ServerResourcePackPop pop;
+    CHECK(readServerResourcePackPop(namedReader, pop));
+    CHECK(!pop.all && pop.id == id);
+    CHECK(namedReader.left() == 0);
+
+    Writer every;
+    every.boolean(false);
+    Reader everyReader(every.data);
+    CHECK(readServerResourcePackPop(everyReader, pop));
+    CHECK(pop.all && everyReader.left() == 0);
+
+    const Bytes nothing;
+    Reader nothingReader(nothing);
+    CHECK(!readServerResourcePackPop(nothingReader, pop));  // (not even the boolean is there)
+}
+
+// ---- ServerboundResourcePackPacket (configuration 6) -------------------------------------------------
+// The body is the pack's UUID and the action, and the action is written with FriendlyByteBuf.writeEnum: its ordinal as a VarInt. The ordinals
+// are the Action constants in the order the game declares them (paper-26.3.jar).
 void test_status() {
     const Uuid id = testUuid();
     for (const ResourcePackStatus status : {ResourcePackStatus::Accepted, ResourcePackStatus::Downloaded, ResourcePackStatus::SuccessfullyLoaded}) {
@@ -310,6 +378,7 @@ void test_store_and_repository() {
 int main() {
     test_known_packs();
     test_add_resource_pack();
+    test_remove_resource_pack();
     test_status();
     test_pack_hash();
     test_store_and_repository();

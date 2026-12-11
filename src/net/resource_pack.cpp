@@ -29,10 +29,10 @@ bool readKnownPacks(Reader& r, std::vector<KnownPack>& out) {
     if (!r.ok || count < 0 || count > 256) return false;  // (a server knows a handful: its core pack and its data packs)
     for (int i = 0; i < count && r.ok; ++i) {
         KnownPack pack;
+        pack.nameSpace = r.string();  // (26.3's KnownPack is namespace, id, version; there is no hash on the wire any more)
         pack.id = r.string();
         pack.version = r.string();
-        pack.hash = r.string();
-        if (pack.id.empty() || pack.id.size() > 128 || pack.hash.size() > 128) return false;
+        if (pack.nameSpace.size() > 128 || pack.id.empty() || pack.id.size() > 128 || pack.version.size() > 128) return false;
         out.push_back(std::move(pack));
     }
     return r.ok;
@@ -41,9 +41,9 @@ bool readKnownPacks(Reader& r, std::vector<KnownPack>& out) {
 void writeKnownPacks(Writer& w, const std::vector<KnownPack>& packs) {
     w.varint(static_cast<std::int32_t>(packs.size()));
     for (const KnownPack& pack : packs) {
+        w.string(pack.nameSpace);
         w.string(pack.id);
         w.string(pack.version);
-        w.string(pack.hash);
     }
 }
 
@@ -66,6 +66,18 @@ bool readServerResourcePackPush(Reader& r, ServerResourcePackPush& out) {
     out.required = required;
     out.prompt = std::move(prompt);
     return true;
+}
+
+bool readServerResourcePackPop(Reader& r, ServerResourcePackPop& out) {
+    out = ServerResourcePackPop{};
+    const bool named = r.boolean();  // (ByteBufCodecs.optional: a boolean, then the UUID when there is one)
+    if (!r.ok) return false;
+    if (!named) {
+        out.all = true;
+        return true;
+    }
+    out.id = r.uuid();
+    return r.ok;
 }
 
 void writeResourcePackStatus(Writer& w, const Uuid& id, ResourcePackStatus status) {
