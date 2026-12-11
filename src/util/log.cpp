@@ -167,7 +167,7 @@ std::string inferCategory(std::string& message) {
         {"the end", "world"}, {"the ender dragon", "world"}, {"created world", "world"}, {"could not create the world", "world"}, {"cannot open world", "world"}, {"could not start the world", "world"},
         {"could not start the session", "world"}, {"could not read the saves", "world"}, {"could not delete world", "world"}, {"world preset", "world"}, {"the world generator", "world"},
         {"loaded the save", "save"}, {"saved the world", "save"}, {"could not save", "save"}, {"saved ", "capture"}, {"failed to save", "capture"},
-        {"connecting", "net"}, {"joining", "net"}, {"left the server", "net"}, {"cannot join", "net"}, {"chat is not signed", "net"}, {"a chat message", "net"}, {"a command could not", "net"},
+        {"connecting", "net"}, {"joining", "net"}, {"join: ", "net"}, {"left the server", "net"}, {"cannot join", "net"}, {"chat is not signed", "net"}, {"a chat message", "net"}, {"a command could not", "net"},
         {"the server's command", "net"}, {"chunk ", "net"},
         {"assets", "resources"}, {"resource packs", "resources"}, {"title badge", "resources"}, {"loaded ", "resources"}, {"block texture", "resources"}, {"reload", "resources"},
         {"sound ", "audio"}, {"music", "audio"}, {"audio", "audio"},

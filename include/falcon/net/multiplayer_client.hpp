@@ -385,6 +385,12 @@ private:
     void addServerResourcePack(Reader& r, RemoteHandler& h);  // ClientboundResourcePackPushPacket (9): accept it and start the download
     void collectServerPacks(RemoteHandler& h);                // the downloads that finished: put them on, answer the server, and stop the connection for a required one that could not be had
     void sendResourcePackStatus(const Uuid& id, ResourcePackStatus status);  // ServerboundResourcePackPacket (the configuration phase's packet 6)
+    // ---- the cookies the server keeps for itself (CookieManager) ----
+    void answerCookieRequest(Reader& r, int responseId);  // ClientboundCookieRequestPacket (login 5, configuration 0, play 21): answer with what is kept
+    void storeCookie(Reader& r);                          // ClientboundStoreCookiePacket (configuration 11, play 122): keep it for a later request
+    // ---- the stage of the join the client is in (so a stall names itself) ----
+    void startJoinStage(const char* waiting, int limitSeconds, std::string refusedWords);
+    void checkJoinStage(RemoteHandler& h);
 
     const BlockRegistry& registry_;
     Connection connection_;
@@ -412,8 +418,21 @@ private:
         std::uint8_t secret[16] = {};
     } exchange_;
     std::future<std::string> joinResult_;  // "" when the session server took the join, else why not
-    std::chrono::steady_clock::time_point loginDeadline_{};  // the join must reach the world before this, or it is reported instead of hanging
     std::chrono::steady_clock::time_point lastPacket_{};     // the read timeout: nothing from the server for thirty seconds ends it, as the game does
+    // What a join is waiting for, from the handshake to the world. A join that stops used to be reported by one catch-all line ninety seconds
+    // after it began, whatever it had been waiting for (and the line blamed Minecraft's session server every time); each stage now names itself,
+    // has its own limit, and says so every ten seconds while it lasts. A server that keeps a connection alive while it waits for something from
+    // the client sends nothing for the read timeout above to notice, which is how a join could sit on its screen with nothing in the log at all.
+    struct JoinStage {
+        std::string waiting;                           // what the client is waiting for, in plain words ("" once the player is in the world)
+        std::chrono::steady_clock::time_point since{};  // when that stage began
+        int limitSeconds = 45;                         // past this the join is stuck, and this stage's words end the connection
+        std::string refusedWords;                      // what the player is told then (about this stage, never a catch-all)
+        int saidSeconds = 0;                           // the "still waiting" line that was written last (one every ten seconds)
+    };
+    JoinStage joinStage_;
+    std::chrono::steady_clock::time_point joinStarted_{};  // when this connection began (the elapsed times in the log are from here)
+    std::map<std::string, Bytes> cookies_;                 // what the server stored for itself, and is given back when it asks (CookieManager)
     struct KeysResult {
         bool ok = false;
         ChatKeys keys;

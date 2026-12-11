@@ -180,6 +180,8 @@ void MultiplayerClient::close() {
     phase_ = Phase::Closed;
     pendingServerPacks_.clear();
     serverPackHashes_.clear();
+    cookies_.clear();
+    joinStage_ = JoinStage{};  // (nothing is being waited for any more)
     // The packs of the server that is gone are off the stack (they may stay in <game dir>/server-resource-packs, as the game leaves them). The
     // store counts that as a change, so the resource reloader takes them off the pack stack by itself.
     falcon::ServerPackStore::instance().clear();
@@ -213,9 +215,12 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
     connection_.send(0, login.data);
     phase_ = Phase::Login;
     encryptionStarted_ = false;
-    loginDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);  // (an online-mode join waits on Mojang; past this it is reported, not hung on)
     lastPacket_ = std::chrono::steady_clock::now();
     loginFinished_ = false;
+    joinStarted_ = std::chrono::steady_clock::now();
+    cookies_.clear();  // (a cookie belongs to the connection it was stored on)
+    falcon::log::line("join: the handshake and the login are sent to %s:%d as %s\n", host.c_str(), port, username.c_str());
+    startJoinStage("waiting for the server to answer the handshake", 45, "the server did not answer the handshake");
     return true;
 }
 
@@ -235,6 +240,8 @@ void MultiplayerClient::fail(const std::string& why, RemoteHandler* h) {
     if (phase_ == Phase::Closed) return;
     closeReason_ = why;
     phase_ = Phase::Closed;
+    joinStage_ = JoinStage{};
+    cookies_.clear();
     connection_.close();
     pendingServerPacks_.clear();
     serverPackHashes_.clear();
@@ -257,14 +264,76 @@ void MultiplayerClient::sendClientInformation(int target) {
     connection_.send(target, w.data);
 }
 
-void MultiplayerClient::pump(RemoteHandler& h) {
-    if (phase_ != Phase::Closed && joinResult_.valid() && joinResult_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) finishEncryption(h);
-    // A join that never finishes used to leave the loading screen up for ever: the session server talks on another thread and,
-    // when it is slow or rate limited, nothing said so. Past the deadline the connection ends with the reason instead.
-    if (phase_ != Phase::Closed && phase_ != Phase::Play && loginDeadline_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > loginDeadline_) {
-        fail("the server did not let the game in within 90 seconds (an online-mode join waits for Minecraft\u0027s session server, which may be slow or rate limited; try again in a minute)", &h);
+// The player's screen shows the stage of the join ("Connecting to the server...", "Encrypting...", "Joining world...", ...) and, when a stage
+// stops, that stage is what the log must name: what the client is waiting for, since when, and how long it may take. A server that holds the
+// connection open while it waits for something from the client (a cookie, an acknowledgement) keeps the read timeout quiet, so a stage needs a
+// limit of its own or the screen sits there with nothing in the log to say why.
+void MultiplayerClient::startJoinStage(const char* waiting, int limitSeconds, std::string refusedWords) {
+    joinStage_.waiting = waiting;
+    joinStage_.since = std::chrono::steady_clock::now();
+    joinStage_.limitSeconds = limitSeconds;
+    joinStage_.refusedWords = std::move(refusedWords);
+    joinStage_.saidSeconds = 0;
+}
+
+void MultiplayerClient::checkJoinStage(RemoteHandler& h) {
+    if (joinStage_.waiting.empty()) return;  // (in the world: the level's own loading screen takes over)
+    const auto now = std::chrono::steady_clock::now();
+    // A resource pack that is still coming is the server's configuration task waiting not for us but for the download, which has limits of its
+    // own: the stage's clock starts again for as long as one is in flight, so a slow line is never reported as a stuck server.
+    if (!pendingServerPacks_.empty()) joinStage_.since = now;
+    const int waited = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - joinStage_.since).count());
+    if (waited >= joinStage_.limitSeconds) {
+        fail(joinStage_.refusedWords + " (Falcon waited " + std::to_string(waited) + " seconds)", &h);
         return;
     }
+    if (waited >= joinStage_.saidSeconds + 10) {  // (one line every ten seconds, so a player's log says where a long join stopped)
+        joinStage_.saidSeconds = waited;
+        falcon::log::line("join: still %s after %d s\n", joinStage_.waiting.c_str(), waited);
+    }
+}
+
+// ClientboundCookieRequestPacket (login 5, configuration 0, play 21): the server, or the proxy in front of it, asks for a cookie it left with the
+// client earlier. The game answers every request from its own small store, with nothing when it has nothing (CookieManager), and a server that is
+// waiting for the answer does not go on with the login without it. The response is the same shape in all three phases: the name, then whether
+// there is a payload, then the payload.
+void MultiplayerClient::answerCookieRequest(Reader& r, int responseId) {
+    const std::string key = r.string();
+    if (!r.ok || key.empty() || key.size() > 256) return;
+    const auto kept = cookies_.find(key);
+    Writer w;
+    w.string(key);
+    w.boolean(kept != cookies_.end());
+    if (kept != cookies_.end()) {
+        w.varint(static_cast<std::int32_t>(kept->second.size()));
+        w.raw(kept->second);
+        falcon::log::line("join: the server asked for the cookie %s (%zu bytes): answered with what it left\n", key.c_str(), kept->second.size());
+    } else {
+        falcon::log::line("join: the server asked for the cookie %s (none was left): answered with nothing\n", key.c_str());
+    }
+    connection_.send(responseId, w.data);
+}
+
+// ClientboundStoreCookiePacket (configuration 11, play 122): the server leaves a cookie under a name, to be asked for again later (a transfer to
+// another server of the same network does it). Kept for the length of the connection, as the game keeps it; one bigger than the game allows (5120
+// bytes) is dropped rather than held.
+void MultiplayerClient::storeCookie(Reader& r) {
+    const std::string key = r.string();
+    const int size = r.varint();
+    if (!r.ok || key.empty() || key.size() > 256 || size < 0 || static_cast<std::size_t>(size) > r.left() || size > 5120) return;
+    Bytes payload(r.here(), r.here() + size);
+    r.skip(static_cast<std::size_t>(size));
+    if (cookies_.size() >= 8 && cookies_.count(key) == 0) return;  // (a server that keeps leaving cookies must not grow this without end)
+    cookies_[key] = std::move(payload);
+    falcon::log::line("join: the server left the cookie %s (%d bytes) for a later request\n", key.c_str(), size);
+}
+
+void MultiplayerClient::pump(RemoteHandler& h) {
+    if (phase_ != Phase::Closed && joinResult_.valid() && joinResult_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) finishEncryption(h);
+    // Each stage of the join has its own limit and its own words, and says every ten seconds that it is still going: a join that stopped used
+    // to be one catch-all line ninety seconds later, which named nothing (and blamed the session server whatever it was waiting for).
+    if (phase_ != Phase::Closed) checkJoinStage(h);
+    if (phase_ == Phase::Closed) return;
     if (keysResult_.valid() && keysResult_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         KeysResult keys = keysResult_.get();
         if (keys.ok) {
@@ -341,6 +410,8 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
     }
     const std::string hash = sessionHash(serverId, Bytes(exchange_.secret, exchange_.secret + sizeof exchange_.secret), exchange_.publicKey);
     const std::string token = account_.accessToken, profile = account_.profileId;
+    falcon::log::line("join: the server asked for the connection to be encrypted (public key %zu bytes, challenge %zu bytes, %s)\n", exchange_.publicKey.size(), exchange_.challenge.size(),
+                      authenticate ? "it checks accounts with Minecraft's session server" : "it does not check accounts");
     // (a test of the exchange against a server of a test rig, where there is no session to join: the server will then say that the name could not be verified)
     const bool skipJoin = std::getenv("FALCON_TEST_SKIP_SESSION_JOIN") != nullptr;
     joinResult_ = std::async(std::launch::async, [authenticate, skipJoin, token, profile, hash]() -> std::string {
@@ -356,6 +427,9 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
             return result;
         });
     }
+    // (the session server is told on another thread: a join that stops here is the case the stage names, since no packet comes to end the wait)
+    if (authenticate && !skipJoin) startJoinStage("signing in to Minecraft's session server", 25, "Minecraft's session server did not answer the sign-in");
+    else startJoinStage("waiting for the login to finish", 30, "the server asked for encryption but never finished the login");
 }
 
 void MultiplayerClient::finishEncryption(RemoteHandler& h) {
@@ -375,7 +449,13 @@ void MultiplayerClient::finishEncryption(RemoteHandler& h) {
     w.raw(lockedSecret);
     w.varint(static_cast<std::int32_t>(lockedChallenge.size()));
     w.raw(lockedChallenge);
-    if (!connection_.sendAndEncrypt(1, w.data, exchange_.secret)) fail("the connection cannot be encrypted", &h);
+    if (!connection_.sendAndEncrypt(1, w.data, exchange_.secret)) {
+        fail("the connection cannot be encrypted", &h);
+        return;
+    }
+    falcon::log::line("join: the encryption answer was sent (secret %zu bytes, challenge %zu bytes locked with the server's key); waiting for the login to finish\n", lockedSecret.size(),
+                      lockedChallenge.size());
+    startJoinStage("waiting for the server to finish the login", 30, "the server took the encryption answer but never finished the login");
 }
 
 // ServerboundChatSessionUpdatePacket: a new chat session (a random id) with the key that its messages are signed with, and Mojang's signature that the key is the account's.
@@ -411,10 +491,13 @@ void MultiplayerClient::handleLogin(const Packet& p, RemoteHandler& h) {
             brand.string("minecraft:brand");
             brand.string("falcon");
             connection_.send(2, brand.data);
+            falcon::log::line("join: the login finished as %s (%s) %.2f s after the handshake; the configuration phase begins\n", username_.c_str(), uuidString(selfId_).c_str(),
+                              std::chrono::duration<double>(std::chrono::steady_clock::now() - joinStarted_).count());
+            startJoinStage("in the server's configuration phase", 60, "the server kept the game in its configuration phase and never sent the world");
             break;
         }
         case 4: {  // custom_query (a login plugin request): answer "not understood", as the game does, so that a proxy or a
-            // plugin waiting on it is not left hanging (cookies are not answered)
+            // plugin waiting on it is not left hanging
             const int query = r.varint();
             if (!r.ok) break;
             Writer w;
@@ -423,13 +506,21 @@ void MultiplayerClient::handleLogin(const Packet& p, RemoteHandler& h) {
             connection_.send(2, w.data);
             break;
         }
-        default: break;  // 3 (compression) is dealt with by the reader
+        case 5: answerCookieRequest(r, 4); break;  // cookie_request (the login protocol's 5; the answer is the login protocol's cookie_response)
+        default: {
+            // 3 (compression) is dealt with by the reader. Anything else is written once, as in the configuration phase: the login phase had no
+            // such line, so a server that asked for something the client does not answer (a cookie, a plugin's query) left nothing in the log.
+            static std::set<int> noted;
+            if (p.id != 3 && noted.insert(p.id).second) falcon::log::line("the login phase sent a packet Falcon does not handle (number %d)\n", p.id);
+            break;
+        }
     }
 }
 
 void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
     Reader r(p.body);
     switch (p.id) {
+        case 0: answerCookieRequest(r, 1); break;  // cookie_request (the configuration protocol's 0): answered, or the server waits for it
         case 2: {
             fail("disconnected: " + plainText(readComponent(r)), &h);
             break;
@@ -437,6 +528,9 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
         case 3:  // finish_configuration
             connection_.send(3, {});
             phase_ = Phase::Play;
+            falcon::log::line("join: the configuration phase is done %.2f s after the handshake; the world should follow\n",
+                              std::chrono::duration<double>(std::chrono::steady_clock::now() - joinStarted_).count());
+            startJoinStage("waiting for the world (the server's login packet)", 60, "the server finished its configuration phase but never sent the world");
             break;
         case 4: {  // keep_alive
             Writer w;
@@ -450,9 +544,14 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
             connection_.send(5, w.data);
             break;
         }
+        case 11: storeCookie(r); break;  // store_cookie (the configuration protocol's 11): kept for a later cookie_request
         case 7: {  // registry_data: of the registries, the painting variants (name and size of each, in the order of their numbers) are kept
             const std::string registry = r.string();
             const int n = r.varint();
+            // (said in the join log with what each registry came to: it is the biggest thing a server sends before a world, and the line is
+            // how a join that stalls in the configuration phase shows how far the server got)
+            falcon::log::line("join: the server sent the registry %s (%d entries, %zu bytes)\n", registry.c_str(), n, p.body.size());
+            joinStage_.since = std::chrono::steady_clock::now();  // (the server is still making progress: the stage's clock starts again)
             const bool paintings = registry == "minecraft:painting_variant", enchantments = registry == "minecraft:enchantment";
             const bool biomes = registry == "minecraft:worldgen/biome";
             if (paintings) paintingVariants_.clear();
@@ -943,6 +1042,11 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             r.varint();   // the dimension type
             const std::string dimension = r.string();
             if (r.ok) dimension_ = dimension;
+            if (!joinStage_.waiting.empty()) {  // (the first login of this connection: the join is over, and the level's own loading screen takes it from here)
+                falcon::log::line("join: in the world %s as entity %d, %.2f s after the handshake\n", dimension.c_str(), selfEntity_,
+                                  std::chrono::duration<double>(std::chrono::steady_clock::now() - joinStarted_).count());
+                joinStage_ = JoinStage{};
+            }
             clearWorld(h);
             break;
         }
@@ -1010,6 +1114,8 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             break;
         }
         case 12: chunkBatchOpen_ = true; break;
+        case 21: answerCookieRequest(r, 21); break;  // cookie_request (the play protocol's 21): answered, or the server waits for it before it goes on
+        case 122: storeCookie(r); break;             // store_cookie (the play protocol's 122): kept for a later cookie_request
         case 11: {  // chunk_batch_finished: say how many chunks a tick are welcome
             r.varint();
             Writer w;
