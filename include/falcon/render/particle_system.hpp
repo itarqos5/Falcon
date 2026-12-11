@@ -11,7 +11,9 @@
 // animation in order) and textures/particle/<sprite>.png are the sprites themselves, all packed into one atlas as their names are first used (ParticleEngine's
 // texture sheet). A burst whose name the game does not have, or a sprite that does not fit, is simply not drawn - nothing here is required for the world to run.
 //
-// This is also the mods' entry point (spawn() below): a mod asks for a named burst at a place with a velocity, and gets back how many particles it was given.
+// This is also the mods' entry point: a mod asks for a named burst at a place with a velocity (spawn() below), or for the same burst at many places in one call
+// (spawnBatch()), and gets back how many particles it was given. An emitter - a place that keeps putting particles out, one tick after another - is the other half
+// of it and lives in render/particle_emitters.hpp.
 
 #include "falcon/gfx/gl.hpp"
 #include "falcon/gfx/texture.hpp"
@@ -40,6 +42,11 @@ struct Particle {
     // How it is blended over the world: alpha (the crumbs of a broken block, smoke) or added to it (flame, a spark, anything that glows).
     enum class Blend : std::uint8_t { Alpha, Additive };
 
+    // How its size or its opacity changes over the ticks it lives: the same the whole way through (the game's own SingleQuadParticle, and what every particle
+    // did before the curves existed), down to nothing, down slowly and then all at once, or up over the first fifth and down over the rest (a puff that blooms
+    // and goes out).
+    enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut };
+
     double x = 0.0, y = 0.0, z = 0.0;       // where it is now, in blocks
     double px = 0.0, py = 0.0, pz = 0.0;    // where it was at the last tick: the frame is drawn between the two (Particle.xo/yo/zo)
     double vx = 0.0, vy = 0.0, vz = 0.0;    // blocks a tick
@@ -47,10 +54,18 @@ struct Particle {
     double lifetime = 20.0;                 // ticks it lives (a second)
     float gravity = 0.04f;                  // blocks a tick squared, taken off vy (Particle.tick's 0.04 times the type's own gravity)
     float drag = 0.98f;                     // what is left of its speed after a tick (Particle.friction)
-    float restDrag = 0.7f;                  // ... for the two flat axes while it lies on the ground (Particle.tick's onGround damping)
+    float restDrag = 0.7f;                  // ... for the two flat axes while it lies on the ground (Particle.tick's onGround damping): the landing friction
+    float bounce = 0.0f;                    // what is left of the fall when it lands: 0 stops it there (the game's own), 0.4 hops and comes down again (the
+                                            // bounce reflects the speed it arrives with, gravity of that tick included, before the tick's drag)
+    // A pull towards a point, which is what turns a straight flight into an orbit (an emitter's ring or vortex): blocks a tick squared towards (ox, oy, oz).
+    // 0 is no pull at all and no work done, so a particle that does not ask for one flies exactly as it did.
+    double ox = 0.0, oy = 0.0, oz = 0.0;
+    float pull = 0.0f;
     float size = 0.1f;                      // half the width of its picture, in blocks (SingleQuadParticle.getQuadSize)
+    Curve sizeCurve = Curve::Constant;      // how that size changes from the tick it appears to the one it goes out
     std::array<float, 3> color{1.0f, 1.0f, 1.0f};  // multiplied into the picture (TerrainParticle dims its block's picture to 0.6 grey)
     float alpha = 1.0f;
+    Curve alphaCurve = Curve::Constant;     // ... and how its opacity does
     // The picture: a rectangle of the particle atlas (`sheet` picks the set its frames are in, `frame` which of them), or `layer` of the block pictures when
     // that is not negative - a broken block's bits are made of the block's own "particle" texture, not of a particle picture.
     int sheet = -1;
@@ -66,6 +81,12 @@ struct Particle {
     Blend blend = Blend::Alpha;
 
     [[nodiscard]] bool alive() const { return age < lifetime; }
+    // What a curve leaves `t` of the way through a life (0 when it appears, 1 at the end). Constant is exactly 1.0 everywhere, so a particle that asks for no
+    // curve is drawn with the size and the opacity it was given, to the last bit - which is what keeps a broken block's bits identical to before.
+    [[nodiscard]] static float lifeFactor(Curve curve, double t);
+    // The size and the opacity this particle is drawn with now: what the curves above do to the two it was made with.
+    [[nodiscard]] float sizeFactor() const { return lifeFactor(sizeCurve, lifetime > 0.0 ? age / lifetime : 1.0); }
+    [[nodiscard]] float alphaFactor() const { return lifeFactor(alphaCurve, lifetime > 0.0 ? age / lifetime : 1.0); }
 };
 
 // The sprite list of one particle name: the frames of its animation, in order (particles/<name>.json's "textures", one rect of the atlas each).
@@ -74,6 +95,42 @@ struct ParticleSprite {
 };
 struct ParticleSprites {
     std::vector<ParticleSprite> frames;
+};
+
+// What a caller asks the engine for: a named particle, where and how fast it goes, how long it lives, what it looks like, and how it moves from then on. The
+// defaults are the game's own SingleQuadParticle - a particle that falls at 0.04 a tick, keeps 0.98 of its speed and keeps its full size and opacity to the end
+// - so a burst that says nothing but where it is behaves exactly as it did before any of this existed. (The mod ABI's burst, ModParticleBurst, is the same
+// fields with fewer of them.)
+struct ParticleBurst {
+    std::string_view name;                  // particles/<name>.json in this game's assets ("flame", "smoke"); unused when `layer` says otherwise
+    double x = 0.0, y = 0.0, z = 0.0;
+    double vx = 0.0, vy = 0.0, vz = 0.0;    // blocks a tick
+    int count = 1;
+    float spread = 0.0f;                    // +/- blocks round (x, y, z)
+    float speed = 0.0f;                     // +/- blocks a tick added to the velocity on each axis
+    float lifetime = 1.0f;                  // seconds (0: one)
+    float size = 0.1f;                      // half the width of its picture in blocks (0: 0.1, which is the game's 0.2 across)
+    std::array<float, 3> colour{1.0f, 1.0f, 1.0f};  // multiplied into the picture
+    float alpha = 1.0f;                     // how opaque it is before its curve takes its share (1: as opaque as the picture)
+    bool fullBright = false;                // drawn at its own brightness, whatever light is there
+    int layer = -1;                         // the block picture to draw it out of (a broken block's bits); -1: the name's sprites
+    // How it moves after it is put there.
+    float gravity = 0.04f;
+    float drag = 0.98f;
+    float groundDrag = 0.7f;                // what is left of its speed across the ground once it has landed (Particle.restDrag)
+    float bounce = 0.0f;                    // what is left of the fall when it lands (0: it stops there)
+    bool collide = false;                   // lands on the blocks below it instead of falling through them
+    Particle::Curve sizeCurve = Particle::Curve::Constant;
+    Particle::Curve alphaCurve = Particle::Curve::Constant;
+    Particle::Blend blend = Particle::Blend::Alpha;
+    Particle::Facing facing = Particle::Facing::Billboard;
+};
+
+// One place a batch puts particles: where, and the tint the particles given to it get (a display's own colour; white for one that does not say). A mod that has
+// hundreds of them asks once instead of once per particle.
+struct ParticlePlace {
+    double x = 0.0, y = 0.0, z = 0.0;
+    std::array<float, 3> colour{1.0f, 1.0f, 1.0f};
 };
 
 // The sprite ids a particles/<name>.json lists ("minecraft:flame", ...), in the order it lists them; empty for a file that is not a particle definition. Free so a
@@ -108,6 +165,14 @@ public:
     // name has no sprites in this game's assets.
     std::size_t spawn(std::string_view name, double x, double y, double z, double vx, double vy, double vz, int count, float spread, float speed, float lifetime,
                       float size, const std::array<float, 3>& colour, bool fullBright);
+    // The same burst with everything it can say (the physics of each particle, its curves, how it is blended and faced): what the emitters below and the mod
+    // ABI ask for. One call, whatever the count.
+    std::size_t spawn(const ParticleBurst& burst);
+    // A burst at many places at once: `burst.count` particles at each of `places`, each place with the tint it was given. One call for hundreds of places (a
+    // display's worth of them): the loop and the sprite lookup happen once, and no host call is made per particle or per place. Returns how many were given a
+    // place, 0 when the name has no sprites in this game's assets.
+    std::size_t spawnBatch(const ParticleBurst& burst, const ParticlePlace* places, std::size_t placeCount);
+    std::size_t spawnBatch(const ParticleBurst& burst, const std::vector<ParticlePlace>& places) { return spawnBatch(burst, places.data(), places.size()); }
     // A particle the caller made itself, added as it is (ParticleEngine.add's Particle): what the bits of a broken block and a mod with a picture of its own use.
     void add(const Particle& particle);
     // The bits a broken block throws, out of the block's own "particle" picture (`layer` of the block texture array) dimmed to `tint`: one for every quarter
@@ -131,6 +196,9 @@ public:
     [[nodiscard]] const std::vector<Particle>& particles() const { return particles_; }
     // Whether this game's assets have the sprites of a particle name (it is read on the first ask, and remembered).
     [[nodiscard]] bool hasSprites(std::string_view name);
+    // The sprite set of a particle name, read from the assets the first time it is asked for (-1 when this game has none): what an emitter needs once, so that
+    // the particles it puts out do not each look the name up. Cheap after the first ask.
+    [[nodiscard]] int sheetFor(std::string_view name);
 
 private:
     // A small generator of its own, so one particle's flight does not disturb the world's randomness (WorldRenderer::bitRandom does the same for its bits).
@@ -138,6 +206,10 @@ private:
     // The frames of a particle name, read from the assets the first time it is asked for (null when this game has none).
     const ParticleSprites* spritesFor(std::string_view name);
     bool loadSprites(const std::string& name);
+    // The sprite set (`sheet`) and the frames of a name, looked up at most once per burst. False when this game has no sprites for it.
+    bool resolveSheet(std::string_view name, int& sheet, int& frames);
+    // `count` particles of the burst round one place, with the tint given: the loop that spawn() and spawnBatch() both run.
+    std::size_t emitAt(const ParticleBurst& burst, double x, double y, double z, const std::array<float, 3>& colour, int count, int sheet, int frames);
     // Packs one decoded sprite into the atlas (a tall picture - frames one under another - is split into its frames first, as the stitcher does).
     void packSprite(const Image& image, std::vector<ParticleSprite>& frames);
     void dropOldest(std::size_t room);

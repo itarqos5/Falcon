@@ -47,6 +47,18 @@ std::vector<std::string> parseParticleTextureList(std::string_view json) {
 
 ParticleSystem::~ParticleSystem() = default;
 
+float Particle::lifeFactor(Curve curve, double t) {
+    const double u = std::clamp(t, 0.0, 1.0);
+    switch (curve) {
+        case Curve::Linear: return static_cast<float>(1.0 - u);  // a steady shrink or fade from the moment it appears
+        case Curve::Ease: return static_cast<float>(1.0 - u * u);  // holds its size, then gives it all up at the end
+        case Curve::FadeInOut:  // blooms over the first fifth of its life, then goes out over the rest
+            return static_cast<float>(u < 0.2 ? u * 5.0 : 1.0 - (u - 0.2) / 0.8);
+        case Curve::Constant: break;
+    }
+    return 1.0f;
+}
+
 void ParticleSystem::init() {
     sprites_.init();
     // The atlas exists from the start, even before any particle picture has been read: a broken block's bits are drawn out of the block pictures and never need
@@ -187,34 +199,93 @@ void ParticleSystem::add(const Particle& particle) {
     push(copy);
 }
 
-std::size_t ParticleSystem::spawn(std::string_view name, double x, double y, double z, double vx, double vy, double vz, int count, float spread, float speed,
-                                  float lifetime, float size, const std::array<float, 3>& colour, bool fullBright) {
-    if (count <= 0) return 0;
-    if (spritesFor(name) == nullptr) return 0;
+bool ParticleSystem::resolveSheet(std::string_view name, int& sheet, int& frames) {
+    if (name.empty() || spritesFor(name) == nullptr) return false;
     const auto found = sheetIndex_.find(std::string(name));
-    if (found == sheetIndex_.end()) return 0;
-    const int sheet = static_cast<int>(found->second);
-    const int frames = std::max<int>(1, static_cast<int>(sheets_[found->second]->frames.size()));
-    const float life = lifetime > 0.0f ? lifetime : 1.0f;  // seconds
-    const float half = size > 0.0f ? size : 0.1f;          // half the width of the quad, in blocks
+    if (found == sheetIndex_.end()) return false;
+    sheet = static_cast<int>(found->second);
+    frames = std::max<int>(1, static_cast<int>(sheets_[found->second]->frames.size()));
+    return true;
+}
+
+int ParticleSystem::sheetFor(std::string_view name) {
+    int sheet = -1, frames = 1;
+    return resolveSheet(name, sheet, frames) ? sheet : -1;
+}
+
+std::size_t ParticleSystem::emitAt(const ParticleBurst& burst, double x, double y, double z, const std::array<float, 3>& colour, int count, int sheet, int frames) {
+    if (count <= 0) return 0;
+    const float half = burst.size > 0.0f ? burst.size : 0.1f;                    // half the width of the quad, in blocks
+    const double life = static_cast<double>(burst.lifetime > 0.0f ? burst.lifetime : 1.0f) * 20.0;  // (a game tick is a twentieth of a second)
+    // A single call never puts in more than a whole pool: the cap would drop them again as fast as they came, and counting them here is honest about it.
     const std::size_t given = std::min<std::size_t>(static_cast<std::size_t>(count), kMaxParticles);
     for (std::size_t i = 0; i < given; ++i) {
         Particle p;
-        p.x = p.px = x + (random() * 2.0f - 1.0f) * spread;
-        p.y = p.py = y + (random() * 2.0f - 1.0f) * spread;
-        p.z = p.pz = z + (random() * 2.0f - 1.0f) * spread;
-        p.vx = vx + (random() * 2.0f - 1.0f) * speed;
-        p.vy = vy + (random() * 2.0f - 1.0f) * speed;
-        p.vz = vz + (random() * 2.0f - 1.0f) * speed;
+        p.x = p.px = x + static_cast<double>((random() * 2.0f - 1.0f) * burst.spread);
+        p.y = p.py = y + static_cast<double>((random() * 2.0f - 1.0f) * burst.spread);
+        p.z = p.pz = z + static_cast<double>((random() * 2.0f - 1.0f) * burst.spread);
+        p.vx = burst.vx + static_cast<double>((random() * 2.0f - 1.0f) * burst.speed);
+        p.vy = burst.vy + static_cast<double>((random() * 2.0f - 1.0f) * burst.speed);
+        p.vz = burst.vz + static_cast<double>((random() * 2.0f - 1.0f) * burst.speed);
         p.age = 0.0;
-        p.lifetime = static_cast<double>(life) * 20.0;  // (a game tick is a twentieth of a second)
+        p.lifetime = life;
         p.size = half;
+        p.gravity = burst.gravity;
+        p.drag = burst.drag;
+        p.restDrag = burst.groundDrag;
+        p.bounce = burst.bounce;
+        p.collide = burst.collide;
+        p.sizeCurve = burst.sizeCurve;
+        p.alphaCurve = burst.alphaCurve;
+        p.blend = burst.blend;
+        p.facing = burst.facing;
         p.color = colour;
+        p.alpha = burst.alpha;
         p.sheet = sheet;
         p.frameCount = frames;
         p.frame = 0;
-        p.fullBright = fullBright;
+        p.layer = burst.layer;
+        p.fullBright = burst.fullBright;
         push(p);
+    }
+    return given;
+}
+
+std::size_t ParticleSystem::spawn(std::string_view name, double x, double y, double z, double vx, double vy, double vz, int count, float spread, float speed,
+                                  float lifetime, float size, const std::array<float, 3>& colour, bool fullBright) {
+    ParticleBurst burst;
+    burst.name = name;
+    burst.x = x;
+    burst.y = y;
+    burst.z = z;
+    burst.vx = vx;
+    burst.vy = vy;
+    burst.vz = vz;
+    burst.count = count;
+    burst.spread = spread;
+    burst.speed = speed;
+    burst.lifetime = lifetime;
+    burst.size = size;
+    burst.colour = colour;
+    burst.fullBright = fullBright;
+    return spawn(burst);
+}
+
+std::size_t ParticleSystem::spawn(const ParticleBurst& burst) {
+    if (burst.count <= 0) return 0;
+    int sheet = -1, frames = 1;
+    if (burst.layer < 0 && !resolveSheet(burst.name, sheet, frames)) return 0;
+    return emitAt(burst, burst.x, burst.y, burst.z, burst.colour, burst.count, sheet, frames);
+}
+
+std::size_t ParticleSystem::spawnBatch(const ParticleBurst& burst, const ParticlePlace* places, std::size_t placeCount) {
+    if (burst.count <= 0 || places == nullptr || placeCount == 0) return 0;
+    // The sprite set is looked up once for the whole batch: a hundred places with a burst each still costs one lookup (and no host call at all).
+    int sheet = -1, frames = 1;
+    if (burst.layer < 0 && !resolveSheet(burst.name, sheet, frames)) return 0;
+    std::size_t given = 0;
+    for (std::size_t i = 0; i < placeCount; ++i) {
+        given += emitAt(burst, places[i].x, places[i].y, places[i].z, places[i].colour, burst.count, sheet, frames);
     }
     return given;
 }
@@ -261,6 +332,18 @@ void ParticleSystem::tick(const Level* level) {
         if (!p.alive()) continue;
         // Particle.tick: gravity, then the move, then what is left of the speed (friction, and the damping of a particle lying on the ground).
         p.vy -= static_cast<double>(p.gravity);
+        // A pull towards a point: the one thing that turns a straight flight into an orbit (an emitter's ring, a vortex). A particle made without one skips
+        // it, so nothing that the game itself throws does any more work than it did.
+        if (p.pull != 0.0f) {
+            const double dx = p.ox - p.x, dy = p.oy - p.y, dz = p.oz - p.z;
+            const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (distance > 1.0e-4) {
+                const double k = static_cast<double>(p.pull) / distance;
+                p.vx += dx * k;
+                p.vy += dy * k;
+                p.vz += dz * k;
+            }
+        }
         p.x += p.vx;
         p.y += p.vy;
         p.z += p.vz;
@@ -271,14 +354,26 @@ void ParticleSystem::tick(const Level* level) {
             const int bx = static_cast<int>(std::floor(p.x)), bz = static_cast<int>(std::floor(p.z));
             const int by = static_cast<int>(std::floor(p.y));
             const double floorY = std::floor(p.y);
+            // What is left of the fall, turned back upwards: a particle with a bounce hops off the floor and comes down again, one without stops there. The
+            // bounce reflects the speed it arrives with - this tick's gravity is already off it, as Particle.tick takes gravity off before it moves - and the
+            // tick's own friction then comes off what is left, as it does for every particle.
+            const bool rebound = p.bounce > 0.0f && -p.vy * static_cast<double>(p.bounce) > 0.02;
             if (level->block(bx, by, bz) != Block::Air) {
                 p.y = floorY + 1.02;
-                p.vy = 0.0;
-                p.onGround = true;
+                if (rebound) {
+                    p.vy = -p.vy * static_cast<double>(p.bounce);
+                } else {
+                    p.vy = 0.0;
+                    p.onGround = true;
+                }
             } else if (level->block(bx, by - 1, bz) != Block::Air && p.y - floorY < 0.05) {
                 p.y = floorY + 0.02;
-                p.vy = 0.0;
-                p.onGround = true;
+                if (rebound) {
+                    p.vy = -p.vy * static_cast<double>(p.bounce);
+                } else {
+                    p.vy = 0.0;
+                    p.onGround = true;
+                }
             }
         }
         const double friction = static_cast<double>(p.onGround ? p.restDrag : p.drag);
@@ -344,15 +439,17 @@ void ParticleSystem::render(const Matrix4f& viewProj, const std::array<double, 3
             const float cx = static_cast<float>(p.px + (p.x - p.px) * static_cast<double>(partial) - cameraPosition[0]);
             const float cy = static_cast<float>(p.py + (p.y - p.py) * static_cast<double>(partial) - cameraPosition[1]);
             const float cz = static_cast<float>(p.pz + (p.z - p.pz) * static_cast<double>(partial) - cameraPosition[2]);
-            const float s = p.size;
+            // Its size and its opacity now, which are the two curves over its life (a plain particle keeps exactly both: the factor is 1.0 to the last bit).
+            const float s = p.size * p.sizeFactor();
+            const float alpha = p.alpha * p.alphaFactor();
             const auto at = [&](float sr, float su) {
                 return std::array<float, 3>{cx + right[0] * sr * s + up[0] * su * s, cy + right[1] * sr * s + up[1] * su * s, cz + right[2] * sr * s + up[2] * su * s};
             };
             if (p.facing == Particle::Facing::Flat) {  // lying in the world's horizontal plane, its +V toward -Z
                 const std::array<float, 3> p0 = {cx - s, cy, cz - s}, p1 = {cx + s, cy, cz - s}, p2 = {cx + s, cy, cz + s}, p3 = {cx - s, cy, cz + s};
-                sprites_.quad(p0, p1, p2, p3, u0, v0, u1, v1, tint, p.alpha, layer, fromBlocks);
+                sprites_.quad(p0, p1, p2, p3, u0, v0, u1, v1, tint, alpha, layer, fromBlocks);
             } else {
-                sprites_.quad(at(-1.0f, -1.0f), at(1.0f, -1.0f), at(1.0f, 1.0f), at(-1.0f, 1.0f), u0, v0, u1, v1, tint, p.alpha, layer, fromBlocks);
+                sprites_.quad(at(-1.0f, -1.0f), at(1.0f, -1.0f), at(1.0f, 1.0f), at(-1.0f, 1.0f), u0, v0, u1, v1, tint, alpha, layer, fromBlocks);
             }
         }
         sprites_.end(false, blend);
