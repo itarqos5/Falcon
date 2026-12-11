@@ -128,6 +128,7 @@ void test_menu_misc();
 void test_menu_click_hook();
 void test_remote_menu();
 void test_local_containers();
+void test_anvil();
 void test_recipe_book();
 void test_recipe_book_filter();
 void test_recipe_book_craft_all();

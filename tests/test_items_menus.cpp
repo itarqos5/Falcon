@@ -1,6 +1,9 @@
 // D:/Projects/Falcon/tests/items tests: menus.
 #include "test_items_support.hpp"
 
+#include "falcon/world/anvil.hpp"
+#include "falcon/world/enchantments.hpp"
+
 void test_item_stack_rules() {
     ItemStack stone = S("stone", 10);
     CHECK(!stone.isEmpty() && stone.maxStackSize() == 64 && stone.isStackable());
@@ -149,11 +152,24 @@ void test_remote_menu() {
     CHECK(remoteMenuKindOf("generic_9x6", kind, rows) && rows == 6);
     CHECK(remoteMenuKindOf("furnace", kind, rows) && kind == RemoteMenuKind::Furnace);
     CHECK(remoteMenuKindOf("hopper", kind, rows) && kind == RemoteMenuKind::Hopper);
-    CHECK(!remoteMenuKindOf("brewing_stand", kind, rows) && !remoteMenuKindOf("generic_9x7", kind, rows) && !remoteMenuKindOf("", kind, rows));
+    CHECK(remoteMenuKindOf("brewing_stand", kind, rows) && kind == RemoteMenuKind::BrewingStand);
+    CHECK(!remoteMenuKindOf("generic_9x7", kind, rows) && !remoteMenuKindOf("", kind, rows));
 
     Inventory inventory;
     MenuPlayer player;
     player.inventory = &inventory;
+    // The brewing stand's window: five slots (the three bottles in an arc, the ingredient above the middle one, the powder on the left) and the
+    // player's own, in the picture of the game (BrewingStandMenu and BrewingStandScreen).
+    {
+        RemoteMenu stand(player, RemoteMenuKind::BrewingStand, 0, 8);
+        CHECK(stand.containerSlots() == 5 && stand.slotCount() == 5 + 36 && stand.imageHeight() == 166);
+        CHECK(stand.slot(0).x == 56 && stand.slot(0).y == 51);
+        CHECK(stand.slot(1).x == 79 && stand.slot(1).y == 58);
+        CHECK(stand.slot(2).x == 102 && stand.slot(2).y == 51);
+        CHECK(stand.slot(3).x == 79 && stand.slot(3).y == 17);
+        CHECK(stand.slot(4).x == 17 && stand.slot(4).y == 17);
+        CHECK(stand.slot(5).x == 8 && stand.slot(5).y == 84);  // the inventory's first slot
+    }
     RemoteMenu chest(player, RemoteMenuKind::Chest, 3, 7);
     CHECK(chest.containerId() == 7 && chest.containerSlots() == 27 && chest.slotCount() == 27 + 36 && chest.imageHeight() == 168);
     CHECK(chest.slot(0).x == 8 && chest.slot(0).y == 18 && chest.slot(26).x == 8 + 8 * 18 && chest.slot(26).y == 18 + 2 * 18);
@@ -838,12 +854,25 @@ void test_local_containers() {
         f.furnace.cookingTotalTime = 200;
         f.furnace.recipesUsed["stone_from_cobblestone"] = 2;
         storages.ensure({9, 9, 9}, StorageKind::Barrel);  // (empty: not kept)
+        // A brewing stand: its bottles (a potion keeps what is in it), the ingredient, the powder it has left and the brew that is going.
+        BlockStorage& stand = storages.ensure({4, 80, 4}, StorageKind::BrewingStand);
+        ItemStack strength = S("potion", 1);
+        strength.potion = makePotionContents("strength");
+        strength.tintColor = strength.potion.color;
+        stand.items.item(0) = strength;
+        stand.items.item(3) = S("nether_wart", 2);
+        stand.brewing.brewTime = 137;
+        stand.brewing.fuel = 11;
         BlockStorages back;
         back.fromNbt(storages.toNbt());
-        CHECK(back.size() == 2 && back.find({3, 64, -5}) != nullptr && back.find({3, 64, -5})->items.item(4).count == 7 && back.find({9, 9, 9}) == nullptr);
+        CHECK(back.size() == 3 && back.find({3, 64, -5}) != nullptr && back.find({3, 64, -5})->items.item(4).count == 7 && back.find({9, 9, 9}) == nullptr);
         BlockStorage* g = back.find({1, 70, 2});
         CHECK(g != nullptr && g->kind == StorageKind::Furnace && g->items.item(0).count == 3 && g->furnace.litTimeRemaining == 123 && g->furnace.cookingProgress == 45 &&
               g->furnace.cookingTotalTime == 200 && g->furnace.recipesUsed.at("stone_from_cobblestone") == 2);
+        BlockStorage* kept = back.find({4, 80, 4});
+        CHECK(kept != nullptr && kept->kind == StorageKind::BrewingStand && kept->brewing.brewTime == 137 && kept->brewing.fuel == 11);
+        CHECK(kept != nullptr && kept->items.item(0).potion.type == "strength" && kept->items.item(0).potion.effects.size() == 1 &&
+              kept->items.item(0).tintColor == potionType("strength")->color && kept->items.item(3).count == 2);
     }
     {  // a double chest: the first half's slots then the second's
         SimpleContainer a(27), b(27);
@@ -1063,4 +1092,158 @@ void test_recipe_book_craft_all() {
         table = table || e.result.item == itemNamed("crafting_table");
     }
     CHECK(!planks && sticks && table);
+}
+
+// The anvil's rules (world/anvil.hpp): what AnvilMenu.createResult makes of the two slots and the name box, for how many levels, and the
+// numbers the game puts on each way of using it.
+void test_anvil() {
+    // A repair rule of its own: the diamond pickaxe of the built-in item set is repaired by sticks (the real data's `repairs_*` tags are
+    // read in test_item_registry_and_recipes_real).
+    auto materials = std::make_shared<RepairMaterials>();
+    materials->define(itemNamed("diamond_pickaxe"), {itemNamed("stick")});
+
+    {  // two of the same thing: the durability both have left plus 12 % of the maximum, for two levels (AnvilMenu.createResult)
+        ItemStack worn = S("diamond_pickaxe");
+        worn.damage = 1561;  // nothing left
+        ItemStack other = S("diamond_pickaxe");
+        other.damage = 781;  // 780 left
+        const AnvilResult r = createAnvilResult(worn, other, "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get());
+        CHECK(r.cost == 2 && r.materialsUsed == 0 && !r.renamed);
+        CHECK(r.result.damage == 1561 - (780 + 1561 * 12 / 100));  // 1561 - 967 = 594
+        CHECK(r.result.workPenalty == 1);                          // (its next use costs one more level)
+        // A repair that would not help costs nothing: two items with nothing wrong with them.
+        CHECK(createAnvilResult(S("diamond_pickaxe"), S("diamond_pickaxe"), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get()).empty());
+        // Two different items and nothing else to do: nothing can be made of them.
+        CHECK(createAnvilResult(S("diamond_pickaxe"), S("stone"), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get()).empty());
+        CHECK(createAnvilResult(ItemStack(), other, "", "", nullptr, materials.get()).empty());
+    }
+    {  // one material puts back a quarter of the maximum durability and costs a level (AnvilMenu's repairItemCountCost)
+        ItemStack pick = S("diamond_pickaxe");
+        pick.damage = 1561;
+        const int perUnit = 1561 / 4;  // 390
+        AnvilResult r = createAnvilResult(pick, S("stick", 3), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get());
+        CHECK(r.materialsUsed == 3 && r.cost == 3 && r.result.damage == std::max(0, 1561 - 3 * perUnit) && r.result.damage == 391);
+        // A stack of five: the last two put back what is left, and no more are used than that takes.
+        r = createAnvilResult(pick, S("stick", 5), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get());
+        CHECK(r.materialsUsed == 5 && r.cost == 5 && r.result.damage == 0);
+        // A pickaxe that is not worn takes no material at all.
+        CHECK(createAnvilResult(S("diamond_pickaxe"), S("stick", 3), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get()).empty());
+        // A material the item does not take does nothing.
+        CHECK(createAnvilResult(pick, S("stone", 3), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get()).empty());
+        // Without the data (no repair materials read) a material still does nothing, and the same-item repair still works.
+        CHECK(createAnvilResult(pick, S("stick", 3), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, nullptr).empty());
+    }
+    {  // the name: one level, and a box emptied of a name takes the name away (AnvilMenu.setItemName)
+        AnvilResult r = createAnvilResult(S("diamond_pickaxe"), ItemStack(), "Rock", "Diamond Pickaxe", nullptr, materials.get());
+        CHECK(r.cost == 1 && r.renamed && plainText(r.result.customName) == "Rock");
+        CHECK(createAnvilResult(S("diamond_pickaxe"), ItemStack(), "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get()).empty());
+        CHECK(createAnvilResult(S("diamond_pickaxe"), ItemStack(), "   ", "Diamond Pickaxe", nullptr, materials.get()).empty());  // (nothing but spaces is no name)
+        ItemStack named = S("diamond_pickaxe");
+        named.customName = parseLegacyFormatting("Rock");
+        r = createAnvilResult(named, ItemStack(), "", "Rock", nullptr, materials.get());
+        CHECK(r.cost == 1 && r.renamed && r.result.customName.empty());  // the name is taken away
+        r = createAnvilResult(named, ItemStack(), "Stone", "Rock", nullptr, materials.get());
+        CHECK(r.cost == 1 && plainText(r.result.customName) == "Stone" && r.result.item == named.item);
+    }
+    {  // the enchantments of the second: each level costs its anvil_cost, and one that cannot stand beside the first is dropped
+        auto registry = std::make_shared<EnchantmentRegistry>();
+        const std::uint16_t pick = itemId(itemNamed("diamond_pickaxe"));
+        const auto add = [&](const char* id, int maxLevel, int anvilCost, const char* exclusive) {
+            EnchantmentDef def;
+            def.id = std::string("minecraft:") + id;
+            def.maxLevel = maxLevel;
+            def.anvilCost = anvilCost;
+            def.exclusiveSet = exclusive == nullptr ? std::string() : std::string(exclusive);
+            def.supportedItems = {pick};
+            registry->define(std::move(def));
+        };
+        add("efficiency", 5, 3, "");
+        add("fortune", 3, 2, "exclusive_set/mining");
+        add("silk_touch", 1, 8, "exclusive_set/mining");
+        registry->defineTag("exclusive_set/mining", {"fortune", "silk_touch"});
+
+        ItemStack tool = S("diamond_pickaxe");
+        tool.damage = 100;
+        applyEnchantment(tool, "minecraft:efficiency", 1);
+        ItemStack sacrifice = S("diamond_pickaxe");
+        sacrifice.damage = 100;
+        applyEnchantment(sacrifice, "minecraft:efficiency", 1);
+        // the same level again makes two: 2 levels for the repair and 3 a level of efficiency's anvil_cost
+        AnvilResult r = createAnvilResult(tool, sacrifice, "Diamond Pickaxe", "Diamond Pickaxe", registry.get(), nullptr);
+        CHECK(r.cost == 2 + 3 * 2 && enchantmentLevel(r.result, "minecraft:efficiency") == 2);
+        // at the top level there is nothing left to raise, and no repair either: nothing can be made of the two
+        ItemStack maxed = S("diamond_pickaxe");
+        applyEnchantment(maxed, "minecraft:efficiency", 5);
+        CHECK(createAnvilResult(maxed, sacrifice, "Diamond Pickaxe", "Diamond Pickaxe", registry.get(), nullptr).empty());
+        // an enchantment that shares an exclusive set with one already on the item is dropped, and the try costs a level
+        ItemStack knife = S("diamond_pickaxe");
+        applyEnchantment(knife, "minecraft:fortune", 1);
+        ItemStack touch = S("diamond_pickaxe");
+        applyEnchantment(touch, "minecraft:silk_touch", 1);
+        r = createAnvilResult(knife, touch, "Diamond Pickaxe", "Diamond Pickaxe", registry.get(), nullptr);
+        CHECK(r.cost == 1 && enchantmentLevel(r.result, "minecraft:silk_touch") == 0 && enchantmentLevel(r.result, "minecraft:fortune") == 1);
+        // 8 levels a level of silk touch on a tool that can take it
+        r = createAnvilResult(S("diamond_pickaxe"), touch, "Diamond Pickaxe", "Diamond Pickaxe", registry.get(), nullptr);
+        CHECK(r.cost == 8 && enchantmentLevel(r.result, "minecraft:silk_touch") == 1);
+        // an enchantment the item cannot have is not put on it (Enchantment.canEnchant)
+        ItemStack chest = S("iron_chestplate");
+        r = createAnvilResult(chest, touch, "Iron Chestplate", "Iron Chestplate", registry.get(), nullptr);
+        CHECK(r.empty());
+    }
+    {  // the prior work penalty: what each stack has been through is added, and the next use doubles it (repair_cost 1, 3, 7 ...)
+        CHECK(increasedRepairCost(0) == 1 && increasedRepairCost(1) == 3 && increasedRepairCost(3) == 7 && increasedRepairCost(15) == 31);
+        ItemStack worked = S("diamond_pickaxe");
+        worked.damage = 800;
+        worked.workPenalty = 7;
+        AnvilResult r = createAnvilResult(worked, ItemStack(), "Rock", "Diamond Pickaxe", nullptr, materials.get());
+        CHECK(r.cost == 1 + 7 && r.result.workPenalty == 15);
+        ItemStack sacrifice = S("diamond_pickaxe");
+        sacrifice.damage = 800;
+        sacrifice.workPenalty = 3;
+        r = createAnvilResult(worked, sacrifice, "Diamond Pickaxe", "Diamond Pickaxe", nullptr, materials.get());
+        CHECK(r.cost == 2 + 7 + 3 && r.result.workPenalty == 15);
+    }
+    {  // what can be taken: never 40 levels or more unless the player builds freely (AnvilMenu.mayPickup and the "Too Expensive!" rule)
+        CHECK(anvilTakeable(1, 1, false) && anvilTakeable(39, 39, false) && !anvilTakeable(39, 38, false));
+        CHECK(!anvilTakeable(40, 100, false) && !anvilTakeable(64, 100, false) && anvilTakeable(40, 0, true));
+        CHECK(!anvilTakeable(0, 100, false) && !anvilTakeable(0, 100, true));
+    }
+    {  // the window of an anvil of this world: the result the session puts in, taking it, a shift-click and closing
+        Rig rig;
+        RemoteMenu anvil(rig.menu->player(), RemoteMenuKind::Anvil, 0, 5, nullptr, true);
+        CHECK(anvil.localAnvil() && anvil.containerSlots() == 3 && anvil.slotCount() == 39);
+        int level = 10;
+        anvil.experienceLevel = [&] { return level; };
+        int taken = 0;
+        anvil.onAnvilTaken = [&] { ++taken; };
+        anvil.slot(0).set(S("diamond_pickaxe"));
+        anvil.slot(1).set(S("stick", 3));
+        anvil.setAnvilResult(S("diamond_pickaxe"), 7, 3);
+        CHECK(anvil.data(0) == 7 && anvil.anvilMaterialsUsed() == 3 && anvil.slot(2).hasItem());
+        CHECK(anvil.slot(2).mayPickup(anvil.player()));
+        anvil.clicked(2, 0, ClickType::Pickup);  // taken: the session hears it, and the cursor holds the result
+        CHECK(taken == 1 && anvil.carried().item == itemNamed("diamond_pickaxe") && !anvil.slot(2).hasItem());
+        // a shift-clicked result goes into the inventory and is heard too (ItemCombinerMenu.quickMoveStack)
+        anvil.setCarried(ItemStack());
+        anvil.setAnvilResult(S("diamond_pickaxe"), 3, 1);
+        anvil.clicked(2, 0, ClickType::QuickMove);
+        CHECK(taken == 2 && rig.inventory.countOf(itemNamed("diamond_pickaxe")) == 1 && !anvil.slot(2).hasItem());
+        // a shift-click from the inventory fills the two input slots (ItemCombinerMenu.quickMoveStack)
+        anvil.slot(0).set(ItemStack());
+        anvil.slot(1).set(ItemStack());
+        anvil.slot(30).set(S("cobblestone", 5));  // (the anvil's slot 30 is the inventory's own first hotbar slot)
+        anvil.clicked(30, 0, ClickType::QuickMove);
+        CHECK(anvil.slot(0).hasItem() && anvil.slot(0).getItem().count == 5 && rig.inventory.item(0).isEmpty());
+        // 40 levels cannot be taken however many the player has
+        level = 100;
+        anvil.setAnvilResult(S("diamond_pickaxe"), 40, 0);
+        CHECK(!anvil.slot(2).mayPickup(anvil.player()));
+        anvil.clicked(2, 0, ClickType::Pickup);
+        CHECK(taken == 2 && anvil.slot(2).hasItem() && anvil.carried().isEmpty());
+        // closing puts the two inputs back in the inventory and throws the result away
+        anvil.setAnvilResult(S("stone"), 1, 0);
+        anvil.removed();
+        CHECK(!anvil.slot(0).hasItem() && !anvil.slot(1).hasItem() && !anvil.slot(2).hasItem() && anvil.data(0) == 0);
+        CHECK(rig.dropped.empty());
+    }
 }
