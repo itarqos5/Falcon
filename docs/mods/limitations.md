@@ -4,8 +4,13 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
 
 ## The game's content
 
-- **No entities.** A mod cannot make a mob, a projectile, an item entity of its own, or draw anything in the 3D world. There is no `world_spawn_entity`, and no model
-  or renderer API.
+- **No mobs, projectiles or physics.** A mod can summon block, item and text displays and its own generic entities, and move them every tick
+  ([api-reference.md](api-reference.md), `displays`) - but nothing walks, falls, collides, fights or drops anything, and there is no mob, projectile or item entity of
+  the mod's own. What a display shows is an item or a block the game already has: a mod cannot draw a model of its own outside a resource pack.
+- **No particle of its own.** `particles_spawn` throws the game's own named bursts; there is no custom picture, custom gravity, drag or collision, and no flat
+  (ground-aligned) particle. What the game does not have in its `particles/*.json`, a mod cannot show. **Every particle falls**: the engine's own gravity is not in
+  the ABI, so a cloud that is meant to hang in the air is spawned again every tick (a vortex is fresh particles, not a lifetime-long one - see
+  [blackhole.md](blackhole.md)).
 - **No recipes, loot tables, sounds or tags of its own.** A mod's block or item is not in any recipe, cannot be cooked, and has no drop table beyond "itself". A mod
   cannot add a sound event: `sound_play` plays one the game already has.
 - **No custom block behaviour.** A mod block is a plain full cube (or a smaller model of its own with the "not a full cube" flag). No redstone, no container, no growth,
@@ -20,6 +25,20 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
 - **No datapack-style data**: a mod cannot add a recipe, a tag, a loot table or a worldgen feature by shipping JSON either - Falcon reads those from the game's own
   data folder, and a mod's resource pack is assets only.
 - **A creative tab of its own** is not in the API: a mod's items go to Ingredients and Search.
+
+## The new systems' edges
+
+- **Displays are not saved.** They belong to the world that is open (they do survive a trip to another dimension and back), and a mod that wants them again summons
+  them from `kEventWorldLoad`.
+- **A mod can only reach its own displays.** There is no "list the displays", and `display_number` answers 0 for an id that is not the mod's own; two mods cannot
+  see, move or remove each other's.
+- **A display moves a tick at a time.** `display_move` steps a position, drawn interpolated between ticks only - there is no per-frame position function. The
+  transformation can be eased (`display_set_transform`'s last argument), but a mod that wants an orbit computes the next position every tick.
+- **An item display is held the one way** (the game's `fixed` context, as if in an item frame): the other display contexts (head, ground, gui, hand) are not in the
+  ABI yet.
+- **The title and the action bar are one each**, as in the game: two mods do not get two of them, the last one shown owns it, and only the owner can retime or clear
+  it.
+- **The entity tick has one budget for all of a mod's entities** (4 ms a tick, [events.md](events.md)): a mod with a thousand of them must move each one cheaply.
 
 ## The world and the game
 

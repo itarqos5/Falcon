@@ -64,6 +64,38 @@ public:
     void addHud(HudCommand command);
     void clearHud() { hud_.clear(); }
 
+    // ---- particles (ParticleSystem::spawn), capped per call and per tick ------------------------------------------------
+    std::int32_t spawnParticles(const ModParticleBurst& burst);
+
+    // ---- displays (world/display.hpp): the mod's own, kept here so that it can only touch what it made, a cap can be kept, and unloading takes
+    // them away again. The bridge does the summoning: this only checks, remembers and asks. -------------------------------------
+    std::int32_t spawnModDisplay(ModDisplay display);  // the display's id (> 0) or a status
+    // `edit` changes one part of the display's own copy of what it asked for, and the whole of it is sent again (Display.update).
+    std::int32_t editModDisplay(int id, const std::function<void(ModDisplay&)>& edit);
+    std::int32_t moveModDisplay(int id, double x, double y, double z);
+    std::int32_t removeModDisplay(int id);
+    std::int32_t clearModDisplays();  // how many were removed
+    [[nodiscard]] float modDisplayNumber(int id, int which) const;
+    [[nodiscard]] bool modEntityTag(int id, std::int32_t& tag) const;  // (for kEventModEntityTick: is it this mod's, and what did it call it)
+    void beginEntityTicks() { entityTickDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(limits_.entityTickBudgetMillis); }
+    // Whether this tick's shared entity budget is spent (the host stops delivering a mod's entity ticks past it, rather than each of them getting the
+    // full event budget and a thousand entities costing two seconds).
+    [[nodiscard]] bool entityTicksSpent() const { return std::chrono::steady_clock::now() > entityTickDeadline_; }
+    [[nodiscard]] std::size_t displays() const { return displays_.size(); }
+
+    // ---- what is drawn over the HUD (game/overlays.hpp) ---------------------------------------------------------------
+    std::int32_t showTitle(const std::string& title, const std::string& subtitle, int fadeIn, int stay, int fadeOut);
+    std::int32_t setTitleTimes(int fadeIn, int stay, int fadeOut);
+    std::int32_t clearTitles(bool reset);
+    std::int32_t showActionBar(const std::string& text);
+    std::int32_t clearActionBar();
+    std::int32_t addBossBar(const std::string& id, const std::string& name, float progress, int colour, int style);
+    std::int32_t setBossBarProgress(const std::string& id, float progress);
+    std::int32_t setBossBarName(const std::string& id, const std::string& text);
+    std::int32_t setBossBarStyle(const std::string& id, int colour, int style);
+    std::int32_t removeBossBar(const std::string& id);
+    std::int32_t clearBossBars();
+
     void setEventNumber(int field, std::int32_t value);
     void setEventText(int field, std::string value);
     void clearEvent();
@@ -81,6 +113,7 @@ public:
 
 private:
     void setDeadline(int millis);
+    [[nodiscard]] std::string bossBarId(const std::string& name) const;  // "<modid>:<name>"
 
     ModEntry entry_;
     std::filesystem::path configPath_;
@@ -97,6 +130,11 @@ private:
     std::vector<HudCommand> hud_;
     std::map<std::string, ModConfigValue> config_;
     std::chrono::steady_clock::time_point deadline_;
+    std::chrono::steady_clock::time_point entityTickDeadline_;  // all of one tick's entity ticks share it (SandboxLimits::entityTickBudgetMillis)
+
+    std::map<int, ModDisplay> displays_;  // the displays this mod summoned, by the id it was given: nobody else may touch them
+    std::vector<std::string> bossBars_;   // the ids of its boss bars, already namespaced ("<modid>:<name>")
+    int particlesThisTick_ = 0;           // what it has asked for since this tick began (maxParticlesPerTick)
 
     int event_ = -1;
     std::int32_t numbers_[5] = {0, 0, 0, 0, 0};

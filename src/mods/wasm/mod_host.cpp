@@ -74,6 +74,22 @@ bool Mod::load(std::vector<std::uint8_t> bytes, const std::vector<HostFunction>&
 }
 
 void Mod::unload() {
+    // What it added to the world goes with it: its displays are taken out of the world's list, its boss bars off the screen, and its title and action bar
+    // line if they were the ones showing (the client checks which mod put them there). The bridge may already be empty - the world was closed, or this is
+    // the end of the run - and then there is nothing of it left to take away.
+    if (const ModBridge* b = bridge_; b != nullptr) {
+        if (b->removeDisplay) {
+            for (const auto& entry : displays_) b->removeDisplay(entry.first);
+        }
+        if (b->removeBossBar) {
+            for (const std::string& id : bossBars_) b->removeBossBar(id);
+        }
+        if (b->clearTitles) b->clearTitles(entry_.manifest.id, true);
+        if (b->clearActionBar) b->clearActionBar(entry_.manifest.id);
+    }
+    displays_.clear();
+    bossBars_.clear();
+    particlesThisTick_ = 0;
     runtime_.destroy();
     hasHandler_ = false;
     // What it registered goes with it: a block already in the world stays (its id no longer names a type, as with a resource pack the player removed), but nothing new
@@ -110,6 +126,8 @@ std::uint32_t permissionForEvent(int event) {
         case kEventChatReceived:
         case kEventChatSent:
             return kPermChat;
+        case kEventModEntityTick:
+            return kPermDisplays;  // (a mod without displays has no entity to tick, but the group is what it belongs to)
         default:
             return kPermEvents;
     }
@@ -118,7 +136,11 @@ std::uint32_t permissionForEvent(int event) {
 std::int32_t Mod::fire(int event, std::int32_t a0, std::int32_t a1) {
     if (entry_.state != ModState::Loaded || !hasHandler_) return kErrUnavailable;
     if (!wants(event)) return kErrPermission;
-    setDeadline(event == kEventInit || event == kEventWorldLoad ? limits_.initBudgetMillis : limits_.eventBudgetMillis);
+    if (event == kEventTick) particlesThisTick_ = 0;  // the per-tick cap of the particle bursts starts again with every tick
+    // An entity tick shares one budget with all of the tick's other entity ticks, so a mod with thousands of them cannot spend the full event budget on
+    // each of them (SandboxLimits::entityTickBudgetMillis); anything else gets the event's own budget.
+    if (event == kEventModEntityTick) deadline_ = entityTickDeadline_;
+    else setDeadline(event == kEventInit || event == kEventWorldLoad ? limits_.initBudgetMillis : limits_.eventBudgetMillis);
     event_ = event;
     std::int32_t result = kOk;
     std::string error;
@@ -242,6 +264,213 @@ void Mod::addHud(HudCommand command) {
     hud_.push_back(std::move(command));
 }
 
+// ---- particles -------------------------------------------------------------------------------------------------------------------------
+
+std::int32_t Mod::spawnParticles(const ModParticleBurst& burst) {
+    if (const std::int32_t status = requirePermission(kPermParticles); status != kOk) return status;
+    if (burst.count <= 0 || burst.name.empty()) return kErrInvalid;
+    // A burst over the cap is refused as a whole rather than cut down, so a mod is told it asked for too much instead of silently getting half of it.
+    // (The particle engine has its own cap past these; it drops the oldest, the API does not drop a call.)
+    if (burst.count > limits_.maxParticlesPerCall) return kErrFull;
+    if (particlesThisTick_ + burst.count > limits_.maxParticlesPerTick) return kErrFull;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->spawnParticles || !b->hasWorld()) return kErrUnavailable;
+    ModParticleBurst clamped = burst;
+    clamped.spread = std::clamp(burst.spread, 0.0f, 16.0f);
+    clamped.speed = std::clamp(burst.speed, 0.0f, 64.0f);
+    clamped.lifetime = std::clamp(burst.lifetime, 0.05f, 600.0f);
+    clamped.size = std::clamp(burst.size, 0.0f, 8.0f);
+    particlesThisTick_ += burst.count;
+    return static_cast<std::int32_t>(b->spawnParticles(clamped));
+}
+
+// ---- displays --------------------------------------------------------------------------------------------------------------------------
+
+std::int32_t Mod::spawnModDisplay(ModDisplay display) {
+    if (const std::int32_t status = requirePermission(kPermDisplays); status != kOk) return status;
+    if (displays_.size() >= limits_.maxDisplays) return kErrFull;  // (the cap a mod's own list is held to: the thousand entities of a blackhole fit, a million do not)
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->spawnDisplay || !b->hasWorld()) return kErrUnavailable;
+    const std::int32_t id = b->spawnDisplay(display);
+    if (id <= 0) return id == 0 ? kErrInvalid : id;  // (a block or item id the game does not know)
+    displays_.emplace(id, std::move(display));
+    return id;
+}
+
+std::int32_t Mod::editModDisplay(int id, const std::function<void(ModDisplay&)>& edit) {
+    if (const std::int32_t status = requirePermission(kPermDisplays); status != kOk) return status;
+    const auto it = displays_.find(id);
+    if (it == displays_.end()) return kErrInvalid;  // (not this mod's display: an id belongs to the mod that spawned it)
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->updateDisplay) return kErrUnavailable;
+    edit(it->second);
+    const std::int32_t result = b->updateDisplay(id, it->second);
+    // kErrUnavailable means the display is not in the world any more (the world was closed under it): forget it. kErrInvalid means the payload was
+    // wrong (an item id that does not exist), and the display is still there.
+    if (result == kErrUnavailable) displays_.erase(it);
+    return result;
+}
+
+std::int32_t Mod::moveModDisplay(int id, double x, double y, double z) {
+    if (const std::int32_t status = requirePermission(kPermDisplays); status != kOk) return status;
+    const auto it = displays_.find(id);
+    if (it == displays_.end()) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->moveDisplay) return kErrUnavailable;
+    if (!b->moveDisplay(id, x, y, z)) {
+        displays_.erase(it);
+        return kErrUnavailable;
+    }
+    it->second.x = x;
+    it->second.y = y;
+    it->second.z = z;
+    return kOk;
+}
+
+std::int32_t Mod::removeModDisplay(int id) {
+    if (const std::int32_t status = requirePermission(kPermDisplays); status != kOk) return status;
+    const auto it = displays_.find(id);
+    if (it == displays_.end()) return kErrInvalid;
+    displays_.erase(it);
+    const ModBridge* b = bridge_;
+    if (b != nullptr && b->removeDisplay) b->removeDisplay(id);
+    return kOk;
+}
+
+std::int32_t Mod::clearModDisplays() {
+    if (const std::int32_t status = requirePermission(kPermDisplays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    const std::int32_t count = static_cast<std::int32_t>(displays_.size());
+    if (b != nullptr && b->removeDisplay) {
+        for (const auto& entry : displays_) b->removeDisplay(entry.first);
+    }
+    displays_.clear();
+    return count;
+}
+
+float Mod::modDisplayNumber(int id, int which) const {
+    if (!permission(kPermDisplays)) return 0.0f;
+    if (displays_.find(id) == displays_.end()) return 0.0f;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->displayNumber) return 0.0f;
+    return b->displayNumber(id, which);
+}
+
+bool Mod::modEntityTag(int id, std::int32_t& tag) const {
+    if (!permission(kPermDisplays)) return false;
+    const auto it = displays_.find(id);
+    if (it == displays_.end() || it->second.kind != kDisplayMod) return false;
+    tag = it->second.tag;
+    return true;
+}
+
+// ---- what is drawn over the HUD ---------------------------------------------------------------------------------------------------------
+
+std::int32_t Mod::showTitle(const std::string& title, const std::string& subtitle, int fadeIn, int stay, int fadeOut) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->showTitle) return kErrUnavailable;
+    // Times in ticks, as the game's are: 10, 70 and 20 by default; negative counts as none, and an absurd one is capped at an hour.
+    const auto ticks = [](int value) { return std::clamp(value, 0, 72000); };
+    b->showTitle(entry_.manifest.id, title.substr(0, kMaxHostString), subtitle.substr(0, kMaxHostString), ticks(fadeIn), ticks(stay), ticks(fadeOut));
+    return kOk;
+}
+
+std::int32_t Mod::setTitleTimes(int fadeIn, int stay, int fadeOut) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->setTitleTimes) return kErrUnavailable;
+    const auto ticks = [](int value) { return std::clamp(value, 0, 72000); };
+    // There is one title on the screen, as in the game: only the mod that put it there may retime it.
+    return b->setTitleTimes(entry_.manifest.id, ticks(fadeIn), ticks(stay), ticks(fadeOut)) ? kOk : kErrInvalid;
+}
+
+std::int32_t Mod::clearTitles(bool reset) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->clearTitles) return kErrUnavailable;
+    b->clearTitles(entry_.manifest.id, reset);  // (the client ignores it unless this mod's title is the one showing)
+    return kOk;
+}
+
+std::int32_t Mod::showActionBar(const std::string& text) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->showActionBar) return kErrUnavailable;
+    b->showActionBar(entry_.manifest.id, text.substr(0, kMaxHostString));
+    return kOk;
+}
+
+std::int32_t Mod::clearActionBar() {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->clearActionBar) return kErrUnavailable;
+    b->clearActionBar(entry_.manifest.id);
+    return kOk;
+}
+
+// A boss bar's id is the mod's own namespace and the id it chose: two mods' "health" bars are two bars, and neither can touch the other's. The name is
+// what the bar says, and has nothing to do with the id.
+std::string Mod::bossBarId(const std::string& name) const { return entry_.manifest.id + ":" + name.substr(0, 64); }
+
+std::int32_t Mod::addBossBar(const std::string& id, const std::string& name, float progress, int colour, int style) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    if (id.empty()) return kErrInvalid;
+    if (colour < kBarPink || colour > kBarWhite || style < kBarProgress || style > kBarNotched20) return kErrInvalid;
+    const std::string key = bossBarId(id);
+    const auto existing = std::find(bossBars_.begin(), bossBars_.end(), key);
+    if (existing == bossBars_.end() && bossBars_.size() >= limits_.maxBossBars) return kErrFull;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->addBossBar) return kErrUnavailable;
+    if (existing == bossBars_.end()) bossBars_.push_back(key);
+    b->addBossBar(key, name.substr(0, 64), std::clamp(progress, 0.0f, 1.0f), colour, style);
+    return kOk;
+}
+
+std::int32_t Mod::setBossBarProgress(const std::string& name, float progress) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->setBossBarProgress) return kErrUnavailable;
+    return b->setBossBarProgress(bossBarId(name), std::clamp(progress, 0.0f, 1.0f)) ? kOk : kErrInvalid;
+}
+
+std::int32_t Mod::setBossBarName(const std::string& name, const std::string& text) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->setBossBarName) return kErrUnavailable;
+    return b->setBossBarName(bossBarId(name), text.substr(0, 64)) ? kOk : kErrInvalid;
+}
+
+std::int32_t Mod::setBossBarStyle(const std::string& name, int colour, int style) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    if (colour < kBarPink || colour > kBarWhite || style < kBarProgress || style > kBarNotched20) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->setBossBarStyle) return kErrUnavailable;
+    return b->setBossBarStyle(bossBarId(name), colour, style) ? kOk : kErrInvalid;
+}
+
+std::int32_t Mod::removeBossBar(const std::string& name) {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const std::string id = bossBarId(name);
+    const auto it = std::find(bossBars_.begin(), bossBars_.end(), id);
+    if (it == bossBars_.end()) return kErrInvalid;
+    bossBars_.erase(it);
+    const ModBridge* b = bridge_;
+    if (b != nullptr && b->removeBossBar) b->removeBossBar(id);
+    return kOk;
+}
+
+std::int32_t Mod::clearBossBars() {
+    if (const std::int32_t status = requirePermission(kPermOverlays); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    const std::int32_t count = static_cast<std::int32_t>(bossBars_.size());
+    if (b != nullptr && b->removeBossBar) {
+        for (const std::string& id : bossBars_) b->removeBossBar(id);
+    }
+    bossBars_.clear();
+    return count;
+}
+
 void Mod::setEventNumber(int field, std::int32_t value) {
     if (field >= 0 && field < 5) numbers_[field] = value;
 }
@@ -349,6 +578,7 @@ struct ModHost::Impl {
                 entry.blocks = item.mod->blocks().size();
                 entry.items = item.mod->items().size();
                 entry.keys = item.mod->keys().size();
+                entry.displays = item.mod->displays();
             }
             view.push_back(std::move(entry));
         }
@@ -384,6 +614,7 @@ struct ModHost::Impl {
         item.entry.state = ModState::Disabled;
         item.entry.reason.clear();
         item.entry.blocks = item.entry.items = item.entry.keys = 0;
+        item.entry.displays = 0;
     }
 
     // Depends first: a mod that says it needs another is loaded after it (a missing one is only a line in the log).
@@ -431,9 +662,9 @@ struct ModHost::Impl {
     std::int32_t eventArg = 0;  // the a0 of the next fireAll
 
     // Every call into a module goes through here, so that the game can tell (busy()) that it must not start another one.
-    std::int32_t fire(Mod& mod, int event, std::int32_t a0 = 0) {
+    std::int32_t fire(Mod& mod, int event, std::int32_t a0 = 0, std::int32_t a1 = 0) {
         ++depth;
-        const std::int32_t result = mod.fire(event, a0, 0);
+        const std::int32_t result = mod.fire(event, a0, a1);
         --depth;
         return result;
     }
@@ -621,6 +852,21 @@ void ModHost::frame(double partialTick) {
     for (Impl::Found& item : impl_->found) {
         if (!item.mod) continue;
         for (const HudCommand& command : item.mod->hud()) impl_->hud.push_back(command);
+    }
+}
+
+void ModHost::modEntityTicks(const std::vector<int>& ids) {
+    if (ids.empty()) return;
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || !mod->wants(kEventModEntityTick)) continue;
+        mod->beginEntityTicks();  // every entity tick of this tick shares one budget
+        for (const int id : ids) {
+            std::int32_t tag = 0;
+            if (!mod->modEntityTag(id, tag)) continue;  // (an id belongs to the one mod that summoned it)
+            if (mod->entityTicksSpent()) break;         // the shared budget is gone: the rest of this tick's entity ticks are not delivered
+            impl_->fire(*mod, kEventModEntityTick, id, tag);
+        }
     }
 }
 

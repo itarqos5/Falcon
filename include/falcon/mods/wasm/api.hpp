@@ -31,16 +31,19 @@ inline constexpr std::uint32_t kMaxHostString = 1024;
 
 // What the manifest may ask for. A permission gates a whole group of host functions: a mod that did not ask for `world` cannot read or write the world, whatever it
 // calls, and gets kErrPermission back (see docs/mods/sandbox.md).
-inline constexpr std::uint32_t kPermRegistry = 1u << 0;  // register items and blocks
-inline constexpr std::uint32_t kPermHud = 1u << 1;       // draw HUD elements
-inline constexpr std::uint32_t kPermKeys = 1u << 2;      // key binds and their callbacks
-inline constexpr std::uint32_t kPermWorld = 1u << 3;     // read and write blocks, spawn items, read the player and the world
-inline constexpr std::uint32_t kPermChat = 1u << 4;      // send chat, read chat events
-inline constexpr std::uint32_t kPermEvents = 1u << 5;    // the game events (block broken, player hurt, screen opened, ...)
-inline constexpr std::uint32_t kPermStorage = 1u << 6;   // settings kept per mod between runs
-inline constexpr std::uint32_t kPermCommands = 1u << 7;  // client commands in the chat
-inline constexpr std::uint32_t kPermSound = 1u << 8;     // play a sound event
-inline constexpr std::uint32_t kPermAll = (1u << 9) - 1;
+inline constexpr std::uint32_t kPermRegistry = 1u << 0;   // register items and blocks
+inline constexpr std::uint32_t kPermHud = 1u << 1;        // draw HUD elements
+inline constexpr std::uint32_t kPermKeys = 1u << 2;       // key binds and their callbacks
+inline constexpr std::uint32_t kPermWorld = 1u << 3;      // read and write blocks, spawn items, read the player and the world
+inline constexpr std::uint32_t kPermChat = 1u << 4;       // send chat, read chat events
+inline constexpr std::uint32_t kPermEvents = 1u << 5;     // the game events (block broken, player hurt, screen opened, ...)
+inline constexpr std::uint32_t kPermStorage = 1u << 6;    // settings kept per mod between runs
+inline constexpr std::uint32_t kPermCommands = 1u << 7;   // client commands in the chat
+inline constexpr std::uint32_t kPermSound = 1u << 8;      // play a sound event
+inline constexpr std::uint32_t kPermParticles = 1u << 9;  // ask for a burst of the game's own particles
+inline constexpr std::uint32_t kPermDisplays = 1u << 10;  // summon and move block, item and text displays, and the mod's own entities
+inline constexpr std::uint32_t kPermOverlays = 1u << 11;  // titles, the action bar line and the boss bars over the HUD
+inline constexpr std::uint32_t kPermAll = (1u << 12) - 1;
 
 enum Status : std::int32_t {
     kOk = 0,
@@ -73,7 +76,10 @@ enum Event : std::int32_t {
     kEventKeyReleased = 14,     // ... and up (a0 is its index)
     kEventKeyHeld = 15,         // ... and is being held (a0 is its index), once a tick while it is down
     kEventCommand = 16,         // one of the mod's commands was run (a0 is its index, kTextText the arguments)
-    kEventCount = 17,
+    // One game tick of one of the mod's own entities (a DisplayKind::Mod display it spawned): a0 is that display's id, a1 the tag the mod gave it when it
+    // spawned it. The mod moves the entity from here. All of a mod's entity ticks share one budget per tick (SandboxLimits::entityTickBudgetMillis).
+    kEventModEntityTick = 17,
+    kEventCount = 18,
 };
 
 // What the numbers of an event are. Which ones are set depends on the event (see Event above).
@@ -92,6 +98,59 @@ enum EventText : std::int32_t {
     kTextBlock = 2,   // "examplemod:ruby_block"
     kTextItem = 3,    // "examplemod:ruby"
     kTextDetail = 4,  // a dimension's or a screen's name
+};
+
+// What a display is (DisplayKind, world/display.hpp), for display_spawn_*: a block shown at a matrix, an item held the way the game holds it, a component
+// of text on a billboard, or the generic entity a mod spawns and moves itself.
+enum DisplayKindNumber : std::int32_t {
+    kDisplayBlock = 0,
+    kDisplayItem = 1,
+    kDisplayText = 2,
+    kDisplayMod = 3,
+};
+
+// What a mod entity shows (DisplayModelKind): nothing, an item, or a block.
+enum DisplayModelKindNumber : std::int32_t {
+    kModelNone = 0,
+    kModelItem = 1,
+    kModelBlock = 2,
+};
+
+// How a text display turns to the viewer (Billboard), for display_set_billboard.
+enum BillboardNumber : std::int32_t {
+    kBillboardFixed = 0,
+    kBillboardVertical = 1,
+    kBillboardHorizontal = 2,
+    kBillboardCenter = 3,
+};
+
+// What display_number returns, by `which`.
+enum DisplayNumber : std::int32_t {
+    kDisplayX = 0,
+    kDisplayY = 1,
+    kDisplayZ = 2,
+    kDisplayYaw = 3,    // a mod entity's own yaw, in degrees
+    kDisplayScale = 4,  // a mod entity's own scale
+    kDisplayNumberCount = 5,
+};
+
+// The numbers the boss bar colours and styles go by (BossBarColor and BossBarStyle, game/overlays.hpp): the game's own, as its network writes them.
+// bossbar_color_from_name and bossbar_style_from_name turn the names ("pink", "notched_10") into these.
+enum BossBarColorNumber : std::int32_t {
+    kBarPink = 0,
+    kBarBlue = 1,
+    kBarRed = 2,
+    kBarGreen = 3,
+    kBarYellow = 4,
+    kBarPurple = 5,
+    kBarWhite = 6,
+};
+enum BossBarStyleNumber : std::int32_t {
+    kBarProgress = 0,
+    kBarNotched6 = 1,
+    kBarNotched10 = 2,
+    kBarNotched12 = 3,
+    kBarNotched20 = 4,
 };
 
 // The player's numbers, for falcon_player_number(which) (as the raw bits of a float: the host function returns f32).
@@ -190,6 +249,14 @@ struct SandboxLimits {
     std::size_t maxHudCommands = 256;              // per frame, per mod
     std::size_t maxBlocks = 64, maxItems = 64, maxKeys = 32;  // per mod
     std::size_t maxConfigValueBytes = 4096;        // one setting's text
+    // What the new systems let a mod spend (see docs/mods/sandbox.md): one call may not ask for more particles than maxParticlesPerCall, a mod may not ask
+    // for more than maxParticlesPerTick in one tick, and the particle engine's own pool (ParticleSystem::kMaxParticles) stays the last word.
+    int maxParticlesPerCall = 512;
+    int maxParticlesPerTick = 2048;
+    std::size_t maxDisplays = 2048;                // displays and mod entities alive at once, per mod
+    std::size_t maxBossBars = 16;                  // boss bars per mod
+    // All of one mod's entity ticks in one game tick share this budget, so a mod with thousands of entities cannot spend 2 ms on each of them.
+    int entityTickBudgetMillis = 4;
 };
 
 }  // namespace falcon::wasm

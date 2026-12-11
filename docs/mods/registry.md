@@ -84,3 +84,17 @@ them in is not in the API yet.
 It is one block state: it can be broken (and drops itself), placed, pushed, lit, and it collides like a full cube (or, with the "not a full cube" flag, like a small
 model whose shape is a cube - the collision shape is not customisable yet). Public block tags are not applied to it, and it has no behaviours of its own (no
 redstone, no containers, no growth): the block set is the game's own, closed, and a mod extends it by adding a block, not by changing how blocks work.
+
+## A mod's block or item in a display
+
+The displays ([api-reference.md](api-reference.md), `displays`) show a block state or an item - **including one the mod registered**:
+
+```c
+display_spawn_block("examplemod:ruby_block", 21, x, y, z);  /* the block's own model, from the mod's resource pack */
+display_spawn_item("examplemod:ruby", 15, x, y, z);         /* the item's model, from the pack */
+display_set_model(id, 2 /* a block */, "examplemod:ruby_block", 21, 2.0f /* scale */, 45.0f /* yaw */);
+```
+
+A block display draws the block's own model and a mod entity with a block model draws it too, so a block with a model in the mod's pack shows that model. Without
+the pack it is the missing-texture cube, exactly as in the world. **Particles are the game's own**: a mod brings no particle pictures, so a burst is one of the
+game's names (`flame`, `smoke`, ...), from the game's assets.

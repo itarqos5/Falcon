@@ -26,7 +26,7 @@ Everything else is optional: imports from the `falcon` module ([api-reference.md
 |---|---|---|
 | `id` | yes | the namespace of everything the mod registers: lower case letters, digits, `_`, `-`, `.`, at most 64. It is also the name of its settings file (`config/<id>.json`). |
 | `api_version` | yes | the version of this API the mod was written for. This client speaks **1**; a mod asking for more is refused with a log line rather than half-run. |
-| `permissions` | no | what the mod wants to be allowed to do: `registry`, `hud`, `keys`, `world`, `chat`, `events`, `storage`, `commands`, `sound` ([sandbox.md](sandbox.md)). A permission it did not ask for is refused at the host function, whatever it calls. |
+| `permissions` | no | what the mod wants to be allowed to do: `registry`, `hud`, `keys`, `world`, `chat`, `events`, `storage`, `commands`, `sound`, `particles`, `displays`, `overlays` ([sandbox.md](sandbox.md)). A permission it did not ask for is refused at the host function, whatever it calls. |
 | `name`, `version`, `author`, `description` | no | shown in the Mods screen. |
 | `depends` | no | ids of other mods to load first. A missing one is a log line, not a failure. |
 

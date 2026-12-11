@@ -19,6 +19,63 @@ bool modsDisabled() {
     return disabled;
 }
 
+// The client's own display (world/display.hpp) for one a mod asked for: the numbers and strings the bridge carried, and nothing else. False when the
+// block or item id it names is not one the game has, which is what the host function answers kErrInvalid for.
+bool displayFromModSpec(const wasm::ModDisplay& spec, Display& out) {
+    out = Display{};
+    out.x = out.xo = spec.x;  // (nowhere to slide from: it is summoned where it is asked for)
+    out.y = out.yo = spec.y;
+    out.z = out.zo = spec.z;
+    out.transform.translation = spec.translation;
+    out.transform.leftRotation = Quat{spec.rotation[0], spec.rotation[1], spec.rotation[2], spec.rotation[3]};
+    out.transform.scale = spec.scale;
+    out.transform.rightRotation = Quat{spec.rightRotation[0], spec.rightRotation[1], spec.rightRotation[2], spec.rightRotation[3]};
+    out.interpolationTicks = std::max(0, spec.interpolationTicks);
+    out.billboard = static_cast<Billboard>(std::clamp(spec.billboard, 0, 3));
+    out.background = spec.background;
+    out.opacity = std::clamp(spec.opacity, 0, 255);
+    out.lineWidth = std::clamp(spec.lineWidth, 0, 2000);
+    out.shadow = spec.shadow;
+    out.seeThrough = spec.seeThrough;
+    out.brightness = spec.brightness;
+    out.modelScale = spec.modelScale;
+    out.modelYaw = spec.modelYaw;
+    switch (spec.kind) {
+        case wasm::kDisplayBlock: {
+            const auto block = blockRegistry().find(spec.name);
+            if (!block) return false;
+            out.kind = DisplayKind::Block;
+            out.block = *block;
+            break;
+        }
+        case wasm::kDisplayItem: {
+            const auto item = itemRegistry().find(spec.name);
+            if (!item) return false;
+            out.kind = DisplayKind::Item;
+            out.stack = ItemStack(*item, 1);
+            break;
+        }
+        case wasm::kDisplayText:
+            out.kind = DisplayKind::Text;
+            out.text = spec.name;
+            break;
+        default:  // wasm::kDisplayMod: Falcon's own generic entity
+            out.kind = DisplayKind::Mod;
+            out.model = spec.model == wasm::kModelItem ? DisplayModelKind::Item : spec.model == wasm::kModelBlock ? DisplayModelKind::Block : DisplayModelKind::None;
+            if (out.model == DisplayModelKind::Item) {
+                const auto item = itemRegistry().find(spec.name);
+                if (!item) return false;
+                out.stack = ItemStack(*item, 1);
+            } else if (out.model == DisplayModelKind::Block) {
+                const auto block = blockRegistry().find(spec.name);
+                if (!block) return false;
+                out.block = *block;
+            }
+            break;
+    }
+    return true;
+}
+
 }  // namespace
 
 void GameSession::tickMods() {
@@ -248,13 +305,94 @@ wasm::ModBridge GameSession::wasmBridge() {
         }
     };
     bridge.worldTime = [this]() -> std::int64_t { return static_cast<std::int64_t>(gameTime_); };
+
+    // ---- the particles (particle_system.hpp): the game's own ParticleEngine.add, by name ----
+    bridge.spawnParticles = [this](const wasm::ModParticleBurst& burst) -> std::size_t {
+        return particles_.spawn(burst.name, burst.x, burst.y, burst.z, burst.vx, burst.vy, burst.vz, burst.count, burst.spread, burst.speed, burst.lifetime,
+                                burst.size, burst.colour, burst.fullBright);
+    };
+
+    // ---- the displays (world/display.hpp): what a mod summons is a Display of this world's own list ----
+    bridge.spawnDisplay = [this](const wasm::ModDisplay& spec) -> std::int32_t {
+        Display display;
+        if (!displayFromModSpec(spec, display)) return wasm::kErrInvalid;
+        // A mod entity has no callback of the mod's in it: the display's own tick only says that this one is due, and the host fires kEventModEntityTick
+        // for it once the display list has finished being walked (tickWasmMods), so that the mod may move, summon or remove displays from the event.
+        if (display.kind == DisplayKind::Mod) display.onTick = [this](Display& self) { pendingModEntityTicks_.push_back(self.id); };
+        return spawnDisplay(std::move(display));
+    };
+    bridge.updateDisplay = [this](int id, const wasm::ModDisplay& spec) -> std::int32_t {
+        if (findDisplay(id) == nullptr) return wasm::kErrUnavailable;  // (the world was closed under it: the mod's list forgets it)
+        Display display;
+        if (!displayFromModSpec(spec, display)) return wasm::kErrInvalid;
+        return updateDisplay(id, std::move(display)) ? wasm::kOk : wasm::kErrUnavailable;
+    };
+    bridge.moveDisplay = [this](int id, double x, double y, double z) { return moveDisplay(id, x, y, z); };
+    bridge.removeDisplay = [this](int id) { return removeDisplay(id); };
+    bridge.displayNumber = [this](int id, int which) -> float {
+        const Display* display = findDisplay(id);
+        if (display == nullptr) return 0.0f;
+        switch (which) {
+            case wasm::kDisplayX: return static_cast<float>(display->x);
+            case wasm::kDisplayY: return static_cast<float>(display->y);
+            case wasm::kDisplayZ: return static_cast<float>(display->z);
+            case wasm::kDisplayYaw: return display->modelYaw;
+            case wasm::kDisplayScale: return display->modelScale;
+            default: return 0.0f;
+        }
+    };
+
+    // ---- what is drawn over the HUD (game/overlays.hpp) ----
+    // The title and the action bar line are one each, as in the game: the mod that put one up is its owner, and only that mod may retime or clear it.
+    bridge.showTitle = [this](const std::string& owner, const std::string& title, const std::string& subtitle, int fadeIn, int stay, int fadeOut) {
+        overlays_.showTitle(title, subtitle, fadeIn, stay, fadeOut);
+        modTitleOwner_ = owner;
+    };
+    bridge.setTitleTimes = [this](const std::string& owner, int fadeIn, int stay, int fadeOut) {
+        if (!modTitleOwner_.empty() && modTitleOwner_ != owner) return false;
+        overlays_.setTitleTimes(fadeIn, stay, fadeOut);
+        return true;
+    };
+    bridge.clearTitles = [this](const std::string& owner, bool reset) {
+        if (modTitleOwner_ != owner) return;
+        overlays_.clearTitles(reset);
+        modTitleOwner_.clear();
+    };
+    bridge.showActionBar = [this](const std::string& owner, const std::string& text) {
+        overlays_.showActionBar(text);
+        modActionBarOwner_ = owner;
+    };
+    bridge.clearActionBar = [this](const std::string& owner) {
+        if (modActionBarOwner_ != owner) return;
+        overlays_.clearActionBar();
+        modActionBarOwner_.clear();
+    };
+    // The boss bars are keyed by the id the mod asked for, already prefixed with its own namespace: two mods' bars of the same name are two bars.
+    bridge.addBossBar = [this](const std::string& id, const std::string& name, float progress, int colour, int style) {
+        overlays_.addBossBar(id, name, progress, bossBarColorFromNumber(colour), bossBarStyleFromNumber(style));
+    };
+    bridge.setBossBarProgress = [this](const std::string& id, float progress) { return overlays_.setBossBarProgress(id, progress); };
+    bridge.setBossBarName = [this](const std::string& id, const std::string& name) { return overlays_.setBossBarName(id, name); };
+    bridge.setBossBarStyle = [this](const std::string& id, int colour, int style) {
+        return overlays_.setBossBarStyle(id, bossBarColorFromNumber(colour), bossBarStyleFromNumber(style));
+    };
+    bridge.removeBossBar = [this](const std::string& id) { return overlays_.removeBossBar(id); };
     return bridge;
 }
 
 void GameSession::tickWasmMods() {
     wasm::ModHost* host = wasmMods();
-    if (host == nullptr) return;
+    if (host == nullptr) {
+        pendingModEntityTicks_.clear();  // (no mods at all, or one is inside an event: the entities' ticks are dropped, not saved for later)
+        return;
+    }
     host->tick();
+    // The mod entities the display list ticked this game tick (tickDisplays runs first): the host delivers kEventModEntityTick to the mod that summoned
+    // each, now that the list is no longer being walked - the mod moves its entity from the event, and may summon or remove displays there.
+    if (!pendingModEntityTicks_.empty()) {
+        host->modEntityTicks(pendingModEntityTicks_);
+        pendingModEntityTicks_.clear();
+    }
     // A key a mod bound that is being held down: the mod hears of it once a tick while it stays down (kEventKeyHeld).
     for (std::size_t i = kKeyMappingCount; i < totalKeyMappingCount(); ++i) {
         const KeyId key = services_.options.keyBindings.key(i);

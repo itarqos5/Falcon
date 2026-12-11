@@ -63,6 +63,21 @@ switched on at start-up and they are there. [hot-reload.md](hot-reload.md) repea
 
 The mod gets them only while the client is playing a world and no screen is open in front of the game, exactly like the game's own keys.
 
+## The big text, the action bar and the boss bars
+
+Beyond what a mod draws itself there are the three things the game's own `Gui` puts over the HUD, and a mod may use them too (permission `overlays`,
+[api-reference.md](api-reference.md)):
+
+- **a title and a subtitle** in the middle of the screen (`title_show`), with the fade in, stay and fade out in ticks - the game's own are 10, 70 and 20. A title
+  stays on screen while a menu is open (the client ticks them there too), and `title_clear(0)` lets it fade out rather than blinking away;
+- **one line just above the hotbar** (`action_bar_set`), shown for three seconds and fading over the last one - what a server's action bar and the game's own
+  "you cannot sleep now" line are;
+- **boss bars** (`bossbar_add`), the coloured strips at the top of the screen, with a name, a progress and the game's seven colours and five styles. A mod's bars
+  are its own (`<modid>:<id>`), up to 16 of them, and they go away when the mod is switched off.
+
+Unlike the HUD commands, which are redrawn every frame, these are **state**: set them once (from `kEventWorldLoad`, or when something happens) and the client keeps
+drawing them, counting the title's own clock down. A mod that wants a bar to move sets `bossbar_progress` every tick - that is what a fight's health bar is.
+
 ## A worked example
 
 ```c
@@ -79,3 +94,6 @@ if (event == 13 && a0 == g_scanKey) {  /* kEventKeyPressed */
     chat_send("/say scanned", 12);
 }
 ```
+
+The other worked example is the one this API was widened for: [blackhole.md](blackhole.md) - a boss bar, a particle vortex and thousands of block displays being
+pulled into a point, in about eighty lines of C.

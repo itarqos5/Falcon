@@ -18,9 +18,20 @@ A Falcon mod runs in an interpreter Falcon embeds (**wasm3**, MIT). WebAssembly 
 6. **Its file is checked first.** A file over 4 MiB, one that defines more than 4096 functions, one with a **start function** (it would run at load, before any check),
    or one that does not parse as WebAssembly 1.0 is refused, with the reason in the Mods screen and in the log.
 7. **Its manifest is a permission list, and it is enforced per function.** The bits are `registry`, `hud`, `keys`, `world`, `chat`, `events`, `storage`, `commands`,
-   `sound`. A mod that did not ask for `world` gets `FALCON_E_PERMISSION` from `world_block`, `world_set_block`, `world_spawn_item`, `player_number` and the rest,
-   whatever it does; a mod that did not ask for `events` is not called for the game's events at all. The permissions are shown in the Mods screen, from the manifest,
-   before the mod has run.
+   `sound`, `particles`, `displays`, `overlays`. A mod that did not ask for `world` gets `FALCON_E_PERMISSION` from `world_block`, `world_set_block`,
+   `world_spawn_item`, `player_number` and the rest, whatever it does; a mod that did not ask for `events` is not called for the game's events at all. The
+   permissions are shown in the Mods screen, from the manifest, before the mod has run.
+
+## What the three new groups allow, and what they still refuse
+
+| Permission | What it allows | What it still cannot do |
+|---|---|---|
+| `particles` | `particles_spawn`: a named burst of the game's own particles, at a place, with a velocity, a count, a spread, a lifetime, a size and a tint | bring a particle picture of its own, spawn more than 512 in one call or 2048 in one tick, or place any at all while no world is open |
+| `displays` | `display_spawn_block/item/text/mod`, the setters (`display_set_*`, `display_move`, `display_remove`, `display_clear`) and the `kEventModEntityTick` event | touch a display it did not summon (an id belongs to the mod that made it), hold more than 2048 of them, or keep them across a world close |
+| `overlays` | `title_show/times/clear`, `action_bar_set/clear` and the boss bars (`bossbar_*`) | clear or retime another mod's title or action bar, touch another mod's bar (ids are namespaced `<modid>:...`), or hold more than 16 bars |
+
+The caps are not the client's only line of defence, which is why they can be generous: a refused burst or a refused display is a status in the module's own hand, and
+what does get through is bounded by the engine's own pool (16384 particles) and by the fact that a display costs one draw call.
 
 ## What is not possible, and why
 
@@ -58,6 +69,10 @@ fuel metering (WAMR); it is not in this build.
 | one event's time | 50 ms (init, world load), 2 ms (the rest) | `initBudgetMillis`, `eventBudgetMillis` |
 | HUD commands per frame per mod | 256 | `maxHudCommands` |
 | blocks / items / keys per mod | 64 / 64 / 32 | `maxBlocks`, `maxItems`, `maxKeys` |
+| particles per call / per tick per mod | 512 / 2048 | `maxParticlesPerCall`, `maxParticlesPerTick` |
+| displays and mod entities per mod | 2048 | `maxDisplays` |
+| boss bars per mod | 16 | `maxBossBars` |
+| all of a mod's entity ticks in one game tick | 4 ms, together | `entityTickBudgetMillis` |
 | one setting's text | 4096 bytes | `maxConfigValueBytes` |
 | a string a host function accepts | 1024 bytes | `kMaxHostString` |
 

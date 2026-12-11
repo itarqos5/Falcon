@@ -32,7 +32,7 @@ Everything a mod can do. All of them are imported from the `falcon` module; a mo
 | Function | Signature | Returns |
 |---|---|---|
 | `api_version` | `i()` | the API version of this client (1). Read it in `kEventInit`, whose `a0` is the same number. |
-| `has_permission` | `i(i)` | 1 if the manifest granted that permission bit, 0 if not. The bits are in `include/falcon/mods/wasm/api.hpp`: `registry` 1, `hud` 2, `keys` 4, `world` 8, `chat` 16, `events` 32, `storage` 64, `commands` 128, `sound` 256. |
+| `has_permission` | `i(i)` | 1 if the manifest granted that permission bit, 0 if not. The bits are in `include/falcon/mods/wasm/api.hpp`: `registry` 1, `hud` 2, `keys` 4, `world` 8, `chat` 16, `events` 32, `storage` 64, `commands` 128, `sound` 256, `particles` 512, `displays` 1024, `overlays` 2048. |
 | `log` | `i(iii)` | `level` (0 info, 1 warn, 2 error), `ptr`, `len`. Writes one line to the client's log, prefixed `[mod:<id>]`, with control characters replaced and the text cut at 512 bytes. Returns 0. |
 
 ## Registering items and blocks - permission `registry`
@@ -65,6 +65,54 @@ of it).
 Coordinates are GUI units (the same as every screen: 427x240 at GUI scale 2 on an 854x480 window). A picture that is not there is asked for once and then skipped.
 [hud-and-keys.md](hud-and-keys.md) has the details and the pitfalls.
 
+## Particles - permission `particles`
+
+The game's own particle engine, by name: the same bursts the game itself throws (`flame`, `smoke`, `end_rod`, `crit`, `portal`, ... - every name of the game's
+`particles/*.json`).
+
+| Function | Signature | What it does |
+|---|---|---|
+| `particles_spawn` | `i(iiffffffiffffii)` | `name ptr`, `name len`, `x`, `y`, `z` (blocks), `vx`, `vy`, `vz` (blocks a tick), `count`, `spread` (+/- blocks round the point), `speed` (+/- blocks a tick on top of the velocity), `lifetime` (seconds), `size` (blocks across), `colour` (ARGB; the alpha is not used), `flags` (bit 0: drawn at full brightness). Returns how many were given a place, or a status. |
+
+- **A burst is refused as a whole, not cut down**: more than 512 particles in one call (`SandboxLimits::maxParticlesPerCall`) or more than 2048 in one tick
+  (`maxParticlesPerTick`) is `FALCON_E_FULL`. A mod that wants a vortex asks for a few hundred every tick.
+- A name the game's assets have no sprites for places nothing and answers `0` (not an error: the assets a player has are their own).
+- The engine's own pool is 16384 particles; past it the oldest are dropped, so a mod cannot fill the client's memory with them.
+- The light comes from the world: a particle is lit by the block it is in unless `flags` asks for full brightness. A burst needs an open world (`FALCON_E_UNAVAILABLE`).
+
+## Displays - permission `displays`
+
+A **display** is an entity that draws nothing of itself: a block state, an item, or a component of text at a matrix - or Falcon's own generic entity, which the mod
+moves itself. They are cheap (a mod may hold two thousand of them) and need no ticking. Every display a mod summons is that mod's: only it can change, move or
+remove it, by the id it was given, and switching the mod off (or reloading it) takes all of them away. **Nothing is saved with the world**: a mod that wants its
+displays back summons them again from `kEventWorldLoad`.
+
+| Function | Signature | What it does |
+|---|---|---|
+| `display_spawn_block` | `i(iifff)` | `block id ptr`, `len`, `x`, `y`, `z` -> the display's id (always > 0) or a status (`FALCON_E_INVALID` for a block the game does not have) |
+| `display_spawn_item` | `i(iifff)` | the same, for an item id (held the way the game holds an item in a frame) |
+| `display_spawn_text` | `i(iifff)` | the same, and the name **is** the text (`\n` starts a new line) |
+| `display_spawn_mod` | `i(ifff)` | `tag` (a number of the mod's own, given back to it in `kEventModEntityTick`), `x`, `y`, `z` |
+| `display_set_transform` | `i(iffffffffffi)` | `id`, translation `x y z`, the **left rotation as a quaternion `x y z w`**, scale `x y z`, and the ticks the change is eased over (0: at once) |
+| `display_set_right_rotation` | `i(iffff)` | `id`, the right rotation as a quaternion `x y z w` |
+| `display_set_model` | `i(iiiiff)` | `id`, model (0 nothing, 1 an item, 2 a block), `name ptr`, `len` (an item or block id), scale, yaw in degrees - what a **mod entity** shows and how |
+| `display_set_billboard` | `i(ii)` | `id`, 0 fixed, 1 vertical, 2 horizontal, 3 centred on the camera (the hologram look) - a text display's own turn |
+| `display_set_text` | `i(iii)` | `id`, `text ptr`, `len` |
+| `display_set_text_style` | `i(iiiii)` | `id`, background (ARGB), opacity (0..255), line width in pixels, flags (bit 0 a drop shadow, bit 1 drawn through blocks) |
+| `display_set_brightness` | `i(ii)` | `id`, -1 for the light where it stands, or the packed light `(block << 4) + sky` (0..15 each) |
+| `display_move` | `i(ifff)` | `id`, `x`, `y`, `z`: where it stands (the next tick is drawn sliding to it) |
+| `display_remove` | `i(i)` | `id` (only a display this mod made) |
+| `display_clear` | `i()` | removes every display this mod made; returns how many |
+| `display_number` | `f(ii)` | `id`, `which`: 0 x, 1 y, 2 z, 3 a mod entity's yaw, 4 its scale (0 for an id that is not this mod's) |
+
+- **The transformation** is the game's own: `translate * leftRotation * scale * rightRotation` (Display.Transformation). A rotation is a **quaternion**
+  `(x, y, z, w)`, as the game's data authors it - `(0, 0, 0, 1)` is no rotation, and a quarter turn about y is `(0, 0.3827, 0, 0.9239)`. The left rotation and the
+  scale share one call because that is the pair a mod animates; the right rotation is the rare one and has a call of its own.
+- **A mod entity** (`display_spawn_mod`) is Falcon's own generic entity: a model (an item or a block, or nothing), a scale, a yaw, and its own tick. The mod hears
+  that tick as `kEventModEntityTick` (`a0` the id, `a1` the tag it gave it) and moves the entity from there - the event, not a callback: see
+  [events.md](events.md).
+- Caps: 2048 displays per mod. An id is the world's own: after the world is closed and opened again the list is empty and `display_number` answers 0.
+
 ## The world and the player - permission `world`
 
 | Function | Signature | What it does |
@@ -86,6 +134,34 @@ All of them are `-5` when no world is open. There is no way to reach a chunk, an
 | `chat_send` | `i(ii)` | `chat` | puts a line in the player's own chat (cut at 256 bytes). On a server the line is local: it is not sent to the server. |
 | `command_register` | `i(iiii)` | `commands` | `name ptr`, `name len`, `usage ptr`, `usage len`: a client command, run as `/<modid>:<name> <args>`. Its event carries the arguments. Up to 32 per mod. |
 | `sound_play` | `i(iiff)` | `sound` | `ptr`, `len` (a sound event from `sounds.json`, e.g. `"ui.button.click"`), volume (0..4), pitch (0.5..2). It is a UI sound: not placed in the world. |
+
+## Titles, the action bar and the boss bars - permission `overlays`
+
+What the game's own `Gui` draws over the HUD, which a mod (and a server) may put there too: the big title and subtitle, the one line above the hotbar, and the
+boss bars at the top ([hud-and-keys.md](hud-and-keys.md) has what they look like).
+
+| Function | Signature | What it does |
+|---|---|---|
+| `title_show` | `i(iiiiiii)` | `title ptr`, `title len`, `subtitle ptr`, `subtitle len`, fade in, stay, fade out (ticks; the game's own are 10, 70 and 20) |
+| `title_times` | `i(iii)` | the fade in, stay and fade out of the title **this mod** put up, without showing it again (`FALCON_E_INVALID` when the title on screen is another mod's) |
+| `title_clear` | `i(i)` | 1: take it away at once; 0: let it fade out (what a server's `ClearTitlesPacket(false)` does) |
+| `action_bar_set` | `i(ii)` | `text ptr`, `len`: one line just above the hotbar, shown for three seconds |
+| `action_bar_clear` | `i()` | |
+| `bossbar_add` | `i(iiiifii)` | `id ptr`, `id len`, `name ptr`, `name len` (what the bar says), progress (0..1), colour (0..6), style (0..4) |
+| `bossbar_progress` | `i(iif)` | `id ptr`, `id len`, progress (0..1) |
+| `bossbar_name` | `i(iiii)` | `id ptr`, `id len`, `name ptr`, `name len` |
+| `bossbar_style` | `i(iiii)` | `id ptr`, `id len`, colour (0..6), style (0..4) |
+| `bossbar_remove` | `i(ii)` | `id ptr`, `id len` |
+| `bossbar_clear` | `i()` | every bar this mod put up; returns how many |
+| `bossbar_color_from_name` | `i(ii)` | `name ptr`, `len` -> 0 pink, 1 blue, 2 red, 3 green, 4 yellow, 5 purple, 6 white, or `FALCON_E_INVALID` |
+| `bossbar_style_from_name` | `i(ii)` | `name ptr`, `len` -> 0 `progress`, 1 `notched_6`, 2 `notched_10`, 3 `notched_12`, 4 `notched_20`, or `FALCON_E_INVALID` |
+
+- **Namespaced by the mod, everywhere.** A boss bar's id is `<modid>:<the id the mod asked for>`, so two mods' bars called `"health"` are two bars and neither can
+  remove the other's. Up to 16 bars per mod. The colours and styles are the game's own (`BossBarColor` / `BossBarStyle`): a mod may pass the number, or the name
+  converted once with the two `_from_name` functions.
+- **The title and the action bar are one each**, as in the game: the mod that showed one is its owner, `title_times` and `title_clear` apply only to the owner's,
+  and another mod showing one takes it over.
+- A title and an action bar line that a mod showed are taken away when the mod is switched off; its boss bars go with it too.
 
 ## Settings - permission `storage`
 

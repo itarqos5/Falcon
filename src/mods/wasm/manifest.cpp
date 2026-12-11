@@ -18,7 +18,7 @@ struct Permission {
 };
 
 // The permission names a manifest may ask for. They are in the same order as api.hpp declares the bits, which is the order the Mods screen shows them in.
-constexpr std::array<Permission, 9> kPermissions{{
+constexpr std::array<Permission, 12> kPermissions{{
     {"registry", kPermRegistry},
     {"hud", kPermHud},
     {"keys", kPermKeys},
@@ -28,6 +28,9 @@ constexpr std::array<Permission, 9> kPermissions{{
     {"storage", kPermStorage},
     {"commands", kPermCommands},
     {"sound", kPermSound},
+    {"particles", kPermParticles},
+    {"displays", kPermDisplays},
+    {"overlays", kPermOverlays},
 }};
 
 std::string field(const nlohmann::json& json, const char* name, const std::string& fallback = {}) {

@@ -18,8 +18,8 @@ different signature is refused when it is loaded.
 | `kEventInit` | 0 | the API version (1) | 0 | - | - | none |
 | `kEventTick` | 1 | 0 | 0 | - | - | none |
 | `kEventFrame` | 2 | how far into the tick, in thousandths | 0 | - | - | none |
-| `kEventWorldLoad` | 3 | 0 | 0 | - | - | none |
-| `kEventWorldSave` | 4 | 0 | 0 | - | - | none |
+| `kEventWorldLoad` | 3 | 0 | 0 | - | - | `events` |
+| `kEventWorldSave` | 4 | 0 | 0 | - | - | `events` |
 | `kEventChatReceived` | 5 | 0 | 0 | - | 0 the line, 1 who said it (empty over a server) | `chat` |
 | `kEventChatSent` | 6 | 0 | 0 | - | 0 the line | `chat` |
 | `kEventBlockBroken` | 7 | 0 | 0 | 0 x, 1 y, 2 z | 2 the block's id | `events` |
@@ -32,6 +32,7 @@ different signature is refused when it is loaded.
 | `kEventKeyReleased` | 14 | the key bind's index | 0 | - | - | `keys` |
 | `kEventKeyHeld` | 15 | the key bind's index | 0 | - | - | `keys` |
 | `kEventCommand` | 16 | the command's index | 0 | - | 0 the arguments, as typed | `commands` |
+| `kEventModEntityTick` | 17 | the entity's id | the tag the mod gave it when it summoned it | - | - | `displays` |
 
 ## What each one means
 
@@ -63,14 +64,25 @@ registration returned, so a mod with one key does not have to look at it. `Held`
 
 **`kEventCommand`** - one of the mod's commands was run (`/<modid>:<name> <args>`); the arguments are the event's text, as typed (possibly empty).
 
+**`kEventModEntityTick`** - one game tick of one of the mod's own entities, the `DisplayKind::Mod` displays it summoned with `display_spawn_mod`
+([api-reference.md](api-reference.md)). `a0` is that display's id and `a1` the tag the mod gave it when it summoned it, so one event handler serves thousands of
+entities: the mod moves each one from here (`display_move`, `display_set_transform`) and removes it when it is done (`display_remove`). The event is delivered
+after the display list has been ticked, so the mod may also summon or remove displays from it. It is an **event, not a callback**: the display carries no
+function of the mod's, and the same host-side dispatch delivers it as everything else here.
+
 ## The order of events
 
 At start-up: `kEventInit` (for every mod, in the order the mods were loaded, dependencies first) - then `kEventScreenOpened` for the first screen. With a world open,
-each tick: `kEventTick` (and `kEventKeyHeld` for the keys held down), then each frame `kEventFrame`. A mod's events are never delivered while that mod is already inside
-one of its own events (a host call that comes back to the world does not re-enter it), and a mod that traps is not called again until it is reloaded.
+each tick: `kEventTick` (and `kEventKeyHeld` for the keys held down), then `kEventFrame`; the mod entities the displays ticked that game tick get
+`kEventModEntityTick` once each, right after `kEventTick`. A mod's events are never delivered while that mod is already inside one of its own events (a host call
+that comes back to the world does not re-enter it), and a mod that traps is not called again until it is reloaded.
 
 ## The budget
 
 Each event has a time budget - 50 ms for `kEventInit` and `kEventWorldLoad`, 2 ms for every other one. It is checked at **every host call**: once it is spent, every
 function the mod calls answers `FALCON_E_BUDGET`, so a mod that tries to work through the API cannot hold the frame. [sandbox.md](sandbox.md) says plainly what happens
 if a mod spins without calling anything at all.
+
+`kEventModEntityTick` is the exception to "one budget each": **all of a mod's entity ticks in one game tick share 4 ms** (`SandboxLimits::entityTickBudgetMillis`),
+and once it is spent the rest of that tick's entity ticks are not delivered at all. A thousand entities therefore cost a thousand events but the same 4 ms, not
+two seconds; a mod that needs to do more per entity does less per tick (an entity that only moves when its own clock says so).
