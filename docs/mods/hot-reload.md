@@ -8,8 +8,9 @@ happens through `ModHost::setEnabled` / `reloadMod` (`include/falcon/mods/wasm/m
 - The mod is **unloaded**: its interpreter runtime is freed, its module's memory is dropped.
 - Everything it registered is released: its key binds (they stop being dispatched), its commands, and what it adds to the game's tables - the blocks and items it
   registered are no longer in `ModHost::blocks()` / `items()`, so they are not in the game's registries of the next world.
-- What it put **in the world** goes with it: the displays and entities it summoned are taken out of the list, its boss bars come off the screen, and its title and
-  action bar line are cleared if they were the ones showing.
+- What it put **in the world** goes with it: the displays and real entities it summoned are taken out of the list, its emitters stop, its boss bars come off the screen,
+  and its title and action bar line are cleared if they were the ones showing. What it kept in the world's own data store stays: it is the world's, and the mod finds it
+  again when it is loaded.
 - Its HUD is emptied and it stops hearing events.
 - Its settings are saved (`config/<modid>.json`) and are there when it is loaded again.
 - The player's flag is written to that same file, so it stays off across restarts.

@@ -36,6 +36,33 @@ EquipSlot equipSlotOf(const std::string& name) {
     return EquipSlot::None;
 }
 
+// The same enum, as the mod ABI numbers it (api.hpp's ItemDefRecord): 0 none, 1 head, 2 chest, 3 legs, 4 feet, 5 body, 6 off hand, 7 main hand, 8 saddle.
+EquipSlot equipSlotNumber(int which) {
+    switch (which) {
+        case 1: return EquipSlot::Head;
+        case 2: return EquipSlot::Chest;
+        case 3: return EquipSlot::Legs;
+        case 4: return EquipSlot::Feet;
+        case 5: return EquipSlot::Body;
+        case 6: return EquipSlot::OffHand;
+        case 7: return EquipSlot::MainHand;
+        case 8: return EquipSlot::Saddle;
+        default: return EquipSlot::None;
+    }
+}
+
+// The tags a mod's block belongs to, as a block of the game would say it in its own files: what mines it fast, and the tier it needs to drop anything. It is
+// the one place a mod's tool class and tier become the game's own tag names (mineable/pickaxe, needs_iron_tool), so that a diamond pickaxe is fast on a mod's
+// block and a wooden one gets nothing from it.
+std::vector<std::string> modBlockTags(const wasm::ModBlockDef& block) {
+    static const char* const kMineable[7] = {"", "mineable/pickaxe", "mineable/axe", "mineable/shovel", "mineable/hoe", "mineable/shears", "mineable/sword"};
+    static const char* const kNeeds[8] = {"", "needs_wooden_tool", "needs_golden_tool", "needs_stone_tool", "needs_copper_tool", "needs_iron_tool", "needs_diamond_tool", "needs_netherite_tool"};
+    std::vector<std::string> tags;
+    if (block.toolClass > 0 && block.toolClass < 7 && kMineable[block.toolClass][0] != '\0') tags.emplace_back(std::string("minecraft:") + kMineable[block.toolClass]);
+    if (block.toolTier > 0 && block.toolTier < 8) tags.emplace_back(std::string("minecraft:") + kNeeds[block.toolTier]);
+    return tags;
+}
+
 }  // namespace
 
 std::vector<ExtraBlock> modExtraBlocks(const jvm::ModHost* host) {
@@ -110,7 +137,38 @@ std::vector<ExtraBlock> modExtraBlocks(const wasm::ModHost* host) {
     std::vector<ExtraBlock> out;
     if (host == nullptr) return out;
     for (const wasm::ModBlockDef& block : host->blocks()) {
-        out.push_back(ExtraBlock{block.id, block.hardness, block.resistance, block.light, block.requiresTool, block.noOcclusion, block.sound, {}});
+        out.push_back(ExtraBlock{block.id, block.hardness, block.resistance, block.light, block.requiresTool, block.noOcclusion, block.sound, modBlockTags(block)});
+    }
+    return out;
+}
+
+// What the mod blocks do with themselves: the whole of ModBlockBehaviour, which is what the game's own block classes answer for a block of the game's.
+std::vector<ModBlockBehaviour> modBlockBehaviours(const wasm::ModHost* host) {
+    std::vector<ModBlockBehaviour> out;
+    if (host == nullptr) return out;
+    for (const wasm::ModBlockDef& block : host->blocks()) {
+        ModBlockBehaviour behaviour;
+        behaviour.name = block.id;
+        behaviour.tool = static_cast<ModToolClass>(std::clamp(block.toolClass, 0, 6));
+        behaviour.tier = static_cast<ModToolTier>(std::clamp(block.toolTier, 0, 7));
+        behaviour.dropKind = static_cast<ModDropKind>(std::clamp(block.dropKind, 0, 2));
+        for (const wasm::ModBlockDrop& drop : block.drops) {
+            behaviour.drops.push_back(ModBlockDrop{drop.item, drop.min, drop.max, drop.chance});
+        }
+        behaviour.flammable = block.flammable;
+        behaviour.igniteOdds = block.igniteOdds;
+        behaviour.burnOdds = block.burnOdds;
+        behaviour.collision = block.collision;
+        behaviour.replaceable = block.replaceable;
+        behaviour.supportsAttachments = block.supportsAttachments;
+        behaviour.conductsRedstone = block.conductsRedstone;
+        behaviour.randomTick = static_cast<ModGrowKind>(std::clamp(block.randomTick, 0, 4));
+        behaviour.spreadTo = block.spreadTo;
+        behaviour.treeSpecies = block.treeSpecies.empty() ? "oak" : block.treeSpecies;
+        behaviour.ticksEveryTick = block.ticksEveryTick;
+        behaviour.containerSlots = block.containerSlots;
+        behaviour.containerTitle = block.containerTitle;
+        out.push_back(std::move(behaviour));
     }
     return out;
 }
@@ -129,8 +187,42 @@ std::vector<ExtraItem> modExtraItems(const wasm::ModHost* host) {
         entry.rarity = item.rarity == 3 ? Rarity::Epic : item.rarity == 2 ? Rarity::Rare : item.rarity == 1 ? Rarity::Uncommon : Rarity::Common;
         entry.fireResistant = item.fireResistant;
         entry.block = item.blockId;  // (the block the item places: without it a mod's block item placed nothing)
-        // The rest of ExtraItem (tool rules, attack and armour values, food effects, fuel, what repairs it) is what wasm::ModItemDef has to carry: the api adds a field and
-        // this is the one place it is turned into a registry item (ItemRegistry::extended, world/item_registry.hpp).
+        entry.glint = item.glint;
+        // The tool component, the main hand's attributes and the armour.
+        entry.isTool = item.isTool;
+        entry.toolDamagePerBlock = item.toolDamagePerBlock;
+        for (const wasm::ModToolRule& rule : item.toolRules) {
+            ToolRule tool;
+            tool.blocks = rule.blocks;
+            tool.hasSpeed = rule.hasSpeed;
+            tool.speed = rule.speed;
+            tool.correctForDrops = rule.correctForDrops;
+            entry.toolRules.push_back(std::move(tool));
+        }
+        entry.attackDamageBonus = item.attackDamageBonus;
+        entry.attackSpeedBonus = item.attackSpeedBonus;
+        entry.hasAttackModifiers = item.hasAttackModifiers;
+        entry.armor = item.armor;
+        entry.armorToughness = item.armorToughness;
+        entry.armorSlot = equipSlotNumber(item.armorSlot);
+        entry.equipSlot = equipSlotNumber(item.equipSlot);
+        entry.enchantability = item.enchantability;
+        entry.fuelBurnTicks = item.fuelBurnTicks;
+        // The consumable component: what eating or drinking it does (a food's own numbers, and the effects that land with it).
+        if (item.consumable || item.foodNutrition > 0) {
+            entry.consumable = item.consumable;
+            entry.consumeSeconds = item.consumeSeconds;
+            entry.consumeAnimation = item.consumeAnimation;
+            entry.consumeSound = item.consumeSound;
+            entry.consumeParticles = item.consumeParticles;
+            if (item.foodNutrition > 0 || item.canAlwaysEat) entry.food = FoodInfo{item.foodNutrition, item.foodSaturation, item.canAlwaysEat};
+            for (const wasm::ModEffect& effect : item.consumeEffects) {
+                entry.consumeEffects.push_back(MobEffectSpec{effect.id, effect.duration, effect.amplifier, effect.showIcon, effect.probability});
+            }
+        }
+        entry.useRemainder = item.useRemainder;
+        entry.repairItems = item.repairItems;
+        entry.spawnEntity = item.spawnEntity;
         out.push_back(std::move(entry));
     }
     return out;
@@ -163,12 +255,61 @@ std::vector<ModKeyMapping> modKeyMappings(const wasm::ModHost* host) {
 }
 
 // ---- the recipes ----------------------------------------------------------------------------------------------------------------------------
-// What a mod's recipe calls land on. A host keeps one ModRegistrations per mod (game/mod_registration.hpp) and drops it when the mod is unloaded, so the recipes
-// of a mod that is gone are not in the table the next one is built from. Neither host captures recipe calls yet, so the only record here is the capture aid's.
+// What a mod's recipe calls land on. A host keeps them per mod (a mod's own record) and drops them when it is unloaded, so the recipes of a mod that is gone
+// are not in the table the next one is built from. The mod's strings and its ids are turned into the table's own kinds here, which is the one place that
+// knows both (ExtraShapedRecipe and the rest, world/recipes.hpp).
 
-ExtraRecipes modExtraRecipes() {
-    if (const ModRegistrations* demo = demoModRegistrations()) return demo->recipes();
-    return {};
+ExtraRecipes modExtraRecipes(const wasm::ModHost* host) {
+    ExtraRecipes out;
+    if (host != nullptr) {
+        const wasm::ModRecipes recipes = host->recipes();
+        for (const wasm::ModShapedRecipeDef& recipe : recipes.shaped) {
+            ExtraShapedRecipe shaped;
+            shaped.id = recipe.name;
+            shaped.pattern = recipe.pattern;
+            for (const auto& [symbol, names] : recipe.key) shaped.key.emplace_back(symbol, names);
+            shaped.result = recipe.result;
+            shaped.count = recipe.count;
+            shaped.group = recipe.group;
+            out.shaped.push_back(std::move(shaped));
+        }
+        for (const wasm::ModShapelessRecipeDef& recipe : recipes.shapeless) {
+            ExtraShapelessRecipe shapeless;
+            shapeless.id = recipe.name;
+            shapeless.ingredients = recipe.ingredients;
+            shapeless.result = recipe.result;
+            shapeless.count = recipe.count;
+            shapeless.group = recipe.group;
+            out.shapeless.push_back(std::move(shapeless));
+        }
+        for (const wasm::ModCookingRecipeDef& recipe : recipes.cooking) {
+            ExtraCookingRecipe cooking;
+            cooking.id = recipe.name;
+            cooking.kind = static_cast<CookingKind>(std::clamp(recipe.kind, 0, 3));
+            cooking.ingredient = recipe.ingredient;
+            cooking.result = recipe.result;
+            cooking.count = recipe.count;
+            cooking.cookingTime = recipe.cookingTime;
+            cooking.experience = recipe.experience;
+            out.cooking.push_back(std::move(cooking));
+        }
+        for (const wasm::ModBrewingRecipeDef& recipe : recipes.brewing) {
+            ExtraBrewingRecipe brewing;
+            brewing.id = recipe.name;
+            brewing.inputPotion = recipe.inputPotion;
+            brewing.reagent = recipe.reagent;
+            brewing.outputPotion = recipe.outputPotion;
+            out.brewing.push_back(std::move(brewing));
+        }
+    }
+    if (const ModRegistrations* demo = demoModRegistrations()) {  // (FALCON_MOD_DEMO: the same record shape, for a capture)
+        const ExtraRecipes& extra = demo->recipes();
+        out.shaped.insert(out.shaped.end(), extra.shaped.begin(), extra.shaped.end());
+        out.shapeless.insert(out.shapeless.end(), extra.shapeless.begin(), extra.shapeless.end());
+        out.cooking.insert(out.cooking.end(), extra.cooking.begin(), extra.cooking.end());
+        out.brewing.insert(out.brewing.end(), extra.brewing.begin(), extra.brewing.end());
+    }
+    return out;
 }
 
 // ---- the capture aid ------------------------------------------------------------------------------------------------------------------------

@@ -5,7 +5,7 @@ Everything a mod can do. All of them are imported from the `falcon` module; a mo
 
 ## Conventions
 
-- **Every function returns `i32`**, except `player_number` and `config_get_number`, which return `f32`. A negative value is a status
+- **Every function returns `i32`**, except `player_number`, `entity_number`, `display_number` and `config_get_number`, which return `f32`. A negative value is a status
   ([below](#status-codes)); the rest are values (handles, lengths, counts, flags).
 - **A string from the mod** is a pointer and a length into the mod's own linear memory (`ptr`, `len`), not NUL-terminated. The pointer is checked against the module's
   memory before a byte is read; outside it is `-2` and nothing is read.
@@ -13,6 +13,17 @@ Everything a mod can do. All of them are imported from the `falcon` module; a mo
   nothing is written; ask again with a bigger buffer. A 512-byte buffer is enough for every string this API returns today.
 - **The signature in brackets** is what the module must declare: `i(i)` is `i32 f(i32)`, `i(iiff)` is `i32 f(i32, i32, f32, f32)`, `f(i)` is `f32 f(i32)`. A module that
   declares one of these with a different type is refused when it is loaded ("function signature mismatch"), never called with the wrong stack.
+- **A record** is a small struct the mod writes into its own memory and passes by (`ptr`, `len`): **the first word is how many bytes of it the mod wrote**, and the host
+  reads that many, field by field, taking a field it does not get for its default. Fields are therefore only ever appended at the end, and an older, shorter record is
+  read for what it carries. A record whose size word is missing, outside the module, or not a size at all is `-2`. The records are `BlockDefRecord`, `ItemDefRecord`,
+  the model part's and the emitter's; `include/falcon/mods/wasm/api.hpp` lays every one of them out, offset by offset.
+
+## API versions
+
+This client speaks **version 2**. A manifest's `api_version` may be 1 or 2 (a higher one is refused with a log line, before the module runs). Everything version 1 could
+call still works exactly as it did - the same names, the same arguments, the same event numbers - and the version 2 additions are new functions, new numbers after the old
+ones (`kEventEntityTick` is 18, after version 1's last event) and the records above. A version 2 mod is refused by a version 1 client, because a definition registered
+through a record would silently lose the fields a version 1 client's `register_block` never carried.
 
 ## Status codes
 
@@ -31,8 +42,8 @@ Everything a mod can do. All of them are imported from the `falcon` module; a mo
 
 | Function | Signature | Returns |
 |---|---|---|
-| `api_version` | `i()` | the API version of this client (1). Read it in `kEventInit`, whose `a0` is the same number. |
-| `has_permission` | `i(i)` | 1 if the manifest granted that permission bit, 0 if not. The bits are in `include/falcon/mods/wasm/api.hpp`: `registry` 1, `hud` 2, `keys` 4, `world` 8, `chat` 16, `events` 32, `storage` 64, `commands` 128, `sound` 256, `particles` 512, `displays` 1024, `overlays` 2048. |
+| `api_version` | `i()` | the API version of this client (2). Read it in `kEventInit`, whose `a0` is the same number. |
+| `has_permission` | `i(i)` | 1 if the manifest granted that permission bit, 0 if not. The bits are in `include/falcon/mods/wasm/api.hpp`: `registry` 1, `hud` 2, `keys` 4, `world` 8, `chat` 16, `events` 32, `storage` 64, `commands` 128, `sound` 256, `particles` 512, `displays` 1024, `overlays` 2048, `player` 4096, `entities` 8192. |
 | `log` | `i(iii)` | `level` (0 info, 1 warn, 2 error), `ptr`, `len`. Writes one line to the client's log, prefixed `[mod:<id>]`, with control characters replaced and the text cut at 512 bytes. Returns 0. |
 
 ## Registering items and blocks - permission `registry`
@@ -48,6 +59,50 @@ another namespace's name, and two mods cannot collide. Registering the same name
 They land in the same tables the game's own blocks and items are in (the same ones the VM mods' content goes into), so a mod block is a real block: it can be placed,
 broken, drops itself as an item and shows up in the creative search tab. Registering happens while the event runs (usually `kEventInit`); what a mod registered is applied
 to the game's registries **when a world is opened** - see [hot-reload.md](hot-reload.md). Their models come from the mod's own resource pack: [registry.md](registry.md).
+
+### A whole definition (version 2)
+
+`register_block` and `register_item` carry the handful of numbers a first version needed. A block or an item that does more than that is defined through a **record**
+(the convention above) and then filled in by the calls that follow it - the strings and the lists, each with its own pointer and length, so nothing is read as one big
+blob of a mod's memory.
+
+| Function | Signature | What it does |
+|---|---|---|
+| `block_define` | `i(iiii)` | the `BlockDefRecord` (`ptr`, `len`), then the block's name (`ptr`, `len`). Returns its handle, or a status |
+| `block_set_text` | `i(iiii)` | `handle`, `which` (0 the sound set `"stone"`, 1 the block a `Spread` random tick turns into, 2 a `Tree` tick's species, 3 the container's title key), `ptr`, `len` |
+| `block_add_drop` | `i(iiiiif)` | `handle`, the item's id (`ptr`, `len`), min, max, chance (0..1): one line of the block's drop table (up to 16) |
+| `item_define` | `i(iiii)` | the `ItemDefRecord` (`ptr`, `len`), then the item's name (`ptr`, `len`). Returns its handle, or a status |
+| `item_set_text` | `i(iiii)` | `handle`, `which` (0 what is left after using it, 1 what repairs it at an anvil, 2 a spawn egg's entity, 3 the eating animation, 4 its sound), `ptr`, `len` |
+| `item_add_tool_rule` | `i(iiifi)` | `handle`, the block tag it is about (`ptr`, `len`), speed (`-1`: the rule says nothing about the speed), and 1/0/-1 for "gets drops from them" |
+| `item_add_effect` | `i(iiiiiif)` | `handle`, the effect's id (`ptr`, `len`), duration in ticks, amplifier (0 is level I), flags (bit 0 shows its icon), chance (0..1) |
+
+`BlockDefRecord` (48 bytes) and `ItemDefRecord` (80 bytes) are laid out field by field in `include/falcon/mods/wasm/api.hpp`; what they carry is what the game's own
+definitions of those things are: hardness and resistance, light, whether a tool is needed, the tool class and the tier that gets drops, the block's drop table, whether it
+burns and how easily, whether anything may take its place, whether a torch may stand on it, whether power runs through it, what a random tick does to it (grow, spread,
+become a tree, lose its leaves), whether it ticks every game tick, and how many slots it holds; and for an item, its stack size and durability, rarity, whether it burns
+in lava, whether it glints, its tool rules, its attack and armour values and where it is worn, what the enchanting table gives it, how long it burns as a fuel, what
+eating it does (how long, its food points and saturation, the effects that land with it, what is left after), and what repairs it.
+
+The caps are per mod and are refused as a whole: 64 blocks, 64 items, 16 drops per block, 8 tool rules and 8 effects per item (`SandboxLimits`).
+
+## Recipes - permission `registry`
+
+The four kinds the game has, in the same table the game's own recipes are in (`RecipeManager::extended`): a mod's recipe is a recipe, shown by the recipe book and
+crafted by the crafting table or the furnace that reads it. A recipe is made by one call and then filled in, so that every string is checked on its own.
+
+| Function | Signature | What it does |
+|---|---|---|
+| `recipe_shaped` | `i(iiiii)` | the result's item id (`ptr`, `len`), how many one craft gives, the recipe book's group (`ptr`, `len`, may be empty). Returns its handle |
+| `recipe_shaped_row` | `i(iii)` | `handle`, one row of the pattern (`"RR"`, `" R"`, `"RRR"`; a space is an empty cell, at most three rows of three) |
+| `recipe_shaped_key` | `i(iiii)` | `handle`, the character (its code), the item id it stands for (`ptr`, `len`) - an item id, or a tag `"#minecraft:planks"` |
+| `recipe_shapeless` | `i(iiiii)` | the result's item id, the count, the group. Returns its handle |
+| `recipe_shapeless_add` | `i(iii)` | `handle`, one ingredient's item id (at most nine) |
+| `recipe_cooking` | `i(iiiiiiif)` | kind (0 smelting, 1 blasting, 2 smoking, 3 campfire), the ingredient (`ptr`, `len`, an item id or a tag), the result (`ptr`, `len`), count, ticks it takes, experience. Returns its handle |
+| `recipe_brewing` | `i(iiiiii)` | the input potion ("water", "strength": no namespace), the reagent's item id, the output potion. Returns its handle |
+
+- **A bad name is a status, not a recipe**: an empty result, an empty ingredient, an empty row or a pattern character of a space is `-3`, and nothing is added. Past 256
+  recipes per mod it is `-4`.
+- A name this game does not have (an item, a tag) is not an error at registration: the recipe is dropped where the table is built, and the client logs how many were.
 
 ## The HUD - permission `hud`
 
@@ -113,19 +168,117 @@ displays back summons them again from `kEventWorldLoad`.
   [events.md](events.md).
 - Caps: 2048 displays per mod. An id is the world's own: after the world is closed and opened again the list is empty and `display_number` answers 0.
 
-## The world and the player - permission `world`
+## The world - permission `world`
 
 | Function | Signature | What it does |
 |---|---|---|
 | `world_open` | `i()` | 1 while a world is open (always 0 in the menus) |
 | `world_block` | `i(iiiii)` | `x`, `y`, `z`, `ptr`, `cap`: writes the block's id ("minecraft:stone") into the buffer, returns its length, or `-5` if there is no world |
+| `world_block_state` | `i(iiiii)` | the same, with the state's properties: `"minecraft:oak_stairs[facing=east,half=top]"` |
 | `world_set_block` | `i(iiiii)` | `x`, `y`, `z`, `ptr`, `len`: places that block (as if it had been set with a command: the neighbours react, sand falls). `-3` for a block id the game does not know |
+| `world_fill` | `i(iiiiiiiiiii)` | the two corners, the block (`ptr`, `len`), the mode (0 replace, 1 keep, 2 outline, 3 hollow, 4 destroy), the filter (`ptr`, `len`, empty for any). Returns how many blocks it changed |
+| `world_break_block` | `i(iii)` | `x`, `y`, `z`: broken the way the player breaks one - it sounds, it throws its particles, and it drops what a bare hand gets of it |
+| `world_explode` | `i(ffffi)` | `x`, `y`, `z`, power (a TNT is 4), fire (0/1). Returns how many blocks it destroyed |
+| `world_spawn_mob` | `i(iifff)` | the mob's type (`"zombie"`, `"minecraft:pig"`), `x`, `y`, `z`: as `/summon` makes one. Returns its id, or `-3` for a species this world has not |
 | `world_spawn_item` | `i(iiifff)` | `ptr`, `len` (an item id), `count` (1..64), `x`, `y`, `z`: drops an item there |
 | `world_time` | `i()` | the world's clock in ticks (the day is 24000) |
-| `world_text` | `i(iii)` | `which` (0 `"minecraft:overworld"`, `"minecraft:the_nether"` or `"minecraft:the_end"`, 1 the world's name, 2 the player's name, 3 the player's uuid), `ptr`, `cap` |
-| `player_number` | `f(i)` | `which`: 0 x, 1 y, 2 z, 3 the body's y (the feet), 4 yaw, 5 pitch, 6 health, 7 food |
+| `world_text` | `i(iii)` | `which` (0 the dimension, 1 the world's name, 2 the player's name, 3 the player's uuid), `ptr`, `cap` |
+| `world_light` | `i(iii)` | `x`, `y`, `z` -> the two lights of the cell as one number: the sky's in bits 8-11, the blocks' in bits 0-3 |
+| `world_biome` | `i(iiiii)` | `x`, `y`, `z`, `ptr`, `cap`: writes the biome's id, returns its length |
+| `world_chunk_loaded` | `i(ii)` | `x`, `z` (blocks) -> 1 if that column is in memory |
+| `world_top` | `i(ii)` | `x`, `z` -> the highest block of the column that is not air (below the world for a column of nothing) |
+| `world_raycast` | `i(fffffffiii)` | the origin (x, y, z), the direction, how far to look, then a buffer for eight numbers (`x`, `y`, `z`, the face that was hit, the distance, and the cell a block would be placed in) and a buffer for the block's id. Returns 1 when it met something, 0 when it did not |
+| `world_dimension_loaded` | `i(i)` | 0 the Overworld, 1 the Nether, 2 the End -> 1 if that dimension is the one in memory |
 
-All of them are `-5` when no world is open. There is no way to reach a chunk, an entity or a file: coordinates and ids in, numbers and strings out.
+- Every write goes through the system the game itself uses (`ModWorld`, the world façade): the neighbours, the water, the redstone, the falling blocks, the loot and the
+  mesh all hear of it. On a server's world every write is `-5` and every query answers what the client has.
+- A mod's own writes are **silent**: `kEventBlockPlaced` and `kEventBlockBroken` are delivered to the mods for what the player (or the game) did, never for what a mod
+  did - the same rule as version 1, and the reason a fill of 32768 blocks is one call and not 32768 events. A bang is the exception, because it is one event:
+  `kEventExplosion` goes to every mod that asked for `events`, whatever set it off.
+- **Nothing is written for a cell that cannot be** (a chunk that is not loaded, above or below the build height): the answer is `-5` and the world is untouched.
+- **The caps are refused whole**: a fill over 32768 blocks, an explosion over a power of 16 (four TNT), a ray over 64 blocks. A mod also has one allowance of block
+  writes per game tick (`SandboxLimits::maxWorldWritesPerTick`, 32768): a call that would go past it is `-4`.
+
+## The player - permission `player`
+
+| Function | Signature | What it does |
+|---|---|---|
+| `player_number` | `f(i)` | `which`: 0 x, 1 y, 2 z, 3 the body's y (the feet), 4 yaw, 5 pitch, 6 health, 7 food; then 8 max health, 9 absorption, 10 saturation, 11 experience level, 12 the progress to the next level, 13 the game type, 14-16 the velocity, 17 the dimension, 18 the selected slot, 19 the flags (bit 0 on the ground, 1 in water, 2 flying, 3 sneaking, 4 sprinting, 5 dead) |
+| `player_set_number` | `i(iif)` | `which` (6 health, 7 food, 10 saturation, 13 the game type, 18 the selected slot), the value |
+| `player_add_experience` | `i(i)` | points: the bar, the level and what is worn with mending (only ever adds) |
+| `player_teleport` | `i(fffffi)` | `x`, `y`, `z`, yaw, pitch, and whether to turn the view (0 keeps it). The loading screen holds until the chunks are there |
+| `player_set_velocity` | `i(fff)` | blocks a tick |
+| `player_slot` | `i(iiii)` | a slot (0-8 the hotbar, 9-35 the rest, 36-39 the four worn, 40 the off hand), a buffer for the count, a buffer for the item's id. Returns 1 for a slot with something in it, 0 for an empty one, `-3` for a slot that is not there |
+| `player_count` | `i(ii)` | `ptr`, `len` (an item id) -> how many the inventory holds |
+| `player_give` | `i(iii)` | `ptr`, `len`, count -> how many went in (past the space in the inventory, the rest is not given) |
+| `player_take` | `i(iii)` | `ptr`, `len`, count -> how many were taken |
+| `player_set_slot` | `i(iiii)` | the slot, the item's id (`ptr`, `len`; empty empties the slot), the count |
+
+Every write goes through the game's own rules (`ModPlayer`): `hurt` and the heal for health (the absorption hearts and a resistance effect first, the death screen at
+nothing), `addExperience`, the inventory, the loading screen of a teleport. A creative or spectator player is not hurt, a dead one is not healed. **A world a server owns
+is never written**: there the player is the server's, and every write answers `-5`.
+
+## What a mod keeps in the world - permission `storage`
+
+Not its settings (those are `config_*`, kept in a file); this is the data that goes **with the world**: saved in it, one store per dimension, and gone when the player
+starts a new world. A mod may keep 64 keys of up to 64 bytes each, each value up to 4096 bytes.
+
+| Function | Signature | What it does |
+|---|---|---|
+| `data_set` | `i(iiii)` | key (`ptr`, `len`), value (`ptr`, `len`) -> 0, `-3` for an empty key or a value too big, `-4` past 64 keys |
+| `data_get` | `i(iiii)` | key (`ptr`, `len`), a buffer (`ptr`, `cap`) -> the length written, or `-3` when this mod has no such key |
+| `data_remove` | `i(ii)` | key -> 1 if there was one, 0 if not |
+| `data_keys` | `i(iii)` | `index`, `ptr`, `cap` -> the length of the key at that index, or `-3` past the last one (that is how a mod walks them) |
+| `data_count` | `i()` | how many keys this mod has in this world |
+
+## The mod's own entities - permission `entities`
+
+A **mod entity** is a real entity: a hitbox, health, gravity, the blocks in its way, the player's blow and its own death - unlike a display, which is a model the mod
+moves. It is saved with the world when it asks to be, and it shows nothing, an item, a block state, or a model of the mod's own boxes.
+
+| Function | Signature | What it does |
+|---|---|---|
+| `entity_spawn` | `i(iiifffi)` | what it is called (`ptr`, `len`), `x`, `y`, `z`, and a tag of the mod's own -> its id (always > 0) or a status |
+| `entity_set_model` | `i(iiii)` | `id`, 0 nothing, 1 an item, 2 a block, 3 the mod's own boxes; for 1 and 2 the item or block id (`ptr`, `len`) |
+| `entity_set_text` | `i(iiii)` | `id`, 0 to rename what it is called, 1 for the picture of its own model (`"examplemod:textures/entity/blob.png"`), `ptr`, `len` |
+| `entity_model_part` | `i(iiii)` | `id`, the part's index, and a record of its box (`ptr`, `len`): the pivot, the rotation in radians, the origin and the size in 1/16 of a block, the tint, where its net starts on the picture, and the picture's size |
+| `entity_model_clear` | `i(i)` | `id`: every box of its model |
+| `entity_number` | `f(ii)` | `id`, `which`: 0-2 x, y, z, 3 yaw, 4 pitch, 5-7 velocity, 8 health, 9 max health, 10 width, 11 height, 12 scale, 13 age, 14 lifetime, 15 gravity, 16 drag, 17 flags (bit 0 on the ground, 1 in water, 2 in lava, 3 dead) |
+| `entity_set_number` | `i(iif)` | `id`, `which`, the value (the position is `entity_move`, the age is the world's) |
+| `entity_set_flag` | `i(iii)` | `id`, 0 glowing, 1 no gravity, 2 no collision, 3 saved with the world; 0/1 |
+| `entity_move` | `i(ifff)` | `id`, `x`, `y`, `z`: where it is put (a teleport, not a slide) |
+| `entity_hurt` | `i(ifi)` | `id`, damage, the source (0 generic, 1 the player, 2 a fall, 3 lava, 4 the void) -> 1 if the blow counted |
+| `entity_remove` | `i(i)` | `id` |
+| `entity_clear` | `i()` | every entity this mod spawned; returns how many |
+| `entity_incoming_damage` | `i(f)` | how much of the blow now landing gets through, called from `kEventEntityHurt` or `kEventEntityAttacked` |
+
+- An entity a mod spawned is **that mod's**: its id belongs to it, and another mod's id is `-3`. Switching the mod off takes its entities with it (one it asked to be
+  saved comes back with the world, as the save kept it).
+- Caps: 256 entities alive at once and 16 spawns in one game tick per mod.
+- The entity's own events are `kEventEntityTick` (its step, before the physics), `kEventEntityHurt`, `kEventEntityAttacked` (the player's blow) and
+  `kEventEntityDeath`: [events.md](events.md) has what each of them carries. A mod moves its entity from the tick, exactly as it moves a display.
+
+## Emitters - permission `particles`
+
+An emitter is a place that keeps putting particles out, one tick after another - a vortex, a beam, a column of smoke - instead of one burst. It costs one record and one
+pass of arithmetic a tick, and the mod never sees a particle.
+
+| Function | Signature | What it does |
+|---|---|---|
+| `emitter_add` | `i(iiii)` | the particle's name (`ptr`, `len`), the spec's record (`ptr`, `len`) -> its id (never 0) |
+| `emitter_update` | `i(iiiii)` | `id`, the name, the record: what it does from now on |
+| `emitter_move` | `i(ifff)` | `id`, `x`, `y`, `z` |
+| `emitter_remove` | `i(i)` | `id` (the particles it already made live on) |
+| `emitter_clear` | `i()` | every emitter this mod made; returns how many |
+
+The spec's record carries the shape (0 point, 1 sphere, 2 box, 3 line, 4 ring, 5 cone), the motion (0 outward, 1 inward, 2 upward, 3 orbit, 4 fixed), the anchor
+(0 the world, 1 the player's eyes), where it is, the axis, the size of the shape, the rate in particles a tick, their speed, spread, lifetime and size, the tint at the
+start and at the end, the physics each of them gets (gravity, drag, bounce, the pull towards the emitter), the curves of its size and its opacity, the blend, the facing,
+and how long it runs for. `include/falcon/mods/wasm/api.hpp` lays it out word by word.
+
+- Up to 64 emitters per mod, and 2048 particles a tick of all of them together.
+- A name the client's assets have no sprites for puts nothing out (the emitter still runs, and the pool has room for the next one).
+
 
 ## Chat, commands and sounds
 
@@ -185,7 +338,7 @@ While a mod's `falcon_on_event` runs, the details of that event can be read:
 
 | Function | Signature | What it does |
 |---|---|---|
-| `event_number` | `i(i)` | 0 x, 1 y, 2 z, 3 amount (damage in hundredths of a heart, or a count), 4 age. 0 when the event has no such number. |
-| `event_string` | `i(iii)` | 0 the text (a chat line, or a command's arguments), 1 who said it, 2 a block id, 3 an item id, 4 a detail (a dimension's or a screen's name); then `ptr`, `cap`. Returns the length written. |
+| `event_number` | `i(i)` | 0 x, 1 y, 2 z, 3 amount (damage in hundredths of a heart, or a count), 4 age, 5 an explosion's power (hundredths), 6 what hurt or killed an entity (0 generic, 1 the player, 2 a fall, 3 lava, 4 the void), 7 an entity's tag. 0 when the event has no such number. |
+| `event_string` | `i(iii)` | 0 the text (a chat line, or a command's arguments), 1 who said it, 2 a block id, 3 an item id, 4 a detail (a dimension's or a screen's name), 5 what a mod calls its own entity; then `ptr`, `cap`. Returns the length written. |
 
 [events.md](events.md) says which of them each event sets.

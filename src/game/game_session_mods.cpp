@@ -19,6 +19,124 @@ bool modsDisabled() {
     return disabled;
 }
 
+// The ABI's answer for a write the world's façade ran (ModWorldResult): how many blocks it changed, or the status a mod acts on.
+int worldStatus(const ModWorldResult& result) {
+    if (result.ok()) return result.changed > 0 ? result.changed : wasm::kOk;
+    switch (result.status) {
+        case ModWorldStatus::TooBig: return wasm::kErrFull;
+        case ModWorldStatus::UnknownBlock:
+        case ModWorldStatus::UnknownItem:
+        case ModWorldStatus::UnknownMob: return wasm::kErrInvalid;
+        default: return wasm::kErrUnavailable;  // (no world, a chunk that is not there, above or below the build height)
+    }
+}
+
+// What a mod's entity spec asks it to show. False when it names an item or a block this game has not, which the host answers kErrInvalid for.
+bool entityModelFromSpec(const wasm::ModEntitySpec& spec, ModEntity& entity) {
+    switch (spec.modelKind) {
+        case wasm::kEntityModelItem: {
+            const auto item = itemRegistry().find(spec.name);
+            if (!item) return false;
+            entity.modelKind = ModEntityModelKind::Item;
+            entity.stack = ItemStack(*item, 1);
+            break;
+        }
+        case wasm::kEntityModelBlock: {
+            const auto block = blockRegistry().find(spec.name);
+            if (!block) return false;
+            entity.modelKind = ModEntityModelKind::Block;
+            entity.block = *block;
+            break;
+        }
+        case wasm::kEntityModelCustom: {
+            entity.modelKind = ModEntityModelKind::Custom;
+            entity.model.texture = spec.texture;
+            entity.model.parts.clear();
+            entity.model.parts.reserve(spec.parts.size());
+            for (const wasm::ModEntityPart& part : spec.parts) {
+                ModModelPart out;
+                out.name = part.name;
+                out.pivot = part.pivot;
+                out.rotation = part.rotation;
+                out.origin = part.origin;
+                out.size = part.size;
+                out.tint = part.tint;
+                out.uv = part.uv;
+                out.textureSize = part.textureSize;
+                entity.model.parts.push_back(std::move(out));
+            }
+            break;
+        }
+        default: entity.modelKind = ModEntityModelKind::None; break;
+    }
+    return true;
+}
+
+// A whole entity, from what a mod asked for when it summoned it. The fields the spec carries are the ones a mod may set again afterwards; the rest is a
+// plain living thing's (the game's own defaults, which the physics then works from).
+void fillModEntity(const wasm::ModEntitySpec& spec, ModEntity& entity) {
+    entity.type = spec.type;
+    entity.tag = spec.tag;
+    entity.x = entity.xo = spec.x;
+    entity.y = entity.yo = spec.y;
+    entity.z = entity.zo = spec.z;
+    entity.yaw = entity.yawo = spec.yaw;
+    entity.pitch = spec.pitch;
+    entity.width = spec.width;
+    entity.height = spec.height;
+    entity.scale = spec.scale;
+    entity.maxHealth = std::max(1.0f, spec.maxHealth);
+    entity.health = spec.health > 0.0f ? std::min(spec.health, entity.maxHealth) : entity.maxHealth;
+    entity.lifetime = spec.lifetime;
+    entity.gravity = spec.gravity;
+    entity.drag = spec.drag;
+    entity.glowing = spec.glowing;
+    entity.noGravity = spec.noGravity;
+    entity.noCollision = spec.noCollision;
+    entity.persistent = spec.persistent;
+}
+
+EmitterSpec emitterSpecOf(const wasm::ModEmitterSpec& spec) {
+    EmitterSpec out;
+    out.name = spec.name;
+    out.layer = spec.layer;
+    out.shape = static_cast<EmitterShape>(std::clamp(spec.shape, 0, 5));
+    out.motion = static_cast<EmitterMotion>(std::clamp(spec.motion, 0, 4));
+    out.anchor = static_cast<EmitterAnchor>(std::clamp(spec.anchor, 0, 1));
+    out.x = spec.x;
+    out.y = spec.y;
+    out.z = spec.z;
+    out.axis = spec.axis;
+    out.radius = spec.radius;
+    out.length = spec.length;
+    out.halfExtents = spec.halfExtents;
+    out.velocity = spec.velocity;
+    out.rate = spec.rate;
+    out.speedMin = spec.speedMin;
+    out.speedMax = spec.speedMax;
+    out.spread = spec.spread;
+    out.lifetimeMin = spec.lifetimeMin;
+    out.lifetimeMax = spec.lifetimeMax;
+    out.sizeMin = spec.sizeMin;
+    out.sizeMax = spec.sizeMax;
+    out.colour = spec.colour;
+    out.colourEnd = spec.colourEnd;
+    out.alpha = spec.alpha;
+    out.fullBright = spec.fullBright;
+    out.gravity = spec.gravity;
+    out.drag = spec.drag;
+    out.groundDrag = spec.groundDrag;
+    out.bounce = spec.bounce;
+    out.pull = spec.pull;
+    out.collide = spec.collide;
+    out.sizeCurve = static_cast<Particle::Curve>(std::clamp(spec.sizeCurve, 0, 3));
+    out.alphaCurve = static_cast<Particle::Curve>(std::clamp(spec.alphaCurve, 0, 3));
+    out.blend = static_cast<Particle::Blend>(std::clamp(spec.blend, 0, 1));
+    out.facing = static_cast<Particle::Facing>(std::clamp(spec.facing, 0, 1));
+    out.duration = spec.duration;
+    return out;
+}
+
 // The client's own display (world/display.hpp) for one a mod asked for: the numbers and strings the bridge carried, and nothing else. False when the
 // block or item id it names is not one the game has, which is what the host function answers kErrInvalid for.
 bool displayFromModSpec(const wasm::ModDisplay& spec, Display& out) {
@@ -283,15 +401,30 @@ wasm::ModBridge GameSession::wasmBridge() {
     bridge.playSound = [this](const std::string& event, float volume, float pitch) { services_.sounds.play(event, SoundSource::Players, volume, pitch); };
     bridge.keyDown = [this](int key) { return window_.keyDown(key); };
     bridge.playerNumber = [this](int which) -> float {
+        const ModPlayer player = modPlayer();
         switch (which) {
-            case wasm::kPlayerX: return static_cast<float>(player_.x);
-            case wasm::kPlayerY: return static_cast<float>(player_.y);
-            case wasm::kPlayerZ: return static_cast<float>(player_.z);
-            case wasm::kPlayerBodyY: return static_cast<float>(player_.y);
-            case wasm::kPlayerYaw: return player_.yaw;
-            case wasm::kPlayerPitch: return player_.pitch;
-            case wasm::kPlayerHealth: return vitals_.health;
-            case wasm::kPlayerFood: return static_cast<float>(vitals_.food);
+            case wasm::kPlayerX: return static_cast<float>(player.x());
+            case wasm::kPlayerY: return static_cast<float>(player.y());
+            case wasm::kPlayerZ: return static_cast<float>(player.z());
+            case wasm::kPlayerBodyY: return static_cast<float>(player.y());
+            case wasm::kPlayerYaw: return player.yaw();
+            case wasm::kPlayerPitch: return player.pitch();
+            case wasm::kPlayerHealth: return player.health();
+            case wasm::kPlayerFood: return static_cast<float>(player.food());
+            case wasm::kPlayerMaxHealth: return player.maxHealth();
+            case wasm::kPlayerAbsorption: return player.absorption();
+            case wasm::kPlayerSaturation: return player.saturation();
+            case wasm::kPlayerExperienceLevel: return static_cast<float>(player.experienceLevel());
+            case wasm::kPlayerExperienceProgress: return player.experienceProgress();
+            case wasm::kPlayerGameType: return static_cast<float>(player.gameType());
+            case wasm::kPlayerVelocityX: return static_cast<float>(player.velocityX());
+            case wasm::kPlayerVelocityY: return static_cast<float>(player.velocityY());
+            case wasm::kPlayerVelocityZ: return static_cast<float>(player.velocityZ());
+            case wasm::kPlayerDimension: return static_cast<float>(player.dimension());
+            case wasm::kPlayerSelectedSlot: return static_cast<float>(player.selectedSlot());
+            case wasm::kPlayerFlags:
+                return static_cast<float>((player.onGround() ? 1 : 0) | (player.inWater() ? 2 : 0) | (player.flying() ? 4 : 0) | (player.sneaking() ? 8 : 0) |
+                                          (player.sprinting() ? 16 : 0) | (player.dead() ? 32 : 0));
             default: return 0.0f;
         }
     };
@@ -305,6 +438,232 @@ wasm::ModBridge GameSession::wasmBridge() {
         }
     };
     bridge.worldTime = [this]() -> std::int64_t { return static_cast<std::int64_t>(gameTime_); };
+
+    // ---- the world, version 2: the rest of the vetted façade (world/mod_world.hpp), with its own answers turned into the ABI's statuses ----
+    // Every write lands on the game's own path (ModWorld), so the neighbours, the water, the redstone, the mesh and the loot hear of it exactly as they do
+    // for the player; nothing here is a second implementation of the world.
+    bridge.blockState = [this](int x, int y, int z, std::string& name) {
+        ModBlockState state;
+        if (!modWorld().blockAt(x, y, z, state)) return false;
+        name = state.name;
+        if (!state.properties.empty()) {  // "minecraft:oak_stairs[facing=east,half=top]": the state's own properties, in the game's order
+            name += '[';
+            for (std::size_t i = 0; i < state.properties.size(); ++i) {
+                name += (i == 0 ? "" : ",") + state.properties[i].first + "=" + state.properties[i].second;
+            }
+            name += ']';
+        }
+        return true;
+    };
+    bridge.fill = [this](int x0, int y0, int z0, int x1, int y1, int z1, const std::string& state, int mode, const std::string& filter) -> int {
+        const ModWorldResult result = modWorld().fill(x0, y0, z0, x1, y1, z1, state, static_cast<FillMode>(std::clamp(mode, 0, 4)), filter);
+        return worldStatus(result);
+    };
+    bridge.breakBlock = [this](int x, int y, int z) { return modWorld().breakBlock(x, y, z).ok(); };
+    bridge.explode = [this](double x, double y, double z, float power, bool fire) -> int {
+        const ModWorldResult result = modWorld().explode(x, y, z, power, fire);
+        return result.ok() ? result.changed : -1;  // (the status is the host function's business)
+    };
+    bridge.spawnMob = [this](const std::string& type, double x, double y, double z) -> int {
+        const ModWorldResult result = modWorld().spawnMob(type, x, y, z);
+        return result.ok() ? result.entityId : 0;
+    };
+    bridge.light = [this](int x, int y, int z, int& sky, int& block) { return modWorld().lightAt(x, y, z, sky, block); };
+    bridge.biome = [this](int x, int y, int z, std::string& name) { return modWorld().biomeAt(x, y, z, name); };
+    bridge.topAt = [this](int x, int z) { return modWorld().topAt(x, z); };
+    bridge.raycast = [this](const std::array<double, 3>& origin, const std::array<double, 3>& direction, double reach, wasm::ModWorldHit& hit) {
+        ModRayHit result;
+        if (!modWorld().raycast(origin, direction, reach, result)) return false;
+        hit.x = result.x;
+        hit.y = result.y;
+        hit.z = result.z;
+        hit.face = result.face;
+        hit.distance = result.distance;
+        hit.place = result.placePosition;
+        hit.block = result.block.name;
+        return true;
+    };
+    bridge.dimensionLoaded = [this](int which) { return modWorld().dimensionLoaded(which); };
+
+    // ---- the player, version 2 (game/mod_player.hpp): every write goes through the game's own rules ----
+    bridge.setPlayerNumber = [this](int which, float value) {
+        ModPlayer player = modPlayer();
+        switch (which) {
+            case wasm::kPlayerHealth: return player.setHealth(value);
+            case wasm::kPlayerFood: return player.setFood(static_cast<int>(value));
+            case wasm::kPlayerSaturation: return player.setSaturation(value);
+            case wasm::kPlayerGameType: return player.setGameType(static_cast<int>(value));
+            case wasm::kPlayerSelectedSlot: return player.setSelectedSlot(static_cast<int>(value));
+            default: return false;
+        }
+    };
+    bridge.addExperience = [this](int points) { return modPlayer().addExperience(points); };
+    bridge.teleport = [this](double x, double y, double z, bool turn, float yaw, float pitch) {
+        ModPlayer player = modPlayer();
+        return turn ? player.teleport(x, y, z, yaw, pitch) : player.teleport(x, y, z);
+    };
+    bridge.setVelocity = [this](double vx, double vy, double vz) { return modPlayer().setVelocity(vx, vy, vz); };
+    bridge.playerSlot = [this](int slot, std::string& item, int& count) -> int {
+        if (slot < 0 || slot > 40) return -1;  // (the inventory's own slots: 0-8 the hotbar, 9-35 the rest, 36-39 worn, 40 the off hand)
+        const ItemStack stack = modPlayer().itemInSlot(slot);
+        if (stack.isEmpty()) return 0;
+        count = stack.count;
+        const std::string& id = stack.type().name;
+        item = id.find(':') == std::string::npos ? "minecraft:" + id : id;
+        return 1;
+    };
+    bridge.countItem = [this](const std::string& id) -> int {
+        const auto item = itemRegistry().find(id);
+        return item ? modPlayer().countOf(*item) : 0;
+    };
+    bridge.giveItem = [this](const std::string& id, int count) -> int {
+        const auto item = itemRegistry().find(id);
+        if (!item) return 0;
+        const ItemStack left = modPlayer().addItem(ItemStack(*item, count));
+        return count - left.count;
+    };
+    bridge.takeItem = [this](const std::string& id, int count) -> int {
+        const auto item = itemRegistry().find(id);
+        if (!item) return 0;
+        return modPlayer().removeItem(*item, count).count;
+    };
+    bridge.setSlot = [this](int slot, const std::string& id, int count) -> bool {
+        if (slot < 0 || slot > 40) return false;
+        if (id.empty()) return modPlayer().replaceSlot(slot, ItemStack()).has_value();
+        const auto item = itemRegistry().find(id);
+        if (!item) return false;
+        return modPlayer().replaceSlot(slot, ItemStack(*item, std::max(1, count))).has_value();
+    };
+
+    // ---- the data a mod keeps in this world (world/world_save.hpp's ModWorldStore: saved with the world, one per dimension) ----
+    bridge.dataGet = [this](const std::string& mod, const std::string& key, std::string& value) {
+        const std::string* stored = modData().get(mod, key);
+        if (stored == nullptr) return false;
+        value = *stored;
+        return true;
+    };
+    bridge.dataSet = [this](const std::string& mod, const std::string& key, const std::string& value) -> int {
+        switch (modData().set(mod, key, value)) {
+            case ModWorldStore::Result::Ok: return wasm::kOk;
+            case ModWorldStore::Result::Full: return wasm::kErrFull;
+            default: return wasm::kErrInvalid;
+        }
+    };
+    bridge.dataRemove = [this](const std::string& mod, const std::string& key) { return modData().remove(mod, key); };
+    bridge.dataKeys = [this](const std::string& mod) { return modData().keys(mod); };
+
+    // ---- the mod's own entities (world/mod_entity.hpp): a real thing with a hitbox, health and physics, not a display ----
+    bridge.spawnEntity = [this](const std::string& mod, const wasm::ModEntitySpec& spec) -> std::int32_t {
+        ModEntity entity;
+        if (!entityModelFromSpec(spec, entity)) return wasm::kErrInvalid;  // (an item or block id the game does not know)
+        fillModEntity(spec, entity);
+        entity.modId = mod;
+        return spawnModEntity(std::move(entity));
+    };
+    bridge.updateEntity = [this](int id, const wasm::ModEntitySpec& spec) {
+        ModEntity* entity = findModEntity(id);
+        if (entity == nullptr) return false;
+        // What it shows, how big it is, what it is called: not where it stands or how hurt it is (those have calls of their own).
+        ModEntity changed = *entity;
+        if (!entityModelFromSpec(spec, changed)) return false;
+        changed.type = spec.type;
+        changed.tag = spec.tag;
+        changed.width = spec.width;
+        changed.height = spec.height;
+        changed.scale = spec.scale;
+        changed.maxHealth = std::max(1.0f, spec.maxHealth);
+        changed.health = std::min(changed.health, changed.maxHealth);
+        changed.lifetime = spec.lifetime;
+        changed.gravity = spec.gravity;
+        changed.drag = spec.drag;
+        changed.glowing = spec.glowing;
+        changed.noGravity = spec.noGravity;
+        changed.noCollision = spec.noCollision;
+        changed.persistent = spec.persistent;
+        *entity = std::move(changed);
+        return true;
+    };
+    bridge.moveEntity = [this](int id, double x, double y, double z) {
+        ModEntity* entity = findModEntity(id);
+        if (entity == nullptr) return false;
+        entity->x = entity->xo = x;  // (a move is a teleport, not a slide: it is drawn where it is put)
+        entity->y = entity->yo = y;
+        entity->z = entity->zo = z;
+        entity->fallDistance = 0.0;
+        return true;
+    };
+    bridge.removeEntity = [this](int id) { return removeModEntity(id); };
+    bridge.entityNumber = [this](int id, int which) -> float {
+        const ModEntity* entity = findModEntity(id);
+        if (entity == nullptr) return 0.0f;
+        switch (which) {
+            case wasm::kEntityX: return static_cast<float>(entity->x);
+            case wasm::kEntityY: return static_cast<float>(entity->y);
+            case wasm::kEntityZ: return static_cast<float>(entity->z);
+            case wasm::kEntityYaw: return entity->yaw;
+            case wasm::kEntityPitch: return entity->pitch;
+            case wasm::kEntityVelocityX: return static_cast<float>(entity->vx);
+            case wasm::kEntityVelocityY: return static_cast<float>(entity->vy);
+            case wasm::kEntityVelocityZ: return static_cast<float>(entity->vz);
+            case wasm::kEntityHealth: return entity->health;
+            case wasm::kEntityMaxHealth: return entity->maxHealth;
+            case wasm::kEntityWidth: return entity->width;
+            case wasm::kEntityHeight: return entity->height;
+            case wasm::kEntityScale: return entity->scale;
+            case wasm::kEntityAge: return static_cast<float>(entity->age);
+            case wasm::kEntityLifetime: return static_cast<float>(entity->lifetime);
+            case wasm::kEntityGravity: return entity->gravity;
+            case wasm::kEntityDrag: return entity->drag;
+            case wasm::kEntityFlags: return static_cast<float>((entity->onGround ? 1 : 0) | (entity->inWater ? 2 : 0) | (entity->inLava ? 4 : 0) | (entity->dead() ? 8 : 0));
+            default: return 0.0f;
+        }
+    };
+    bridge.setEntityNumber = [this](int id, int which, float value) {
+        ModEntity* entity = findModEntity(id);
+        if (entity == nullptr) return false;
+        switch (which) {
+            case wasm::kEntityYaw: entity->yaw = value; return true;    // (the body only: a mod that wants it to slide reads kEventEntityTick)
+            case wasm::kEntityPitch: entity->pitch = std::clamp(value, -90.0f, 90.0f); return true;
+            case wasm::kEntityVelocityX: entity->vx = static_cast<double>(value); return true;
+            case wasm::kEntityVelocityY: entity->vy = static_cast<double>(value); return true;
+            case wasm::kEntityVelocityZ: entity->vz = static_cast<double>(value); return true;
+            case wasm::kEntityHealth:  // (a mod heals or wounds it: nothing at all is what entity_hurt is for, so that the world's own death runs)
+                entity->health = std::clamp(value, 0.0001f, entity->maxHealth);
+                return true;
+            case wasm::kEntityMaxHealth:
+                entity->maxHealth = std::clamp(value, 1.0f, 100000.0f);
+                entity->health = std::min(entity->health, entity->maxHealth);
+                return true;
+            case wasm::kEntityWidth: entity->width = std::clamp(value, 0.05f, 32.0f); return true;
+            case wasm::kEntityHeight: entity->height = std::clamp(value, 0.05f, 32.0f); return true;
+            case wasm::kEntityScale: entity->scale = std::clamp(value, 0.01f, 16.0f); return true;
+            case wasm::kEntityLifetime: entity->lifetime = static_cast<int>(value); return true;
+            case wasm::kEntityGravity: entity->gravity = std::clamp(value, -10.0f, 10.0f); return true;
+            case wasm::kEntityDrag: entity->drag = std::clamp(value, 0.0f, 1.0f); return true;
+            default: return false;  // (the position is move, the age is the world's, the flags are read)
+        }
+    };
+    bridge.setEntityFlag = [this](int id, int flag, bool on) {
+        ModEntity* entity = findModEntity(id);
+        if (entity == nullptr) return false;
+        switch (flag) {
+            case wasm::kEntityFlagGlowing: entity->glowing = on; return true;
+            case wasm::kEntityFlagNoGravity: entity->noGravity = on; return true;
+            case wasm::kEntityFlagNoCollision: entity->noCollision = on; return true;
+            case wasm::kEntityFlagPersistent: entity->persistent = on; return true;
+            default: return false;
+        }
+    };
+    bridge.hurtEntity = [this](int id, float amount, int source) {
+        return modEntityList().hurt(id, amount, static_cast<ModDamage>(std::clamp(source, 0, 4)), 0.0, 0.0);
+    };
+    bridge.validEntity = [this](int id) { return findModEntity(id) != nullptr; };
+
+    // ---- the emitters (render/particle_emitters.hpp): a place that keeps putting particles out, owned by the session's world ----
+    bridge.addEmitter = [this](const wasm::ModEmitterSpec& spec) { return emitters().add(emitterSpecOf(spec)); };
+    bridge.updateEmitter = [this](std::uint32_t id, const wasm::ModEmitterSpec& spec) { return emitters().update(id, emitterSpecOf(spec)); };
+    bridge.moveEmitter = [this](std::uint32_t id, double x, double y, double z) { return emitters().move(id, x, y, z); };
+    bridge.removeEmitter = [this](std::uint32_t id) { return emitters().remove(id); };
 
     // ---- the particles (particle_system.hpp): the game's own ParticleEngine.add, by name ----
     bridge.spawnParticles = [this](const wasm::ModParticleBurst& burst) -> std::size_t {

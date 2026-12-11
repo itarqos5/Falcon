@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,74 @@ public:
     [[nodiscard]] const std::vector<ModCommandDef>& commands() const { return commands_; }
     // The mod's own namespace: "ruby" -> "examplemod:ruby", "minecraft:stone" -> "examplemod:stone" (a mod cannot write into another namespace).
     [[nodiscard]] std::string namespaced(const std::string& name) const;
+
+    // ---- content, version 2: the whole of a definition, not just the handful of numbers register_block takes ----------------------------------
+    // A definition is made by one call (defineBlock/defineItem, which answers its handle) and then filled in by the calls that follow it, each of which names
+    // the handle it belongs to. A handle that belongs to another mod, or to nothing, is kErrInvalid: they are indices into this mod's own lists.
+    std::int32_t defineBlock(ModBlockDef def);          // the handle (>= 0) or a status
+    std::int32_t defineItem(ModItemDef def);            // (def.blockId is already resolved by the caller)
+    std::int32_t blockText(int handle, int which, const std::string& text);
+    std::int32_t blockAddDrop(int handle, ModBlockDrop drop);
+    std::int32_t itemText(int handle, int which, const std::string& text);
+    std::int32_t itemAddToolRule(int handle, ModToolRule rule);
+    std::int32_t itemAddEffect(int handle, ModEffect effect);
+
+    // ---- recipes (ExtraShapedRecipe and the rest, world/recipes.hpp): built one piece at a time, capped by SandboxLimits::maxRecipes ------------
+    std::int32_t beginShapedRecipe(const std::string& result, int count, const std::string& group);
+    std::int32_t addShapedRow(int handle, const std::string& row);
+    std::int32_t addShapedKey(int handle, int symbol, const std::string& item);
+    std::int32_t beginShapelessRecipe(const std::string& result, int count, const std::string& group);
+    std::int32_t addShapelessIngredient(int handle, const std::string& item);
+    std::int32_t addCookingRecipe(ModCookingRecipeDef def);  // (the ingredient and the result are already filled in)
+    std::int32_t addBrewingRecipe(ModBrewingRecipeDef def);
+    [[nodiscard]] const ModRecipes& recipes() const { return recipes_; }
+
+    // ---- the player (the `player` permission): every write is counted here first (SandboxLimits::maxPlayerWritesPerTick) --------------------
+    [[nodiscard]] std::int32_t countPlayerWrite();  // kOk, or kErrFull when this tick's allowance is spent
+
+    // ---- the world's writes: what a call changed is counted against this tick's allowance (maxWorldWritesPerTick) ----------------------------
+    [[nodiscard]] std::int32_t countWorldWrites(int blocksChanged);
+    [[nodiscard]] int worldWritesLeft() const { return std::max(0, limits_.maxWorldWritesPerTick - worldWritesThisTick_); }
+
+    // ---- what the mod keeps in the world that is open (the `storage` permission) --------------------------------------------------------------
+    // The calls go through the bridge; what is counted here is the mod's own share of it (maxDataKeys, maxDataWritesPerTick), so a runaway mod is refused
+    // rather than obeyed, whatever the store underneath would allow.
+    std::int32_t dataSet(const std::string& key, const std::string& value);
+    std::int32_t dataGet(const std::string& key, std::string& value) const;
+    std::int32_t dataRemove(const std::string& key);
+    [[nodiscard]] std::vector<std::string> dataKeys() const;
+    void noteStoredKey(const std::string& key);  // (a key read back off the store counts too: it is the same allowance)
+
+    // ---- real mod entities (the `entities` permission) --------------------------------------------------------------------------------------
+    std::int32_t spawnEntity(ModEntitySpec spec);  // the entity's id (> 0) or a status
+    // `edit` changes this mod's own copy of what it asked for, and the whole of it is sent to the client again (the display's own update).
+    std::int32_t editEntity(int id, const std::function<void(ModEntitySpec&)>& edit);
+    std::int32_t moveEntity(int id, double x, double y, double z);
+    std::int32_t removeEntity(int id);
+    std::int32_t clearEntities();  // how many were removed
+    [[nodiscard]] float entityNumber(int id, int which) const;
+    std::int32_t setEntityNumber(int id, int which, float value);
+    std::int32_t setEntityFlag(int id, int flag, bool on);
+    std::int32_t hurtEntity(int id, float amount, int source);
+    [[nodiscard]] bool ownsEntity(int id) const { return entitySpecs_.find(id) != entitySpecs_.end(); }
+    [[nodiscard]] std::size_t entities() const { return entitySpecs_.size(); }
+    // Whether an id is one of this mod's, and what it called it (for kEventEntityTick and the rest: an id belongs to the mod that spawned it).
+    [[nodiscard]] bool entityTagOf(int id, std::int32_t& tag) const;
+    [[nodiscard]] bool entityTypeOf(int id, std::string& type) const;
+
+    // ---- emitters (render/particle_emitters.hpp, the `particles` permission) ----------------------------------------------------------------
+    std::int32_t addEmitter(ModEmitterSpec spec);  // its id (> 0) or a status
+    std::int32_t updateEmitter(int id, ModEmitterSpec spec);
+    std::int32_t moveEmitter(int id, double x, double y, double z);
+    std::int32_t removeEmitter(int id);
+    std::int32_t clearEmitters();  // how many were removed
+    [[nodiscard]] std::size_t emitters() const { return emitters_.size(); }
+
+    // ---- the damage of the event being delivered -------------------------------------------------------------------------------------------
+    // A mod that wants a blow on its entity to land differently calls entity_incoming_damage from the event: it is kept here, and the client reads it back
+    // once the handler has answered (kEventEntityHurt and kEventEntityAttacked only).
+    void setIncomingDamage(float amount);
+    [[nodiscard]] float incomingDamage() const { return incomingDamage_; }  // (negative: it never said)
 
     void addHud(HudCommand command);
     void clearHud() { hud_.clear(); }
@@ -136,9 +205,17 @@ private:
     std::vector<std::string> bossBars_;   // the ids of its boss bars, already namespaced ("<modid>:<name>")
     int particlesThisTick_ = 0;           // what it has asked for since this tick began (maxParticlesPerTick)
 
+    // version 2: what the new groups cost in one tick, and what the mod keeps where
+    ModRecipes recipes_;
+    std::map<int, ModEntitySpec> entitySpecs_;  // its real entities, by id (only for the ids it was given)
+    std::map<int, ModEmitterSpec> emitters_;    // its emitters, by id
+    std::set<std::string> dataKeys_;             // the keys it has put in the world's store (maxDataKeys)
+    int worldWritesThisTick_ = 0, dataWritesThisTick_ = 0, playerWritesThisTick_ = 0, entitySpawnsThisTick_ = 0;
+    float incomingDamage_ = -1.0f;  // (negative: the handler has not said what gets through, so the blow lands as it was)
+
     int event_ = -1;
-    std::int32_t numbers_[5] = {0, 0, 0, 0, 0};
-    std::string texts_[5];
+    std::int32_t numbers_[kFieldCount] = {};
+    std::string texts_[kTextCount];
 };
 
 // The host functions a mod may import (api.hpp's ABI), with the signature each one is linked with.

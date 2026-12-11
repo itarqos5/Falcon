@@ -80,23 +80,25 @@ void section(Bytes& out, std::uint8_t id, const Bytes& contents) {
     out.insert(out.end(), contents.begin(), contents.end());
 }
 
-// The import type of every host function the test module uses, with the argument types it declares; every host function answers an i32.
-Bytes funcType(const Bytes& params) {
+constexpr std::uint8_t kI32 = 0x7F, kF32 = 0x7D;
+
+// The import type of every host function the test module uses, with the argument types it declares and the type it answers (an i32, but for the few that
+// hand a number back as an f32: display_number, player_number, entity_number, config_get_number).
+Bytes funcType(const Bytes& params, std::uint8_t result = kI32) {
     Bytes type;
     type.push_back(0x60);  // func
     uleb(type, static_cast<std::uint32_t>(params.size()));
     for (const std::uint8_t param : params) type.push_back(param);
-    uleb(type, 1);         // one result
-    type.push_back(0x7F);  // i32
+    uleb(type, 1);        // one result
+    type.push_back(result);
     return type;
 }
-
-constexpr std::uint8_t kI32 = 0x7F, kF32 = 0x7D;
 
 struct Import {
     const char* module;
     const char* name;
-    Bytes params;  // what it declares, in order
+    Bytes params;                    // what it declares, in order
+    std::uint8_t result = kI32;      // i32 unless the host function answers an f32 (player_number, entity_number)
 };
 
 // A string the module's data segments hold, at a fixed address (the body points at it with an i32.const).
@@ -120,7 +122,7 @@ Bytes buildModule(const std::string& manifest, const Bytes& body, const std::vec
     std::vector<Bytes> signatures{funcType({kI32, kI32, kI32})};
     std::vector<std::uint32_t> importTypes;
     for (const Import& entry : imports) {
-        const Bytes type = funcType(entry.params);
+        const Bytes type = funcType(entry.params, entry.result);
         std::size_t index = 0;
         while (index < signatures.size() && signatures[index] != type) ++index;
         if (index == signatures.size()) signatures.push_back(type);
@@ -540,6 +542,714 @@ void writeFile(const fs::path& file, const Bytes& bytes) {
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
+// ---- the second half of the API: definitions, recipes, the world, the player, the storage, entities and emitters ---------------------------
+// The same hand-written module, calling every group of version 2. The records a definition is made of (api.hpp's BlockDefRecord, ItemDefRecord, the model
+// part's and the emitter's) are written into the module's data segments as little-endian words, exactly as a C or Rust mod would put them in its memory.
+// Each answer the test cares about is written into the mod's own settings with config_set_number, which is how a value crosses back to the test.
+
+namespace half2 {
+
+using Text = Segment;
+// Every string the module uses, and where it sits.
+constexpr std::uint32_t kBlockName = 288;     // "ruby_block"
+constexpr std::uint32_t kItemName = 352;      // "ruby"
+constexpr std::uint32_t kSound = 416;         // "amethyst_block"
+constexpr std::uint32_t kDropItem = 480;      // "minecraft:diamond"
+constexpr std::uint32_t kRow = 544;           // "RR"
+constexpr std::uint32_t kRedstone = 576;      // "minecraft:redstone"
+constexpr std::uint32_t kTorch = 640;         // "minecraft:torch"
+constexpr std::uint32_t kPlanks = 704;        // "minecraft:planks"
+constexpr std::uint32_t kRawIron = 768;       // "minecraft:raw_iron"
+constexpr std::uint32_t kIronIngot = 832;     // "minecraft:iron_ingot"
+constexpr std::uint32_t kWater = 896;         // "water"
+constexpr std::uint32_t kStrength = 960;      // "strength"
+constexpr std::uint32_t kType = 1024;         // "blob"
+constexpr std::uint32_t kTexture = 1088;      // "minecraft:textures/block/quartz_block_side.png"
+constexpr std::uint32_t kFlame = 1440;        // "flame"
+constexpr std::uint32_t kDataKey = 1504;      // "k"
+constexpr std::uint32_t kDataValue = 1536;    // "v"
+constexpr std::uint32_t kGold = 2688;         // "minecraft:gold_block"
+constexpr std::uint32_t kBowl = 2752;         // "minecraft:bowl"
+// Records and buffers.
+constexpr std::uint32_t kBlockRecord = 128;   // 52 bytes
+constexpr std::uint32_t kItemRecord = 192;    // 80 bytes
+constexpr std::uint32_t kPartRecord = 1152;   // 80 bytes
+constexpr std::uint32_t kEmitterRecord = 1248;  // 164 bytes
+constexpr std::uint32_t kRayNumbers = 2176;   // 32 bytes out
+constexpr std::uint32_t kBuffer = 2304;       // 64 bytes out: a biome, a block state, a ray's block, a data value
+constexpr std::uint32_t kItemId = 2400;       // 64 bytes out: the item in a slot
+// The keys each answer is written to (read back from the mod's config file).
+constexpr std::uint32_t kProbeRecipe = 1600, kProbeBadPointer = 1632, kProbeWorld = 1664, kProbeFill = 1696, kProbeLight = 1728, kProbeEntity = 1760,
+                          kProbePlayer = 1792, kProbeData = 1824, kProbeGet = 1856, kProbeRemove = 1888, kProbeEmitter = 1920, kProbeHurt = 1952,
+                          kProbeHealth = 1984, kProbeEntityHealth = 2016;
+constexpr std::int32_t kBlockRecordSize = 48;  // (api.hpp's BlockDefRecord: eleven words and the size)
+
+// The words of a record: the size word first, then the little-endian words the caller gives.
+std::string record(const std::vector<std::uint32_t>& words) {
+    Bytes out;
+    const auto push = [&out](std::uint32_t value) {
+        for (int byte = 0; byte < 4; ++byte) out.push_back(static_cast<std::uint8_t>((value >> (byte * 8)) & 0xFFu));
+    };
+    push(static_cast<std::uint32_t>((words.size() + 1) * 4));
+    for (const std::uint32_t word : words) push(word);
+    return std::string(out.begin(), out.end());
+}
+
+std::uint32_t bitsOf(float value) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+constexpr std::uint32_t kBlockFlags = falcon::wasm::kBlockFlagRequiresTool | falcon::wasm::kBlockFlagFlammable | falcon::wasm::kBlockFlagTicksEveryTick |
+                                       falcon::wasm::kBlockFlagCollision;
+constexpr std::uint32_t kItemFlags = falcon::wasm::kItemFlagIsTool | falcon::wasm::kItemFlagConsumable | falcon::wasm::kItemFlagFireResistant;
+
+std::vector<Segment> data() {
+    std::vector<Segment> out{{kBlockName, "ruby_block"}, {kItemName, "ruby"},  {kSound, "amethyst_block"}, {kDropItem, "minecraft:diamond"},
+                             {kRow, "RR"},              {kRedstone, "minecraft:redstone"}, {kTorch, "minecraft:torch"}, {kPlanks, "minecraft:planks"},
+                             {kRawIron, "minecraft:raw_iron"}, {kIronIngot, "minecraft:iron_ingot"}, {kWater, "water"}, {kStrength, "strength"},
+                             {kType, "blob"},           {kTexture, "minecraft:textures/block/quartz_block_side.png"}, {kFlame, "flame"},
+                             {kDataKey, "k"},           {kDataValue, "v"}, {kGold, "minecraft:gold_block"}, {kBowl, "minecraft:bowl"},
+                             {kProbeRecipe, "s_recipe"}, {kProbeBadPointer, "s_badptr"}, {kProbeWorld, "s_world"}, {kProbeFill, "s_fill"},
+                             {kProbeLight, "s_light"},  {kProbeEntity, "s_entity"}, {kProbePlayer, "s_player"}, {kProbeData, "s_data"},
+                             {kProbeGet, "s_getlen"},   {kProbeRemove, "s_remove"}, {kProbeEmitter, "s_emit"}, {kProbeHurt, "s_ehurt"},
+                             {kProbeHealth, "s_health"}, {kProbeEntityHealth, "s_ehp"}};
+    // A block that needs a pickaxe of iron to drop anything, that burns, and that ticks every game tick.
+    out.push_back({kBlockRecord, record({bitsOf(2.0f), bitsOf(3.0f), 7, kBlockFlags, 1, 5, 2, 5, 20, 0, 27})});
+    // A tool that is also a food: 16 a stack, 250 uses, uncommon, six attack damage, armour on the legs and in the off hand, a fuel, an effect.
+    out.push_back({kItemRecord, record({16, 250, 1, kItemFlags, bitsOf(6.0f), bitsOf(-2.4f), bitsOf(3.0f), bitsOf(1.0f), 3, 6, 22, 1600,
+                                        bitsOf(1.2f), 1, 6, bitsOf(9.6f), 0, 2, 0xFFFFFFFFu /* -1: not a block item */})});
+    // One box of a mod's own model: the game's model space, a post an eighth of a turn round, tinted orange.
+    out.push_back({kPartRecord, record({0, 0, 0, 0, bitsOf(0.7853982f), 0, bitsOf(-4.0f), bitsOf(-24.0f), bitsOf(-4.0f), bitsOf(8.0f), bitsOf(24.0f),
+                                        bitsOf(8.0f), 1, bitsOf(0.7f), bitsOf(0.4f), 0, 0, 16, 16})});
+    // An emitter: a ring of flame that spins, ten a tick, for half a minute.
+    out.push_back({kEmitterRecord, record({4 /*ring*/, 3 /*orbit*/, 0 /*world*/, bitsOf(1.0f), bitsOf(70.0f), bitsOf(2.0f), 0, 1, 0, bitsOf(1.5f),
+                                           bitsOf(1.0f), bitsOf(0.5f), bitsOf(0.5f), bitsOf(0.5f), 0, 0, 0, bitsOf(10.0f),
+                                           bitsOf(0.05f), bitsOf(0.5f), 0, bitsOf(0.5f), bitsOf(1.0f), bitsOf(0.1f), bitsOf(0.3f), 0x00FF8000u,
+                                           0x00000000u, bitsOf(1.0f), 0, bitsOf(0.02f), bitsOf(0.98f), bitsOf(0.7f), 0, 0, 0, 0, 0, 0,
+                                           bitsOf(30.0f), 0xFFFFFFFFu /* -1: the name's own sprites */})});
+    return out;
+}
+
+// The import indices, in the order allImports lists them.
+namespace call2 {
+constexpr std::uint32_t kBlockDefine = 0, kBlockSetText = 1, kBlockAddDrop = 2, kItemDefine = 3, kItemSetText = 4, kRecipeShaped = 5,
+                       kRecipeShapedRow = 6, kRecipeShapedKey = 7, kRecipeShapeless = 8, kRecipeShapelessAdd = 9, kRecipeCooking = 10,
+                       kRecipeBrewing = 11, kWorldSetBlock = 12, kWorldFill = 13, kWorldLight = 14, kWorldBiome = 15, kWorldBlockState = 16,
+                       kWorldRaycast = 17, kPlayerNumber = 18, kPlayerSetNumber = 19, kPlayerSlot = 20, kPlayerGive = 21, kDataSet = 22,
+                       kDataGet = 23, kDataRemove = 24, kEntitySpawn = 25, kEntitySetModel = 26, kEntitySetText = 27, kEntityModelPart = 28,
+                       kEntityMove = 29, kEntityNumber = 30, kEntityHurt = 31, kEntityRemove = 32, kEmitterAdd = 33, kEmitterMove = 34,
+                       kEmitterRemove = 35, kConfig = 36;
+}  // namespace call2
+
+std::vector<Import> imports() {
+    return {
+        {"falcon", "block_define", {kI32, kI32, kI32, kI32}},
+        {"falcon", "block_set_text", {kI32, kI32, kI32, kI32}},
+        {"falcon", "block_add_drop", {kI32, kI32, kI32, kI32, kI32, kF32}},
+        {"falcon", "item_define", {kI32, kI32, kI32, kI32}},
+        {"falcon", "item_set_text", {kI32, kI32, kI32, kI32}},
+        {"falcon", "recipe_shaped", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "recipe_shaped_row", {kI32, kI32, kI32}},
+        {"falcon", "recipe_shaped_key", {kI32, kI32, kI32, kI32}},
+        {"falcon", "recipe_shapeless", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "recipe_shapeless_add", {kI32, kI32, kI32}},
+        {"falcon", "recipe_cooking", {kI32, kI32, kI32, kI32, kI32, kI32, kI32, kF32}},
+        {"falcon", "recipe_brewing", {kI32, kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "world_set_block", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "world_fill", {kI32, kI32, kI32, kI32, kI32, kI32, kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "world_light", {kI32, kI32, kI32}},
+        {"falcon", "world_biome", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "world_block_state", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "world_raycast", {kF32, kF32, kF32, kF32, kF32, kF32, kF32, kI32, kI32, kI32}},
+        {"falcon", "player_number", {kI32}, kF32},
+        {"falcon", "player_set_number", {kI32, kF32}},
+        {"falcon", "player_slot", {kI32, kI32, kI32, kI32}},
+        {"falcon", "player_give", {kI32, kI32, kI32}},
+        {"falcon", "data_set", {kI32, kI32, kI32, kI32}},
+        {"falcon", "data_get", {kI32, kI32, kI32, kI32}},
+        {"falcon", "data_remove", {kI32, kI32}},
+        {"falcon", "entity_spawn", {kI32, kI32, kF32, kF32, kF32, kI32}},
+        {"falcon", "entity_set_model", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_set_text", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_model_part", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_move", {kI32, kF32, kF32, kF32}},
+        {"falcon", "entity_number", {kI32, kI32}, kF32},
+        {"falcon", "entity_hurt", {kI32, kF32, kI32}},
+        {"falcon", "entity_remove", {kI32}},
+        {"falcon", "emitter_add", {kI32, kI32, kI32, kI32}},
+        {"falcon", "emitter_move", {kI32, kF32, kF32, kF32}},
+        {"falcon", "emitter_remove", {kI32}},
+        {"falcon", "config_set_number", {kI32, kI32, kF32}},
+    };
+}
+
+void text(Bytes& body, std::uint32_t at, const char* value) {
+    pushI32(body, static_cast<std::int32_t>(at));
+    pushI32(body, static_cast<std::int32_t>(std::strlen(value)));
+}
+
+// The answer of the call just made (left in local 3) into one of the mod's settings.
+void probe(Bytes& body, std::uint32_t keyAt, const char* key) {
+    pushI32(body, static_cast<std::int32_t>(keyAt));
+    pushI32(body, static_cast<std::int32_t>(std::strlen(key)));
+    localGet(body, 3);
+    body.push_back(0xB2);  // f32.convert_i32_s
+    callDrop(body, call2::kConfig);
+}
+
+// The same for an answer that is in another local (an id the module keeps, rather than the last call's status).
+void probeLocal(Bytes& body, std::uint32_t keyAt, const char* key, std::uint32_t local) {
+    pushI32(body, static_cast<std::int32_t>(keyAt));
+    pushI32(body, static_cast<std::int32_t>(std::strlen(key)));
+    localGet(body, local);
+    body.push_back(0xB2);
+    callDrop(body, call2::kConfig);
+}
+
+// A straight line of calls through the whole of version 2, on kEventWorldLoad only. Local 3 and 4 hold the handles it works with.
+Bytes body() {
+    Bytes out;
+    localGet(out, 0);
+    pushI32(out, 3);  // kEventWorldLoad
+    out.push_back(0x46);
+    ifVoid(out);
+
+    // ---- the definitions ----
+    pushI32(out, static_cast<std::int32_t>(kBlockRecord));
+    pushI32(out, kBlockRecordSize);
+    text(out, kBlockName, "ruby_block");
+    call(out, call2::kBlockDefine);
+    localSet(out, 3);  // the block's handle
+    localGet(out, 3);
+    pushI32(out, 0);  // kBlockTextSound
+    text(out, kSound, "amethyst_block");
+    callDrop(out, call2::kBlockSetText);
+    localGet(out, 3);
+    text(out, kDropItem, "minecraft:diamond");
+    pushI32(out, 1);
+    pushI32(out, 3);
+    pushF32(out, 0.5f);
+    callDrop(out, call2::kBlockAddDrop);
+    pushI32(out, static_cast<std::int32_t>(kItemRecord));
+    pushI32(out, 80);
+    text(out, kItemName, "ruby");
+    call(out, call2::kItemDefine);
+    localSet(out, 4);  // the item's handle
+    localGet(out, 4);
+    pushI32(out, 0);  // kItemTextUseRemainder
+    text(out, kBowl, "minecraft:bowl");
+    callDrop(out, call2::kItemSetText);
+
+    // ---- the recipes: a shaped one, a shapeless one, a cooking one, a brewing one, and a bad one ----
+    text(out, kTorch, "minecraft:torch");
+    pushI32(out, 3);  // a craft gives three
+    pushI32(out, 0);  // (no group)
+    pushI32(out, 0);
+    call(out, call2::kRecipeShaped);
+    localSet(out, 3);
+    localGet(out, 3);
+    text(out, kRow, "RR");
+    callDrop(out, call2::kRecipeShapedRow);
+    localGet(out, 3);
+    pushI32(out, 'R');
+    text(out, kRedstone, "minecraft:redstone");
+    callDrop(out, call2::kRecipeShapedKey);
+    text(out, kPlanks, "minecraft:planks");
+    pushI32(out, 1);
+    pushI32(out, 0);
+    pushI32(out, 0);
+    call(out, call2::kRecipeShapeless);
+    localSet(out, 3);
+    localGet(out, 3);
+    text(out, kRedstone, "minecraft:redstone");
+    callDrop(out, call2::kRecipeShapelessAdd);
+    pushI32(out, 0);  // smelting
+    text(out, kRawIron, "minecraft:raw_iron");
+    text(out, kIronIngot, "minecraft:iron_ingot");
+    pushI32(out, 1);
+    pushI32(out, 200);
+    pushF32(out, 0.7f);
+    callDrop(out, call2::kRecipeCooking);
+    text(out, kWater, "water");
+    text(out, kRedstone, "minecraft:redstone");
+    text(out, kStrength, "strength");
+    callDrop(out, call2::kRecipeBrewing);
+    // A recipe with no name at all: the host refuses it (kErrInvalid), and nothing is added.
+    pushI32(out, 0);  // (a name of no bytes)
+    pushI32(out, 0);
+    pushI32(out, 1);
+    pushI32(out, 0);
+    pushI32(out, 0);
+    call(out, call2::kRecipeShaped);
+    localSet(out, 3);
+    probe(out, kProbeRecipe, "s_recipe");
+
+    // ---- the world ----
+    pushI32(out, 3);
+    pushI32(out, 70);
+    pushI32(out, 5);
+    text(out, kGold, "minecraft:gold_block");
+    call(out, call2::kWorldSetBlock);
+    localSet(out, 3);
+    probe(out, kProbeWorld, "s_world");
+    pushI32(out, 0);
+    pushI32(out, 64);
+    pushI32(out, 0);
+    pushI32(out, 1);
+    pushI32(out, 64);
+    pushI32(out, 1);
+    text(out, kGold, "minecraft:gold_block");
+    pushI32(out, 0);  // replace
+    pushI32(out, 0);
+    pushI32(out, 0);
+    call(out, call2::kWorldFill);
+    localSet(out, 3);
+    probe(out, kProbeFill, "s_fill");
+    pushI32(out, 1);
+    pushI32(out, 2);
+    pushI32(out, 3);
+    call(out, call2::kWorldLight);
+    localSet(out, 3);
+    probe(out, kProbeLight, "s_light");
+    pushI32(out, 1);
+    pushI32(out, 2);
+    pushI32(out, 3);
+    pushI32(out, static_cast<std::int32_t>(kBuffer));
+    pushI32(out, 64);
+    callDrop(out, call2::kWorldBiome);
+    pushF32(out, 0.0f);  // a ray down +z, five blocks
+    pushF32(out, 0.0f);
+    pushF32(out, 0.0f);
+    pushF32(out, 0.0f);
+    pushF32(out, 0.0f);
+    pushF32(out, 1.0f);
+    pushF32(out, 5.0f);
+    pushI32(out, static_cast<std::int32_t>(kRayNumbers));
+    pushI32(out, static_cast<std::int32_t>(kBuffer));
+    pushI32(out, 64);
+    callDrop(out, call2::kWorldRaycast);
+    // A buffer outside the module's memory: the answer is kErrRange, and nothing is written anywhere.
+    pushI32(out, 0);
+    pushI32(out, 0);
+    pushI32(out, 0);
+    pushI32(out, 0x7FFFFFF0);
+    pushI32(out, 64);
+    call(out, call2::kWorldBlockState);
+    localSet(out, 3);
+    probe(out, kProbeBadPointer, "s_badptr");
+
+    // ---- the player ----
+    // A read whose answer is an f32: it is left on the stack for config_set_number to take as its value (the host function answers in the value's own
+    // type, so an f32 result is what the module has to declare for it).
+    pushI32(out, static_cast<std::int32_t>(kProbeHealth));
+    pushI32(out, 8);  // "s_health"
+    pushI32(out, falcon::wasm::kPlayerHealth);
+    call(out, call2::kPlayerNumber);
+    callDrop(out, call2::kConfig);
+    pushI32(out, falcon::wasm::kPlayerHealth);
+    pushF32(out, 15.0f);
+    call(out, call2::kPlayerSetNumber);
+    localSet(out, 3);
+    probe(out, kProbePlayer, "s_player");
+    pushI32(out, 0);  // the first hotbar slot
+    pushI32(out, static_cast<std::int32_t>(kRayNumbers));  // the count goes here
+    pushI32(out, static_cast<std::int32_t>(kItemId));      // and the item's id here
+    pushI32(out, 64);
+    callDrop(out, call2::kPlayerSlot);
+    text(out, kTorch, "minecraft:torch");
+    pushI32(out, 5);
+    callDrop(out, call2::kPlayerGive);
+
+    // ---- what the mod keeps in the world ----
+    text(out, kDataKey, "k");
+    text(out, kDataValue, "v");
+    call(out, call2::kDataSet);
+    localSet(out, 3);
+    probe(out, kProbeData, "s_data");
+    text(out, kDataKey, "k");
+    pushI32(out, static_cast<std::int32_t>(kBuffer));
+    pushI32(out, 64);
+    call(out, call2::kDataGet);
+    localSet(out, 3);
+    probe(out, kProbeGet, "s_getlen");
+    text(out, kDataKey, "k");
+    call(out, call2::kDataRemove);
+    localSet(out, 3);
+    probe(out, kProbeRemove, "s_remove");
+
+    // ---- a real entity of its own: spawned, given a model of its own boxes, moved, hurt, taken away ----
+    text(out, kType, "blob");
+    pushF32(out, 1.0f);
+    pushF32(out, 70.0f);
+    pushF32(out, 2.0f);
+    pushI32(out, 7);  // its tag
+    call(out, call2::kEntitySpawn);
+    localSet(out, 4);
+    probeLocal(out, kProbeEntity, "s_entity", 4);
+    localGet(out, 4);
+    pushI32(out, falcon::wasm::kEntityModelCustom);
+    pushI32(out, 0);
+    pushI32(out, 0);
+    callDrop(out, call2::kEntitySetModel);
+    localGet(out, 4);
+    pushI32(out, 1);  // the picture of its model
+    text(out, kTexture, "minecraft:textures/block/quartz_block_side.png");
+    callDrop(out, call2::kEntitySetText);
+    localGet(out, 4);
+    pushI32(out, 0);
+    pushI32(out, static_cast<std::int32_t>(kPartRecord));
+    pushI32(out, 80);
+    callDrop(out, call2::kEntityModelPart);
+    localGet(out, 4);
+    pushF32(out, 3.0f);
+    pushF32(out, 70.0f);
+    pushF32(out, 4.0f);
+    callDrop(out, call2::kEntityMove);
+    pushI32(out, static_cast<std::int32_t>(kProbeEntityHealth));
+    pushI32(out, 5);  // "s_ehp"
+    localGet(out, 4);
+    pushI32(out, falcon::wasm::kEntityHealth);
+    call(out, call2::kEntityNumber);
+    callDrop(out, call2::kConfig);
+    localGet(out, 4);
+    pushF32(out, 2.0f);
+    pushI32(out, falcon::wasm::kDamagePlayer);
+    call(out, call2::kEntityHurt);
+    localSet(out, 3);
+    probe(out, kProbeHurt, "s_ehurt");
+    localGet(out, 4);
+    call(out, call2::kEntityRemove);
+    localSet(out, 3);
+
+    // ---- an emitter: made, moved, taken away ----
+    text(out, kFlame, "flame");
+    pushI32(out, static_cast<std::int32_t>(kEmitterRecord));
+    pushI32(out, 164);
+    call(out, call2::kEmitterAdd);
+    localSet(out, 4);
+    probeLocal(out, kProbeEmitter, "s_emit", 4);
+    localGet(out, 4);
+    pushF32(out, 1.0f);
+    pushF32(out, 70.0f);
+    pushF32(out, 2.0f);
+    callDrop(out, call2::kEmitterMove);
+    localGet(out, 4);
+    callDrop(out, call2::kEmitterRemove);
+
+    endBlock(out);
+    pushI32(out, 0);
+    out.push_back(0x0B);
+    return out;
+}
+
+}  // namespace half2
+
+// What a recording bridge saw of the second half, and what it answers: the test's stand-in for a GameSession.
+struct BridgeLog2 {
+    int blockWrites = 0, fills = 0, breaks = 0, explosions = 0, mobSpawns = 0;
+    std::string lastState;
+    int lastLight = 0;
+    int playerWrites = 0, gives = 0, slots = 0;
+    std::map<std::string, std::string> data;
+    std::vector<wasm::ModEntitySpec> spawned, updated;
+    std::vector<std::string> movedTypes;
+    int entityHurt = 0, entityRemoves = 0, nextEntityId = 300;
+    std::vector<wasm::ModEmitterSpec> emitters;
+    int emitterRemoves = 0, nextEmitterId = 500;
+};
+
+wasm::ModBridge recordingBridge2(BridgeLog2& log) {
+    wasm::ModBridge bridge;
+    bridge.worldOpen = [] { return true; };
+    bridge.blockAt = [](int, int, int, std::string& name) {
+        name = "minecraft:stone";
+        return true;
+    };
+    bridge.blockState = [&log](int, int, int, std::string& name) {
+        log.lastState = "minecraft:oak_stairs[facing=east]";
+        name = log.lastState;
+        return true;
+    };
+    bridge.setBlock = [&log](int, int, int, const std::string&) {
+        ++log.blockWrites;
+        return true;
+    };
+    bridge.spawnItem = [](const std::string&, int, double, double, double) { return true; };
+    bridge.chat = [](const std::string&) {};
+    bridge.playSound = [](const std::string&, float, float) {};
+    bridge.keyDown = [](int) { return false; };
+    bridge.playerNumber = [](int which) { return which == falcon::wasm::kPlayerHealth ? 20.0f : 7.0f; };
+    bridge.worldText = [](int) { return std::string("minecraft:overworld"); };
+    bridge.worldTime = [] { return std::int64_t(1200); };
+    bridge.fill = [&log](int, int, int, int, int, int, const std::string&, int, const std::string&) {
+        ++log.fills;
+        return 4;
+    };
+    bridge.breakBlock = [&log](int, int, int) {
+        ++log.breaks;
+        return true;
+    };
+    bridge.explode = [&log](double, double, double, float, bool) {
+        ++log.explosions;
+        return 3;
+    };
+    bridge.spawnMob = [&log](const std::string&, double, double, double) {
+        ++log.mobSpawns;
+        return 91;
+    };
+    bridge.light = [&log](int, int, int, int& sky, int& block) {
+        sky = 12;
+        block = 5;
+        log.lastLight = (sky << 8) | block;
+        return true;
+    };
+    bridge.biome = [](int, int, int, std::string& name) {
+        name = "minecraft:plains";
+        return true;
+    };
+    bridge.topAt = [](int, int) { return 71; };
+    bridge.raycast = [](const std::array<double, 3>&, const std::array<double, 3>&, double, wasm::ModWorldHit& hit) {
+        hit.x = 1;
+        hit.y = 2;
+        hit.z = 3;
+        hit.face = 4;
+        hit.distance = 1.5;
+        hit.place = {1, 3, 3};
+        hit.block = "minecraft:gold_block";
+        return true;
+    };
+    bridge.dimensionLoaded = [](int which) { return which == 0; };
+    bridge.setPlayerNumber = [&log](int, float) {
+        ++log.playerWrites;
+        return true;
+    };
+    bridge.addExperience = [](int) { return true; };
+    bridge.teleport = [](double, double, double, bool, float, float) { return true; };
+    bridge.setVelocity = [](double, double, double) { return true; };
+    bridge.playerSlot = [&log](int slot, std::string& item, int& count) {
+        ++log.slots;
+        if (slot != 0) return 0;
+        item = "minecraft:stone";
+        count = 3;
+        return 1;
+    };
+    bridge.countItem = [](const std::string&) { return 5; };
+    bridge.giveItem = [&log](const std::string&, int count) {
+        ++log.gives;
+        return count;
+    };
+    bridge.takeItem = [](const std::string&, int count) { return count; };
+    bridge.setSlot = [](int, const std::string&, int) { return true; };
+    bridge.dataGet = [&log](const std::string& mod, const std::string& key, std::string& value) {
+        const auto it = log.data.find(mod + "/" + key);
+        if (it == log.data.end()) return false;
+        value = it->second;
+        return true;
+    };
+    bridge.dataSet = [&log](const std::string& mod, const std::string& key, const std::string& value) {
+        log.data[mod + "/" + key] = value;
+        return wasm::kOk;
+    };
+    bridge.dataRemove = [&log](const std::string& mod, const std::string& key) { return log.data.erase(mod + "/" + key) != 0; };
+    bridge.dataKeys = [&log](const std::string& mod) {
+        std::vector<std::string> keys;
+        for (const auto& entry : log.data) {
+            if (entry.first.rfind(mod + "/", 0) == 0) keys.push_back(entry.first.substr(mod.size() + 1));
+        }
+        return keys;
+    };
+    bridge.spawnEntity = [&log](const std::string&, const wasm::ModEntitySpec& spec) {
+        log.spawned.push_back(spec);
+        return log.nextEntityId++;
+    };
+    bridge.updateEntity = [&log](int, const wasm::ModEntitySpec& spec) {
+        log.updated.push_back(spec);
+        return true;
+    };
+    bridge.moveEntity = [&log](int, double, double, double) {
+        log.movedTypes.push_back("moved");
+        return true;
+    };
+    bridge.removeEntity = [&log](int) {
+        ++log.entityRemoves;
+        return true;
+    };
+    bridge.entityNumber = [](int, int which) { return which == falcon::wasm::kEntityHealth ? 17.0f : 0.0f; };
+    bridge.setEntityNumber = [](int, int, float) { return true; };
+    bridge.setEntityFlag = [](int, int, bool) { return true; };
+    bridge.hurtEntity = [&log](int, float amount, int source) {
+        ++log.entityHurt;
+        return amount > 0.0f && source >= 0;
+    };
+    bridge.validEntity = [](int) { return true; };
+    bridge.addEmitter = [&log](const wasm::ModEmitterSpec& spec) {
+        log.emitters.push_back(spec);
+        return static_cast<std::uint32_t>(log.nextEmitterId++);
+    };
+    bridge.updateEmitter = [](std::uint32_t, const wasm::ModEmitterSpec&) { return true; };
+    bridge.moveEmitter = [](std::uint32_t, double, double, double) { return true; };
+    bridge.removeEmitter = [&log](std::uint32_t) {
+        ++log.emitterRemoves;
+        return true;
+    };
+    return bridge;
+}
+
+const char* const kSecondHalfManifest = R"({"id":"halves","name":"The Second Half","version":"2.0.0","api_version":2,
+    "permissions":["events","registry","world","player","storage","entities","particles"]})";
+// The same module, allowed to keep settings and to hear events and nothing else: every group of version 2 refuses it, and it is not trapped for asking.
+const char* const kRefusedManifest = R"({"id":"halfrefused","name":"Refused","version":"2.0.0","api_version":2,"permissions":["events","storage"]})";
+
+// The value one of the module's settings ended at (it writes them with config_set_number).
+double settingOf(const nlohmann::json& settings, const char* key) {
+    const auto all = settings.find("settings");
+    if (all == settings.end() || !all->is_object()) return 0.0;
+    const auto it = all->find(key);
+    return it == all->end() || !it->is_object() ? 0.0 : it->value("number", 0.0);
+}
+
+void testSecondHalf() {
+    using namespace falcon::wasm;
+    if (!Runtime::compiledIn()) {
+        std::printf("mods wasm: no WebAssembly runtime in this build, the version 2 tests are skipped\n");
+        return;
+    }
+    const fs::path root = fs::temp_directory_path() / "falcon-wasm-tests-half";
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+    fs::create_directories(root / "all" / "mods", ignored);
+    fs::create_directories(root / "none" / "mods", ignored);
+    writeFile(root / "all" / "mods" / "halves.wasm", buildModule(kSecondHalfManifest, half2::body(), half2::imports(), true, false, half2::data(), 2));
+    writeFile(root / "none" / "mods" / "halfrefused.wasm", buildModule(kRefusedManifest, half2::body(), half2::imports(), true, false, half2::data(), 2));
+
+    // ---- a mod that asked for everything the second half needs ----
+    BridgeLog2 log;
+    ModHost host({root / "all" / "mods"}, root / "all" / "config");
+    host.scan();
+    CHECK(host.find("halves") != nullptr && host.find("halves")->state == ModState::Loaded);
+    host.setBridge(recordingBridge2(log));
+    host.tick();  // (the bridge says a world is open: kEventWorldLoad runs the module)
+
+    // The block and the item it defined, with the fields the records carry.
+    const std::vector<ModBlockDef> blocks = host.blocks();
+    CHECK(blocks.size() == 1);
+    if (!blocks.empty()) {
+        const ModBlockDef& block = blocks[0];
+        CHECK(block.id == "halves:ruby_block" && block.hardness == 2.0f && block.resistance == 3.0f && block.light == 7);
+        CHECK(block.requiresTool && block.flammable && block.ticksEveryTick && block.collision);
+        CHECK(block.toolClass == 1 && block.toolTier == 5 && block.dropKind == 2 && block.igniteOdds == 5 && block.burnOdds == 20 && block.containerSlots == 27);
+        CHECK(block.sound == "amethyst_block");
+        CHECK(block.drops.size() == 1 && block.drops[0].item == "minecraft:diamond" && block.drops[0].min == 1 && block.drops[0].max == 3 && block.drops[0].chance == 0.5f);
+    }
+    const std::vector<ModItemDef> items = host.items();
+    CHECK(items.size() == 1);
+    if (!items.empty()) {
+        const ModItemDef& item = items[0];
+        CHECK(item.id == "halves:ruby" && item.maxStack == 16 && item.maxDamage == 250 && item.rarity == 1);
+        CHECK(item.isTool && item.consumable && item.fireResistant && item.glint == false);
+        CHECK(item.attackDamageBonus == 6.0f && item.attackSpeedBonus == -2.4f && item.armor == 3.0f && item.armorSlot == 3 && item.equipSlot == 6);
+        CHECK(item.fuelBurnTicks == 1600 && item.foodNutrition == 6 && item.foodSaturation == 9.6f && item.useRemainder == "minecraft:bowl");
+        CHECK(item.blockId.empty());  // (the record said -1: it is not a block item)
+    }
+
+    // The four recipes, and a fifth that was refused.
+    const ModRecipes recipes = host.recipes();
+    CHECK(recipes.shaped.size() == 1 && recipes.shapeless.size() == 1 && recipes.cooking.size() == 1 && recipes.brewing.size() == 1);
+    if (recipes.shaped.size() == 1) {
+        const ModShapedRecipeDef& shaped = recipes.shaped[0];
+        CHECK(shaped.result == "minecraft:torch" && shaped.count == 3);
+        CHECK(shaped.pattern == std::vector<std::string>{"RR"});
+        CHECK(shaped.key.size() == 1 && shaped.key[0].first == 'R' && shaped.key[0].second == std::vector<std::string>{"minecraft:redstone"});
+        CHECK(shaped.name.rfind("halves:", 0) == 0);
+    }
+    if (recipes.cooking.size() == 1) {
+        CHECK(recipes.cooking[0].kind == 0 && recipes.cooking[0].cookingTime == 200 && recipes.cooking[0].experience > 0.69f && recipes.cooking[0].result == "minecraft:iron_ingot");
+    }
+    if (recipes.brewing.size() == 1) {
+        CHECK(recipes.brewing[0].inputPotion == "water" && recipes.brewing[0].outputPotion == "strength" && recipes.brewing[0].reagent == std::vector<std::string>{"minecraft:redstone"});
+    }
+
+    // The world: the write reached it, the fill did, and the queries answered.
+    CHECK(log.blockWrites == 1 && log.fills == 1);
+    CHECK(log.lastLight == ((12 << 8) | 5));  // (world_light answers the two lights as one number)
+
+    // The player: one write, one give, and the inventory read.
+    CHECK(log.playerWrites == 1 && log.gives == 1 && log.slots == 1);
+
+    // The storage: the value went in, was read back and was taken out again.
+    CHECK(log.data.size() == 1 || log.data.empty());  // (the module removed the key again)
+
+    // The entity: spawned, then given a model of its own boxes, moved, hurt and taken away. What it shows arrives as an edit (the whole spec is sent again
+    // each time), so the model is what the last edit carries - the spawn only says what it is called and where it stands.
+    CHECK(log.spawned.size() == 1 && log.updated.size() == 3);  // (its model, its picture, its one box)
+    if (!log.spawned.empty()) {
+        CHECK(log.spawned[0].type == "blob" && log.spawned[0].tag == 7 && log.spawned[0].x == 1.0 && log.spawned[0].y == 70.0);
+    }
+    if (!log.updated.empty()) {
+        const wasm::ModEntitySpec& spec = log.updated.back();
+        CHECK(spec.modelKind == kEntityModelCustom && spec.texture == "minecraft:textures/block/quartz_block_side.png");
+        CHECK(spec.parts.size() == 1 && spec.parts[0].size[1] == 24.0f && spec.parts[0].tint[1] == 0.7f);
+    }
+    CHECK(log.entityHurt == 1 && log.entityRemoves == 1);
+
+    // The emitter: one made (a ring of flame that spins) and one taken away.
+    CHECK(log.emitters.size() == 1);
+    if (!log.emitters.empty()) {
+        CHECK(log.emitters[0].name == "flame" && log.emitters[0].shape == kEmitterRing && log.emitters[0].motion == kMotionOrbit);
+        CHECK(log.emitters[0].rate == 10.0f && log.emitters[0].radius == 1.5 && log.emitters[0].duration == 30.0 && log.emitters[0].layer == -1);
+    }
+    CHECK(log.emitterRemoves == 1);
+
+    // The answers the module wrote into its own settings: the bad recipe name and the bad pointer were refused with a status, the rest went through.
+    {
+        std::ifstream settingsFile(root / "all" / "config" / "halves.json");
+        const nlohmann::json settings = nlohmann::json::parse(settingsFile, nullptr, false);
+        CHECK(settings.is_object());
+        CHECK(settingOf(settings, "s_recipe") == static_cast<double>(kErrInvalid));
+        CHECK(settingOf(settings, "s_badptr") == static_cast<double>(kErrRange));
+        CHECK(settingOf(settings, "s_world") == static_cast<double>(kOk));
+        CHECK(settingOf(settings, "s_fill") == 4.0);       // (four blocks: what the bridge said it changed)
+        CHECK(settingOf(settings, "s_light") == 3077.0);   // (12 << 8) | 5
+        CHECK(settingOf(settings, "s_entity") == 300.0);   // (the id the bridge handed out)
+        CHECK(settingOf(settings, "s_player") == static_cast<double>(kOk));
+        CHECK(settingOf(settings, "s_data") == static_cast<double>(kOk));
+        CHECK(settingOf(settings, "s_getlen") == 1.0);     // ("v": one byte came back)
+        CHECK(settingOf(settings, "s_remove") == 1.0);     // (there was one to remove)
+        CHECK(settingOf(settings, "s_emit") == 500.0);     // (the emitter's id)
+        CHECK(settingOf(settings, "s_ehurt") == 1.0);      // (the blow counted)
+        CHECK(settingOf(settings, "s_health") == 20.0);    // (a player read: what the bridge answers for the health)
+        CHECK(settingOf(settings, "s_ehp") == 17.0);       // (an entity read: the health the bridge answers with)
+    }
+
+    // ---- a mod that asked for none of the groups: every one of them is refused with kErrPermission, and it is not trapped for asking ----
+    BridgeLog2 refused;
+    ModHost denied({root / "none" / "mods"}, root / "none" / "config");
+    denied.scan();
+    CHECK(denied.find("halfrefused") != nullptr && denied.find("halfrefused")->state == ModState::Loaded);
+    denied.setBridge(recordingBridge2(refused));
+    denied.tick();
+    CHECK(denied.find("halfrefused")->state == ModState::Loaded);  // (a refusal is a status, not a trap)
+    CHECK(denied.blocks().empty() && denied.items().empty() && denied.recipes().empty());  // (the registry group)
+    CHECK(refused.blockWrites == 0 && refused.fills == 0 && refused.breaks == 0 && refused.mobSpawns == 0);  // (the world group)
+    CHECK(refused.playerWrites == 0 && refused.gives == 0 && refused.slots == 0);                            // (the player group)
+    CHECK(refused.spawned.empty() && refused.updated.empty() && refused.entityHurt == 0);                     // (the entities group)
+    CHECK(refused.emitters.empty());                                                                         // (the particles group)
+    {
+        std::ifstream settingsFile(root / "none" / "config" / "halfrefused.json");
+        const nlohmann::json settings = nlohmann::json::parse(settingsFile, nullptr, false);
+        CHECK(settings.is_object());
+        CHECK(settingOf(settings, "s_world") == static_cast<double>(kErrPermission));
+        CHECK(settingOf(settings, "s_player") == static_cast<double>(kErrPermission));
+        CHECK(settingOf(settings, "s_entity") == static_cast<double>(kErrPermission));
+        CHECK(settingOf(settings, "s_emit") == static_cast<double>(kErrPermission));
+        CHECK(settingOf(settings, "s_recipe") == static_cast<double>(kErrPermission));
+    }
+
+    fs::remove_all(root, ignored);
+}
+
 // ---- the manifest -------------------------------------------------------------------------------------------------------------------
 
 void testManifest() {
@@ -876,8 +1586,234 @@ void testNewSystems() {
     fs::remove_all(root, ignored);
 }
 
-// ---- the module the end-to-end capture used (FALCON_WASM_DEMO) --------------------------------------------------------------------------
+// ---- the module the version 2 capture used (FALCON_WASM_DEMO2) -------------------------------------------------------------------------
+// A mod that registers a block with a recipe from kEventInit, and with a world open reads the light, stores a value in the world's own store and reads it
+// back, writes four gold blocks in the sky and spawns a mod entity with a model of its own boxes. What a hidden capture run then proves: the block and the
+// recipe in the log, the mod entity and the blocks in the pixels. The strings and the records are laid out the way a C or Rust mod would put them in its
+// linear memory.
+namespace demo2 {
 
+constexpr std::uint32_t kBlockRecord = 128;   // 48 bytes
+constexpr std::uint32_t kPartRecord = 192;    // 80 bytes
+constexpr std::uint32_t kBlockName = 288;     // "ruby_block"
+constexpr std::uint32_t kSound = 320;         // "amethyst_block"
+constexpr std::uint32_t kRedstone = 352;      // "minecraft:redstone"
+constexpr std::uint32_t kTorch = 384;         // "minecraft:torch"
+constexpr std::uint32_t kBlob = 416;          // "blob"
+constexpr std::uint32_t kTexture = 448;       // "minecraft:textures/block/quartz_block_side.png"
+constexpr std::uint32_t kGold = 512;          // "minecraft:gold_block"
+constexpr std::uint32_t kDataKey = 544;       // "light"
+constexpr std::uint32_t kDataValue = 576;     // "1"
+constexpr std::uint32_t kInitLine = 592;      // "content registered"
+constexpr std::uint32_t kWorldLine = 624;     // "world ready"
+constexpr std::uint32_t kDataLine = 640;      // "data round trip ok"
+constexpr std::uint32_t kRow = 800;           // "RR"
+constexpr std::uint32_t kBuffer = 832;        // 64 bytes: the value read back
+
+std::string record(const std::vector<std::uint32_t>& words) {
+    Bytes out;
+    const auto push = [&out](std::uint32_t value) {
+        for (int byte = 0; byte < 4; ++byte) out.push_back(static_cast<std::uint8_t>((value >> (byte * 8)) & 0xFFu));
+    };
+    push(static_cast<std::uint32_t>((words.size() + 1) * 4));
+    for (const std::uint32_t word : words) push(word);
+    return std::string(out.begin(), out.end());
+}
+
+std::uint32_t bitsOf(float value) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+std::vector<Segment> data() {
+    std::vector<Segment> out{{kBlockName, "ruby_block"}, {kSound, "amethyst_block"}, {kRedstone, "minecraft:redstone"}, {kTorch, "minecraft:torch"},
+                             {kBlob, "blob"},           {kTexture, "minecraft:textures/block/quartz_block_side.png"}, {kGold, "minecraft:gold_block"},
+                             {kDataKey, "light"},       {kDataValue, "1"}, {kInitLine, "content registered"}, {kWorldLine, "world ready"},
+                             {kDataLine, "data round trip ok"}, {kRow, "RR"}};
+    // A block that needs a pickaxe of iron to drop anything, that burns, and that ticks every game tick.
+    out.push_back({kBlockRecord, record({bitsOf(3.0f), bitsOf(6.0f), 12, falcon::wasm::kBlockFlagRequiresTool | falcon::wasm::kBlockFlagFlammable,
+                                         1, 5, 0, 5, 20, 0, 0})});
+    // One box of the entity's own model: a post an eighth of a turn round, tinted orange.
+    out.push_back({kPartRecord, record({0, 0, 0, 0, bitsOf(0.7853982f), 0, bitsOf(-4.0f), bitsOf(-24.0f), bitsOf(-4.0f), bitsOf(8.0f), bitsOf(24.0f),
+                                        bitsOf(8.0f), bitsOf(1.0f), bitsOf(0.7f), bitsOf(0.4f), 0, 0, 16, 16})});
+    return out;
+}
+
+namespace idx {
+constexpr std::uint32_t kLog = 0, kBlockDefine = 1, kBlockSetText = 2, kRecipeShaped = 3, kRecipeShapedRow = 4, kRecipeShapedKey = 5, kWorldLight = 6,
+                       kWorldSetBlock = 7, kDataSet = 8, kDataGet = 9, kEntitySpawn = 10, kEntitySetModel = 11, kEntitySetText = 12,
+                       kEntityModelPart = 13, kEntitySetFlag = 14;
+}  // namespace idx
+
+std::vector<Import> imports() {
+    return {
+        {"falcon", "log", {kI32, kI32, kI32}},
+        {"falcon", "block_define", {kI32, kI32, kI32, kI32}},
+        {"falcon", "block_set_text", {kI32, kI32, kI32, kI32}},
+        {"falcon", "recipe_shaped", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "recipe_shaped_row", {kI32, kI32, kI32}},
+        {"falcon", "recipe_shaped_key", {kI32, kI32, kI32, kI32}},
+        {"falcon", "world_light", {kI32, kI32, kI32}},
+        {"falcon", "world_set_block", {kI32, kI32, kI32, kI32, kI32}},
+        {"falcon", "data_set", {kI32, kI32, kI32, kI32}},
+        {"falcon", "data_get", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_spawn", {kI32, kI32, kF32, kF32, kF32, kI32}},
+        {"falcon", "entity_set_model", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_set_text", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_model_part", {kI32, kI32, kI32, kI32}},
+        {"falcon", "entity_set_flag", {kI32, kI32, kI32}},
+    };
+}
+
+void text(Bytes& body, std::uint32_t at, const char* value) {
+    pushI32(body, static_cast<std::int32_t>(at));
+    pushI32(body, static_cast<std::int32_t>(std::strlen(value)));
+}
+
+Bytes body() {
+    Bytes out;
+    // kEventInit: the block and its recipe (they land in the tables when a world is opened).
+    localGet(out, 0);
+    pushI32(out, 0);
+    out.push_back(0x46);  // i32.eq
+    ifVoid(out);
+    pushI32(out, 0);  // info
+    text(out, kInitLine, "content registered");
+    callDrop(out, idx::kLog);
+    pushI32(out, static_cast<std::int32_t>(kBlockRecord));
+    pushI32(out, 48);
+    text(out, kBlockName, "ruby_block");
+    call(out, idx::kBlockDefine);
+    localSet(out, 3);
+    localGet(out, 3);
+    pushI32(out, 0);  // the sound set
+    text(out, kSound, "amethyst_block");
+    callDrop(out, idx::kBlockSetText);
+    text(out, kTorch, "minecraft:torch");
+    pushI32(out, 4);  // four from one craft
+    pushI32(out, 0);
+    pushI32(out, 0);
+    call(out, idx::kRecipeShaped);
+    localSet(out, 4);
+    localGet(out, 4);
+    text(out, kRow, "RR");
+    callDrop(out, idx::kRecipeShapedRow);
+    localGet(out, 4);
+    pushI32(out, 'R');
+    text(out, kRedstone, "minecraft:redstone");
+    callDrop(out, idx::kRecipeShapedKey);
+    endBlock(out);
+
+    // kEventWorldLoad: the light, the world's store, four blocks in the sky and an entity with a model of its own.
+    localGet(out, 0);
+    pushI32(out, 3);
+    out.push_back(0x46);
+    ifVoid(out);
+    pushI32(out, 0);
+    pushI32(out, 100);
+    pushI32(out, 0);
+    call(out, idx::kWorldLight);
+    localSet(out, 3);
+    text(out, kDataKey, "light");
+    text(out, kDataValue, "1");
+    callDrop(out, idx::kDataSet);  // (a value kept in the world's own save)
+    text(out, kDataKey, "light");
+    pushI32(out, static_cast<std::int32_t>(kBuffer));
+    pushI32(out, 64);
+    call(out, idx::kDataGet);
+    localSet(out, 4);
+    localGet(out, 4);
+    pushI32(out, 1);
+    out.push_back(0x46);  // i32.eq: one byte came back
+    ifVoid(out);
+    pushI32(out, 0);
+    text(out, kDataLine, "data round trip ok");
+    callDrop(out, idx::kLog);
+    endBlock(out);
+    for (int i = 0; i < 4; ++i) {  // a 2 x 2 of gold at the camera's own height, six blocks ahead of it
+        pushI32(out, i % 2);
+        pushI32(out, 100 + i / 2);
+        pushI32(out, 0);
+        text(out, kGold, "minecraft:gold_block");
+        callDrop(out, idx::kWorldSetBlock);
+    }
+    text(out, kBlob, "blob");
+    pushF32(out, 1.2f);
+    pushF32(out, 100.0f);
+    pushF32(out, -2.0f);
+    pushI32(out, 3);  // its tag
+    call(out, idx::kEntitySpawn);
+    localSet(out, 3);
+    localGet(out, 3);
+    pushI32(out, 3);  // a model of its own boxes
+    pushI32(out, 0);
+    pushI32(out, 0);
+    callDrop(out, idx::kEntitySetModel);
+    localGet(out, 3);
+    pushI32(out, 1);  // its picture
+    text(out, kTexture, "minecraft:textures/block/quartz_block_side.png");
+    callDrop(out, idx::kEntitySetText);
+    localGet(out, 3);
+    pushI32(out, 0);
+    pushI32(out, static_cast<std::int32_t>(kPartRecord));
+    pushI32(out, 80);
+    callDrop(out, idx::kEntityModelPart);
+    localGet(out, 3);
+    pushI32(out, falcon::wasm::kEntityFlagNoGravity);
+    pushI32(out, 1);
+    callDrop(out, idx::kEntitySetFlag);
+    pushI32(out, 0);
+    text(out, kWorldLine, "world ready");
+    callDrop(out, idx::kLog);
+    endBlock(out);
+
+    pushI32(out, 0);
+    out.push_back(0x0B);
+    return out;
+}
+
+}  // namespace demo2
+
+// FALCON_WASM_DEMO2=<dir> writes that module into <dir> as artifact.wasm: the version 2 capture's mod, built from the same bytes as everything else here.
+void writeSecondHalfDemo() {
+    const char* into = std::getenv("FALCON_WASM_DEMO2");
+    if (into == nullptr || into[0] == '\0') return;
+    const fs::path folder = fs::path(into);
+    const char* const manifest = R"({"id":"artifact","name":"Artifact","version":"2.0.0","author":"Falcon","api_version":2,
+        "description":"A block with a recipe, four blocks in the sky, an entity of its own and a value kept in the world.","permissions":["events","registry","world","storage","entities"]})";
+    writeFile(folder / "artifact.wasm", buildModule(manifest, demo2::body(), demo2::imports(), true, false, demo2::data(), 2));
+    std::printf("mods wasm: wrote %s\n", (folder / "artifact.wasm").string().c_str());
+}
+
+// The module the end-to-end capture uses is loaded here as well, through a recording bridge: the capture is worth nothing if the .wasm it drops in a mods
+// folder is not the one the API's own tests check.
+void testCaptureModule() {
+    using namespace falcon::wasm;
+    if (!Runtime::compiledIn()) return;
+    const fs::path root = fs::temp_directory_path() / "falcon-wasm-tests-capture";
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+    writeFile(root / "mods" / "artifact.wasm",
+              buildModule(R"({"id":"artifact","api_version":2,"permissions":["events","registry","world","storage","entities"]})", demo2::body(),
+                          demo2::imports(), true, false, demo2::data(), 2));
+    BridgeLog2 log;
+    ModHost host({root / "mods"}, root / "config");
+    host.scan();
+    const ModEntry* found = host.find("artifact");
+    std::printf("capture module: %s\n", found == nullptr ? "not found" : found->state == ModState::Loaded ? "loaded" : found->reason.c_str());
+    CHECK(found != nullptr && found->state == ModState::Loaded);
+    host.setBridge(recordingBridge2(log));
+    host.tick();
+    CHECK(host.blocks().size() == 1 && host.blocks()[0].id == "artifact:ruby_block");
+    CHECK(host.recipes().shaped.size() == 1 && host.recipes().shaped[0].result == "minecraft:torch");
+    CHECK(log.blockWrites == 4);  // (the four gold blocks)
+    CHECK(log.spawned.size() == 1);
+    CHECK(log.emitters.empty());  // (the capture module makes none)
+    fs::remove_all(root, ignored);
+}
+
+// ---- the module the end-to-end capture used (FALCON_WASM_DEMO) --------------------------------------------------------------------------
 const char* const kDemoManifest = R"({"id":"blackhole","name":"Blackhole","version":"1.0.0","author":"Falcon",
     "description":"A boss bar, a title, a particle vortex and forty blocks being pulled in.","api_version":1,
     "permissions":["events","displays","particles","overlays"]})";
@@ -1000,6 +1936,9 @@ int main() {
     testSandbox();
     testModHost();
     testNewSystems();
+    testSecondHalf();
+    testCaptureModule();
+    writeSecondHalfDemo();
     writeDemoMod();
     if (g_failures == 0) std::printf("mods (wasm) tests passed\n");
     return g_failures == 0 ? 0 : 1;

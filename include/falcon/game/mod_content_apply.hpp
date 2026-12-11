@@ -6,6 +6,7 @@
 #include "falcon/jvm/mod_runtime.hpp"
 #include "falcon/mods/wasm/mod_host.hpp"
 #include "falcon/text/language.hpp"
+#include "falcon/world/block_behaviours.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/item_registry.hpp"
 
@@ -27,11 +28,13 @@ namespace falcon {
 [[nodiscard]] std::vector<ExtraItem> modExtraItems(const wasm::ModHost* host);
 [[nodiscard]] std::vector<CreativeTabs::ExtraEntry> modCreativeEntries(const wasm::ModHost* host, const Language& language);
 [[nodiscard]] std::vector<ModKeyMapping> modKeyMappings(const wasm::ModHost* host);
+// What a .wasm mod's blocks do with themselves (what mines them, what they drop, how they burn, tick and hold items): BlockBehaviours::withModBlocks, the same
+// table the game's own block classes answer from, so a mod block is a block of the game's own kind once it is in it.
+[[nodiscard]] std::vector<ModBlockBehaviour> modBlockBehaviours(const wasm::ModHost* host);
 
-// The recipes the mods added (RecipeManager::extended, world/recipes.hpp). Each mod's host keeps a ModRegistrations record per mod and drops it when the mod is
-// unloaded; the record's recipes are what this hands the table, so a recipe goes away with its mod. Neither host captures a recipe call yet (the ABI's recipe
-// functions are the next step), so today this is the capture aid below.
-[[nodiscard]] ExtraRecipes modExtraRecipes();
+// The recipes the mods added (RecipeManager::extended, world/recipes.hpp): the .wasm mods' own (their record goes with them when one is unloaded) and the
+// capture aid's below. The recipe table is built on a background thread, so what this answers is handed to it by value.
+[[nodiscard]] ExtraRecipes modExtraRecipes(const wasm::ModHost* host);
 
 // The capture aid (FALCON_MOD_DEMO=1): what one example mod registers - an item with a diamond's durability and a pickaxe's rules, a food, a block that gives off
 // light, and one recipe of each kind over them and over the game's own things - in the record shape a mod's host keeps. Null unless the variable is set, and nothing

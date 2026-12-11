@@ -18,20 +18,30 @@ A Falcon mod runs in an interpreter Falcon embeds (**wasm3**, MIT). WebAssembly 
 6. **Its file is checked first.** A file over 4 MiB, one that defines more than 4096 functions, one with a **start function** (it would run at load, before any check),
    or one that does not parse as WebAssembly 1.0 is refused, with the reason in the Mods screen and in the log.
 7. **Its manifest is a permission list, and it is enforced per function.** The bits are `registry`, `hud`, `keys`, `world`, `chat`, `events`, `storage`, `commands`,
-   `sound`, `particles`, `displays`, `overlays`. A mod that did not ask for `world` gets `FALCON_E_PERMISSION` from `world_block`, `world_set_block`,
-   `world_spawn_item`, `player_number` and the rest, whatever it does; a mod that did not ask for `events` is not called for the game's events at all. The
-   permissions are shown in the Mods screen, from the manifest, before the mod has run.
+   `sound`, `particles`, `displays`, `overlays`, `player`, `entities`. A mod that did not ask for `world` gets `FALCON_E_PERMISSION` from `world_block`,
+   `world_set_block`, `world_spawn_item`, `player_number` and the rest, whatever it does; a mod that did not ask for `events` is not called for the game's events at
+   all. The permissions are shown in the Mods screen, from the manifest, before the mod has run.
 
-## What the three new groups allow, and what they still refuse
+## What each group allows, and what it still refuses
 
 | Permission | What it allows | What it still cannot do |
 |---|---|---|
-| `particles` | `particles_spawn`: a named burst of the game's own particles, at a place, with a velocity, a count, a spread, a lifetime, a size and a tint | bring a particle picture of its own, spawn more than 512 in one call or 2048 in one tick, or place any at all while no world is open |
+| `registry` | `register_block`, `register_item` and the whole definitions (`block_define`, `item_define`, the calls that fill them in) and the four recipe kinds | name anything outside its own namespace, hold more than 64 blocks, 64 items or 256 recipes, or change a registration after it is made |
+| `world` | `world_block`, `world_block_state`, `world_set_block`, `world_fill`, `world_break_block`, `world_explode`, `world_spawn_mob`, `world_spawn_item`, `world_time`, `world_text`, `world_light`, `world_biome`, `world_chunk_loaded`, `world_top`, `world_raycast`, `world_dimension_loaded` | write a chunk that is not loaded or a cell outside the build height, fill more than 32768 blocks, explode with more power than four TNT, write more than 32768 blocks in one game tick, or reach a file, a chunk or a network |
+| `player` | `player_number` (from the body's numbers on), `player_set_number`, `player_add_experience`, `player_teleport`, `player_set_velocity`, and the inventory (`player_slot`, `player_count`, `player_give`, `player_take`, `player_set_slot`) | write the player of a server's world, hurt a creative or spectator one, heal a dead one, or make more than 32 writes in one game tick |
+| `storage` | the settings (`config_*`, kept in a file between runs) and the world's own store (`data_set/get/remove/keys/count`) | read a file, name a path, keep more than 64 keys or a value over 4096 bytes, or change another mod's keys (they are keyed by its id) |
+| `entities` | `entity_spawn`, the setters, `entity_hurt`, `entity_remove`, `entity_clear`, `entity_incoming_damage`, and their events | touch an entity it did not spawn, hold more than 256, spawn more than 16 in one game tick, or store a callback in the entity |
+| `particles` | `particles_spawn` (one burst) and the emitters (`emitter_add/update/move/remove/clear`) | bring a particle picture of its own, spawn more than 512 particles in one call or 2048 in one tick, keep more than 64 emitters, or place any at all while no world is open |
 | `displays` | `display_spawn_block/item/text/mod`, the setters (`display_set_*`, `display_move`, `display_remove`, `display_clear`) and the `kEventModEntityTick` event | touch a display it did not summon (an id belongs to the mod that made it), hold more than 2048 of them, or keep them across a world close |
 | `overlays` | `title_show/times/clear`, `action_bar_set/clear` and the boss bars (`bossbar_*`) | clear or retime another mod's title or action bar, touch another mod's bar (ids are namespaced `<modid>:...`), or hold more than 16 bars |
 
-The caps are not the client's only line of defence, which is why they can be generous: a refused burst or a refused display is a status in the module's own hand, and
-what does get through is bounded by the engine's own pool (16384 particles) and by the fact that a display costs one draw call.
+`world` and `storage` are the two groups that grew in API version 2 rather than being new: the world's writes and queries beyond a block read and a block write are
+still the `world` trust, and the data a mod keeps in the world is still `storage`. `player` and `entities` are new, because writing the player's health and summoning
+a thing the world ticks are heavier than looking at a block.
+
+The caps are not the client's only line of defence, which is why they can be generous: a refused burst, write, entity or recipe is a status in the module's own hand,
+and what does get through is bounded by the engine's own pool (16384 particles), by the game's own `max_block_modifications`, and by the fact that a display costs one
+draw call.
 
 ## What is not possible, and why
 
@@ -71,6 +81,15 @@ fuel metering (WAMR); it is not in this build.
 | blocks / items / keys per mod | 64 / 64 / 32 | `maxBlocks`, `maxItems`, `maxKeys` |
 | particles per call / per tick per mod | 512 / 2048 | `maxParticlesPerCall`, `maxParticlesPerTick` |
 | displays and mod entities per mod | 2048 | `maxDisplays` |
+| real mod entities per mod | 256 | `maxEntities` |
+| entity spawns in one game tick | 16 | `maxEntitySpawnsPerTick` |
+| emitters per mod / their particles a tick | 64 / 2048 | `maxEmitters`, `maxEmitterRatePerTick` |
+| recipes per mod | 256 | `maxRecipes` |
+| drops per block / tool rules and effects per item | 16 / 8 and 8 | `maxDropsPerBlock`, `maxToolRulesPerItem`, `maxConsumeEffectsPerItem` |
+| block writes in one game tick | 32768 | `maxWorldWritesPerTick` |
+| player writes in one game tick | 32 | `maxPlayerWritesPerTick` |
+| keys a mod keeps in a world / writes in one tick | 64 / 64 | `maxDataKeys`, `maxDataWritesPerTick` |
+| one value it keeps in a world | 4096 bytes | `maxDataValueBytes` |
 | boss bars per mod | 16 | `maxBossBars` |
 | all of a mod's entity ticks in one game tick | 4 ms, together | `entityTickBudgetMillis` |
 | one setting's text | 4096 bytes | `maxConfigValueBytes` |

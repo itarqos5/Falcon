@@ -38,6 +38,8 @@ struct ModEntry {
     std::uint32_t memoryPages = 0;  // linear memory it declares
     std::size_t blocks = 0, items = 0, keys = 0;  // what it registered
     std::size_t displays = 0;                     // the displays and mod entities it has in the world now
+    std::size_t entities = 0;                     // its real mod entities (the `entities` permission)
+    std::size_t recipes = 0, emitters = 0;        // what it added to the recipe table, and the emitters it is running
     double initMillis = 0.0;
     double tickMillis = 0.0;  // a running average of the last second, so a slow mod can be seen
 };
@@ -83,6 +85,71 @@ struct ModParticleBurst {
     bool fullBright = false;
 };
 
+// One box of a mod's own model, as the record entity_model_part takes it (ModModelPart, world/mod_entity.hpp): the game's own model space, 1/16 of a block
+// to the unit, y downwards, the feet at y = 24. Kept here rather than shared with that header because a mod's side of the boundary is numbers in a struct.
+struct ModEntityPart {
+    std::string name;
+    std::array<float, 3> pivot{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> rotation{0.0f, 0.0f, 0.0f};  // radians about x, then y, then z
+    std::array<float, 3> origin{-2.0f, 0.0f, -2.0f};
+    std::array<float, 3> size{4.0f, 24.0f, 4.0f};
+    std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
+    std::array<float, 2> uv{0.0f, 0.0f};
+    std::array<float, 2> textureSize{64.0f, 64.0f};
+};
+
+// A real mod entity (ModEntity, world/mod_entity.hpp) as a mod asks for one: what it is called, what it shows, where it stands and how it behaves. The
+// client builds the entity from this and owns it from then on (set the numbers with the entity calls, not here).
+struct ModEntitySpec {
+    std::string type;  // the mod's own name for what it is ("blob"): it comes back in kTextEntity, and it is what the save keeps
+    int tag = 0;       // the mod's own number, in every event of it
+    double x = 0.0, y = 0.0, z = 0.0;
+    float yaw = 0.0f, pitch = 0.0f;
+    float width = 0.6f, height = 1.8f, scale = 1.0f;
+    float health = 20.0f, maxHealth = 20.0f;
+    int lifetime = -1;
+    float gravity = 0.08f, drag = 0.91f;
+    bool glowing = false, noGravity = false, noCollision = false, persistent = false;
+    int modelKind = kEntityModelNone;  // EntityModelKindNumber
+    std::string name;                  // the item or block id of an item or block model
+    std::string texture;               // the picture of a model of the mod's own boxes
+    std::vector<ModEntityPart> parts;
+};
+
+// The place an emitter is, what it makes and how (EmitterSpec, render/particle_emitters.hpp), in the numbers and strings the ABI carries.
+struct ModEmitterSpec {
+    std::string name = "flame";
+    int layer = -1;
+    int shape = kEmitterPoint, motion = kMotionOutward, anchor = kAnchorWorld;
+    double x = 0.0, y = 0.0, z = 0.0;
+    std::array<double, 3> axis{0.0, 1.0, 0.0};
+    double radius = 0.5, length = 1.0;
+    std::array<double, 3> halfExtents{0.5, 0.5, 0.5};
+    std::array<double, 3> velocity{0.0, 0.0, 0.0};
+    float rate = 10.0f;
+    float speedMin = 0.05f, speedMax = 0.1f;
+    float spread = 0.0f;
+    float lifetimeMin = 0.5f, lifetimeMax = 1.0f;
+    float sizeMin = 0.1f, sizeMax = 0.1f;
+    std::array<float, 3> colour{1.0f, 1.0f, 1.0f}, colourEnd{1.0f, 1.0f, 1.0f};
+    float alpha = 1.0f;
+    bool fullBright = false, collide = false;
+    float gravity = 0.04f, drag = 0.98f, groundDrag = 0.7f, bounce = 0.0f, pull = 0.0f;
+    int sizeCurve = kCurveConstant, alphaCurve = kCurveConstant;
+    int blend = kBlendAlpha, facing = kFacingBillboard;
+    double duration = 10.0;
+};
+
+// What a ray through the world met (ModRayHit, world/mod_world.hpp), in numbers: the cell, the face it was hit on, how far along the line, and the cell a
+// block put against that face would go in.
+struct ModWorldHit {
+    int x = 0, y = 0, z = 0;
+    int face = 0;
+    double distance = 0.0;
+    std::array<int, 3> place{};
+    std::string block;
+};
+
 // What a mod may reach of the game. The client fills this in while a world is open and clears it when the world closes; an entry that is not set answers
 // kErrUnavailable. A mod only ever passes numbers and strings across: it never sees a Falcon object, and every call of these lands on the game thread.
 struct ModBridge {
@@ -96,6 +163,59 @@ struct ModBridge {
     std::function<std::string(int which)> worldText;  // WorldText (api.hpp)
     std::function<std::int64_t()> worldTime;       // the day's tick count
     std::function<bool()> worldOpen;
+
+    // ---- the world, version 2 (the `world` permission: these need it as much as the lines above) ----
+    // The block and its properties, as the world describes it: "minecraft:oak_stairs[facing=east,half=top]" (ModWorld::describeBlock).
+    std::function<bool(int x, int y, int z, std::string& block)> blockState;
+    // ModWorld::fill: how many blocks it changed, or a negative Status (kErrFull for a box over the cap, kErrInvalid for a block the game does not have).
+    std::function<int(int x0, int y0, int z0, int x1, int y1, int z1, const std::string& state, int mode, const std::string& filter)> fill;
+    std::function<bool(int x, int y, int z)> breakBlock;
+    std::function<int(double x, double y, double z, float power, bool fire)> explode;  // the blocks it destroyed, -1 when there is no physics
+    std::function<int(const std::string& type, double x, double y, double z)> spawnMob;  // the mob's id, 0 for one this world has not
+    std::function<bool(int x, int y, int z, int& sky, int& block)> light;
+    std::function<bool(int x, int y, int z, std::string& name)> biome;
+    std::function<int(int x, int z)> topAt;  // the highest block of a column that is not air
+    std::function<bool(const std::array<double, 3>& origin, const std::array<double, 3>& direction, double reach, ModWorldHit& hit)> raycast;
+    std::function<bool(int which)> dimensionLoaded;
+
+    // ---- the player, version 2 (the `player` permission) ----
+    // The numbers PlayerNumber from kPlayerMaxHealth on may be written with this one: health, food, saturation, the game type and the selected slot.
+    std::function<bool(int which, float value)> setPlayerNumber;
+    std::function<bool(int points)> addExperience;
+    std::function<bool(double x, double y, double z, bool turn, float yaw, float pitch)> teleport;
+    std::function<bool(double vx, double vy, double vz)> setVelocity;
+    // What a slot of the inventory holds (0-8 the hotbar, 9-35 the rest, 36-39 the armour, 40 the off hand): 0 for an empty one, -1 for a slot that is not
+    // there, 1 with `item` and `count` filled in.
+    std::function<int(int slot, std::string& item, int& count)> playerSlot;
+    std::function<int(const std::string& item)> countItem;
+    std::function<int(const std::string& item, int count)> giveItem;  // how much of it went in
+    std::function<int(const std::string& item, int count)> takeItem;  // how much of it was taken
+    std::function<bool(int slot, const std::string& item, int count)> setSlot;  // (an empty item empties the slot)
+
+    // ---- the data a mod keeps in the world that is open (the `storage` permission), keyed by the mod's own id ----
+    std::function<bool(const std::string& mod, const std::string& key, std::string& value)> dataGet;
+    std::function<int(const std::string& mod, const std::string& key, const std::string& value)> dataSet;  // kOk, kErrInvalid or kErrFull
+    std::function<bool(const std::string& mod, const std::string& key)> dataRemove;
+    std::function<std::vector<std::string>(const std::string& mod)> dataKeys;
+
+    // ---- real mod entities (the `entities` permission) ----
+    // A new entity's id (always positive), or a Status (kErrInvalid for an item or block model the game does not have).
+    std::function<std::int32_t(const std::string& mod, const ModEntitySpec& spec)> spawnEntity;
+    // Everything but its place and its own numbers: what it shows, how big it is, what it is called. False for an id that is gone.
+    std::function<bool(int id, const ModEntitySpec& spec)> updateEntity;
+    std::function<bool(int id, double x, double y, double z)> moveEntity;
+    std::function<bool(int id)> removeEntity;
+    std::function<float(int id, int which)> entityNumber;  // EntityNumber (api.hpp)
+    std::function<bool(int id, int which, float value)> setEntityNumber;
+    std::function<bool(int id, int flag, bool on)> setEntityFlag;  // EntityFlag (api.hpp)
+    std::function<bool(int id, float amount, int source)> hurtEntity;  // ModEntities::hurt: the entity's own mod hears of it first
+    std::function<bool(int id)> validEntity;
+
+    // ---- the emitters (the `particles` permission) ----
+    std::function<std::uint32_t(const ModEmitterSpec& spec)> addEmitter;  // its id, never 0
+    std::function<bool(std::uint32_t id, const ModEmitterSpec& spec)> updateEmitter;
+    std::function<bool(std::uint32_t id, double x, double y, double z)> moveEmitter;
+    std::function<bool(std::uint32_t id)> removeEmitter;
 
     // ---- particles (ParticleSystem::spawn): how many were given a place, 0 when the game's assets have no sprites for that name ----
     std::function<std::size_t(const ModParticleBurst& burst)> spawnParticles;
@@ -170,11 +290,22 @@ public:
     void keyEvent(const std::string& name, bool pressed);  // a key one of the mods bound was pressed or let go
     void keyHeld(const std::string& name);                 // ... and is being held down (once a tick)
     [[nodiscard]] bool runCommand(const std::string& line);  // true when a mod answered a client command
+    // ---- the events of the second half of the API, delivered to the one mod they belong to ----
+    // `owner` is the id of the mod that summoned the entity (ModEntity::modId): only that mod hears of it, so two mods' entity ids never collide.
+    void entityTick(const std::string& owner, int id, int tag);
+    // The damage that gets through: the mod's handler may change it from kEventEntityHurt / kEventEntityAttacked (falcon's entity_incoming_damage), and
+    // what it answered is returned so that the client lands that instead of the blow it started with.
+    [[nodiscard]] float entityHurt(const std::string& owner, int id, int tag, float amount, int source);
+    [[nodiscard]] float entityAttacked(const std::string& owner, int id, int tag, float amount);
+    void entityDeath(const std::string& owner, int id, int tag, int killer);
+    void exploded(double x, double y, double z, float power, int blocks);
 
     // What the mods added to the game's tables (game/mod_content_apply.cpp applies it where the VM mods' content goes).
     [[nodiscard]] std::vector<ModBlockDef> blocks() const;
     [[nodiscard]] std::vector<ModItemDef> items() const;
     [[nodiscard]] std::vector<ModKeyDef> keys() const;
+    // The recipes of every loaded mod, in the order they were registered (RecipeManager::extended).
+    [[nodiscard]] ModRecipes recipes() const;
     // What the mods drew this frame, in the order they ran (cleared at the start of every frame()).
     [[nodiscard]] const std::vector<HudCommand>& hud() const;
     // The folders the mods came from: a mod may bring its own resource pack in <folder>/<modid>/ (pack.mcmeta + assets/), which the client lists as a pack folder.

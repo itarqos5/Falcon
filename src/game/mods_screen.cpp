@@ -629,8 +629,11 @@ void ModsScreen::showWasmDetails() {
     detailsAdd("API", "version " + std::to_string(mod.manifest.apiVersion) + " (this client speaks " + std::to_string(wasm::kApiVersion) + ")");
     detailsAdd("Blocks", mod.blocks == 0 ? std::string() : std::to_string(mod.blocks));
     detailsAdd("Items", mod.items == 0 ? std::string() : std::to_string(mod.items));
+    detailsAdd("Recipes", mod.recipes == 0 ? std::string() : std::to_string(mod.recipes));
     detailsAdd("Keys", mod.keys == 0 ? std::string() : std::to_string(mod.keys));
     detailsAdd("Displays", mod.displays == 0 ? std::string() : std::to_string(mod.displays));
+    detailsAdd("Entities", mod.entities == 0 ? std::string() : std::to_string(mod.entities));
+    detailsAdd("Emitters", mod.emitters == 0 ? std::string() : std::to_string(mod.emitters));
     detailsAdd("Memory", mod.memoryPages == 0 ? std::string() : std::to_string(mod.memoryPages * 64) + " KiB at most");
     detailsAdd("Imports", mod.imports.empty() ? std::string("none") : std::to_string(mod.imports.size()) + " host function(s)");
     detailsAdd("File", mod.file.filename().string());

@@ -61,6 +61,26 @@ int GameSession::modEntityUnderCrosshair(const std::array<double, 3>& eye, const
     return modEntities_.pick(eye, look, maxDistance, distance);
 }
 
+// What a mod hears of its own entities: its step, the blows they take, the player's blow and their death. The list carries no callback of the mod's - every
+// one of these is a call into the mod host, which finds the one mod the entity belongs to (ModEntity::modId) and fires the event there. A mod that is not
+// loaded, or that did not ask for the `entities` group, hears nothing and the world behaves as it would without it.
+void GameSession::wireModEntityHost() {
+    ModEntityHost host;
+    host.tick = [this](ModEntity& entity) {
+        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->entityTick(entity.modId, entity.id, entity.tag);
+    };
+    host.hurt = [this](ModEntity& entity, float& amount, ModDamage source) {
+        if (wasm::ModHost* wasmHost = wasmMods()) amount = wasmHost->entityHurt(entity.modId, entity.id, entity.tag, amount, static_cast<int>(source));
+    };
+    host.attacked = [this](ModEntity& entity, float& amount) {
+        if (wasm::ModHost* wasmHost = wasmMods()) amount = wasmHost->entityAttacked(entity.modId, entity.id, entity.tag, amount);
+    };
+    host.death = [this](ModEntity& entity, ModDamage killer) {
+        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->entityDeath(entity.modId, entity.id, entity.tag, static_cast<int>(killer));
+    };
+    modEntities_.setHost(std::move(host));
+}
+
 void GameSession::tickModEntities() {
     if (modEntities_.size() != 0) modEntities_.tick(renderer_.level());  // (its own step first, then the world's physics)
 }

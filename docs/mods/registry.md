@@ -81,9 +81,27 @@ them in is not in the API yet.
 
 ## What a block a mod made can do
 
-It is one block state: it can be broken (and drops itself), placed, pushed, lit, and it collides like a full cube (or, with the "not a full cube" flag, like a small
-model whose shape is a cube - the collision shape is not customisable yet). Public block tags are not applied to it, and it has no behaviours of its own (no
-redstone, no containers, no growth): the block set is the game's own, closed, and a mod extends it by adding a block, not by changing how blocks work.
+It can be broken (and drops itself, or what its drop table says), placed, pushed, lit, and it collides like a full cube (or, with the "not a full cube" flag, like a small
+model whose shape is a cube - the collision shape is not customisable yet).
+
+Since API version 2 a block also says **what it does with itself**, in the record `block_define` takes (the whole list of fields is in
+[api-reference.md](api-reference.md) and laid out in `api.hpp`): what tool mines it fast and which tier of that tool gets drops from it (which become the game's own
+`mineable/*` and `needs_*_tool` tags, so a diamond pickaxe is fast on it and a wooden one gets nothing), its own drop table, whether it burns and how easily, whether a
+block placed on it takes its place, whether a torch may stand on it, whether power runs through it, what a random tick does to it (grow like a cane, spread into
+another block, become a tree, lose its leaves), whether it ticks every game tick, and how many slots it holds as a container (with the language key of its window's
+title).
+
+What a mod's block still cannot do: have more than one state (a stairs block of four orientations is the game's, not a mod's), grow through the game's own bonemeal
+machinery with an age property, or take part in a tag it did not declare.
+
+## Recipes
+
+A mod adds recipes of the four kinds the game has (`recipe_shaped`, `recipe_shapeless`, `recipe_cooking`, `recipe_brewing`), see
+[api-reference.md](api-reference.md). They land in the game's own recipe table (`RecipeManager::extended`), so they are crafted by the crafting table and cooked by
+the furnace that reads it - a furnace is a container, not a table of its own, so nothing has to be told: the table is where every furnace looks. A recipe naming an
+item or a tag this game does not have is dropped where the table is built, and the client logs how many were.
+
+The recipe's id is the mod's namespace and the result (`examplemod:ruby_block#0`), so two recipes for the same result are still two recipes.
 
 ## A mod's block or item in a display
 

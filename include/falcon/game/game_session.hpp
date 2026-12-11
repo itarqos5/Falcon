@@ -31,6 +31,7 @@
 #include "falcon/world/block_containers.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/anvil.hpp"
+#include "falcon/world/stations.hpp"
 #include "falcon/world/fishing.hpp"
 #include "falcon/world/hanging.hpp"
 #include "falcon/world/world_save.hpp"
@@ -147,6 +148,8 @@ public:
     [[nodiscard]] const EnchantmentRegistry* loadedEnchantments() const { return enchantments_.get(); }
     [[nodiscard]] bool consumeContainerOpen() { return std::exchange(containerOpenRequested_, false); }
     [[nodiscard]] bool consumeContainerClose() { return std::exchange(containerCloseRequested_, false); }
+    // A window of this world asks to be shut (the beacon's cancel button): the main loop closes it as it does when a server closes one.
+    void requestContainerClose() { containerCloseRequested_ = true; }
     [[nodiscard]] const std::string& remoteLost() const { return remoteLost_; }  // why the server connection ended, "" while it lasts
     // The game's commands (null when its command list is missing), and what the argument parsers and the suggestions need to know.
     [[nodiscard]] const CommandTree* commandTree() const { return commands_.get(); }
@@ -547,6 +550,39 @@ private:
     [[nodiscard]] bool wearSkipped(const ItemStack& stack);
     [[nodiscard]] int toolFortune(const ItemStack& tool);
     [[nodiscard]] std::vector<ItemStack> wornArmor() const;
+    // ---- the work stations (game_session_stations.cpp): the stonecutter, the loom, the grindstone, the smithing table and the beacon ----
+    // The stonecutting and smithing recipes, the banner patterns and the item tags those windows ask about. They are read on the loading thread at
+    // start-up and installed there (null: they are not there yet, or the files have none, and the windows that need them say so and do not open).
+    [[nodiscard]] const StationData* stationData();
+    bool openStonecutter(int x, int y, int z);   // StonecutterBlock.useWithoutItem: the item, the list of what it cuts into, and the chosen one
+    bool openLoom(int x, int y, int z);          // LoomBlock.useWithoutItem: a banner, a dye, a pattern item, and the banner they make
+    bool openGrindstone(int x, int y, int z);    // GrindstoneBlock.useWithoutItem: two things ground into one, and its experience
+    bool openSmithingTable(int x, int y, int z); // SmithingTableBlock.useWithoutItem: a template, a base and an addition
+    bool openBeacon(int x, int y, int z);        // BeaconBlock.useWithoutItem: the payment, the powers and the pyramid under it
+    // StonecutterMenu.slotsChanged / setSelectedRecipeIndex: the list the item in the first slot can be cut by, which one is chosen, and the result.
+    void updateStonecutterResult();
+    void chooseStonecutterRecipe(int index);
+    void takeStonecutterResult();  // the result was taken: one of the input is used up
+    // LoomMenu.slotsChanged / selectedBannerPatternIndex: the patterns this player may pick, which one is chosen, and what the three slots make.
+    void updateLoomResult();
+    void chooseLoomPattern(int index);
+    void takeLoomResult();  // the result was taken: a banner, a dye and, when it needs one, the pattern's item
+    // GrindstoneMenu.createResult / onTake.
+    void updateGrindstoneResult();
+    void takeGrindstoneResult();
+    // SmithingMenu.createResult / onTake.
+    void updateSmithingResult();
+    void takeSmithingResult();
+    // BeaconBlockEntity: how many layers of the pyramid under the block are whole (0..4, #minecraft:beacon_base_blocks), the powers chosen, and what
+    // the window shows (the level in the first number, the chosen powers in the second and third).
+    [[nodiscard]] int beaconLevelAt(int x, int y, int z) const;
+    void updateBeaconWindow();  // the numbers of the open window, from the block it belongs to
+    void chooseBeaconPower(int index);  // a click on one of the six power buttons (its number in beaconPowers())
+    void confirmBeaconPower();          // the confirm button: the payment is spent, the powers set, the window shut
+    // BeaconBlockEntity.serverTick: every 80 ticks, the powers of every beacon whose chunk is loaded go on the player when they stand in reach.
+    void tickBeacons();
+    // The beams of the beacons of this world, drawn with the world: a column of light from the top of each powered beacon to the sky.
+    void renderBeaconBeams(const std::array<double, 3>& camPos);
     void die();
     void drawHotbar(GuiGraphics& graphics, int guiWidth, int guiHeight);
     // Hud.extractPlayerHealth and the experience bar: the hearts above the left of the hotbar, the food above the right, the experience strip between.
@@ -572,9 +608,22 @@ private:
     void runCommand(const std::string& text);  // a command typed in the chat, without its "/"
     void applyGameRule(const std::string& rule, const std::string& value);
     void tickBurning();
+    // Powder snow (world/powder_snow.hpp): the cold a body takes inside it (Entity.freezeTime), the boots that keep it off, and the flames it puts
+    // out. Runs with the other health ticks.
+    void tickFreezing();
     void tickMobs();
     // ---- buckets and what the fluids do to each other (game_session_buckets.cpp)
     bool useBucket(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand = false);
+    // AbstractCauldronBlock.useItemOn through CauldronInteraction: the cauldron the look meets takes the click with what the hand holds (a
+    // bucket of water, lava or powder snow fills it, an empty bucket empties it, a glass bottle takes a level of water). False when there is no
+    // cauldron there, or it has nothing to say to that item.
+    bool useCauldron(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
+    // MobBucketItem.use: a bucket with a fish in it puts the fish back into the water that is looked at, and the empty bucket is left in the
+    // hand. False when there is no source of water within reach.
+    bool placeFish(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
+    // Bucketable.bucketPlayer (AbstractFish.mobInteract): a water bucket on a fish takes it, and the bucket of that fish is left in the hand.
+    // False when the mob is not a fish or the hand holds something else.
+    bool bucketFish(int mobId, bool offhand);
     void fluidReact(int x, int y, int z);
     void fizzAt(int x, int y, int z);
     void tickFluids();
@@ -616,6 +665,9 @@ private:
     // ---- mod entities (world/mod_entity.hpp) in a world of this computer (game_session_mod_entities.cpp) ----
     // One game tick of every mod entity: its own step (the mod's, through the list's host), the lifetime, the fall and the blocks in the way.
     void tickModEntities();
+    // What a mod hears of its own entities (its step, the blows, the player's blow, their death): the list's host, filled in once by the constructor, so
+    // that the events are delivered from the client and never by a callback the mod stored (docs/mods/sandbox.md).
+    void wireModEntityHost();
     // The mod entities of this frame, in the pass that draws the other entities: a block's or an item's model placed by the entity's yaw and scale,
     // or the boxes of the mod's own model posed by entity_draw as a mob's are.
     void renderModEntities(const std::array<double, 3>& camPos);
@@ -1131,6 +1183,16 @@ private:
     std::string anvilName_;
     bool anvilNameTouched_ = false;
     int anvilItemShown_ = -2;
+    // The work stations (game_session_stations.cpp): the game's recipes and patterns for them, the block the open window belongs to, and what has
+    // been chosen in it.
+    std::shared_ptr<const StationData> stationData_;
+    std::optional<std::array<int, 3>> stationPos_;  // the block of the open station (a beacon's pyramid and powers are the block's own)
+    std::string stonecuttingRecipe_;                // the stonecutter's chosen recipe (its id: its list is worked out again whenever the input changes)
+    std::string loomPattern_;                       // the loom's chosen pattern ("minecraft:bricks")
+    int beaconPendingPrimary_ = -1, beaconPendingSecondary_ = -1;  // the open beacon's choice before Confirm (indices into beaconPowers(), -1 none)
+    int beaconTickTimer_ = 0;                       // ticks to the next time every beacon hands its powers out (80, as the game's)
+    Texture2D beaconBeamTexture_;                   // textures/entity/beacon/beacon_beam.png, tiled to 16 blocks' length
+    bool beaconBeamTried_ = false;
     bool unsupportedHint_ = false;                          // "cannot show this window yet" was said for this click
     std::vector<std::string> menuTypeNames_;  // the names of the menu types by their number in the server's registry
     bool remoteMenuOpen_ = false, containerOpenRequested_ = false, containerCloseRequested_ = false;

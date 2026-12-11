@@ -86,9 +86,22 @@ void Mod::unload() {
         }
         if (b->clearTitles) b->clearTitles(entry_.manifest.id, true);
         if (b->clearActionBar) b->clearActionBar(entry_.manifest.id);
+        // Its own entities and emitters go with it: they are the mod's, not the world's (an entity it asked to be saved is the save's, and comes back
+        // when the mod is loaded again).
+        if (b->removeEntity) {
+            for (const auto& entry : entitySpecs_) b->removeEntity(entry.first);
+        }
+        if (b->removeEmitter) {
+            for (const auto& entry : emitters_) b->removeEmitter(static_cast<std::uint32_t>(entry.first));
+        }
     }
     displays_.clear();
     bossBars_.clear();
+    entitySpecs_.clear();
+    emitters_.clear();
+    dataKeys_.clear();
+    recipes_ = ModRecipes{};
+    worldWritesThisTick_ = dataWritesThisTick_ = playerWritesThisTick_ = entitySpawnsThisTick_ = 0;
     particlesThisTick_ = 0;
     runtime_.destroy();
     hasHandler_ = false;
@@ -128,6 +141,11 @@ std::uint32_t permissionForEvent(int event) {
             return kPermChat;
         case kEventModEntityTick:
             return kPermDisplays;  // (a mod without displays has no entity to tick, but the group is what it belongs to)
+        case kEventEntityTick:
+        case kEventEntityHurt:
+        case kEventEntityAttacked:
+        case kEventEntityDeath:
+            return kPermEntities;  // the mod's own real entities: the group that let it spawn them
         default:
             return kPermEvents;
     }
@@ -136,7 +154,10 @@ std::uint32_t permissionForEvent(int event) {
 std::int32_t Mod::fire(int event, std::int32_t a0, std::int32_t a1) {
     if (entry_.state != ModState::Loaded || !hasHandler_) return kErrUnavailable;
     if (!wants(event)) return kErrPermission;
-    if (event == kEventTick) particlesThisTick_ = 0;  // the per-tick cap of the particle bursts starts again with every tick
+    if (event == kEventTick) {  // the per-tick caps start again with every tick
+        particlesThisTick_ = 0;
+        worldWritesThisTick_ = dataWritesThisTick_ = playerWritesThisTick_ = entitySpawnsThisTick_ = 0;
+    }
     // An entity tick shares one budget with all of the tick's other entity ticks, so a mod with thousands of them cannot spend the full event budget on
     // each of them (SandboxLimits::entityTickBudgetMillis); anything else gets the event's own budget.
     if (event == kEventModEntityTick) deadline_ = entityTickDeadline_;
@@ -191,43 +212,247 @@ std::string Mod::namespaced(const std::string& name) const {
 }
 
 std::int32_t Mod::registerBlock(const std::string& id, float hardness, float resistance, int light, bool requiresTool, bool noOcclusion) {
+    // The version 1 call: the same six things register_block always took, into the whole definition the version 2 records carry.
+    ModBlockDef block;
+    block.id = id;
+    block.hardness = hardness;
+    block.resistance = resistance;
+    block.light = light;
+    block.requiresTool = requiresTool;
+    block.noOcclusion = noOcclusion;
+    return defineBlock(std::move(block));
+}
+
+std::int32_t Mod::defineBlock(ModBlockDef def) {
     if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
     if (entry_.manifest.apiVersion > kApiVersion) return kErrUnavailable;
     if (blocks_.size() >= limits_.maxBlocks) return kErrFull;
-    const std::string full = namespaced(id);
+    const std::string full = namespaced(def.id);
     if (full.size() <= entry_.manifest.id.size() + 1) return kErrInvalid;
     for (const ModBlockDef& existing : blocks_) {
         if (existing.id == full) return kErrInvalid;
     }
-    ModBlockDef block;
-    block.id = full;
-    block.hardness = std::clamp(hardness, 0.0f, 50.0f);
-    block.resistance = std::clamp(resistance, 0.0f, 1200.0f);
-    block.light = std::clamp(light, 0, 15);
-    block.requiresTool = requiresTool;
-    block.noOcclusion = noOcclusion;
-    blocks_.push_back(std::move(block));
+    def.id = full;
+    def.hardness = std::clamp(def.hardness, 0.0f, 50.0f);
+    def.resistance = std::clamp(def.resistance, 0.0f, 1200.0f);
+    def.light = std::clamp(def.light, 0, 15);
+    def.toolClass = std::clamp(def.toolClass, 0, 6);
+    def.toolTier = std::clamp(def.toolTier, 0, 7);
+    def.dropKind = std::clamp(def.dropKind, 0, 2);
+    def.igniteOdds = std::clamp(def.igniteOdds, 0, 100);
+    def.burnOdds = std::clamp(def.burnOdds, 0, 100);
+    def.randomTick = std::clamp(def.randomTick, 0, 4);
+    def.containerSlots = std::clamp(def.containerSlots, 0, 64);
+    def.sound = def.sound.empty() ? "stone" : def.sound.substr(0, 64);
+    if (def.drops.size() > limits_.maxDropsPerBlock) return kErrFull;  // (refused whole: a mod is told what it could not have)
+    blocks_.push_back(std::move(def));
     falcon::log::line("[mod:%s] block %s\n", entry_.manifest.id.c_str(), full.c_str());
     return static_cast<std::int32_t>(blocks_.size() - 1);
 }
 
+std::int32_t Mod::blockText(int handle, int which, const std::string& text) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= blocks_.size()) return kErrInvalid;
+    ModBlockDef& block = blocks_[static_cast<std::size_t>(handle)];
+    const std::string value = text.substr(0, kMaxHostString);
+    switch (which) {
+        case kBlockTextSound: block.sound = value.empty() ? "stone" : value.substr(0, 64); break;
+        case kBlockTextSpreadTo: block.spreadTo = value; break;
+        case kBlockTextTreeSpecies: block.treeSpecies = value.empty() ? "oak" : value.substr(0, 64); break;
+        case kBlockTextContainerTitle: block.containerTitle = value.substr(0, 128); break;
+        default: return kErrInvalid;
+    }
+    return kOk;
+}
+
+std::int32_t Mod::blockAddDrop(int handle, ModBlockDrop drop) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= blocks_.size()) return kErrInvalid;
+    ModBlockDef& block = blocks_[static_cast<std::size_t>(handle)];
+    if (drop.item.empty()) return kErrInvalid;
+    if (block.drops.size() >= limits_.maxDropsPerBlock) return kErrFull;
+    drop.min = std::clamp(drop.min, 0, 64);
+    drop.max = std::clamp(drop.max < drop.min ? drop.min : drop.max, 0, 64);
+    drop.chance = std::clamp(drop.chance, 0.0f, 1.0f);
+    block.drops.push_back(std::move(drop));
+    return kOk;
+}
+
 std::int32_t Mod::registerItem(const std::string& id, int maxStack, int maxDamage, int rarity, const std::string& blockId) {
+    ModItemDef item;  // (the version 1 call, into the whole definition)
+    item.id = id;
+    item.maxStack = maxStack;
+    item.maxDamage = maxDamage;
+    item.rarity = rarity;
+    item.blockId = blockId;
+    return defineItem(std::move(item));
+}
+
+std::int32_t Mod::defineItem(ModItemDef def) {
     if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
     if (items_.size() >= limits_.maxItems) return kErrFull;
-    const std::string full = namespaced(id);
+    const std::string full = namespaced(def.id);
     if (full.size() <= entry_.manifest.id.size() + 1) return kErrInvalid;
     for (const ModItemDef& existing : items_) {
         if (existing.id == full) return kErrInvalid;
     }
-    ModItemDef item;
-    item.id = full;
-    item.blockId = blockId;
-    item.maxStack = std::clamp(maxStack <= 0 ? 64 : maxStack, 1, 64);
-    item.maxDamage = std::clamp(maxDamage, 0, 100000);
-    item.rarity = std::clamp(rarity, 0, 3);
-    items_.push_back(std::move(item));
+    def.id = full;
+    def.maxStack = std::clamp(def.maxStack <= 0 ? 64 : def.maxStack, 1, 64);
+    def.maxDamage = std::clamp(def.maxDamage, 0, 100000);
+    def.rarity = std::clamp(def.rarity, 0, 3);
+    def.armorSlot = std::clamp(def.armorSlot, 0, 8);
+    def.equipSlot = std::clamp(def.equipSlot, 0, 8);
+    def.attackDamageBonus = std::clamp(def.attackDamageBonus, -1024.0f, 1024.0f);
+    def.attackSpeedBonus = std::clamp(def.attackSpeedBonus, -1024.0f, 1024.0f);
+    def.armor = std::clamp(def.armor, 0.0f, 100.0f);
+    def.armorToughness = std::clamp(def.armorToughness, 0.0f, 100.0f);
+    def.enchantability = std::clamp(def.enchantability, 0, 100);
+    def.fuelBurnTicks = std::clamp(def.fuelBurnTicks, 0, 200000);
+    def.consumeSeconds = std::clamp(def.consumeSeconds, 0.0f, 60.0f);
+    def.foodNutrition = std::clamp(def.foodNutrition, 0, 20);
+    def.foodSaturation = std::clamp(def.foodSaturation, 0.0f, 100.0f);
+    def.toolDamagePerBlock = std::clamp(def.toolDamagePerBlock, 0, 100);
+    if (def.toolRules.size() > limits_.maxToolRulesPerItem || def.consumeEffects.size() > limits_.maxConsumeEffectsPerItem) return kErrFull;
+    items_.push_back(std::move(def));
     falcon::log::line("[mod:%s] item %s\n", entry_.manifest.id.c_str(), full.c_str());
     return static_cast<std::int32_t>(items_.size() - 1);
+}
+
+std::int32_t Mod::itemText(int handle, int which, const std::string& text) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= items_.size()) return kErrInvalid;
+    ModItemDef& item = items_[static_cast<std::size_t>(handle)];
+    const std::string value = text.substr(0, kMaxHostString);
+    switch (which) {
+        case kItemTextUseRemainder: item.useRemainder = value; break;
+        case kItemTextRepairItems: item.repairItems = value; break;
+        case kItemTextSpawnEntity: item.spawnEntity = value.substr(0, 128); break;
+        case kItemTextConsumeAnimation: item.consumeAnimation = value.empty() ? "eat" : value.substr(0, 32); break;
+        case kItemTextConsumeSound: item.consumeSound = value.empty() ? "entity.generic.eat" : value.substr(0, 128); break;
+        default: return kErrInvalid;
+    }
+    return kOk;
+}
+
+std::int32_t Mod::itemAddToolRule(int handle, ModToolRule rule) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= items_.size()) return kErrInvalid;
+    ModItemDef& item = items_[static_cast<std::size_t>(handle)];
+    if (rule.blocks.empty()) return kErrInvalid;
+    if (item.toolRules.size() >= limits_.maxToolRulesPerItem) return kErrFull;
+    rule.speed = std::clamp(rule.speed, 0.0f, 100.0f);
+    rule.correctForDrops = std::clamp(rule.correctForDrops, -1, 1);
+    item.toolRules.push_back(std::move(rule));
+    item.isTool = true;
+    return kOk;
+}
+
+std::int32_t Mod::itemAddEffect(int handle, ModEffect effect) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= items_.size()) return kErrInvalid;
+    ModItemDef& item = items_[static_cast<std::size_t>(handle)];
+    if (effect.id.empty()) return kErrInvalid;
+    if (item.consumeEffects.size() >= limits_.maxConsumeEffectsPerItem) return kErrFull;
+    effect.duration = std::clamp(effect.duration, 0, 1000000);
+    effect.amplifier = std::clamp(effect.amplifier, 0, 255);
+    effect.probability = std::clamp(effect.probability, 0.0f, 1.0f);
+    item.consumeEffects.push_back(std::move(effect));
+    item.consumable = true;
+    return kOk;
+}
+
+// ---- recipes -------------------------------------------------------------------------------------------------------------------------
+// A recipe is built by a call that makes it and then by the calls that fill it (a row, a key, an ingredient), so that a mod's strings stay range-checked
+// one at a time rather than being read out of one big struct. The handle is the recipe's index in this mod's own list: a handle from another mod is not
+// one of them, and is kErrInvalid.
+
+namespace {
+// The recipe's own id: "<modid>:<result path>#<index>", so that two recipes with the same result are still two recipes (the table keys them by id).
+std::string recipeId(const std::string& modId, const std::string& result, std::size_t index) {
+    std::string path = result;
+    if (const std::size_t colon = path.find(':'); colon != std::string::npos) path.erase(0, colon + 1);
+    if (path.empty()) path = "recipe";
+    return modId + ":" + path + "#" + std::to_string(index);
+}
+}  // namespace
+
+std::int32_t Mod::beginShapedRecipe(const std::string& result, int count, const std::string& group) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (result.empty() || result.size() > 128 || group.size() > 64) return kErrInvalid;
+    if (recipes_.size() >= limits_.maxRecipes) return kErrFull;
+    ModShapedRecipeDef recipe;
+    recipe.result = result;
+    recipe.count = std::clamp(count <= 0 ? 1 : count, 1, 64);
+    recipe.group = group;
+    recipe.name = recipeId(entry_.manifest.id, result, recipes_.size());
+    recipes_.shaped.push_back(std::move(recipe));
+    return static_cast<std::int32_t>(recipes_.shaped.size() - 1);
+}
+
+std::int32_t Mod::addShapedRow(int handle, const std::string& row) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= recipes_.shaped.size()) return kErrInvalid;
+    ModShapedRecipeDef& recipe = recipes_.shaped[static_cast<std::size_t>(handle)];
+    if (row.empty() || row.size() > 3) return kErrInvalid;  // (a crafting grid is 3 x 3)
+    if (recipe.pattern.size() >= static_cast<std::size_t>(kMaxRecipeRows)) return kErrFull;
+    recipe.pattern.push_back(row);
+    return kOk;
+}
+
+std::int32_t Mod::addShapedKey(int handle, int symbol, const std::string& item) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= recipes_.shaped.size()) return kErrInvalid;
+    if (symbol <= 0 || symbol > 0x7F || item.empty() || item.size() > 128) return kErrInvalid;
+    if (symbol == ' ') return kErrInvalid;  // (a space is an empty cell of the pattern)
+    ModShapedRecipeDef& recipe = recipes_.shaped[static_cast<std::size_t>(handle)];
+    if (recipe.key.size() >= static_cast<std::size_t>(kMaxRecipeKeysPreCall)) return kErrFull;
+    recipe.key.emplace_back(static_cast<char>(symbol), std::vector<std::string>{item});
+    return kOk;
+}
+
+std::int32_t Mod::beginShapelessRecipe(const std::string& result, int count, const std::string& group) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (result.empty() || result.size() > 128 || group.size() > 64) return kErrInvalid;
+    if (recipes_.size() >= limits_.maxRecipes) return kErrFull;
+    ModShapelessRecipeDef recipe;
+    recipe.result = result;
+    recipe.count = std::clamp(count <= 0 ? 1 : count, 1, 64);
+    recipe.group = group;
+    recipe.name = recipeId(entry_.manifest.id, result, recipes_.size());
+    recipes_.shapeless.push_back(std::move(recipe));
+    return static_cast<std::int32_t>(recipes_.shapeless.size() - 1);
+}
+
+std::int32_t Mod::addShapelessIngredient(int handle, const std::string& item) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= recipes_.shapeless.size()) return kErrInvalid;
+    if (item.empty() || item.size() > 128) return kErrInvalid;
+    ModShapelessRecipeDef& recipe = recipes_.shapeless[static_cast<std::size_t>(handle)];
+    if (recipe.ingredients.size() >= static_cast<std::size_t>(kMaxRecipeIngredients)) return kErrFull;
+    recipe.ingredients.push_back({item});
+    return kOk;
+}
+
+std::int32_t Mod::addCookingRecipe(ModCookingRecipeDef def) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (def.ingredient.empty() || def.result.empty()) return kErrInvalid;
+    if (recipes_.size() >= limits_.maxRecipes) return kErrFull;
+    def.kind = std::clamp(def.kind, 0, 3);
+    def.count = std::clamp(def.count <= 0 ? 1 : def.count, 1, 64);
+    def.cookingTime = std::clamp(def.cookingTime, 1, 200000);
+    def.experience = std::clamp(def.experience, 0.0f, 100.0f);
+    def.name = recipeId(entry_.manifest.id, def.result, recipes_.size());
+    recipes_.cooking.push_back(std::move(def));
+    return static_cast<std::int32_t>(recipes_.cooking.size() - 1);
+}
+
+std::int32_t Mod::addBrewingRecipe(ModBrewingRecipeDef def) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (def.reagent.empty() || def.outputPotion.empty()) return kErrInvalid;
+    if (recipes_.size() >= limits_.maxRecipes) return kErrFull;
+    def.name = recipeId(entry_.manifest.id, def.outputPotion, recipes_.size());
+    recipes_.brewing.push_back(std::move(def));
+    return static_cast<std::int32_t>(recipes_.brewing.size() - 1);
 }
 
 std::int32_t Mod::registerKey(const std::string& name, const std::string& category, int defaultKey, bool mouse) {
@@ -364,6 +589,297 @@ bool Mod::modEntityTag(int id, std::int32_t& tag) const {
     return true;
 }
 
+// ---- the player (the `player` permission) ---------------------------------------------------------------------------------------------
+// What the client does with a write is its own business (ModPlayer: hurt, addExperience, the inventory, the loading screen of a teleport); what is counted
+// here is how many of them one tick may hold, so that a mod cannot teleport the player a thousand times in one tick.
+
+std::int32_t Mod::countPlayerWrite() {
+    if (const std::int32_t status = requirePermission(kPermPlayer); status != kOk) return status;
+    if (playerWritesThisTick_ >= limits_.maxPlayerWritesPerTick) return kErrFull;
+    ++playerWritesThisTick_;
+    return kOk;
+}
+
+// ---- the world's writes: one allowance of blocks a tick ----------------------------------------------------------------------------------
+
+std::int32_t Mod::countWorldWrites(int blocksChanged) {
+    if (const std::int32_t status = requirePermission(kPermWorld); status != kOk) return status;
+    if (blocksChanged <= 0) return kOk;  // (a query, or a write the world refused: nothing to count)
+    if (worldWritesThisTick_ + blocksChanged > limits_.maxWorldWritesPerTick) return kErrFull;
+    worldWritesThisTick_ += blocksChanged;
+    return kOk;
+}
+
+// ---- what a mod keeps in the world that is open -----------------------------------------------------------------------------------------
+
+std::int32_t Mod::dataSet(const std::string& key, const std::string& value) {
+    if (const std::int32_t status = requirePermission(kPermStorage); status != kOk) return status;
+    if (key.empty() || key.size() > limits_.maxDataKeyBytes || value.size() > limits_.maxDataValueBytes) return kErrInvalid;
+    if (dataWritesThisTick_ >= limits_.maxDataWritesPerTick) return kErrFull;
+    if (dataKeys_.count(key) == 0 && dataKeys_.size() >= limits_.maxDataKeys) return kErrFull;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->dataSet || !b->hasWorld()) return kErrUnavailable;
+    ++dataWritesThisTick_;
+    const std::int32_t result = b->dataSet(entry_.manifest.id, key, value);
+    if (result == kOk) dataKeys_.insert(key);
+    return result;
+}
+
+std::int32_t Mod::dataGet(const std::string& key, std::string& value) const {
+    if (const std::int32_t status = requirePermission(kPermStorage); status != kOk) return status;
+    if (key.empty() || key.size() > limits_.maxDataKeyBytes) return kErrInvalid;
+    value.clear();
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->dataGet || !b->hasWorld()) return kErrUnavailable;
+    // A key that is not there is kErrInvalid rather than an empty value: a mod that stored "" must be able to tell the two apart.
+    return b->dataGet(entry_.manifest.id, key, value) ? kOk : kErrInvalid;
+}
+
+std::int32_t Mod::dataRemove(const std::string& key) {
+    if (const std::int32_t status = requirePermission(kPermStorage); status != kOk) return status;
+    if (key.empty() || key.size() > limits_.maxDataKeyBytes) return kErrInvalid;
+    if (dataWritesThisTick_ >= limits_.maxDataWritesPerTick) return kErrFull;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->dataRemove || !b->hasWorld()) return kErrUnavailable;
+    ++dataWritesThisTick_;
+    const bool had = b->dataRemove(entry_.manifest.id, key);
+    dataKeys_.erase(key);
+    return had ? 1 : 0;
+}
+
+std::vector<std::string> Mod::dataKeys() const {
+    if (!permission(kPermStorage)) return {};
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->dataKeys || !b->hasWorld()) return {};
+    std::vector<std::string> keys = b->dataKeys(entry_.manifest.id);
+    if (keys.size() > limits_.maxDataKeys) keys.resize(limits_.maxDataKeys);
+    return keys;
+}
+
+void Mod::noteStoredKey(const std::string& key) {
+    if (dataKeys_.size() < limits_.maxDataKeys) dataKeys_.insert(key);
+}
+
+// ---- real mod entities (the `entities` permission) -----------------------------------------------------------------------------------
+
+std::int32_t Mod::spawnEntity(ModEntitySpec spec) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    if (entitySpecs_.size() >= limits_.maxEntities) return kErrFull;
+    if (entitySpawnsThisTick_ >= limits_.maxEntitySpawnsPerTick) return kErrFull;
+    if (spec.type.empty() || spec.type.size() > 128) return kErrInvalid;
+    spec.width = std::clamp(spec.width, 0.05f, 32.0f);
+    spec.height = std::clamp(spec.height, 0.05f, 32.0f);
+    spec.scale = std::clamp(spec.scale, 0.01f, 16.0f);
+    spec.maxHealth = std::clamp(spec.maxHealth, 1.0f, 100000.0f);
+    if (spec.health <= 0.0f) spec.health = spec.maxHealth;
+    spec.health = std::clamp(spec.health, 0.0f, spec.maxHealth);
+    spec.lifetime = std::clamp(spec.lifetime, -1, 1000000);
+    spec.gravity = std::clamp(spec.gravity, -10.0f, 10.0f);
+    spec.drag = std::clamp(spec.drag, 0.0f, 1.0f);
+    if (spec.parts.size() > limits_.maxDisplays) spec.parts.resize(limits_.maxDisplays);  // (a model is a handful of boxes; a million is not)
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->spawnEntity || !b->hasWorld()) return kErrUnavailable;
+    const std::int32_t id = b->spawnEntity(entry_.manifest.id, spec);
+    if (id <= 0) return id == 0 ? kErrInvalid : id;  // (an item or block id the game does not know)
+    ++entitySpawnsThisTick_;
+    entitySpecs_.emplace(id, std::move(spec));
+    return id;
+}
+
+std::int32_t Mod::editEntity(int id, const std::function<void(ModEntitySpec&)>& edit) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    const auto it = entitySpecs_.find(id);
+    if (it == entitySpecs_.end()) return kErrInvalid;  // (not this mod's entity: an id belongs to the mod that spawned it)
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->updateEntity) return kErrUnavailable;
+    edit(it->second);
+    if (!b->updateEntity(id, it->second)) {
+        entitySpecs_.erase(it);  // (it is not in the world any more: the world was closed under it)
+        return kErrUnavailable;
+    }
+    return kOk;
+}
+
+std::int32_t Mod::moveEntity(int id, double x, double y, double z) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    const auto it = entitySpecs_.find(id);
+    if (it == entitySpecs_.end()) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->moveEntity) return kErrUnavailable;
+    if (!b->moveEntity(id, x, y, z)) {
+        entitySpecs_.erase(it);
+        return kErrUnavailable;
+    }
+    it->second.x = x;
+    it->second.y = y;
+    it->second.z = z;
+    return kOk;
+}
+
+std::int32_t Mod::removeEntity(int id) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    const auto it = entitySpecs_.find(id);
+    if (it == entitySpecs_.end()) return kErrInvalid;
+    entitySpecs_.erase(it);
+    const ModBridge* b = bridge_;
+    if (b != nullptr && b->removeEntity) b->removeEntity(id);
+    return kOk;
+}
+
+std::int32_t Mod::clearEntities() {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    const std::int32_t count = static_cast<std::int32_t>(entitySpecs_.size());
+    if (b != nullptr && b->removeEntity) {
+        for (const auto& entry : entitySpecs_) b->removeEntity(entry.first);
+    }
+    entitySpecs_.clear();
+    return count;
+}
+
+float Mod::entityNumber(int id, int which) const {
+    if (!permission(kPermEntities)) return 0.0f;
+    if (entitySpecs_.find(id) == entitySpecs_.end()) return 0.0f;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->entityNumber) return 0.0f;
+    return b->entityNumber(id, which);
+}
+
+std::int32_t Mod::setEntityNumber(int id, int which, float value) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    if (entitySpecs_.find(id) == entitySpecs_.end()) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->setEntityNumber) return kErrUnavailable;
+    return b->setEntityNumber(id, which, value) ? kOk : kErrUnavailable;
+}
+
+std::int32_t Mod::setEntityFlag(int id, int flag, bool on) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    if (entitySpecs_.find(id) == entitySpecs_.end()) return kErrInvalid;
+    if (flag < kEntityFlagGlowing || flag > kEntityFlagPersistent) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->setEntityFlag) return kErrUnavailable;
+    if (!b->setEntityFlag(id, flag, on)) return kErrUnavailable;
+    ModEntitySpec& spec = entitySpecs_[id];
+    switch (flag) {
+        case kEntityFlagGlowing: spec.glowing = on; break;
+        case kEntityFlagNoGravity: spec.noGravity = on; break;
+        case kEntityFlagNoCollision: spec.noCollision = on; break;
+        default: spec.persistent = on; break;
+    }
+    return kOk;
+}
+
+std::int32_t Mod::hurtEntity(int id, float amount, int source) {
+    if (const std::int32_t status = requirePermission(kPermEntities); status != kOk) return status;
+    if (entitySpecs_.find(id) == entitySpecs_.end()) return kErrInvalid;
+    if (amount <= 0.0f) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->hurtEntity) return kErrUnavailable;
+    // The blow lands through ModEntities::hurt, so this mod's own kEventEntityHurt runs for it like any other damage (a mod may be immune to itself, if it
+    // says so: the event comes back to it and it changes the amount).
+    return b->hurtEntity(id, std::min(amount, 100000.0f), std::clamp(source, 0, 4)) ? 1 : 0;
+}
+
+bool Mod::entityTagOf(int id, std::int32_t& tag) const {
+    if (!permission(kPermEntities)) return false;
+    const auto it = entitySpecs_.find(id);
+    if (it == entitySpecs_.end()) return false;
+    tag = it->second.tag;
+    return true;
+}
+
+bool Mod::entityTypeOf(int id, std::string& type) const {
+    if (!permission(kPermEntities)) return false;
+    const auto it = entitySpecs_.find(id);
+    if (it == entitySpecs_.end()) return false;
+    type = it->second.type;
+    return true;
+}
+
+// ---- emitters (the `particles` permission) -------------------------------------------------------------------------------------------
+
+namespace {
+// What all of one mod's emitters ask for together, in particles a tick: the ones already running, with `id` (an emitter being changed) taken out, plus what
+// the spec being added or set asks for.
+double emitterRateOf(const std::map<int, ModEmitterSpec>& emitters, int skipId) {
+    double total = 0.0;
+    for (const auto& entry : emitters) {
+        if (entry.first != skipId) total += std::max(0.0f, entry.second.rate);
+    }
+    return total;
+}
+}  // namespace
+
+std::int32_t Mod::addEmitter(ModEmitterSpec spec) {
+    if (const std::int32_t status = requirePermission(kPermParticles); status != kOk) return status;
+    if (emitters_.size() >= limits_.maxEmitters) return kErrFull;
+    if (spec.name.empty()) return kErrInvalid;
+    if (emitterRateOf(emitters_, 0) + std::max(0.0f, spec.rate) > static_cast<double>(limits_.maxEmitterRatePerTick)) return kErrFull;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->addEmitter || !b->hasWorld()) return kErrUnavailable;
+    const std::uint32_t id = b->addEmitter(spec);
+    if (id == 0) return kErrInvalid;
+    emitters_.emplace(static_cast<int>(id), std::move(spec));
+    return static_cast<std::int32_t>(id);
+}
+
+std::int32_t Mod::updateEmitter(int id, ModEmitterSpec spec) {
+    if (const std::int32_t status = requirePermission(kPermParticles); status != kOk) return status;
+    const auto it = emitters_.find(id);
+    if (it == emitters_.end()) return kErrInvalid;
+    if (emitterRateOf(emitters_, id) + std::max(0.0f, spec.rate) > static_cast<double>(limits_.maxEmitterRatePerTick)) return kErrFull;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->updateEmitter) return kErrUnavailable;
+    if (!b->updateEmitter(static_cast<std::uint32_t>(id), spec)) {
+        emitters_.erase(it);
+        return kErrUnavailable;
+    }
+    it->second = std::move(spec);
+    return kOk;
+}
+
+std::int32_t Mod::moveEmitter(int id, double x, double y, double z) {
+    if (const std::int32_t status = requirePermission(kPermParticles); status != kOk) return status;
+    const auto it = emitters_.find(id);
+    if (it == emitters_.end()) return kErrInvalid;
+    const ModBridge* b = bridge_;
+    if (b == nullptr || !b->moveEmitter) return kErrUnavailable;
+    if (!b->moveEmitter(static_cast<std::uint32_t>(id), x, y, z)) {
+        emitters_.erase(it);  // (it ran its duration out, or the world went)
+        return kErrUnavailable;
+    }
+    it->second.x = x;
+    it->second.y = y;
+    it->second.z = z;
+    return kOk;
+}
+
+std::int32_t Mod::removeEmitter(int id) {
+    if (const std::int32_t status = requirePermission(kPermParticles); status != kOk) return status;
+    const auto it = emitters_.find(id);
+    if (it == emitters_.end()) return kErrInvalid;
+    emitters_.erase(it);
+    const ModBridge* b = bridge_;
+    if (b != nullptr && b->removeEmitter) b->removeEmitter(static_cast<std::uint32_t>(id));
+    return kOk;
+}
+
+std::int32_t Mod::clearEmitters() {
+    if (const std::int32_t status = requirePermission(kPermParticles); status != kOk) return status;
+    const ModBridge* b = bridge_;
+    const std::int32_t count = static_cast<std::int32_t>(emitters_.size());
+    if (b != nullptr && b->removeEmitter) {
+        for (const auto& entry : emitters_) b->removeEmitter(static_cast<std::uint32_t>(entry.first));
+    }
+    emitters_.clear();
+    return count;
+}
+
+// ---- the damage of the event being delivered -----------------------------------------------------------------------------------------
+
+void Mod::setIncomingDamage(float amount) { incomingDamage_ = std::clamp(amount, 0.0f, 100000.0f); }
+
 // ---- what is drawn over the HUD ---------------------------------------------------------------------------------------------------------
 
 std::int32_t Mod::showTitle(const std::string& title, const std::string& subtitle, int fadeIn, int stay, int fadeOut) {
@@ -472,24 +988,25 @@ std::int32_t Mod::clearBossBars() {
 }
 
 void Mod::setEventNumber(int field, std::int32_t value) {
-    if (field >= 0 && field < 5) numbers_[field] = value;
+    if (field >= 0 && field < kFieldCount) numbers_[field] = value;
 }
 
 void Mod::setEventText(int field, std::string value) {
-    if (field >= 0 && field < 5) texts_[field] = std::move(value);
+    if (field >= 0 && field < kTextCount) texts_[field] = std::move(value);
 }
 
 void Mod::clearEvent() {
     event_ = -1;
     for (std::int32_t& number : numbers_) number = 0;
     for (std::string& text : texts_) text.clear();
+    incomingDamage_ = -1.0f;
 }
 
-std::int32_t Mod::eventNumber(int field) const { return field >= 0 && field < 5 ? numbers_[field] : 0; }
+std::int32_t Mod::eventNumber(int field) const { return field >= 0 && field < kFieldCount ? numbers_[field] : 0; }
 
 const std::string& Mod::eventText(int field) const {
     static const std::string empty;
-    return field >= 0 && field < 5 ? texts_[field] : empty;
+    return field >= 0 && field < kTextCount ? texts_[field] : empty;
 }
 
 // ---- settings -------------------------------------------------------------------------------------------------------------------------
@@ -579,6 +1096,9 @@ struct ModHost::Impl {
                 entry.items = item.mod->items().size();
                 entry.keys = item.mod->keys().size();
                 entry.displays = item.mod->displays();
+                entry.entities = item.mod->entities();
+                entry.recipes = item.mod->recipes().size();
+                entry.emitters = item.mod->emitters();
             }
             view.push_back(std::move(entry));
         }
@@ -614,7 +1134,7 @@ struct ModHost::Impl {
         item.entry.state = ModState::Disabled;
         item.entry.reason.clear();
         item.entry.blocks = item.entry.items = item.entry.keys = 0;
-        item.entry.displays = 0;
+        item.entry.displays = item.entry.entities = item.entry.recipes = item.entry.emitters = 0;
     }
 
     // Depends first: a mod that says it needs another is loaded after it (a missing one is only a line in the log).
@@ -912,6 +1432,85 @@ void ModHost::dimensionChanged(const std::string& dimension) { impl_->fireAll(kE
 
 void ModHost::screenOpened(const std::string& screen) { impl_->fireAll(kEventScreenOpened, [&](Mod& mod) { mod.setEventText(kTextDetail, screen); }); }
 
+// ---- the events of the second half of the API (version 2) ---------------------------------------------------------------------------------
+// Each one goes to the one mod it belongs to: `owner` is the id the entity was spawned under (ModEntity::modId), so the event is delivered to that mod and
+// to nothing else. A mod that is not loaded, or does not want the event, costs one lookup. The entity's own name for what it is goes in kTextEntity, so a
+// mod with three kinds of blob can tell them apart in the event itself.
+
+void ModHost::entityTick(const std::string& owner, int id, int tag) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(kEventEntityTick)) continue;
+        mod->beginEntityTicks();
+        std::int32_t ignored = 0;
+        if (!mod->entityTagOf(id, ignored)) return;  // (it is not this mod's any more)
+        std::string type;
+        if (mod->entityTypeOf(id, type)) mod->setEventText(kTextEntity, type);
+        impl_->fire(*mod, kEventEntityTick, id, tag);
+        return;
+    }
+}
+
+float ModHost::entityHurt(const std::string& owner, int id, int tag, float amount, int source) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(kEventEntityHurt)) continue;
+        std::int32_t ignored = 0;
+        if (!mod->entityTagOf(id, ignored)) return amount;
+        std::string type;
+        if (mod->entityTypeOf(id, type)) mod->setEventText(kTextEntity, type);
+        mod->setEventNumber(kFieldAmount, static_cast<std::int32_t>(amount * 100.0f));  // (hundredths of a heart, as everywhere else)
+        mod->setEventNumber(kFieldSource, source);
+        mod->setEventNumber(kFieldTag, tag);
+        const std::int32_t result = impl_->fire(*mod, kEventEntityHurt, id, tag);
+        // What the handler let through: it changes the amount with entity_incoming_damage, and answered kOk. A status (a mod that trapped, an event it did
+        // not want) leaves the blow as it was, and so does a handler that never named an amount.
+        return result == kOk && mod->incomingDamage() >= 0.0f ? mod->incomingDamage() : amount;
+    }
+    return amount;  // (no mod, or one that does not hear of this event)
+}
+
+float ModHost::entityAttacked(const std::string& owner, int id, int tag, float amount) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(kEventEntityAttacked)) continue;
+        std::int32_t ignored = 0;
+        if (!mod->entityTagOf(id, ignored)) return amount;
+        std::string type;
+        if (mod->entityTypeOf(id, type)) mod->setEventText(kTextEntity, type);
+        mod->setEventNumber(kFieldAmount, static_cast<std::int32_t>(amount * 100.0f));
+        mod->setEventNumber(kFieldTag, tag);
+        const std::int32_t result = impl_->fire(*mod, kEventEntityAttacked, id, tag);
+        return result == kOk && mod->incomingDamage() >= 0.0f ? mod->incomingDamage() : amount;
+    }
+    return amount;
+}
+
+void ModHost::entityDeath(const std::string& owner, int id, int tag, int killer) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(kEventEntityDeath)) continue;
+        std::int32_t ignored = 0;
+        if (!mod->entityTagOf(id, ignored)) return;
+        std::string type;
+        if (mod->entityTypeOf(id, type)) mod->setEventText(kTextEntity, type);
+        mod->setEventNumber(kFieldSource, killer);
+        mod->setEventNumber(kFieldTag, tag);
+        impl_->fire(*mod, kEventEntityDeath, id, tag);
+        return;
+    }
+}
+
+void ModHost::exploded(double x, double y, double z, float power, int blocks) {
+    impl_->fireAll(kEventExplosion, [&](Mod& mod) {
+        mod.setEventNumber(kFieldX, static_cast<std::int32_t>(x));
+        mod.setEventNumber(kFieldY, static_cast<std::int32_t>(y));
+        mod.setEventNumber(kFieldZ, static_cast<std::int32_t>(z));
+        mod.setEventNumber(kFieldPower, static_cast<std::int32_t>(power * 100.0f));
+        mod.setEventNumber(kFieldAmount, blocks);
+    });
+}
+
 void ModHost::keyEvent(const std::string& name, bool pressed) {
     for (Impl::Found& item : impl_->found) {
         Mod* mod = item.mod.get();
@@ -979,6 +1578,19 @@ std::vector<ModKeyDef> ModHost::keys() const {
     for (const Impl::Found& item : impl_->found) {
         if (!item.mod) continue;
         for (const ModKeyDef& key : item.mod->keys()) out.push_back(key);
+    }
+    return out;
+}
+
+ModRecipes ModHost::recipes() const {
+    ModRecipes out;
+    for (const Impl::Found& item : impl_->found) {
+        if (!item.mod) continue;
+        const ModRecipes& recipes = item.mod->recipes();
+        out.shaped.insert(out.shaped.end(), recipes.shaped.begin(), recipes.shaped.end());
+        out.shapeless.insert(out.shapeless.end(), recipes.shapeless.begin(), recipes.shapeless.end());
+        out.cooking.insert(out.cooking.end(), recipes.cooking.begin(), recipes.cooking.end());
+        out.brewing.insert(out.brewing.end(), recipes.brewing.begin(), recipes.brewing.end());
     }
     return out;
 }

@@ -94,6 +94,8 @@ bool Runtime::link(const std::vector<HostFunction>& table, std::string& error) {
 bool Runtime::hasFunction(const std::string& name) {
     if (runtime_ == nullptr) return false;
     IM3Function function = nullptr;
+    // wasm3 compiles a function the first time it is found, so this answers false both for a module that does not export the name and for one whose body does
+    // not compile (a stack the module's own code cannot keep, which the sandbox reports as an ordinary missing export: docs/mods/sandbox.md).
     return m3_FindFunction(&function, runtimeOf(runtime_), name.c_str()) == m3Err_none && function != nullptr;
 }
 

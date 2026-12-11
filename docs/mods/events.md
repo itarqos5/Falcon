@@ -15,7 +15,7 @@ different signature is refused when it is loaded.
 
 | Event | Number | `a0` | `a1` | `event_number` | `event_string` | Permission |
 |---|---|---|---|---|---|---|
-| `kEventInit` | 0 | the API version (1) | 0 | - | - | none |
+| `kEventInit` | 0 | the API version (2) | 0 | - | - | none |
 | `kEventTick` | 1 | 0 | 0 | - | - | none |
 | `kEventFrame` | 2 | how far into the tick, in thousandths | 0 | - | - | none |
 | `kEventWorldLoad` | 3 | 0 | 0 | - | - | `events` |
@@ -32,7 +32,12 @@ different signature is refused when it is loaded.
 | `kEventKeyReleased` | 14 | the key bind's index | 0 | - | - | `keys` |
 | `kEventKeyHeld` | 15 | the key bind's index | 0 | - | - | `keys` |
 | `kEventCommand` | 16 | the command's index | 0 | - | 0 the arguments, as typed | `commands` |
-| `kEventModEntityTick` | 17 | the entity's id | the tag the mod gave it when it summoned it | - | - | `displays` |
+| `kEventModEntityTick` | 17 | the display's id | the tag the mod gave it when it summoned it | - | - | `displays` |
+| `kEventEntityTick` | 18 | the entity's id | the tag the mod gave it when it spawned it | - | 5 what the mod calls it | `entities` |
+| `kEventEntityHurt` | 19 | the entity's id | its tag | 3 the damage (hundredths), 6 what hurt it | 5 what the mod calls it | `entities` |
+| `kEventEntityAttacked` | 20 | the entity's id | its tag | 3 what the player's blow would do (hundredths) | 5 what the mod calls it | `entities` |
+| `kEventEntityDeath` | 21 | the entity's id | its tag | 6 what killed it | 5 what the mod calls it | `entities` |
+| `kEventExplosion` | 22 | 0 | 0 | 0 x, 1 y, 2 z, 5 the power (hundredths), 3 the blocks it destroyed | - | `events` |
 
 ## What each one means
 
@@ -70,6 +75,21 @@ entities: the mod moves each one from here (`display_move`, `display_set_transfo
 after the display list has been ticked, so the mod may also summon or remove displays from it. It is an **event, not a callback**: the display carries no
 function of the mod's, and the same host-side dispatch delivers it as everything else here.
 
+## The second half (version 2)
+
+**`kEventEntityTick`** - one game tick of one of the mod's **real** entities (the ones `entity_spawn` made, not a display): `a0` is its id, `a1` the tag the mod gave it,
+and the event runs **before the physics**, so where the mod puts the entity (`entity_move`, `entity_set_number`, a velocity) is where that tick's fall and drag work
+from. It goes to the one mod that spawned the entity and to nobody else.
+
+**`kEventEntityHurt`** - an entity of the mod's was hurt (a fall, lava, the void, another mod's blow, the player's): field 3 is the damage in hundredths of a heart and
+field 6 what did it. A mod that wants less of it to land calls `entity_incoming_damage(amount)` from the event, in the world's own health points, and that is what
+lands; a handler that never calls it leaves the blow as it was. **`kEventEntityAttacked`** is the same for the player's own blow, before it lands.
+**`kEventEntityDeath`** - it died, and field 6 says what did it (1 the player, 2 a fall, 3 lava, 4 the void). The three are **events, not callbacks**: the entity holds
+no function of the mod's.
+
+**`kEventExplosion`** - something went off: TNT, a creeper, a bed in the Nether, or a mod's own `world_explode`. The power is the game's own number in hundredths (a
+TNT is 400), and field 3 is how many blocks the bang destroyed. It is delivered by the client when the physics has finished the bang, once per bang.
+
 ## The order of events
 
 At start-up: `kEventInit` (for every mod, in the order the mods were loaded, dependencies first) - then `kEventScreenOpened` for the first screen. With a world open,
@@ -85,4 +105,5 @@ if a mod spins without calling anything at all.
 
 `kEventModEntityTick` is the exception to "one budget each": **all of a mod's entity ticks in one game tick share 4 ms** (`SandboxLimits::entityTickBudgetMillis`),
 and once it is spent the rest of that tick's entity ticks are not delivered at all. A thousand entities therefore cost a thousand events but the same 4 ms, not
-two seconds; a mod that needs to do more per entity does less per tick (an entity that only moves when its own clock says so).
+two seconds; a mod that needs to do more per entity does less per tick (an entity that only moves when its own clock says so). `kEventEntityTick` shares one budget of
+its own, the same 4 ms, so a mod with displays and real entities hears of both within two such budgets.

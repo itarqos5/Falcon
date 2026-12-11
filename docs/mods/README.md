@@ -1,9 +1,12 @@
 # Falcon mods (WebAssembly)
 
-Falcon's own mod API: a mod is a **`.wasm` file** that Falcon loads, sandboxes and runs. A mod can add blocks and items, draw on the HUD, bind keys, read and write the world
-through a small API, hear the game's events, keep its own settings and answer chat commands. It can also **throw the game's own particles**, **summon block, item and
-text displays and entities of its own** and move them every tick, and put up **titles, an action bar line and boss bars** - enough to make a blackhole
-([blackhole.md](blackhole.md)). It can be switched off and on again without restarting the client.
+Falcon's own mod API: a mod is a **`.wasm` file** that Falcon loads, sandboxes and runs. A mod can add blocks and items **with everything they do** (what mines them, what
+they drop, how they burn, what a random tick does to them, what a tool is fast on, what eating an item does) and **recipes of the four kinds the game has**, draw on the
+HUD, bind keys, **read and write the world** (blocks, fills, bangs, light, biomes, a ray, the mobs it summons), **read and write the player** (health, food, experience, a
+teleport, the inventory), **keep data with the world**, hear the game's events, keep its own settings and answer chat commands. It can also **throw the game's own
+particles** and run emitters that keep putting them out, **summon displays and real entities of its own** (with a model of its own boxes) and move them every tick, and
+put up **titles, an action bar line and boss bars** - enough to make a blackhole ([blackhole.md](blackhole.md)). It can be switched off and on again without restarting
+the client.
 
 This is a second, separate kind of mod, beside the JVM mods the launcher installs (`docs/JVM.md`): those are Fabric/Quilt/Forge jars, which Falcon only reads (and runs the
 start-up code of, in a small Java VM). A **Falcon mod** is the kind that really runs, and the only kind Falcon can run safely.
@@ -38,9 +41,10 @@ A mod that brings pictures or models puts them in `<game dir>/mods/<modid>/` as 
 
 ## What is real, tonight
 
-Everything in [api-reference.md](api-reference.md) is implemented and gated by permissions, and the events in [events.md](events.md) are delivered - the particles,
-the displays and the overlays included. What the API cannot do yet (no custom models of its own, no mobs, no recipes, no per-mod key binds at run time) is listed
-honestly in [limitations.md](limitations.md).
+Everything in [api-reference.md](api-reference.md) is implemented and gated by permissions, and the events in [events.md](events.md) are delivered - the definitions
+and the recipes, the world's writes and queries, the player, the world's data store, the real entities and their events, the emitters, the displays and the overlays
+included. What the API cannot do yet (no mob of its own, no custom model outside a pack, no per-mod key binds at run time) is listed honestly in
+[limitations.md](limitations.md).
 
 ## The documents
 
