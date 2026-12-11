@@ -211,6 +211,7 @@ The code is three libraries, each depending only on the one before it (the build
 Falcon/
 â”œâ”€â”€ CMakeLists.txt, CMakePresets.json
 â”œâ”€â”€ docs/UI.md          how to use the UI library: add a button, a screen, a settings screen
+â”œâ”€â”€ docs/mods/        the mod API Falcon runs (WebAssembly, sandboxed): docs/mods/README.md
 â”œâ”€â”€ include/falcon/ + src/
 â”‚   â”œâ”€â”€ util/ assets/ text/ gfx/ platform/
 â”‚   â”‚                   falcon_base  - asset reading + layered resource packs, fonts, OpenGL, the window,
@@ -466,6 +467,12 @@ running next to it keeps the machine.
   what they say to the player appears in the chat (`FALCON_NO_MODS=1` turns it off). The items, blocks and keys a mod registers are added to the game (with the textures, models and translations of its jar), its HUD
   handlers draw on the screen, its buttons appear on the screens it names, and `KeyMapping` keys work. `falcon_jvm_run` runs a mod from
   the command line; `falcon_jvm_tests` runs one compiled by the JDK.
+- **Falcon mods** (`src/mods/wasm/`, [docs/mods/README.md](docs/mods/README.md)): the mod API Falcon really runs. A mod is a `.wasm` file in the mods folder with a
+  `falcon.mod` manifest section, loaded by the embedded wasm3 interpreter and **sandboxed**: its only imports are the `falcon` host functions (no WASI, no libc, no files, no
+  network, no OS call of any kind), its memory is capped and checked, and a trap unloads that one mod instead of taking the client down. It can register blocks and items
+  (they land in the same registries the VM mods' content does), draw on the HUD, bind keys, read and write the world through a small vetted API, hear the game's events,
+  keep settings and answer chat commands - and be switched off, on and reloaded from the Mods screen at any time. `falcon_mod_tests` checks the manifest and the sandbox,
+  and runs a mod built from bytes.
 - **More F3 chords** (`src/game/game_session_debug.cpp`, geometry and colours from the 26.3 classes `ChunkBorderRenderer` and `EntityHitboxDebugRenderer`): F3 + G chunk borders
   (the corners of the chunks round yours in faint red, your chunk's four edges with a line every two blocks in yellow and teal, blue rings every 16 blocks, and your section as a box
   that shows through the ground), F3 + B hitboxes (each entity's box in green, a red line at its eyes, a blue arrow where it looks, a yellow one where it is going; the player's own from
