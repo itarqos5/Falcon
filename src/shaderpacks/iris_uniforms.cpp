@@ -291,7 +291,8 @@ std::vector<double> evaluateIrisValues(const std::vector<IrisComputedValue>& val
     set("worldDay", frame.worldDay);
     // (the 0..1 day Iris gives the shaders: what sunAngle is in the programs themselves)
     set("sunAngle", frame.sunAngle / 6.2831853f);
-    set("shadowAngle", frame.shadowAngle / 6.2831853f);
+    // (the light that casts the shadows keeps going through the night: OptiFine's shadowAngle)
+    set("shadowAngle", frame.sunAngle / 6.2831853f);
     set("frameCounter", frame.frameCounter);
     set("frameTime", frame.frameTime);
     set("frameTimeCounter", frame.time);

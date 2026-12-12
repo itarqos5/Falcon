@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -548,6 +549,114 @@ layout(location = 0) out vec4 irisFragData[8];
 
 )GLSL";
 
+// The lines of shaders.properties this renderer acts on: which programs run, which outputs blend,
+// and the alpha test of each. (The pack's options, screen layout and profile lines are its own
+// settings UI and are not needed to draw.)
+struct PackProperties {
+    std::map<std::string, bool> enabled;               // program.<name>.enabled=...
+    std::map<std::string, std::map<int, bool>> blend;  // blend.<name>[.<buffer>]=on|off (-1: all)
+    struct AlphaTest {
+        float value = 0.1f;
+        bool off = false;
+    };
+    std::map<std::string, AlphaTest> alphaTest;  // alphaTest.<name>=off|0..1
+};
+
+// "colortex3", "gcolor", "gaux1": the colortex index a blend line names, or -1 when it names none.
+int bufferIndexOf(const std::string& name) {
+    if (name.rfind("colortex", 0) == 0) {
+        const int index = std::atoi(name.c_str() + 8);
+        return index >= 0 && index < 16 ? index : -1;
+    }
+    if (name == "gcolor") return 0;
+    if (name == "gaux1") return 4;
+    if (name == "gaux2") return 5;
+    if (name == "gaux3") return 6;
+    if (name == "gaux4") return 7;
+    return -1;
+}
+
+std::string trimText(std::string text) {
+    const std::size_t first = text.find_first_not_of(" \t\r");
+    if (first == std::string::npos) return {};
+    const std::size_t last = text.find_last_not_of(" \t\r");
+    return text.substr(first, last - first + 1);
+}
+
+bool readOnOff(const std::string& value, bool& out) {
+    if (value == "on" || value == "true" || value == "1") {
+        out = true;
+        return true;
+    }
+    if (value == "off" || value == "false" || value == "0") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+PackProperties readPackProperties(const std::optional<std::string>& properties) {
+    PackProperties props;
+    if (!properties) return props;
+    std::size_t start = 0;
+    while (start < properties->size()) {
+        std::size_t end = properties->find('\n', start);
+        if (end == std::string::npos) end = properties->size();
+        std::string line = properties->substr(start, end - start);
+        start = end + 1;
+        if (const std::size_t hash = line.find('#'); hash != std::string::npos) line.erase(hash);
+        line = trimText(line);
+        const std::size_t equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        std::string key = trimText(line.substr(0, equals));
+        const std::string value = trimText(line.substr(equals + 1));
+
+        // (a "world0/" prefix is this overworld; world-1 and world1 are the other dimensions)
+        if (key.rfind("world", 0) == 0) {
+            const std::size_t slash = key.find('/');
+            if (slash == std::string::npos || key.substr(0, slash) != "world0") continue;
+            key = key.substr(slash + 1);
+        }
+
+        if (key.rfind("program.", 0) == 0 && key.size() > 16 && key.compare(key.size() - 8, 8, ".enabled") == 0) {
+            bool on = true;
+            if (readOnOff(value, on)) props.enabled[key.substr(8, key.size() - 16)] = on;
+            continue;
+        }
+        if (key.rfind("blend.", 0) == 0) {
+            std::string name = key.substr(6);
+            int buffer = -1;
+            if (const std::size_t dot = name.find_last_of('.'); dot != std::string::npos) {
+                const std::string last = name.substr(dot + 1);
+                if (last == "all") {
+                    name.erase(dot);
+                } else if (const int index = bufferIndexOf(last); index >= 0) {
+                    buffer = index;
+                    name.erase(dot);
+                }
+            }
+            bool on = false;
+            if (!name.empty() && readOnOff(value, on)) props.blend[name][buffer] = on;
+            continue;
+        }
+        if (key.rfind("alphaTest.", 0) == 0) {
+            const std::string name = key.substr(10);
+            if (name.empty()) continue;
+            PackProperties::AlphaTest test;
+            if (value == "off") {
+                test.off = true;
+            } else {
+                char* stop = nullptr;
+                const float number = std::strtof(value.c_str(), &stop);
+                if (stop == value.c_str()) continue;
+                test.value = std::clamp(number, 0.0f, 1.0f);
+            }
+            props.alphaTest[name] = test;
+        }
+    }
+    return props;
+}
+
 }  // namespace
 
 std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack) {
@@ -555,48 +664,12 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         return packs.readShaderFile(pack, "shaders/" + path);
     };
 
-    // shaders.properties can switch a program off ("program.world0/composite7.enabled=false").
-    // Only the literal flags are followed: a condition (BSL's "shadow.enabled=SHADOW") is left on,
-    // and the other dimensions' keys do not apply to this overworld.
-    std::map<std::string, bool> enabled;
-    if (const auto properties = readFile("shaders.properties")) {
-        std::size_t start = 0;
-        while (start < properties->size()) {
-            std::size_t end = properties->find('\n', start);
-            if (end == std::string::npos) end = properties->size();
-            std::string line = properties->substr(start, end - start);
-            start = end + 1;
-            if (const std::size_t hash = line.find('#'); hash != std::string::npos) line.erase(hash);
-            const std::size_t first = line.find_first_not_of(" \t\r");
-            if (first == std::string::npos) continue;
-            line.erase(0, first);
-            line.erase(line.find_last_not_of(" \t\r") + 1);
-            if (line.rfind("program.", 0) != 0) continue;
-            const std::size_t equals = line.find('=');
-            if (equals == std::string::npos) continue;
-            std::string key = line.substr(8, equals - 8);  // after "program."
-            std::string value = line.substr(equals + 1);
-            const auto trimRight = [](std::string& text) {
-                while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
-            };
-            const auto trimLeft = [](std::string& text) {
-                std::size_t begin = 0;
-                while (begin < text.size() && std::isspace(static_cast<unsigned char>(text[begin]))) ++begin;
-                text.erase(0, begin);
-            };
-            trimRight(key);
-            trimLeft(value);
-            if (key.size() < 8 || key.compare(key.size() - 8, 8, ".enabled") != 0) continue;
-            key.erase(key.size() - 8);
-            if (const std::size_t slash = key.find('/'); slash != std::string::npos) {
-                if (key.substr(0, slash) != "world0") continue;
-                key.erase(0, slash + 1);
-            }
-            for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (value == "false" || value == "0") enabled[key] = false;
-            else if (value == "true" || value == "1") enabled[key] = true;
-        }
-    }
+    // shaders.properties can switch a program off ("program.world0/composite7.enabled=false"),
+    // turn blending on or off per output ("blend.gbuffers_water.colortex3=off") and set the alpha
+    // test each program draws cutouts with ("alphaTest.gbuffers_terrain=0.5"). Only flags are
+    // followed: a condition (BSL's "shadow.enabled=SHADOW") leaves the program on, which is what a
+    // pack expects when it asks for a switch this renderer does not implement.
+    const PackProperties properties = readPackProperties(readFile("shaders.properties"));
 
     std::vector<IrisProgram> programs;
     for (const ProgramSpec& spec : allPrograms()) {
@@ -605,7 +678,12 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         program.shadow = spec.shadow;
         program.fullscreen = spec.fullscreen;
         program.compute = spec.compute;
-        if (const auto it = enabled.find(spec.name); it != enabled.end()) program.enabled = it->second;
+        if (const auto it = properties.enabled.find(spec.name); it != properties.enabled.end()) program.enabled = it->second;
+        if (const auto it = properties.blend.find(spec.name); it != properties.blend.end()) program.blend = it->second;
+        if (const auto it = properties.alphaTest.find(spec.name); it != properties.alphaTest.end()) {
+            program.alphaTest = it->second.value;
+            program.alphaTestOff = it->second.off;
+        }
 
         // The current layout: one file for the program, each stage inside its own #ifdef (of
         // VERTEX_SHADER or VSH, and FRAGMENT_SHADER or FSH).

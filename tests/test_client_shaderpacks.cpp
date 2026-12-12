@@ -157,6 +157,75 @@ void test_iris_computed_values() {
     std::filesystem::remove_all(folder, ec);
 }
 
+// The flags of shaders.properties: which programs run, which of their outputs blend and the alpha
+// test they throw cutouts away with (blend.<program>[.<buffer>], alphaTest.<program>,
+// program.<program>.enabled).
+void test_iris_program_flags() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "falcon_iris_flags_test";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder / "Flags" / "shaders" / "program", ec);
+    {
+        std::ofstream out(folder / "Flags" / "shaders" / "shaders.properties", std::ios::binary);
+        out << "program.composite2.enabled=false\n"
+               "world0/program.composite3.enabled=false\n"
+               "blend.gbuffers_water=on\n"
+               "blend.gbuffers_water.colortex3=off\n"
+               "blend.gbuffers_terrain.colortex0=off\n"
+               "alphaTest.gbuffers_terrain=0.5\n"
+               "alphaTest.composite=off\n";
+    }
+    const auto writeProgram = [&folder](const char* name, const char* body) {
+        std::ofstream out(folder / "Flags" / "shaders" / "program" / (std::string(name) + ".glsl"), std::ios::binary);
+        out << "#ifdef VERTEX_SHADER\nvoid main() { gl_Position = vec4(0.0); }\n#endif\n"
+            << "#ifdef FRAGMENT_SHADER\n" << body << "\n#endif\n";
+    };
+    writeProgram("gbuffers_water", "/* DRAWBUFFERS:03 */\nvoid main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("gbuffers_terrain", "/* DRAWBUFFERS:0 */\nvoid main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("composite", "void main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("composite2", "void main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("composite3", "void main() { gl_FragData[0] = vec4(1.0); }");
+
+    falcon::ShaderPacks packs(folder);
+    const falcon::ShaderPackInfo* pack = packs.find("Flags");
+    CHECK(pack != nullptr);
+    if (pack != nullptr) {
+        const std::vector<falcon::IrisProgram> programs = falcon::readIrisPrograms(packs, *pack);
+        const auto named = [&programs](const std::string& name) -> const falcon::IrisProgram* {
+            for (const falcon::IrisProgram& program : programs) {
+                if (program.name == name) return &program;
+            }
+            return nullptr;
+        };
+        const falcon::IrisProgram* water = named("gbuffers_water");
+        CHECK(water != nullptr);
+        if (water != nullptr) {
+            CHECK(water->enabled);
+            CHECK(water->drawBuffers == std::vector<int>({0, 3}));
+            CHECK(water->blend.count(-1) == 1 && water->blend.at(-1));    // (blend.gbuffers_water=on)
+            CHECK(water->blend.count(3) == 1 && !water->blend.at(3));     // (...colortex3=off)
+            CHECK(!water->alphaTestOff);                                  // (the default 0.1)
+            CHECK(std::fabs(water->alphaTest - 0.1f) < 1e-6f);
+        }
+        const falcon::IrisProgram* terrain = named("gbuffers_terrain");
+        CHECK(terrain != nullptr);
+        if (terrain != nullptr) {
+            CHECK(terrain->blend.count(0) == 1 && !terrain->blend.at(0));
+            CHECK(std::fabs(terrain->alphaTest - 0.5f) < 1e-6f);
+        }
+        const falcon::IrisProgram* composite = named("composite");
+        CHECK(composite != nullptr);
+        if (composite != nullptr) CHECK(composite->alphaTestOff);
+        const falcon::IrisProgram* composite2 = named("composite2");
+        CHECK(composite2 != nullptr);
+        if (composite2 != nullptr) CHECK(!composite2->enabled);
+        const falcon::IrisProgram* composite3 = named("composite3");
+        CHECK(composite3 != nullptr);
+        if (composite3 != nullptr) CHECK(!composite3->enabled);  // (a world0/ prefix is this overworld)
+    }
+    std::filesystem::remove_all(folder, ec);
+}
+
 // The ids a pack gives its blocks in shaders/block.properties: the number its shaders read as
 // mc_Entity, which is how they know a leaf, water, glass or a material of their own.
 void test_iris_block_ids() {

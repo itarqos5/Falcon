@@ -4,6 +4,12 @@
 #   tools\benchmark.ps1 -Exe dist\Falcon.exe -RenderDistance 32            # one benchmark run
 #   tools\benchmark.ps1 -Exe dist\Falcon.exe -RenderDistance 32 -Env @{ FALCON_NO_OCCLUSION = '1' }   # with a feature switched off
 #   tools\benchmark.ps1 -Compare -Exe old\Falcon.exe -OtherExe dist\Falcon.exe                      # same frames, two builds
+#   tools\benchmark.ps1 -Exe dist\Falcon.exe -ShaderPack BSL.zip                                   # through a shader pack (its per-pass GPU times are logged)
+#
+# -ShaderPack <id> selects a pack the folder $GameDir\shaderpacks holds, by writing shaderPack:<id>
+# into the scratch game's falcon_options.txt (and FALCON_IRIS_PROFILE=1, whose "[iris] ... GPU:" line
+# has the cost of each pass); without it the file is left as it is, so the same pack can measure two
+# builds against each other. -Vanilla removes the line again.
 #
 # The switches the renderer understands (all are "set to anything to turn off"):
 #   FALCON_NO_OCCLUSION   cave culling (draw everything in view, as before)
@@ -21,6 +27,9 @@ param(
     [int] $Seconds = 30,
     [hashtable] $Env = @{},
     [string[]] $Extra = @(),
+    # A pack in $GameDir\shaderpacks to draw through (see the header); -Vanilla clears the selection.
+    [string] $ShaderPack,
+    [switch] $Vanilla,
     # The folders of the game's files: the launcher's own by default, and the newest copy of 26.3 that a launcher has unpacked under %APPDATA% for the data tables.
     [string] $Assets = "$env:LOCALAPPDATA\Falcon\game\26.3\assets",
     [string] $Data,
@@ -39,6 +48,22 @@ if (-not (Test-Path "$GameDir\saves\New World\level.dat")) {
     New-Item -ItemType Directory -Force "$GameDir\saves\New World" | Out-Null
     Copy-Item $Level "$GameDir\saves\New World\level.dat"
 }
+# The scratch game's options, where the Shaders page's selection lives (falcon_options.txt: key:value).
+if ($ShaderPack) {
+    if (-not (Test-Path "$GameDir\shaderpacks\$ShaderPack")) { throw "No shader pack '$ShaderPack' in $GameDir\shaderpacks" }
+    $opts = Join-Path $GameDir 'falcon_options.txt'
+    $lines = @()
+    if (Test-Path $opts) { $lines = @(Get-Content $opts | Where-Object { $_ -notmatch '^shaderPack:' }) }
+    $lines += "shaderPack:$ShaderPack"
+    [System.IO.File]::WriteAllText($opts, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))  # (no BOM: the game reads the first key as it is)
+    if (-not $Env.ContainsKey('FALCON_IRIS_PROFILE')) { $Env['FALCON_IRIS_PROFILE'] = '1' }
+} elseif ($Vanilla) {
+    $opts = Join-Path $GameDir 'falcon_options.txt'
+    if (Test-Path $opts) {
+        $lines = @(Get-Content $opts | Where-Object { $_ -notmatch '^shaderPack:' })
+        [System.IO.File]::WriteAllText($opts, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+    }
+}
 $switches = 'FALCON_NO_OCCLUSION', 'FALCON_NO_MDI', 'FALCON_GL33', 'FALCON_NO_LIGHTLUT', 'FALCON_NO_FLATNORMAL', 'FALCON_NO_FACING_CULL', 'FALCON_GL_CHECK'
 
 function Start-Falcon([string] $program, [string[]] $arguments, [hashtable] $environment, [string] $stdout, [int] $timeoutSeconds) {
@@ -53,7 +78,7 @@ function Start-Falcon([string] $program, [string[]] $arguments, [hashtable] $env
 if (-not $Compare) {
     $stdout = Join-Path $env:TEMP "falcon-benchmark-$RenderDistance.txt"
     Start-Falcon $Exe (@('--background', '--render-distance', "$RenderDistance@0.5", '--bench', "$Seconds") + $Extra) $Env $stdout ($Seconds + 240)
-    Get-Content $stdout | Where-Object { $_ -match 'world drawing|benchmark:|frame time|CPU work|GPU time|headroom|RAM \(|chunks,|could not' }
+    Get-Content $stdout | Where-Object { $_ -match 'world drawing|benchmark:|frame time|CPU work|GPU time|headroom|RAM \(|chunks,|could not|\[iris\]' }
     return
 }
 

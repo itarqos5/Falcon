@@ -63,7 +63,9 @@ public:
     void setCustomTextures(const std::vector<IrisTexture>& textures);
     void clear();
 
-    [[nodiscard]] bool active() const { return !passes_.empty() || geometryActive(); }
+    [[nodiscard]] bool active() const {
+        return !passes_.empty() || geometryActive() || skyBasicActive() || skyTexturedActive() || cloudsActive();
+    }
     [[nodiscard]] const std::string& error() const { return error_; }
     [[nodiscard]] const std::string& packName() const { return packName_; }
 
@@ -85,15 +87,27 @@ public:
     // Whether the pack draws the clouds itself (it has a gbuffers_clouds program). Then the game
     // hands it the cloud quads instead of drawing its own flat cloud sprites.
     [[nodiscard]] bool cloudsActive() const { return clouds_.program != 0; }
+    // Whether the pack draws the sky itself (gbuffers_skybasic), and the sun and moon
+    // (gbuffers_skytextured: two quads, drawn through the pack's program).
+    [[nodiscard]] bool skyBasicActive() const { return skybasic_.program != 0; }
+    [[nodiscard]] bool skyTexturedActive() const { return skytextured_.program != 0; }
     // Draws `count` cloud vertices (IrisCloudVertex) through the pack's gbuffers_clouds program,
     // sampling `texture` as the pack's `texture` (the game's cloud picture).
     void drawClouds(gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count);
     // Binds what the pack's gbuffers programs draw into (its colortex and scene depth), clears it,
     // and makes the pack's block atlas from `models`. `lightmap` is the game's light map picture.
     bool drawSky(int width, int height);
+    // The sun and the moon, through gbuffers_skytextured: a camera-facing square each, 100 blocks
+    // off, the sun 60 wide and the moon 40, as the game draws them. `sunDir` is the world direction
+    // towards the sun; `moonSlot` is the picture of the moon's phase (0 full ... 7 waxing gibbous).
+    void drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture, const std::array<float, 3>& sunDir, int moonSlot);
     void beginGeometry(int width, int height, BlockModels& models, gl::GLuint lightmap);
     // The shadow map pass: the pack's shadow program over shadowtex0 and shadowcolor0.
     void beginShadow();
+    // Whether a section (its corner relative to the camera) can land in the shadow map at all: the
+    // renderer leaves out the casters the sun's box does not hold (a big frame-time saving at a
+    // large render distance: they used to be drawn into a 160-block map from anywhere).
+    [[nodiscard]] bool shadowCasterVisible(float x, float y, float z) const;
     // Binds the program the chunks are drawn with next (gbuffers_terrain, or gbuffers_water for the
     // translucent layer; the shadow program in the shadow pass).
     bool useTerrain(bool translucent);
@@ -108,6 +122,16 @@ public:
     void endGeometry();
 
 private:
+    // FALCON_IRIS_PROFILE: the cost of one stage or screen pass, averaged over the frames since it
+    // was last logged.
+    struct Timing {
+        gl::GLuint query = 0;
+        double totalMs = 0.0;
+        int samples = 0;
+        bool running = false;
+        bool pending = false;
+    };
+
     struct Pass {
         std::string name;
         gl::GLuint program = 0;
@@ -115,7 +139,12 @@ private:
         gl::GLuint fbo = 0;
         bool geometry = false;     // drawn over the world's own vertices, with the scene depth attached
         gl::GLuint texture0 = 0;   // the picture bound as `texture` (0: the block atlas)
-        std::map<std::string, gl::GLint> uniforms;
+        std::map<int, bool> blend;  // blend.<name>[.<buffer>] from shaders.properties
+        float alphaTest = 0.1f;
+        bool alphaTestOff = false;
+        int stage = 0;              // the renderStage this pass is drawn with (MC_RENDER_STAGE_*)
+        std::map<std::string, gl::GLint> uniforms;  // every uniform location, looked up once
+        Timing timing;              // (FALCON_IRIS_PROFILE)
     };
 
     struct Target {
@@ -136,7 +165,11 @@ private:
     void release();
     void ensureTargets(int width, int height);
     void ensureFbo(Pass& pass);
+    void ensureAlt(Target& target);
+    void clearColortex(const std::array<bool, 16>& mask);
     void runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen);
+    void runSetupPasses();
+    void runBeginPasses();
     bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false);
     void bindTextures(const Pass& pass);
     void setUniforms(Pass& pass, const IrisFrame& frame, bool shadow = false);
@@ -146,9 +179,15 @@ private:
     void ensureCloudVao();
     [[nodiscard]] bool use(Pass& pass, bool shadow);
     void drawFullscreen();
+    void presentColortex0(int width, int height);
     [[nodiscard]] gl::GLint uniform(const Pass& pass, const std::string& name) const;
     [[nodiscard]] gl::GLuint textureOf(const std::string& sampler) const;
     [[nodiscard]] gl::GLuint customTextureOf(const std::string& passName, const std::string& sampler) const;
+    // (FALCON_IRIS_PROFILE: a GPU query around a pass; a query still in flight is not started again)
+    void beginTiming(Timing& timing);
+    void endTiming(Timing& timing);
+    void collectTiming(Timing& timing);
+    void collectTimings();
 
     struct CustomTexture {
         std::string stage;
@@ -160,7 +199,12 @@ private:
     std::vector<CustomTexture> customTextures_;
     std::array<Target, 16> colortex_{};
     std::array<bool, 16> colortexClear_{};
+    // Which colortex any of the pack's programs writes (enabled or not): the buffers that hold an
+    // old picture and must be cleared before the new frame. A buffer only a disabled program writes
+    // is cleared too, so a pass that samples it reads black rather than whatever the driver left.
+    std::array<bool, 16> colortexWritten_{};
     std::map<std::string, Target> targets_;  // depthtex*, shadowtex*, shadowcolor*, noisetex
+    std::array<Target, 2> shadowColorFormat_{};  // the formats shadowcolor0/1 were declared with
     gl::GLuint sceneFbo_ = 0;
     gl::GLuint sceneDepth_ = 0;
     gl::GLuint opaqueDepth_ = 0;
@@ -177,12 +221,23 @@ private:
     int width_ = 0;
     int height_ = 0;
     Pass skybasic_;      // gbuffers_skybasic: sky, sun, moon and stars
+    Pass skytextured_;   // gbuffers_skytextured: the sun and the moon as two quads
     Pass terrain_;       // gbuffers_terrain: the solid and cutout blocks
     Pass water_;         // gbuffers_water: the translucent blocks
     Pass clouds_;        // gbuffers_clouds: the clouds the game's own cloud quads are drawn through
     Pass shadow_;        // shadow: the shadow map
     Pass shadowWater_;   // shadow_water, when the pack has one
     IrisFrame frame_;
+    // The frame before this one: gbufferPreviousModelView/Projection and previousCameraPosition,
+    // which a pack's temporal effects (TAA, motion blur) and its clouds' drift are built on.
+    Matrix4f previousView_ = Matrix4f::identity();
+    Matrix4f previousProjection_ = Matrix4f::identity();
+    std::array<float, 3> previousCamera_{};
+    // The inverses the uniforms are given: made once a frame, not once a pass.
+    Matrix4f viewInverse_ = Matrix4f::identity();
+    Matrix4f projectionInverse_ = Matrix4f::identity();
+    Matrix4f shadowViewInverse_ = Matrix4f::identity();
+    Matrix4f shadowProjectionInverse_ = Matrix4f::identity();
     std::vector<IrisComputedValue> computed_;
     std::vector<double> computedNow_;
     Matrix4f shadowView_ = Matrix4f::identity();
@@ -197,6 +252,12 @@ private:
     float chunkOffset_[3] = {0.0f, 0.0f, 0.0f};
     bool inShadow_ = false;
     Pass* current_ = nullptr;  // the geometry program the chunks are being drawn with
+    // FALCON_IRIS_PROFILE
+    bool profiling_ = false;
+    Timing shadowTiming_;
+    Timing opaqueTiming_;
+    Timing waterTiming_;
+    int timingFrames_ = 0;
     std::string error_;
     std::string packName_;
 };

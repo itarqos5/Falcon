@@ -123,6 +123,20 @@ bool clearOf(const std::string& source, int index) {
     return source.compare(pos, 5, "false") != 0;
 }
 
+// "const int shadowcolor0Format = RGBA8;" (the buffer a pack writes its coloured shadows into)
+std::string shadowFormatOf(const std::string& source, int index) {
+    const std::string key = "shadowcolor" + std::to_string(index) + "Format";
+    std::size_t pos = source.find(key);
+    if (pos == std::string::npos) return {};
+    pos = source.find('=', pos);
+    if (pos == std::string::npos) return {};
+    ++pos;
+    while (pos < source.size() && std::isspace(static_cast<unsigned char>(source[pos])) != 0) ++pos;
+    const std::size_t start = pos;
+    while (pos < source.size() && (std::isalnum(static_cast<unsigned char>(source[pos])) != 0 || source[pos] == '_')) ++pos;
+    return source.substr(start, pos - start);
+}
+
 Matrix4f inverse(const Matrix4f& matrix) {
     const float* m = matrix.m.data();
     float inv[16];
@@ -173,9 +187,10 @@ const char* const kFullscreenVertex = R"GLSL(#version 330 core
 IrisPipeline::~IrisPipeline() { release(); }
 
 void IrisPipeline::release() {
-    for (Pass* geometry : {&terrain_, &water_, &clouds_, &shadow_, &shadowWater_}) {
+    for (Pass* geometry : {&terrain_, &water_, &clouds_, &skybasic_, &skytextured_, &shadow_, &shadowWater_}) {
         if (geometry->fbo != 0) gl::DeleteFramebuffers(1, &geometry->fbo);
         if (geometry->program != 0) gl::DeleteProgram(geometry->program);
+        if (geometry->timing.query != 0) gl::DeleteQueries(1, &geometry->timing.query);
         *geometry = {};
     }
     if (shadowFbo_ != 0) gl::DeleteFramebuffers(1, &shadowFbo_);
@@ -188,8 +203,14 @@ void IrisPipeline::release() {
     for (Pass& pass : passes_) {
         if (pass.fbo != 0) gl::DeleteFramebuffers(1, &pass.fbo);
         if (pass.program != 0) gl::DeleteProgram(pass.program);
+        if (pass.timing.query != 0) gl::DeleteQueries(1, &pass.timing.query);
     }
     passes_.clear();
+    for (Timing* timing : {&shadowTiming_, &opaqueTiming_, &waterTiming_}) {
+        if (timing->query != 0) gl::DeleteQueries(1, &timing->query);
+        *timing = {};
+    }
+    timingFrames_ = 0;
     for (Target& target : colortex_) {
         if (target.texture != 0) gl::DeleteTextures(1, &target.texture);
         if (target.altTexture != 0) gl::DeleteTextures(1, &target.altTexture);
@@ -234,7 +255,15 @@ void IrisPipeline::clear() {
 }
 
 void IrisPipeline::setFrame(const IrisFrame& frame) {
+    // What the frame before this one drew: a pack's temporal effects (its own TAA, motion blur) are
+    // built on these being the previous frame's, not this one's.
+    previousView_ = frame_.view;
+    previousProjection_ = frame_.projection;
+    previousCamera_ = frame_.camera;
     frame_ = frame;
+    // The matrices a pass is given as inverses, made once a frame rather than once a pass.
+    viewInverse_ = inverse(frame_.view);
+    projectionInverse_ = inverse(frame_.projection);
     computedNow_ = evaluateIrisValues(computed_, frame_);
 }
 
@@ -252,6 +281,9 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     pass.name = program.name;
     pass.targets = program.drawBuffers.empty() ? std::vector<int>{0} : program.drawBuffers;
     pass.geometry = !fullscreen;
+    pass.blend = program.blend;
+    pass.alphaTest = program.alphaTest;
+    pass.alphaTestOff = program.alphaTestOff;
 
     const std::string fragment = irisProgramSource(program, false);
     const std::string vertex = fullscreen ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite);
@@ -307,6 +339,15 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
         return false;
     }
 
+    // Every uniform location the pass can want, looked up once: a lookup per draw (the sampler
+    // names alone used to be thirty driver calls a pass, a thousand a frame) is what this removes.
+    static const char* const kSamplerNames[] = {
+        "colortex0", "colortex1", "colortex2", "colortex3", "colortex4", "colortex5", "colortex6", "colortex7",
+        "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15",
+        "depthtex0", "depthtex1", "depthtex2", "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1", "noisetex",
+        "gtexture", "textureAtlas", "texture", "tex", "lightmap", "normals", "specular",
+        "gaux1", "gaux2", "gaux3", "gaux4", "gcolor", "gdepth", "gnormal"};
+    for (const char* name : kSamplerNames) pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
     for (const char* name : {"gbufferModelView", "gbufferModelViewInverse", "gbufferProjection", "gbufferProjectionInverse",
                              "gbufferPreviousModelView", "gbufferPreviousProjection", "shadowModelView", "shadowModelViewInverse",
                              "shadowProjection", "shadowProjectionInverse", "modelViewMatrix", "modelViewMatrixInverse",
@@ -318,7 +359,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                              "blindness", "nightVision", "screenBrightness", "darknessFactor", "darknessLightFactor",
                              "centerDepthSmooth", "frameCounter", "isEyeInWater", "heldItemId", "heldItemId2",
                              "heldBlockLightValue", "heldBlockLightValue2", "worldTime", "worldDay", "moonPhase",
-                             "entityId", "blockEntityId", "currentRenderedItemId", "texelSize", "renderStage"}) {
+                             "entityId", "blockEntityId", "currentRenderedItemId", "texelSize", "renderStage",
+                             "falconAtlasRows", "atlasSize"}) {
         pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
     }
     return true;
@@ -328,14 +370,21 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
     clear();
     error_.clear();
     packName_ = packName;
+    profiling_ = std::getenv("FALCON_IRIS_PROFILE") != nullptr;
 
-    // Which buffers the pack's colortexNFormat and colortexNClear declarations ask for.
+    // Which buffers the pack's colortexNFormat and colortexNClear declarations ask for, and which
+    // ones any program writes (a disabled one's buffer is cleared too: a pass that samples it must
+    // read black, not an undefined picture).
+    colortexWritten_.fill(false);
     for (int i = 0; i < 16; ++i) {
         std::string name;
         bool shouldClear = true;
         for (const IrisProgram& program : programs) {
             if (name.empty()) name = formatOf(program.fragmentSource, i);
             if (!clearOf(program.fragmentSource, i)) shouldClear = false;
+            if (std::find(program.drawBuffers.begin(), program.drawBuffers.end(), i) != program.drawBuffers.end()) {
+                colortexWritten_[static_cast<std::size_t>(i)] = true;
+            }
         }
         colortexClear_[static_cast<std::size_t>(i)] = shouldClear;
         Target& target = colortex_[static_cast<std::size_t>(i)];
@@ -351,34 +400,81 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
 
     std::string firstError;
     int skipped = 0;
+    // The shadowcolor buffers a pack's shadow program writes (shadowcolor0Format and up).
+    for (int i = 0; i < 2; ++i) {
+        Target& target = shadowColorFormat_[static_cast<std::size_t>(i)];
+        target.internal = gl::RGBA8;
+        target.format = gl::RGBA;
+        target.type = gl::UNSIGNED_BYTE;
+        std::string name;
+        for (const IrisProgram& program : programs) {
+            if (name.empty()) name = shadowFormatOf(program.fragmentSource, i);
+        }
+        if (const BufferFormat* format = name.empty() ? nullptr : formatNamed(name)) {
+            target.internal = format->internal;
+            target.format = format->format;
+            target.type = format->type;
+        }
+    }
+    std::vector<std::string> byTheGame;  // (the gbuffers drawn by the game's own shaders, listed once)
     for (const IrisProgram& program : programs) {
         if (!program.enabled) continue;
         if (program.compute) continue;
         if (program.fragmentSource.empty()) continue;
         const std::string& name = program.name;
         // The programs the world's own geometry is drawn through (the game's chunks), and the
-        // screen-space chain over them.
-        if (name == "gbuffers_terrain" || name == "gbuffers_water" || name == "gbuffers_clouds" ||
-            name == "gbuffers_skybasic" || name == "shadow" || name == "shadow_water") {
+        // screen-space chain over them. Old OptiFine packs split a gbuffer by its faces
+        // (gbuffers_terrain_solid/cutout) and its shadow program (shadow_solid/cutout): the first
+        // one the pack has is the one the geometry is drawn with.
+        const bool coreGeometry = name == "gbuffers_terrain" || name == "gbuffers_terrain_solid" ||
+                                  name == "gbuffers_terrain_cutout" || name == "gbuffers_water" ||
+                                  name == "gbuffers_clouds" || name == "gbuffers_skybasic" ||
+                                  name == "gbuffers_skytextured" || name == "shadow" || name == "shadow_solid" ||
+                                  name == "shadow_cutout" || name == "shadow_water";
+        if (coreGeometry) {
             Pass pass;
             std::string why;
-            // The clouds use the standard Iris sprite stream: their position, colour, normal and
-            // light map, not the packed chunk stream the terrain is drawn from.
-            if (!buildPass(program, pass, why, false, name == "gbuffers_clouds")) {
+            // The clouds, the sun and the moon use the standard Iris sprite stream: their position,
+            // colour, normal and light map, not the packed chunk stream the terrain is drawn from.
+            const bool sprite = name == "gbuffers_clouds" || name == "gbuffers_skytextured";
+            if (!buildPass(program, pass, why, false, sprite)) {
                 log::warn("shaders", "'%s' pass %s did not compile: %s", packName_.c_str(), name.c_str(), why.c_str());
                 if (name == "gbuffers_terrain") error = why;
                 continue;
             }
-            if (name == "gbuffers_terrain") terrain_ = std::move(pass);
-            else if (name == "gbuffers_water") water_ = std::move(pass);
-            else if (name == "gbuffers_clouds") clouds_ = std::move(pass);
-            else if (name == "gbuffers_skybasic") skybasic_ = std::move(pass);
-            else if (name == "shadow") shadow_ = std::move(pass);
-            else shadowWater_ = std::move(pass);
+            const auto keep = [](Pass& slot, Pass& built) {
+                if (slot.program != 0) {  // (an old pack splits a gbuffer in two: this renderer draws one)
+                    if (built.program != 0) gl::DeleteProgram(built.program);
+                    built = {};
+                    return;
+                }
+                slot = std::move(built);
+            };
+            if (name.rfind("gbuffers_terrain", 0) == 0) {
+                keep(terrain_, pass);
+            } else if (name == "gbuffers_water") {
+                keep(water_, pass);
+            } else if (name == "gbuffers_clouds") {
+                clouds_ = std::move(pass);
+            } else if (name == "gbuffers_skybasic") {
+                skybasic_ = std::move(pass);
+            } else if (name == "gbuffers_skytextured") {
+                skytextured_ = std::move(pass);
+            } else if (name == "shadow_water") {
+                shadowWater_ = std::move(pass);
+            } else if (shadow_.program == 0) {
+                shadow_ = std::move(pass);  // (shadow, else shadow_solid, else shadow_cutout)
+            } else if (pass.program != 0) {
+                gl::DeleteProgram(pass.program);  // (a second old split of the shadow pass)
+                pass.program = 0;
+            }
             continue;
         }
         const bool geometry = name.rfind("gbuffers", 0) == 0 || name.rfind("shadow_", 0) == 0 || name.rfind("dh_", 0) == 0;
-        if (geometry) continue;
+        if (geometry) {
+            byTheGame.push_back(name);
+            continue;
+        }
         if (name.rfind("dh_", 0) == 0 || name.rfind("voxy", 0) == 0) continue;
 
         Pass pass;
@@ -392,8 +488,9 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         passes_.push_back(std::move(pass));
     }
 
-    if (passes_.empty() && terrain_.program == 0) {
-        error = firstError.empty() ? "the pack has no screen-space programs" : firstError;
+    if (passes_.empty() && terrain_.program == 0 && skybasic_.program == 0 && skytextured_.program == 0 &&
+        clouds_.program == 0) {
+        error = firstError.empty() ? "the pack has no programs this renderer can run" : firstError;
         error_ = error;
         log::warn("shaders", "'%s': %s", packName_.c_str(), error_.c_str());
         return false;
@@ -402,6 +499,13 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
     // The fullscreen vertex shader is the same for every pass; it is built per pass because the
     // interpolation qualifiers must match the fragment shader's own declarations.
     if (emptyVao_ == 0) gl::GenVertexArrays(1, &emptyVao_);
+
+    if (!byTheGame.empty()) {
+        std::string names;
+        for (const std::string& name : byTheGame) names += (names.empty() ? "" : ", ") + name;
+        log::line("shaders: '%s': %s are drawn by the game's own shaders (no pack program for them)\n",
+                  packName_.c_str(), names.c_str());
+    }
 
     // A screen pass that did not compile is the pack's own missing piece (Complementary keeps
     // reserved, invalid placeholders); the pack still runs without it, so it is only a warning.
@@ -449,19 +553,18 @@ void IrisPipeline::ensureTargets(int width, int height) {
         if (target.altTexture != 0) gl::DeleteTextures(1, &target.altTexture);
         target.width = width;
         target.height = height;
-        const auto makeTex = [&]() {
-            gl::GLuint tex = 0;
-            gl::GenTextures(1, &tex);
-            gl::BindTexture(gl::TEXTURE_2D, tex);
-            gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), width, height, 0, target.format, target.type, nullptr);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
-            return tex;
-        };
-        target.texture = makeTex();
-        target.altTexture = makeTex();
+        // Only the live buffer is made here: the second one is the full-screen passes' ping-pong
+        // target, and most packs never write most of the sixteen (a float buffer of the screen's
+        // size is tens of megabytes, and the screen used to carry two of every one of them).
+        gl::GLuint tex = 0;
+        gl::GenTextures(1, &tex);
+        gl::BindTexture(gl::TEXTURE_2D, tex);
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), width, height, 0, target.format, target.type, nullptr);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+        target.texture = tex;
         if (i == 0) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, target.texture, 0);
     }
 
@@ -473,11 +576,9 @@ void IrisPipeline::ensureTargets(int width, int height) {
         gl::DrawBuffers(1, one);
         gl::ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         for (const Target& target : colortex_) {
-            for (const gl::GLuint tex : {target.texture, target.altTexture}) {
-                if (tex == 0) continue;
-                gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
-                gl::Clear(gl::COLOR_BUFFER_BIT);
-            }
+            if (target.texture == 0) continue;
+            gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, target.texture, 0);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
         }
         gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, 0, 0);
     }
@@ -502,11 +603,13 @@ void IrisPipeline::ensureTargets(int width, int height) {
         gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, 0, 0);
     }
 
-    for (const char* name : {"shadowcolor0", "shadowcolor1"}) {
-        Target& target = targets_[name];
+    for (int i = 0; i < 2; ++i) {
+        Target& target = targets_["shadowcolor" + std::to_string(i)];
+        const Target& format = shadowColorFormat_[static_cast<std::size_t>(i)];
         if (target.texture == 0) gl::GenTextures(1, &target.texture);
         gl::BindTexture(gl::TEXTURE_2D, target.texture);
-        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA8), kShadowSize, kShadowSize, 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(format.internal), kShadowSize, kShadowSize, 0,
+                       format.format, format.type, nullptr);
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
@@ -540,7 +643,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
     }
 
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
-    for (Pass* geometry : {&skybasic_, &terrain_, &water_}) {
+    for (Pass* geometry : {&skybasic_, &skytextured_, &terrain_, &water_, &clouds_, &shadow_, &shadowWater_}) {
         if (geometry->fbo != 0) gl::DeleteFramebuffers(1, &geometry->fbo);
         geometry->fbo = 0;
     }
@@ -564,6 +667,60 @@ void IrisPipeline::ensureFbo(Pass& pass) {
     }
     gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
     if (pass.geometry) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, sceneDepth_, 0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+}
+
+// The second buffer of a ping-pong pair, made the first time a full-screen pass writes it (and
+// cleared once: a shader that discards a pixel must not read the driver's leftovers there).
+void IrisPipeline::ensureAlt(Target& target) {
+    if (target.altTexture != 0 || target.texture == 0) return;
+    gl::GLuint tex = 0;
+    gl::GenTextures(1, &tex);
+    gl::BindTexture(gl::TEXTURE_2D, tex);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), target.width, target.height, 0,
+                   target.format, target.type, nullptr);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+    target.altTexture = tex;
+    if (targetsFbo_ == 0) gl::GenFramebuffers(1, &targetsFbo_);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
+    const gl::GLenum one[1] = {kCOLOR_ATTACHMENT0};
+    gl::DrawBuffers(1, one);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+    gl::ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    gl::Clear(gl::COLOR_BUFFER_BIT);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, 0, 0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+}
+
+// Clears the pack's buffers before the frame is drawn: one clear for every eight of them (a clear
+// per buffer was sixteen full-screen clear passes a frame). colortex0 is the scene's own, cleared
+// with its depth in beginScene.
+void IrisPipeline::clearColortex(const std::array<bool, 16>& mask) {
+    if (targetsFbo_ == 0) return;
+    gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
+    gl::DrawBuffers(0, nullptr);
+    gl::GLenum attachments[8] = {};
+    int attached = 0;
+    const auto flush = [&]() {
+        if (attached == 0) return;
+        gl::DrawBuffers(attached, attachments);
+        gl::ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        gl::Clear(gl::COLOR_BUFFER_BIT);
+        for (int slot = 0; slot < attached; ++slot) gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachments[slot], gl::TEXTURE_2D, 0, 0);
+        attached = 0;
+    };
+    for (int i = 1; i < 16; ++i) {  // (colortex0 is cleared with the scene, where the sky goes)
+        const std::size_t index = static_cast<std::size_t>(i);
+        if (!mask[index] || colortex_[index].texture == 0) continue;
+        attachments[attached] = attachmentOf(attached);
+        gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachments[attached], gl::TEXTURE_2D, colortex_[index].texture, 0);
+        ++attached;
+        if (attached == 8) flush();
+    }
+    flush();
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
 }
 
@@ -632,10 +789,12 @@ void IrisPipeline::bindTextures(const Pass& pass) {
         "depthtex0", "depthtex1", "depthtex2", "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1", "noisetex",
         "gtexture", "lightmap", "normals", "specular", "gaux1", "gaux2", "gaux3", "gaux4", "gnormal"};
     for (const char* name : kSamplers) {
-        const gl::GLint location = gl::GetUniformLocation(pass.program, name);
+        const gl::GLint location = uniform(pass, name);  // (looked up once, in buildPass)
         if (location < 0) continue;
         gl::GLuint texture = customTextureOf(pass.name, name);
         if (texture == 0) texture = textureOf(name);
+        // gtexture in a screen pass is the block atlas (what it was when the gbuffers sampled it).
+        if (texture == 0 && (std::strcmp(name, "gtexture") == 0 || std::strcmp(name, "textureAtlas") == 0)) texture = atlas_;
         if (texture == 0) texture = colortex_[0].texture;  // (a name this stage never uses)
         gl::Uniform1i(location, unit);
         gl::ActiveTexture(static_cast<gl::GLenum>(kTEXTURE0 + static_cast<gl::GLenum>(unit)));
@@ -664,18 +823,18 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
         if (location >= 0) gl::Uniform1i(location, value);
     };
 
-    const Matrix4f viewInverse = inverse(cameraView);
-    const Matrix4f projectionInverse = inverse(cameraProjection);
+    const Matrix4f viewInverse = shadow ? shadowViewInverse_ : viewInverse_;
+    const Matrix4f projectionInverse = shadow ? shadowProjectionInverse_ : projectionInverse_;
     matrix("gbufferModelView", cameraView);
     matrix("gbufferModelViewInverse", viewInverse);
     matrix("gbufferProjection", cameraProjection);
     matrix("gbufferProjectionInverse", projectionInverse);
-    matrix("gbufferPreviousModelView", cameraView);
-    matrix("gbufferPreviousProjection", cameraProjection);
+    matrix("gbufferPreviousModelView", previousView_);
+    matrix("gbufferPreviousProjection", previousProjection_);
     matrix("shadowModelView", shadowView_);
-    matrix("shadowModelViewInverse", inverse(shadowView_));
+    matrix("shadowModelViewInverse", shadowViewInverse_);
     matrix("shadowProjection", shadowProjection_);
-    matrix("shadowProjectionInverse", inverse(shadowProjection_));
+    matrix("shadowProjectionInverse", shadowProjectionInverse_);
     matrix("modelViewMatrix", cameraView);
     matrix("modelViewMatrixInverse", viewInverse);
     matrix("projectionMatrix", cameraProjection);
@@ -683,7 +842,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     matrix("textureMatrix", Matrix4f::identity());
 
     vec3("cameraPosition", frame.camera[0], frame.camera[1], frame.camera[2]);
-    vec3("previousCameraPosition", frame.camera[0], frame.camera[1], frame.camera[2]);
+    vec3("previousCameraPosition", previousCamera_[0], previousCamera_[1], previousCamera_[2]);
     vec3("chunkOffset", chunkOffset_[0], chunkOffset_[1], chunkOffset_[2]);
 
     // The sun and moon in view space: (cos a, sin a, 0) turned per the camera, as the game's sky does.
@@ -707,7 +866,10 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("frameTime", frame.frameTime);
     // (Iris's sunAngle is the day as 0..1, not radians: packs read it as the time of day.)
     scalar("sunAngle", frame.sunAngle / 6.2831853f);
-    scalar("shadowAngle", frame.shadowAngle / 6.2831853f);
+    // The light that casts the shadows: the sun by day and the moon by night, so the angle keeps
+    // going through 0.5 (sunset) to 1 (sunrise) instead of folding back at dusk (OptiFine's
+    // shadowAngle, which a pack turns into the shadow vectors; the moon is half a turn further on).
+    scalar("shadowAngle", frame.sunAngle / 6.2831853f);
     scalar("rainStrength", frame.rainStrength);
     scalar("wetness", frame.wetness);
     scalar("thunderStrength", 0.0f);
@@ -716,7 +878,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("viewHeight", static_cast<float>(height_));
     scalar("near", frame.nearPlane);
     scalar("far", frame.farPlane);
-    scalar("alphaTestRef", 0.1f);
+    scalar("alphaTestRef", pass.alphaTestOff ? 0.0f : pass.alphaTest);
     scalar("blindness", 0.0f);
     scalar("nightVision", 0.0f);
     scalar("screenBrightness", 1.0f);
@@ -743,7 +905,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     integer("heldItemId2", -1);
     integer("heldBlockLightValue", 0);
     integer("heldBlockLightValue2", 0);
-    integer("renderStage", 0);
+    integer("renderStage", pass.stage);
 
     // What the pack worked out for itself in shaders.properties. A program that has no name for it
     // is left alone (the location is looked up once and kept with the pass's other uniforms).
@@ -769,16 +931,97 @@ void IrisPipeline::drawFullscreen() {
     gl::BindVertexArray(0);
 }
 
+void IrisPipeline::beginTiming(Timing& timing) {
+    if (!profiling_) return;
+    if (timing.pending) {
+        collectTiming(timing);  // (a query of an older frame: never start the next one over it)
+        if (timing.pending) return;
+    }
+    if (timing.query == 0) gl::GenQueries(1, &timing.query);
+    if (timing.query == 0) return;
+    gl::BeginQuery(gl::TIME_ELAPSED, timing.query);
+    timing.running = true;
+}
+
+void IrisPipeline::endTiming(Timing& timing) {
+    if (!profiling_ || !timing.running) return;
+    gl::EndQuery(gl::TIME_ELAPSED);
+    timing.running = false;
+    timing.pending = true;
+}
+
+void IrisPipeline::collectTiming(Timing& timing) {
+    if (!timing.pending || timing.query == 0) return;
+    gl::GLint available = 0;
+    gl::GetQueryObjectiv(timing.query, gl::QUERY_RESULT_AVAILABLE, &available);
+    if (available == 0) return;
+    gl::GLuint64 nanoseconds = 0;
+    gl::GetQueryObjectui64v(timing.query, gl::QUERY_RESULT, &nanoseconds);
+    timing.totalMs += static_cast<double>(nanoseconds) / 1.0e6;
+    ++timing.samples;
+    timing.pending = false;
+}
+
+void IrisPipeline::collectTimings() {
+    if (!profiling_) return;
+    for (Pass& pass : passes_) collectTiming(pass.timing);
+    collectTiming(shadowTiming_);
+    collectTiming(opaqueTiming_);
+    collectTiming(waterTiming_);
+
+    // One line a few seconds, at 60 fps: what each pass of the pack costs, in milliseconds of GPU time.
+    if (++timingFrames_ < 240) return;
+    std::string report;
+    const auto add = [&report](const std::string& name, const Timing& timing) {
+        if (timing.samples == 0) return;
+        char line[96];
+        std::snprintf(line, sizeof(line), "%s%s %.2f ms", report.empty() ? "" : ",", name.c_str(),
+                      timing.totalMs / static_cast<double>(timing.samples));
+        report += line;
+    };
+    add("shadow", shadowTiming_);
+    add("gbuffers", opaqueTiming_);
+    add("water", waterTiming_);
+    for (const Pass& pass : passes_) add(pass.name, pass.timing);
+    if (!report.empty()) log::line("[iris] '%s' GPU: %s\n", packName_.c_str(), report.c_str());
+    for (Pass& pass : passes_) {
+        pass.timing.totalMs = 0.0;
+        pass.timing.samples = 0;
+    }
+    for (Timing* timing : {&shadowTiming_, &opaqueTiming_, &waterTiming_}) {
+        timing->totalMs = 0.0;
+        timing->samples = 0;
+    }
+    timingFrames_ = 0;
+}
+
 void IrisPipeline::beginScene(int width, int height) {
     checkGl("beginScene");
-    if (passes_.empty()) return;
+    if (!active()) return;
     ensureTargets(width, height);
+    if (sceneFbo_ == 0) return;
 
+    // Every buffer the pack's programs write starts black this frame (colortexClear=false keeps the
+    // old picture); colortex0 is cleared with the depth below, where the sky is drawn.
+    clearColortex(colortexWritten_);
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
     gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
     gl::Viewport(0, 0, width, height);
     gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+    gl::Enable(gl::DEPTH_TEST);
+    gl::DepthMask(gl::TRUE_);
+
+    // setup and begin run before the sky and the shadow pass (Iris runs setup before the shadow pass
+    // and begin after it; this renderer draws the sky first, so both run here, before the frame's
+    // own colortex0 is drawn over: a begin that fills colortex0 must not wipe the sky).
+    runSetupPasses();
+    runBeginPasses();
+
+    // they drew into the ping-pong framebuffer: the frame goes on into the scene's own.
+    gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
+    gl::Viewport(0, 0, width, height);
     gl::Enable(gl::DEPTH_TEST);
     gl::DepthMask(gl::TRUE_);
 }
@@ -794,8 +1037,10 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
         for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
             const int index = pass.targets[slot];
             if (index < 0 || index >= 16) continue;
+            Target& target = colortex_[static_cast<std::size_t>(index)];
+            ensureAlt(target);
             gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D,
-                                     colortex_[static_cast<std::size_t>(index)].altTexture, 0);
+                                     target.altTexture, 0);
             buffers.push_back(attachmentOf(static_cast<int>(slot)));
         }
         for (std::size_t slot = pass.targets.size(); slot < 8; ++slot) {
@@ -808,19 +1053,25 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
     gl::UseProgram(pass.program);
     setUniforms(pass, frame);
     bindTextures(pass);
+    beginTiming(pass.timing);
     drawFullscreen();
+    endTiming(pass.timing);
     if (!toScreen) {
+        // A pass that writes the same buffer under two of its outputs swaps it once, not twice (a
+        // double swap would leave the pass's own picture in the buffer it just read).
+        std::array<bool, 16> swapped{};
         for (const int index : pass.targets) {
-            if (index >= 0 && index < 16) {
-                Target& target = colortex_[static_cast<std::size_t>(index)];
-                std::swap(target.texture, target.altTexture);
-            }
+            if (index < 0 || index >= 16 || swapped[static_cast<std::size_t>(index)]) continue;
+            swapped[static_cast<std::size_t>(index)] = true;
+            Target& target = colortex_[static_cast<std::size_t>(index)];
+            std::swap(target.texture, target.altTexture);
         }
     }
 }
 
 void IrisPipeline::runDeferred() {
     checkGl("runDeferred");
+    endTiming(opaqueTiming_);
     if (!geometryActive() || width_ <= 0 || height_ <= 0) return;
     if (std::getenv("FALCON_IRIS_NOCHAIN") != nullptr) return;
     // Snapshot opaque-only depth into depthtex1 before translucent water writes to depthtex0.
@@ -835,8 +1086,10 @@ void IrisPipeline::runDeferred() {
     gl::Disable(gl::SCISSOR_TEST);
     gl::DepthMask(gl::FALSE_);
 
+    // deferred runs between the opaque gbuffers and the translucent ones; setup and begin ran
+    // before the gbuffers (setup in beginScene, begin in beginGeometry), as Iris runs them.
     for (Pass& pass : passes_) {
-        if (pass.name.rfind("deferred", 0) == 0 || pass.name == "begin" || pass.name == "setup") {
+        if (pass.name.rfind("deferred", 0) == 0) {
             runFullscreenPass(pass, frame_, false);
         }
     }
@@ -850,45 +1103,89 @@ void IrisPipeline::runDeferred() {
     gl::DepthMask(gl::TRUE_);
     gl::Enable(gl::CULL_FACE);
     gl::CullFace(gl::BACK);
+    beginTiming(waterTiming_);
+}
+
+// A pack with no final pass, or one whose final did not compile: its colortex0 is the picture. A
+// pack must never leave the window black, so this is the fallback the chain always ends with.
+void IrisPipeline::presentColortex0(int width, int height) {
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+    gl::Viewport(0, 0, width, height);
+    gl::Disable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    gl::Disable(gl::SCISSOR_TEST);
+    gl::DepthMask(gl::FALSE_);
+    gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl::Clear(gl::COLOR_BUFFER_BIT);
+    if (copyPass_.program == 0) {
+        const auto compile = [](gl::GLenum type, const char* source) {
+            const gl::GLuint shader = gl::CreateShader(type);
+            gl::ShaderSource(shader, 1, &source, nullptr);
+            gl::CompileShader(shader);
+            return shader;
+        };
+        const gl::GLuint vertex = compile(gl::VERTEX_SHADER,
+                                          "#version 330 core\n"
+                                          "out vec2 uv;\n"
+                                          "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+                                          "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n");
+        const gl::GLuint fragment = compile(gl::FRAGMENT_SHADER,
+                                            "#version 330 core\nin vec2 uv;\nuniform sampler2D uColor;\nout vec4 color;\n"
+                                            "void main() { color = texture(uColor, uv); }\n");
+        copyPass_.program = gl::CreateProgram();
+        gl::AttachShader(copyPass_.program, vertex);
+        gl::AttachShader(copyPass_.program, fragment);
+        gl::LinkProgram(copyPass_.program);
+        gl::DeleteShader(vertex);
+        gl::DeleteShader(fragment);
+        copyPass_.color = gl::GetUniformLocation(copyPass_.program, "uColor");
+    }
+    if (copyPass_.program == 0) return;
+    gl::UseProgram(copyPass_.program);
+    gl::Uniform1i(copyPass_.color, 0);
+    gl::ActiveTexture(kTEXTURE0);
+    gl::BindTexture(gl::TEXTURE_2D, colortex_[0].texture);
+    drawFullscreen();
+    gl::UseProgram(0);
+}
+
+// setup: once a frame, before the shadow pass (Iris draws it over the buffers the frame starts from).
+void IrisPipeline::runSetupPasses() {
+    bool any = false;
+    for (const Pass& pass : passes_) any = any || pass.name == "setup";
+    if (!any) return;
+    gl::Disable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    gl::Disable(gl::SCISSOR_TEST);
+    gl::DepthMask(gl::FALSE_);
+    for (Pass& pass : passes_) {
+        if (pass.name == "setup") runFullscreenPass(pass, frame_, false);
+    }
+}
+
+// begin: after the shadow pass and before the gbuffers, over the buffers the gbuffers then draw on.
+void IrisPipeline::runBeginPasses() {
+    bool any = false;
+    for (const Pass& pass : passes_) any = any || pass.name == "begin";
+    if (!any) return;
+    gl::Disable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    gl::Disable(gl::SCISSOR_TEST);
+    gl::DepthMask(gl::FALSE_);
+    for (Pass& pass : passes_) {
+        if (pass.name == "begin") runFullscreenPass(pass, frame_, false);
+    }
 }
 
 void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
     checkGl("finishScene");
-    if (passes_.empty()) return;
+    if (!active()) return;
+    // (for finding out which stage is wrong: FALCON_IRIS_NOCHAIN shows the gbuffers' own colortex0)
     if (std::getenv("FALCON_IRIS_NOCHAIN") != nullptr) {
-        // Show colortex0 directly without deferred/composite passes.
-        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
-        gl::Viewport(0, 0, width, height);
-        gl::Clear(gl::COLOR_BUFFER_BIT);
-        if (!copyPass_.program) {
-            const auto compile = [](gl::GLenum type, const char* source) {
-                const gl::GLuint shader = gl::CreateShader(type);
-                gl::ShaderSource(shader, 1, &source, nullptr);
-                gl::CompileShader(shader);
-                return shader;
-            };
-            const gl::GLuint vertex = compile(gl::VERTEX_SHADER,
-                                              "#version 330 core\n"
-                                              "out vec2 uv;\n"
-                                              "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                                              "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n");
-            const gl::GLuint fragment = compile(gl::FRAGMENT_SHADER,
-                                                "#version 330 core\nin vec2 uv;\nuniform sampler2D uColor;\nout vec4 color;\n"
-                                                "void main() { color = texture(uColor, uv); }\n");
-            copyPass_.program = gl::CreateProgram();
-            gl::AttachShader(copyPass_.program, vertex);
-            gl::AttachShader(copyPass_.program, fragment);
-            gl::LinkProgram(copyPass_.program);
-            gl::DeleteShader(vertex);
-            gl::DeleteShader(fragment);
-            copyPass_.color = gl::GetUniformLocation(copyPass_.program, "uColor");
-        }
-        gl::UseProgram(copyPass_.program);
-        gl::Uniform1i(copyPass_.color, 0);
-        gl::ActiveTexture(kTEXTURE0);
-        gl::BindTexture(gl::TEXTURE_2D, colortex_[0].texture);
-        drawFullscreen();
-        gl::UseProgram(0);
+        presentColortex0(width, height);
         gl::DepthMask(gl::TRUE_);
         return;
     }
@@ -900,57 +1197,25 @@ void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
     gl::Disable(gl::SCISSOR_TEST);
     gl::DepthMask(gl::FALSE_);
 
-    // (for finding out which stage is wrong: FALCON_IRIS_NOCHAIN shows the gbuffers' own colortex0)
-    const bool skipDeferred = geometryActive();
+    // setup ran in beginScene and begin in beginGeometry (before the gbuffers, as Iris runs them);
+    // deferred ran in runDeferred, before the translucent layer. What is left is composite* and final.
+    const bool deferredAlreadyRun = geometryActive();
     bool presented = false;
     for (Pass& pass : passes_) {
         if (pass.program == 0) continue;
-        if (skipDeferred && (pass.name.rfind("deferred", 0) == 0 || pass.name == "begin" || pass.name == "setup")) {
-            continue;
-        }
+        if (pass.name == "setup" || pass.name == "begin") continue;
+        if (deferredAlreadyRun && pass.name.rfind("deferred", 0) == 0) continue;
         const bool toScreen = pass.name == "final";
         runFullscreenPass(pass, frame, toScreen);
         presented = presented || toScreen;
     }
 
-    if (!presented) {
-        // A pack without a final pass: its colortex0 is the picture.
-        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
-        gl::Viewport(0, 0, width, height);
-        gl::Clear(gl::COLOR_BUFFER_BIT);
-        if (!copyPass_.program) {
-            const auto compile = [](gl::GLenum type, const char* source) {
-                const gl::GLuint shader = gl::CreateShader(type);
-                gl::ShaderSource(shader, 1, &source, nullptr);
-                gl::CompileShader(shader);
-                return shader;
-            };
-            const gl::GLuint vertex = compile(gl::VERTEX_SHADER,
-                                              "#version 330 core\n"
-                                              "out vec2 uv;\n"
-                                              "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                                              "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n");
-            const gl::GLuint fragment = compile(gl::FRAGMENT_SHADER,
-                                                "#version 330 core\nin vec2 uv;\nuniform sampler2D uColor;\nout vec4 color;\n"
-                                                "void main() { color = texture(uColor, uv); }\n");
-            copyPass_.program = gl::CreateProgram();
-            gl::AttachShader(copyPass_.program, vertex);
-            gl::AttachShader(copyPass_.program, fragment);
-            gl::LinkProgram(copyPass_.program);
-            gl::DeleteShader(vertex);
-            gl::DeleteShader(fragment);
-            copyPass_.color = gl::GetUniformLocation(copyPass_.program, "uColor");
-        }
-        gl::UseProgram(copyPass_.program);
-        gl::Uniform1i(copyPass_.color, 0);
-        gl::ActiveTexture(kTEXTURE0);
-        gl::BindTexture(gl::TEXTURE_2D, colortex_[0].texture);
-        drawFullscreen();
-    }
+    if (!presented) presentColortex0(width, height);
 
     gl::UseProgram(0);
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
     gl::DepthMask(gl::TRUE_);
+    collectTimings();
 }
 
 namespace {
@@ -1105,6 +1370,7 @@ bool IrisPipeline::drawSky(int width, int height) {
         gl::BindVertexArray(0);
     }
     chunkOffset_[0] = chunkOffset_[1] = chunkOffset_[2] = 0.0f;
+    skybasic_.stage = 1;  // (MC_RENDER_STAGE_SKY)
     if (!use(skybasic_, false)) return false;
     gl::Viewport(0, 0, width, height);
     gl::Disable(gl::DEPTH_TEST);
@@ -1119,6 +1385,100 @@ bool IrisPipeline::drawSky(int width, int height) {
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
     gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
     return true;
+}
+
+// gbuffers_skytextured: the sun and the moon, two camera-facing squares as the game draws them
+// (100 blocks off, the sun 60 wide and the moon 40), through the pack's own program. The pack tells
+// them apart by renderStage (SUN and MOON), exactly as Iris does, and samples its `texture`: the
+// game's own picture of the sun and of the moon's phase.
+void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture, const std::array<float, 3>& sunDir, int moonSlot) {
+    checkGl("drawSkyTextured");
+    if (skytextured_.program == 0) return;
+    const float length = std::sqrt(sunDir[0] * sunDir[0] + sunDir[1] * sunDir[1] + sunDir[2] * sunDir[2]);
+    if (length < 0.5f) return;  // (no sun or moon in this dimension, or under water)
+    ensureCloudVao();
+    (void)moonSlot;
+
+    // Into view space: the sun's direction, the world's east-west line (the square's x axis) and the
+    // square's other axis, as the game's sky draws them.
+    const float* m = frame_.view.m.data();
+    const auto toView = [&m](float x, float y, float z) {
+        return std::array<float, 3>{m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z,
+                                    m[2] * x + m[6] * y + m[10] * z};
+    };
+    const auto normalize = [](std::array<float, 3> v) {
+        const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (l > 1e-5f) {
+            v[0] /= l;
+            v[1] /= l;
+            v[2] /= l;
+        }
+        return v;
+    };
+    const std::array<float, 3> sun = normalize(toView(sunDir[0] / length, sunDir[1] / length, sunDir[2] / length));
+    const std::array<float, 3> across = normalize(std::array<float, 3>{m[8], m[9], m[10]});
+    const std::array<float, 3> up = normalize(std::array<float, 3>{
+        across[1] * sun[2] - across[2] * sun[1], across[2] * sun[0] - across[0] * sun[2],
+        across[0] * sun[1] - across[1] * sun[0]});
+
+    std::array<IrisCloudVertex, 12> vertices{};
+    std::size_t at = 0;
+    const auto square = [&](const std::array<float, 3>& direction, float half, bool flip) {
+        const float center[3] = {direction[0] * 100.0f, direction[1] * 100.0f, direction[2] * 100.0f};
+        const float u0 = flip ? 1.0f : 0.0f, u1 = 1.0f - u0;
+        const float v0 = flip ? 1.0f : 0.0f, v1 = 1.0f - v0;
+        const float corners[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
+        const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+        for (const int corner : {0, 1, 2, 0, 2, 3}) {
+            IrisCloudVertex& v = vertices[at++];
+            v.position[0] = center[0] + across[0] * corners[corner][0] * half + up[0] * corners[corner][1] * half;
+            v.position[1] = center[1] + across[1] * corners[corner][0] * half + up[1] * corners[corner][1] * half;
+            v.position[2] = center[2] + across[2] * corners[corner][0] * half + up[2] * corners[corner][1] * half;
+            v.uv[0] = uv[corner][0];
+            v.uv[1] = uv[corner][1];
+            v.normal[0] = direction[0];
+            v.normal[1] = direction[1];
+            v.normal[2] = direction[2];
+            v.color[0] = v.color[1] = v.color[2] = v.color[3] = 1.0f;
+            v.light[0] = v.light[1] = 1.0f;
+        }
+    };
+    square(sun, 30.0f, false);                                          // the sun: 60 blocks wide
+    square(std::array<float, 3>{-sun[0], -sun[1], -sun[2]}, 20.0f, true);  // the moon: 40, its picture half round
+
+    gl::BindVertexArray(cloudVao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, cloudVbo_);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(sizeof(vertices)), vertices.data(), gl::STREAM_DRAW);
+    gl::Disable(gl::DEPTH_TEST);
+    gl::DepthMask(gl::FALSE_);
+    gl::Disable(gl::CULL_FACE);
+
+    const auto drawOne = [&](gl::GLuint texture, int stage, int first) {
+        skytextured_.texture0 = texture;
+        skytextured_.stage = stage;  // (MC_RENDER_STAGE_SUN / MC_RENDER_STAGE_MOON)
+        if (!use(skytextured_, false)) return;
+        bool blend = false;
+        if (const auto it = skytextured_.blend.find(0); it != skytextured_.blend.end()) blend = it->second;
+        else if (const auto all = skytextured_.blend.find(-1); all != skytextured_.blend.end()) blend = all->second;
+        if (blend) {
+            gl::Enable(gl::BLEND);
+            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+        } else {
+            gl::Disable(gl::BLEND);
+        }
+        gl::BindVertexArray(cloudVao_);
+        gl::DrawArrays(gl::TRIANGLES, first, 6);
+    };
+    drawOne(sunTexture, 2, 0);
+    drawOne(moonTexture, 3, 6);
+
+    gl::BindVertexArray(0);
+    gl::Disable(gl::BLEND);
+    gl::DepthMask(gl::TRUE_);
+    current_ = nullptr;
+    gl::UseProgram(0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
 }
 
 void IrisPipeline::ensureCloudVao() {
@@ -1145,6 +1505,7 @@ void IrisPipeline::drawClouds(gl::GLuint texture, const IrisCloudVertex* vertice
     if (clouds_.program == 0 || count == 0) return;
     ensureCloudVao();
     clouds_.texture0 = texture;
+    clouds_.stage = 18;  // (MC_RENDER_STAGE_CLOUDS)
     if (!use(clouds_, false)) return;
     gl::BindVertexArray(cloudVao_);
     gl::BindBuffer(gl::ARRAY_BUFFER, cloudVbo_);
@@ -1152,6 +1513,14 @@ void IrisPipeline::drawClouds(gl::GLuint texture, const IrisCloudVertex* vertice
     gl::Enable(gl::DEPTH_TEST);
     gl::DepthFunc(gl::LEQUAL);
     gl::DepthMask(gl::FALSE_);  // (as the game's clouds: they blend over what is behind them)
+    // Clouds blend by default; blend.gbuffers_clouds can turn that off per output.
+    for (gl::GLuint slot = 0; slot < 8; ++slot) {
+        bool blend = true;
+        if (const auto it = clouds_.blend.find(static_cast<int>(slot)); it != clouds_.blend.end()) blend = it->second;
+        else if (const auto all = clouds_.blend.find(-1); all != clouds_.blend.end()) blend = all->second;
+        if (blend) gl::Enablei(gl::BLEND, slot);
+        else gl::Disablei(gl::BLEND, slot);
+    }
     gl::Enable(gl::BLEND);
     gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
     gl::Disable(gl::CULL_FACE);
@@ -1170,32 +1539,15 @@ void IrisPipeline::beginGeometry(int width, int height, BlockModels& models, gl:
     lightmap_ = lightmap;
     chunkOffset_[0] = chunkOffset_[1] = chunkOffset_[2] = 0.0f;
     inShadow_ = false;
-    if (shadow_.program == 0) {
-        shadowView_ = shadowViewMatrix(frame_);
-        shadowProjection_ = shadowProjectionMatrix();
-    }
+    // The matrices a pack's gbuffers read even when it has no shadow program of its own (they
+    // sample the shadow maps as "nothing is shadowed" until one exists).
+    shadowView_ = shadowViewMatrix(frame_);
+    shadowProjection_ = shadowProjectionMatrix();
+    shadowViewInverse_ = inverse(shadowView_);
+    shadowProjectionInverse_ = inverse(shadowProjection_);
 
-    // The other buffers the pack writes hold last frame's picture: cleared for the new one.
-    // (colortex0 and sceneDepth_ already hold the sky, clouds, and LODs drawn earlier this frame.)
-    std::vector<int> written;
-    for (const Pass* pass : {&terrain_, &water_, &shadow_}) {
-        for (const int target : pass->targets) written.push_back(target);
-    }
-    for (const Pass& pass : passes_) {
-        for (const int target : pass.targets) written.push_back(target);
-    }
-    gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
-    const gl::GLenum one[1] = {kCOLOR_ATTACHMENT0};
-    gl::DrawBuffers(1, one);
-    for (const int target : written) {
-        if (target <= 0 || target >= 16) continue;
-        if (!colortexClear_[static_cast<std::size_t>(target)]) continue;
-        gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[static_cast<std::size_t>(target)].texture, 0);
-        gl::ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-        gl::Clear(gl::COLOR_BUFFER_BIT);
-        gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, 0, 0);
-    }
-
+    // begin ran in beginScene, before the sky (this renderer draws the sky first, Iris after begin).
+    // (the buffers the pack writes were cleared once at the start of the frame, in beginScene)
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
     gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
     gl::Viewport(0, 0, width, height);
@@ -1205,6 +1557,7 @@ void IrisPipeline::beginGeometry(int width, int height, BlockModels& models, gl:
     gl::Disable(gl::BLEND);
     gl::Enable(gl::CULL_FACE);
     gl::CullFace(gl::BACK);
+    beginTiming(opaqueTiming_);
 }
 
 void IrisPipeline::beginShadow() {
@@ -1214,6 +1567,8 @@ void IrisPipeline::beginShadow() {
     if (shadowFbo_ == 0) return;
     shadowView_ = shadowViewMatrix(frame_);
     shadowProjection_ = shadowProjectionMatrix();
+    shadowViewInverse_ = inverse(shadowView_);
+    shadowProjectionInverse_ = inverse(shadowProjection_);
     gl::BindFramebuffer(gl::FRAMEBUFFER, shadowFbo_);
     gl::Viewport(0, 0, kShadowSize, kShadowSize);
     gl::ClearColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -1224,6 +1579,27 @@ void IrisPipeline::beginShadow() {
     gl::Disable(gl::BLEND);
     gl::Disable(gl::CULL_FACE);  // (a wall casts its shadow on both sides)
     inShadow_ = true;
+    beginTiming(shadowTiming_);
+}
+
+// Whether a section can reach the shadow map at all. The map is an orthographic box 160 blocks
+// around the camera, so a section further out is drawn and clipped away for nothing; at a large
+// render distance that was most of the sections, twice a frame (the shadow pass draws every one).
+// `x, y, z` are the section's corner relative to the camera; its middle is half a section further.
+bool IrisPipeline::shadowCasterVisible(float x, float y, float z) const {
+    const Matrix4f m = shadowProjection_ * shadowView_;
+    const float cx = x + 8.0f, cy = y + 8.0f, cz = z + 8.0f;
+    constexpr float kRadius = 15.0f;  // (half the section's diagonal, a little over)
+    const auto clip = [&](int row) {
+        return m.m[row] * cx + m.m[4 + row] * cy + m.m[8 + row] * cz + m.m[12 + row];
+    };
+    const float clipW = clip(3);
+    const float extent = clipW < 0.0f ? -clipW : clipW;
+    for (int row = 0; row < 3; ++row) {
+        const float value = clip(row);
+        if (value < -extent - kRadius || value > extent + kRadius) return false;
+    }
+    return true;
 }
 
 bool IrisPipeline::use(Pass& pass, bool shadow) {
@@ -1247,20 +1623,24 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
     gl::UseProgram(pass.program);
     setUniforms(pass, frame_, shadow);
     // The two pictures every geometry stage samples: the pack's `texture` (the block atlas, or the
-    // clouds' own picture) and the game's light map.
+    // clouds' own picture) and the game's light map. (The uniform locations were looked up once.)
     gl::ActiveTexture(kTEXTURE0);
     gl::BindTexture(gl::TEXTURE_2D, pass.texture0 != 0 ? pass.texture0 : atlas_);
     for (const char* name : {"tex", "textureAtlas", "gtexture", "texture"}) {
-        const gl::GLint location = gl::GetUniformLocation(pass.program, name);
+        const gl::GLint location = uniform(pass, name);
         if (location >= 0) gl::Uniform1i(location, 0);
     }
     gl::ActiveTexture(kTEXTURE0 + 1);
-    gl::BindTexture(gl::TEXTURE_2D, lightmap_);
-    const gl::GLint lightmap = gl::GetUniformLocation(pass.program, "lightmap");
+    {
+        // (a pack may bring its own light map: texture.<stage>.lightmap=...)
+        const gl::GLuint custom = customTextureOf(pass.name, "lightmap");
+        gl::BindTexture(gl::TEXTURE_2D, custom != 0 ? custom : lightmap_);
+    }
+    const gl::GLint lightmap = uniform(pass, "lightmap");
     if (lightmap >= 0) gl::Uniform1i(lightmap, 1);
-    const gl::GLint atlasRowsLoc = gl::GetUniformLocation(pass.program, "falconAtlasRows");
+    const gl::GLint atlasRowsLoc = uniform(pass, "falconAtlasRows");
     if (atlasRowsLoc >= 0) gl::Uniform1f(atlasRowsLoc, static_cast<float>(atlasRows_));
-    const gl::GLint atlasSizeLoc = gl::GetUniformLocation(pass.program, "atlasSize");
+    const gl::GLint atlasSizeLoc = uniform(pass, "atlasSize");
     if (atlasSizeLoc >= 0) gl::Uniform2i(atlasSizeLoc, 32 * atlasTile_, atlasRows_ * atlasTile_);
     if (!shadow) {
         static const char* const kExtraSamplers[] = {
@@ -1271,7 +1651,7 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
             "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15"};
         int unit = 2;
         for (const char* name : kExtraSamplers) {
-            const gl::GLint location = gl::GetUniformLocation(pass.program, name);
+            const gl::GLint location = uniform(pass, name);
             if (location < 0) continue;
             gl::GLuint texture = customTextureOf(pass.name, name);
             if (texture == 0) texture = textureOf(name);
@@ -1286,14 +1666,21 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
     return true;
 }
 
-
 bool IrisPipeline::useTerrain(bool translucent) {
     Pass& pass = translucent && water_.program != 0 ? water_ : terrain_;
+    // The render stage the pack's shader reads (`renderStage`): the solid layer, or the translucent one.
+    pass.stage = translucent ? 15 : 6;  // (MC_RENDER_STAGE_TERRAIN_TRANSLUCENT / TERRAIN_SOLID)
     if (!use(pass, false)) return false;
     if (translucent) {
+        // Which of the pack's outputs blend: shaders.properties' blend.gbuffers_water[.colortexN],
+        // else every output the program writes (a translucent pass blends by default).
         for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
-            if (pass.targets[slot] >= 4) gl::Disablei(gl::BLEND, static_cast<gl::GLuint>(slot));
-            else gl::Enablei(gl::BLEND, static_cast<gl::GLuint>(slot));
+            const int index = pass.targets[slot];
+            bool blend = true;
+            if (const auto it = pass.blend.find(index); it != pass.blend.end()) blend = it->second;
+            else if (const auto all = pass.blend.find(-1); all != pass.blend.end()) blend = all->second;
+            if (blend) gl::Enablei(gl::BLEND, static_cast<gl::GLuint>(slot));
+            else gl::Disablei(gl::BLEND, static_cast<gl::GLuint>(slot));
         }
     }
     return true;
@@ -1329,6 +1716,7 @@ void IrisPipeline::copyShadowOpaqueDepth() {
 }
 
 void IrisPipeline::endShadow() {
+    endTiming(shadowTiming_);
     inShadow_ = false;
     current_ = nullptr;
     gl::UseProgram(0);
@@ -1338,7 +1726,11 @@ void IrisPipeline::endShadow() {
 
 void IrisPipeline::endGeometry() {
     checkGl("endGeometry");
-    for (gl::GLuint slot = 0; slot < 8; ++slot) gl::Enablei(gl::BLEND, slot);
+    endTiming(waterTiming_);
+    // (the blend flags are per output: put them back the way an opaque pass expects them)
+    for (gl::GLuint slot = 0; slot < 8; ++slot) {
+        gl::Enablei(gl::BLEND, slot);
+    }
     current_ = nullptr;
     gl::UseProgram(0);
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_ != 0 ? sceneFbo_ : 0);

@@ -2,6 +2,7 @@
 
 #include "falcon/shaderpacks/shader_packs.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,14 @@ struct IrisProgram {
     bool enabled = true;     // shaders.properties' program.<name>.enabled=false for this world
     // The colortex each fragment output writes, from the program's /* DRAWBUFFERS:012 */ comment.
     std::vector<int> drawBuffers;
+    // shaders.properties' blend.<name>[.<buffer>]=on/off: whether that output is blended. Key -1 is
+    // the whole program (blend.gbuffers_water=on), otherwise the colortex index. A program with no
+    // entry uses the renderer's default (on for water, clouds and the other translucent stages).
+    std::map<int, bool> blend;
+    // alphaTest.<name>=(off|<0..1>): the alpha below which a fragment is thrown away, as the pack's
+    // shaders test it. 0.1 is the game's cutout threshold.
+    float alphaTest = 0.1f;
+    bool alphaTestOff = false;
     std::vector<std::string> errors;  // what the preprocessor reported, as "file:line: ..."
 };
 

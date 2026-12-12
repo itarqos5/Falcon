@@ -1,4 +1,5 @@
 #include "falcon/render/world_renderer.hpp"
+#include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/util/log.hpp"
 #include "world_renderer_internal.hpp"
 
@@ -533,7 +534,36 @@ WorldRenderer::~WorldRenderer() {
 void WorldRenderer::setIris(IrisPipeline* pipeline) {
     if (pipeline == iris_) return;
     iris_ = pipeline;
+    packSun_ = Texture2D();
+    packMoon_ = Texture2D();
+    packMoonSlot_ = -1;
     if (pipeline != nullptr) remeshAll();  // the pack's mc_Entity ids are baked with each mesh: build them again with the pack
+}
+
+// The two pictures a pack's gbuffers_skytextured samples as its `texture`: the sun, and the face the
+// moon shows this phase. They are cut out of the atlas the sky draws both from (32 x 32 each, the
+// sun first and the moon's eight faces under it), once, and again when the phase changes.
+void WorldRenderer::ensurePackCelestial() {
+    if (iris_ == nullptr || !iris_->skyTexturedActive()) return;
+    const int size = celestialImage_.width;
+    if (size <= 0 || celestialImage_.height < size * 9) return;
+    const auto slotImage = [&](int slot) {
+        Image image;
+        image.width = size;
+        image.height = size;
+        image.rgba.resize(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4u);
+        const auto from = celestialImage_.rgba.begin() +
+                          static_cast<std::ptrdiff_t>(static_cast<std::size_t>(slot) * static_cast<std::size_t>(size) *
+                                                      static_cast<std::size_t>(size) * 4u);
+        std::copy(from, from + static_cast<std::ptrdiff_t>(image.rgba.size()), image.rgba.begin());
+        return image;
+    };
+    if (packSun_.id() == 0) packSun_ = Texture2D(slotImage(0), FilterMode::Nearest);
+    const int moon = std::clamp(static_cast<int>(skyState_.moonPhase), 0, 7);
+    if (packMoon_.id() == 0 || packMoonSlot_ != moon) {
+        packMoon_ = Texture2D(slotImage(1 + moon), FilterMode::Nearest);
+        packMoonSlot_ = moon;
+    }
 }
 
 void WorldRenderer::setBlockTextureMipmaps(int levels) {

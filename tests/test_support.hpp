@@ -226,6 +226,7 @@ void test_zip_archive();
 void test_glsl_preprocessor();
 void test_shader_pack_layouts();
 void test_iris_computed_values();
+void test_iris_program_flags();
 void test_iris_block_ids();
 void test_mod_metadata();
 void test_mods_folder();

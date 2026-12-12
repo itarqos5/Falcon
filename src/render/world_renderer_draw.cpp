@@ -113,6 +113,13 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     gl::DrawArrays(gl::TRIANGLES, 0, 3);
     }
 
+    // The sun and the moon of a pack that draws them itself (gbuffers_skytextured): the same two
+    // squares the game's sky draws, through the pack's program, so its composite chain has them.
+    if (skyVisible_ && !underwater_ && iris_ != nullptr && iris_->skyTexturedActive()) {
+        ensurePackCelestial();
+        iris_->drawSkyTextured(packSun_.id(), packMoon_.id(), skyState_.sunDir, packMoonSlot_);
+    }
+
     // The clouds: the game's own cloud picture read as cells (CloudRenderer), each 12 by 4 by 12 blocks, laid 192 blocks up and drifting 0.6 blocks a
     // second. A cell shows the top or bottom face the camera can see and the side faces that look at it, shaded as the game shades them (top 1,
     // bottom 0.7, north and south 0.8, west and east 0.9); "Fast" draws one flat face a cell, the colour of a top. They are drawn over the sky and
@@ -411,11 +418,17 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         iris_->beginShadow();
         if (iris_->useShadow(false)) {
             for (const VisibleSection& v : visible_) {
-                if (v.section->opaqueVertices + v.section->cutoutVertices > 0) drawSection(v, false);
+                if (v.section->opaqueVertices + v.section->cutoutVertices == 0) continue;
+                // (a section outside the shadow box would be clipped away: not drawn at all)
+                if (!iris_->shadowCasterVisible(v.ox, v.oy, v.oz)) continue;
+                drawSection(v, false);
             }
             iris_->copyShadowOpaqueDepth();
             if (iris_->useShadow(true)) {
-                for (const VisibleSection* v : translucentOrder_) drawSection(*v, true);
+                for (const VisibleSection* v : translucentOrder_) {
+                    if (!iris_->shadowCasterVisible(v->ox, v->oy, v->oz)) continue;
+                    drawSection(*v, true);
+                }
             }
         }
         iris_->endShadow();
@@ -434,8 +447,10 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         // The pack's clouds go over the opaque world (they read its depth and shadows) and before
         // deferred, so the pack's own post chain treats them like the rest of the gbuffers.
         if (!packCloudVertices.empty()) iris_->drawClouds(cloudTexture_.id(), packCloudVertices.data(), packCloudVertices.size());
+        if (afterOpaque) afterOpaque();  // the entities, part of the opaque gbuffers the deferred passes see
+        // deferred: after every opaque gbuffer (entities included) and before the translucent layer,
+        // as Iris runs it; depthtex1 is the opaque depth while the water writes its own.
         iris_->runDeferred();
-        if (afterOpaque) afterOpaque();  // the entities: the pack's water goes over them, as the game's does
         gl::BindVertexArray(arenaVao_);
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);

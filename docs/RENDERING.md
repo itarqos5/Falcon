@@ -265,3 +265,79 @@ The renderer's whole dependence on OpenGL, counted in `src/` and `include/`:
   Vulkan layer above makes this easier to judge than it was: its list of what the game really needs is the list of what the interface needs. It is the way to a Metal backend (macOS),
   and the way to a Vulkan path that is faster than "OpenGL's calls turned into Vulkan's": pipelines made ahead, one descriptor set per material, no tracking of OpenGL's state.
 * **Metal** (macOS) with its own window code (`CAMetalLayer`).
+
+## Shader packs (Iris / OptiFine)
+
+A pack is read from `<game folder>/shaderpacks` (a .zip or a folder, `shaders/` at its root or one folder down) by `src/shaderpacks/` and drawn by `src/gfx/iris_pipeline.cpp`.
+Falcon's own one-pass packs (`shaders/falcon.frag`) still go through `ShaderPipeline`; everything below is the Iris/OptiFine contract. Packs are OpenGL only: the Vulkan renderer
+runs its own ahead-of-time shaders, so a pack selected there is logged and ignored.
+
+### The frame, in the order the programs run
+
+1. `beginScene` (client.cpp): the pack's colortex buffers that any of its programs write are cleared (one clear for eight, `colortexClear=false` keeps the old picture),
+   then colortex0 and the scene depth are cleared, **`setup`** runs, then **`begin`**. (Iris runs setup before the shadow pass and begin after it; this renderer draws the sky before
+   the shadow pass, so both run here, before anything is drawn over colortex0 — a begin that fills colortex0 must not wipe the sky. The difference: begin does not see this frame's
+   shadow map.)
+2. The sky: **`gbuffers_skybasic`** (a box round the camera through the pack's chunk vertex stream) and, when the pack has it, **`gbuffers_skytextured`** (the sun and the moon,
+   two camera-facing squares 100 blocks off, renderStage `SUN`/`MOON`, the game's own pictures as the pack's `texture`).
+3. The vanilla clouds (the game's cloud cells, unless the pack has `gbuffers_clouds`) and the LOD columns are drawn by the game's own shaders into colortex0, before the shadow pass.
+4. **Shadow pass** (`shadow`, or an old pack's `shadow_solid`/`shadow_cutout`, then `shadow_water`): every visible section the shadow box holds (a culling test, see below) into
+   shadowtex0 and shadowcolor0/1; afterwards the opaque depth is copied to shadowtex1, so a pack can tell water from stone.
+5. `beginGeometry`: the chunks through **`gbuffers_terrain`** (or `gbuffers_terrain_solid`/`_cutout` for an old pack), then the clouds through **`gbuffers_clouds`** (the quads
+   built above, camera-relative, renderStage `CLOUDS`).
+6. **`deferred`**, `deferred1`… after the opaque layer and before the translucent one, with depthtex1 holding the opaque depth.
+7. **`gbuffers_water`** for the translucent layer (blend per output).
+8. `finishScene`: **`composite`**, `composite1`…, then **`final`** onto the window.
+
+Entities (mobs, items, the player's body and held items) are drawn by the game's own shaders into the pack's colortex0 after the terrain and clouds and before `deferred`, so a
+pack's deferred sees them; particles, the block-breaking overlay and the first-person hand are drawn after the world into colortex0, before `finishScene`. None of them has a
+`gbuffers_entities`/`gbuffers_hand` program (the load log lists the pack's programs that are drawn that way).
+
+### Supported
+
+* Programs: `setup`, `begin`, `shadow`, `shadow_solid`, `shadow_cutout`, `shadow_water`, `gbuffers_terrain`, `gbuffers_terrain_solid`, `gbuffers_terrain_cutout`, `gbuffers_water`,
+  `gbuffers_skybasic`, `gbuffers_skytextured`, `gbuffers_clouds`, `deferred`+`deferredN`, `composite`+`compositeN` (up to 127), `final`. Both layouts: `shaders/program/<name>.glsl`
+  with `VERTEX_SHADER`/`FRAGMENT_SHADER` blocks, and the old `shaders/<name>.vsh`/`.fsh`.
+* `shaders.properties`: `program.<name>.enabled` (literal true/false; `world0/` prefixes; a condition is left on), `blend.<name>[.colortexN]=on|off`, `alphaTest.<name>=off|0..1`,
+  `texture.<stage>.<sampler>=<png>`, and `variable.`/`uniform.` values (with `#if`/`#define`) including the packs' little expression language (BSL's `timeAngle`, `brightness`).
+* Buffers: colortex0–15 with `colortexNFormat` (`RGBA8`, `RGBA16F`, `RGBA32F`, `R11F_G11F_B10F`, `RGB10_A2`, the 8/16-bit normals, `R8`/`RG8`/`R16F`/`RG32F`, …) and
+  `colortexNClear`; depthtex0/1/2; shadowtex0/1 (2048², hardware depth compare); shadowcolor0/1 with `shadowcolorNFormat`; noisetex (generated once); custom textures.
+  Every full-screen pass writes into a second (ping-pong) texture of the buffer it names and the buffers swap after the pass, so a pass may read and write the same colortex.
+* Geometry: the packed chunk vertex stream (`vaPosition`, `vaUV0`, `vaColor`, `vaUV2`, the face at location 5, the block id at 7) is mapped onto what a pack writes: `gl_Vertex`,
+  `gl_Color`, `gl_Normal`, `gl_MultiTexCoord0/1`, `mc_Entity`, `mc_midTexCoord`, `at_tangent`, `ftransform`, `gl_ModelViewProjectionMatrix`, `gl_TextureMatrix`. The blocks'
+  `mc_Entity` ids come from the pack's `shaders/block.properties` (read once and looked up in the game's registry). The other geometry (clouds, sun, moon) uses the standard
+  `at_pos`/`at_uv`/`at_color`/`at_normal`/`at_light` stream.
+* Uniforms: the full Iris set (matrices and their inverses, camera and previous camera, sun/moon/up/shadowLight directions, fogColor/skyColor, times, day, rain/wetness, eye light,
+  view size, near/far, alphaTestRef, renderStage, texelSize, the computed values). `gbufferPreviousModelView/Projection` and `previousCameraPosition` are the frame before this one.
+
+### What a pack cannot rely on
+
+* `setup` and `begin` run before the sky and the shadow pass here (Iris runs `begin` after the shadow pass): a `begin` that samples shadowtex sees the frame before
+  this one's shadow map.
+* The game's terrain is not drawn through `gbuffers_entities`, `gbuffers_hand`, `gbuffers_hand_water`, `gbuffers_weather`, `gbuffers_block`, `gbuffers_textured*`,
+  `gbuffers_basic`, `gbuffers_line`, `gbuffers_damagedblock`, `gbuffers_armor_glint`, `gbuffers_beaconbeam`, `gbuffers_spidereyes`, `gbuffers_lightning`,
+  `deferred_pre`, `shadowcomp`/`shadowcompN` (compute: OpenGL 4.3). Colored shadows from entities and the hand are therefore absent.
+* `size.buffer.*` is not read: every buffer is the window's size, the shadow map 2048². `const` values a pack declares in `shaders.properties` are not yet given to programs
+  (a program's own `const` is). The `sun`, `moon`, `clouds`, `rain` and `beacon` switches of `shaders.properties` are not read either: a program the pack has is used, and a
+  program it does not have is left to the game.
+* Distant LOD columns, the selection outline and the hand are drawn by the game's shaders over colortex0. The Chunk Fade option is off while a pack draws the terrain (a section
+  appears whole), and `depthtex2` is the opaque depth like `depthtex1` (there is no separate pass to give it).
+* The skybox is a box, not a dome; `gbuffers_skybasic` gets no stars of its own (the game's stars are not drawn when the pack draws the sky).
+* No sRGB conversion is applied to a pack's output; a pack that expects Iris's `final` to write in gamma space is on its own (the game's window is not an sRGB framebuffer).
+
+### Fallbacks (a pack never leaves the window black or half-defined)
+
+* No program of the pack could be built: `load` returns false (the game's renderer draws the frame, one log line).
+* One pass fails: it is logged and left out; the rest of the chain still runs.
+* No `final` (or its program failed): colortex0 is shown on the window through a built-in copy pass.
+* A program is switched off in `shaders.properties`: it does not run, and the buffer it would have written is still cleared at the start of the frame.
+* A pack with no terrain program: the game's world shader draws into colortex0 and the pack's screen passes run over it.
+
+### Performance
+
+The shader path is optimised against the same rules as the game's: uniform locations are looked up once per program (`buildPass`), the matrices' inverses once per frame, the
+colortex clears are batched, the ping-pong textures are made only for buffers a full-screen pass writes, and the shadow pass skips sections the 160-block shadow box cannot hold
+(`IrisPipeline::shadowCasterVisible`: a sphere test against the shadow projection). `FALCON_IRIS_PROFILE=1` puts a GPU timer round the shadow pass, the opaque layer, the water
+layer and every screen pass, and logs `[iris] '<pack>' GPU: shadow X ms, gbuffers Y ms, …` every 240 frames; `tools/benchmark.ps1 -ShaderPack <id>` runs `--bench` hidden on a
+selected pack and prints those lines (it writes `shaderPack:<id>` into the scratch game's `falcon_options.txt`). `tools/iris_check.cpp` compiles every program of a pack and prints
+its outputs, blend flags and alpha test without opening a window.
