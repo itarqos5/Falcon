@@ -1,4 +1,5 @@
 #include "falcon/net/connection.hpp"
+#include "falcon/util/server_address.hpp"
 
 #include <cstdlib>
 
@@ -57,11 +58,21 @@ constexpr int kSendFlags = 0;  // (macOS: SO_NOSIGPIPE on the socket does the sa
 
 bool Connection::connect(const std::string& host, int port, std::string& error) {
     startWinsock();
+    // The game follows a server's SRV record when the player named it without a port (the server list does the same for the ping), which is how a
+    // network whose plain address is only a web front is joined by name: the handshake still says `host`, the socket goes where the record points.
+    std::string lookupHost = host;
+    int lookupPort = port;
+    if (port == kDefaultServerPort && !isIpLiteral(host)) {
+        if (const auto srv = lookupSrv(host)) {
+            lookupHost = srv->host;
+            lookupPort = srv->port;
+        }
+    }
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* found = nullptr;
-    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || found == nullptr) {
+    if (getaddrinfo(lookupHost.c_str(), std::to_string(lookupPort).c_str(), &hints, &found) != 0 || found == nullptr) {
         error = "cannot find " + host;
         return false;
     }

@@ -21,4 +21,12 @@ struct ServerAddress {
 // Whether the Done / Join Server buttons of the server screens are enabled for `text`.
 [[nodiscard]] inline bool isValidServerAddress(std::string_view text) { return parseServerAddress(text).has_value(); }
 
+// Whether the text is an IPv4 or IPv6 address rather than a name (a name is what an SRV record is looked up for).
+[[nodiscard]] bool isIpLiteral(const std::string& host);
+
+// Where a server really is: the `_minecraft._tcp.<host>` SRV record, which the game follows when the player names the server without a port.
+// Nullopt when there is no such record, the system has no way to ask, or the record is unusable; the address the player typed is then used as it is.
+// (The pinger and the connection both ask this, so a server that lives behind an SRV record can be pinged AND joined by name.)
+[[nodiscard]] std::optional<ServerAddress> lookupSrv(const std::string& host);
+
 }  // namespace falcon

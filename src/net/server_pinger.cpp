@@ -230,6 +230,11 @@ void applyStatus(const nlohmann::json& status, PingSnapshot& out) {
 
 // ---- name resolution and connecting ---------------------------------------------------------
 
+// isIpLiteral and lookupSrv are declared in util/server_address.hpp: the connection asks them too, so that a server behind an SRV record can be joined by
+// the name the player typed and not only pinged. They are outside this file's anonymous namespace for that reason.
+
+}  // namespace
+
 bool isIpLiteral(const std::string& host) {
     unsigned char buffer[sizeof(struct in6_addr)];
     return inet_pton(AF_INET, host.c_str(), buffer) == 1 || inet_pton(AF_INET6, host.c_str(), buffer) == 1;
@@ -293,6 +298,8 @@ std::optional<ServerAddress> lookupSrv(const std::string& host) {
     return best;
 #endif
 }
+
+namespace {
 
 void setTimeouts(SocketHandle s, int milliseconds) {
 #ifdef _WIN32
