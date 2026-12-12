@@ -1,7 +1,9 @@
 #include "falcon/world/world_save.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/books.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/maps.hpp"
 #include "falcon/world/potions.hpp"
 
 #include <stb_image.h>  // (only the declarations: stbi_zlib_decode_malloc)
@@ -448,6 +450,8 @@ NbtTag stackToNbt(const ItemStack& stack) {
         tracker.put("dimension", integer(stack.lodestone.dimension)).put("x", integer(stack.lodestone.x)).put("y", integer(stack.lodestone.y)).put("z", integer(stack.lodestone.z));
         t.put("lodestone", std::move(tracker));
     }
+    if (stack.mapId >= 0) t.put("mapId", integer(stack.mapId));
+    if (stack.book.present) t.put("book", bookToNbt(stack.book));
     return t;
 }
 
@@ -477,6 +481,8 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         stack.lodestone.y = static_cast<int>(tracker->getInt("y", 0));
         stack.lodestone.z = static_cast<int>(tracker->getInt("z", 0));
     }
+    stack.mapId = static_cast<int>(tag.getInt("mapId", -1));
+    if (const NbtTag* book = tag.get("book"); book != nullptr && book->type == NbtTag::Type::Compound) stack.book = bookFromNbt(*book);
     // Potions carry their liquid colour in the "minecraft:custom_color" component (0xAARRGGBB integer).
     if (!stack.components.empty()) {
         const std::string& comp = stack.components;
@@ -704,6 +710,7 @@ NbtTag saveToNbt(const WorldSave& save) {
         root.put("modEntities", NbtTag::ofList(std::move(modEntities)));
     }
     if (save.containers.type == NbtTag::Type::List) root.put("containers", save.containers);
+    if (save.maps.type == NbtTag::Type::List && !save.maps.items.empty()) root.put("maps", save.maps);
     {
         std::vector<NbtTag> ender;
         for (const auto& [slot, stack] : save.enderChest) {
@@ -970,6 +977,7 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
         }
     }
     if (const NbtTag* c = root.get("containers"); c != nullptr && c->type == NbtTag::Type::List) loaded.containers = *c;
+    if (const NbtTag* m = root.get("maps"); m != nullptr && m->type == NbtTag::Type::List) loaded.maps = *m;
     if (const NbtTag* ender = root.get("enderChest"); ender != nullptr) {
         for (const NbtTag& slot : ender->items) {
             ItemStack stack = stackFromNbt(slot);

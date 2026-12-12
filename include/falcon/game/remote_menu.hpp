@@ -9,7 +9,8 @@ namespace falcon {
 
 // The containers of a server that Falcon can show: a chest, a barrel, an ender chest or a shulker box (rows of nine), a dispenser or dropper (3 x 3), a hopper, a furnace, a blast
 // furnace, a smoker, a brewing stand, a crafting table, an anvil, an enchanting table and a villager's trades; and the work stations of a world played here: the
-// stonecutter, the loom, the grindstone, the smithing table, the cartography table and the beacon. Each is drawn from the game's own picture, with slots where the game puts them.
+// stonecutter, the loom, the grindstone, the smithing table, the cartography table and the beacon; and the books: the lectern's page and a book read or
+// written in the hand. Each is drawn from the game's own picture, with slots where the game puts them.
 enum class RemoteMenuKind {
     Chest,
     Shulker,
@@ -29,6 +30,9 @@ enum class RemoteMenuKind {
     Smithing,
     Cartography,
     Beacon,
+    Lectern,
+    Crafter,
+    Book,
 };
 
 // The kind (and for a chest the number of rows) of a menu type of the game's registry ("generic_9x3", "furnace", ...); false for a type that is not shown.
@@ -50,7 +54,12 @@ public:
     [[nodiscard]] int rows() const { return rows_; }
     [[nodiscard]] int containerSlots() const { return containerSlots_; }
     [[nodiscard]] int imageHeight() const;
-    [[nodiscard]] int imageWidth() const { return kind_ == RemoteMenuKind::Merchant ? 276 : kind_ == RemoteMenuKind::Beacon ? 230 : 176; }
+    [[nodiscard]] int imageWidth() const {
+        return kind_ == RemoteMenuKind::Merchant ? 276
+               : kind_ == RemoteMenuKind::Beacon ? 230
+               : (kind_ == RemoteMenuKind::Lectern || kind_ == RemoteMenuKind::Book) ? 192  // (the book picture the game draws the page on)
+                                                 : 176;
+    }
 
     // A crafting table this game works out itself (a world played here): its own 3 x 3 grid, which the recipe book's page fills. A server's crafting table has no such grid
     // here (the server holds it), so it has no page either.
@@ -160,6 +169,50 @@ public:
         data_[2] = secondary;
     }
 
+    // ---- the cartography table (CartographyTableMenu): the map, what is put with it, and what it becomes ----
+    [[nodiscard]] bool localCartography() const { return localCartography_; }
+    std::function<void()> onCartographyTaken;  // the result was taken: the empty map, the paper or the pane is spent (the map stays)
+    void setCartographyResult(const ItemStack& result);
+    // What putting the second slot with the first would do (CartographyTableScreen's hint over the second slot): "clone", "zoom" or
+    // "lock"; "" when the two slots make nothing.
+    std::string cartographyOperation;
+
+    // ---- a book's window (LecternScreen and BookViewScreen): the page, and the arrows that turn it ----
+    // A book lying on a lectern and one opened from the hand are drawn the same way; the kind of the window decides which slots it has and
+    // which buttons are under it (the lectern's "Take Book" and "Done", the book's "Done" and, for a writable one, "Sign").
+    [[nodiscard]] bool localBook() const { return localBook_; }
+    int bookPage = 0, bookPages = 0;   // the page shown (0-based) and how many the book has
+    StyledText bookText;               // the page's own text, with the colours and styles it was written in
+    std::string bookTitle, bookAuthor; // the book's title and who wrote it ("" for a book nobody has signed)
+    bool bookEditable = false;         // a writable book: its page can be typed and the book signed
+    std::function<void(int)> onBookPageTurned;               // -1 back, +1 forward (the arrows, or the wheel)
+    std::function<void(const std::string&)> onBookPageTyped;  // the page as it now reads (the edit box of a writable book)
+    std::function<void(const std::string&)> onBookSigned;     // the title that was typed, then Sign: the book becomes a written one
+    std::function<void()> onBookDone;                         // Done: the window shuts (a book in the hand is put away)
+    std::function<void()> onTakeBook;                         // Take Book: the lectern's book goes into the player's inventory
+    void setBookPage(int page, int pages, StyledText text, std::string title, std::string author) {
+        bookPage = page;
+        bookPages = pages;
+        bookText = std::move(text);
+        bookTitle = std::move(title);
+        bookAuthor = std::move(author);
+    }
+
+    // ---- the crafter (CrafterMenu): a 3 x 3 grid, the switch on each slot, and what a pulse would make ----
+    [[nodiscard]] bool localCrafter() const { return localCrafter_; }
+    std::function<void(int)> onCrafterToggle;  // an empty slot of the grid was clicked: its switch flips (CrafterScreen.slotClicked)
+    // What the grid makes right now (the preview over the arrow) and whether the block is being pulsed (the arrow's colour). The session
+    // works it out; the window draws it.
+    ItemStack crafterPreview;
+    bool crafterTriggered = false;
+    [[nodiscard]] bool crafterSlotDisabled(int slot) const { return slot >= 0 && slot < 9 && (crafterDisabled_ & (1u << slot)) != 0; }
+    void setCrafterSlotDisabled(int slot, bool disabled) {
+        if (slot < 0 || slot >= 9) return;
+        crafterDisabled_ = disabled ? static_cast<std::uint16_t>(crafterDisabled_ | (1u << slot)) : static_cast<std::uint16_t>(crafterDisabled_ & ~(1u << slot));
+    }
+    [[nodiscard]] std::uint16_t crafterDisabled() const { return crafterDisabled_; }
+    void setCrafterDisabled(std::uint16_t mask) { crafterDisabled_ = static_cast<std::uint16_t>(mask & 0x1FF); }
+
     ItemStack quickMoveStack(int index) override;
     void slotsChanged() override;
     void removed() override;
@@ -187,6 +240,10 @@ private:
     bool localGrindstone_ = false;   // a grindstone of this world: two inputs and the worn, unenchanted item they make
     bool localSmithing_ = false;     // a smithing table of this world: a template, a base, an addition and what they make
     bool localBeacon_ = false;       // a beacon of this world: its payment slot is the block's, its powers are chosen here
+    bool localCartography_ = false;  // a cartography table of this world: a map, what is put with it, and what it becomes
+    bool localBook_ = false;         // a book of this world's: the lectern's, or the one the player opened from their hand
+    bool localCrafter_ = false;      // a crafter of this world: its grid is the block's, and each slot has a switch
+    std::uint16_t crafterDisabled_ = 0;  // the crafter's switch per slot (bit i: slot i takes no part)
     int anvilMaterialsUsed_ = 0;    // what the result in the anvil's result slot spends of the second slot
     int grindstoneExperience_ = 0;  // what taking the grindstone's result pays
     bool updating_ = false;

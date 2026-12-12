@@ -1,6 +1,7 @@
 #pragma once
 
 #include "falcon/text/styled_text.hpp"
+#include "falcon/world/books.hpp"
 #include "falcon/world/item_registry.hpp"
 
 #include <algorithm>
@@ -42,6 +43,13 @@ struct ItemStack {
     // makes stacks alike, like the potion of a bottle.
     std::vector<AppliedEnchantment> enchantments;
     LodestoneTracker lodestone;  // a compass bound to a lodestone: what its needle points at
+    // A book's written content (world/books.hpp): the pages of a written or a writable book, and its title, author and generation.
+    // Not part of what makes two stacks alike here (the components text carries it, as the game's does).
+    BookContent book;
+    // The map a filled map shows (MapItemSavedData's id in its dimension, ItemStack's map_id component): -1 for an item that carries
+    // no map. What the map holds is the world's (world/maps.hpp), so two copies of one map are two stacks with one picture.
+    // Not part of what makes two stacks alike, like the potion of a bottle.
+    int mapId = -1;
     // The game's repair_cost component: what this item has already been through at an anvil (0 for a new one, then 1, 3, 7, ...). The
     // next operation on it costs that many levels more (see world/anvil.hpp). Not part of what makes two stacks alike here: Falcon
     // compares the components it keeps, not this one.

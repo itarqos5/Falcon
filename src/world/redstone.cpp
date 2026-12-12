@@ -70,6 +70,8 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "tnt") k = kTnt;
         else if (n == "detector_rail") k = kDetectorRail;
         else if (n == "dispenser" || n == "dropper") k = kDispenser;
+        else if (n == "crafter") k = kCrafter;
+        else if (n == "lectern") k = kLectern;
         kinds_[i] = k;
     }
 }
@@ -151,6 +153,9 @@ int Redstone::emitted(Block b, int x, int y, int z, int dir, bool direct) const 
             if (f < 0 || dir != f) return 0;
             const int bx = x + kDx[opp(f)], by = y + kDy[opp(f)], bz = z + kDz[opp(f)];
             int back = signalAt(bx, by, bz, f);
+            // A block entity with an analog output of its own (the page a lectern is open at) is read here, and only here: a wire or a
+            // repeater next to a lectern is not powered by it, which is the game's rule too.
+            if (host_.analogSignal && kindOf(block(bx, by, bz)) == kLectern) back = std::max(back, host_.analogSignal(bx, by, bz));
             // A container behind the comparator (a chest, hopper ...) reports its fullness as 0-15, which overrides a weak rear signal.
             int side = 0;
             if (f == kE || f == kW || f == kS || f == kN) {  // horizontal: read the two side signals
@@ -232,7 +237,8 @@ bool Redstone::connectsTo(Block b, int dir) const {
         case kTorch:
         case kWallTorch:
         case kRedstoneBlock:
-        case kDispenser: return dir >= 0;  // (a dispenser is a solid block: dust runs to it and powers it)
+        case kDispenser:
+        case kCrafter: return dir >= 0;  // (a dispenser and a crafter are solid blocks: dust runs to them and powers them)
         default: return false;
     }
 }
@@ -438,6 +444,21 @@ void Redstone::evaluate(int x, int y, int z) {
             }
             return;
         }
+        case kCrafter: {
+            // CrafterBlock.neighborChanged: the same edge rule a dispenser has -- a pulse that arrives sets `triggered`, schedules the
+            // four-tick tick that does the crafting, and a pulse that stays on does nothing more. CrafterBlock reads only its own
+            // neighbours (a signal from above does not fire it, unlike a dispenser).
+            const bool powered = hasNeighborSignal(x, y, z);
+            switch (dispenseEdge(powered, isTrue(b, "triggered"))) {
+                case DispenseEdge::Fire:
+                    host_.setBlock(x, y, z, registry_.with(b, "triggered", "true"));
+                    schedule(x, y, z, 4);
+                    break;
+                case DispenseEdge::Clear: host_.setBlock(x, y, z, registry_.with(b, "triggered", "false")); break;
+                case DispenseEdge::None: break;
+            }
+            return;
+        }
         case kPiston: {  // a piston extends when powered and retracts when the signal goes away
             const bool powered = hasNeighborSignal(x, y, z);
             const bool extended = isTrue(b, "extended");
@@ -555,6 +576,12 @@ void Redstone::runScheduled(int x, int y, int z) {
             // DispenserBlock.tick: the four-tick tick that DispenserBlock.neighborChanged scheduled. It does not look at the
             // power again (a pulse one tick long still fires once), and the item out is the session's to choose and throw.
             if (host_.dispense) host_.dispense(x, y, z);
+            return;
+        case kCrafter:
+            // CrafterBlock.tick (its four-tick delay): the pulse that started it has been and gone, so the craft happens whatever the
+            // power is now (a one-tick button crafts once). The grid and what it makes are the block entity's; the session works out the
+            // recipe and throws the result out in front (world/block_containers.hpp: craftFromGrid).
+            if (host_.craft) host_.craft(x, y, z);
             return;
         default: return;
     }

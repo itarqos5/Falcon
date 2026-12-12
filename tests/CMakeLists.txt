@@ -77,6 +77,7 @@ target_sources(falcon_logic_tests PRIVATE test_logic_overlays.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_mod_player.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_mod_world.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_mod_blocks.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_maps_books.cpp)  # (the maps, the books, the lectern and the crafter)
 target_link_libraries(falcon_logic_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_logic_tests COMMAND falcon_logic_tests)
 

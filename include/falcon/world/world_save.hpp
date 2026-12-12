@@ -176,9 +176,10 @@ private:
 // One world's own save, <world folder>/falcon_save.dat: the player, the items lying about and the rest of it as NBT, and the block edits in the region
 // files of editsDirectory. Version 1 kept everything in this one file; such a save is ported to the new form as it is loaded.
 struct WorldSave {
-    // 6: the mods' own data for the world, and the mod entities a mod asked to keep; 5: the experience orbs; 4: the minecarts; 3: the paintings
-    // and item frames ("hangings"). A save from before one simply has none of it.
-    static constexpr int kVersion = 6;
+    // 7: the maps of the dimension (their pixels and where they are); 6: the mods' own data for the world, and the mod entities a mod
+    // asked to keep; 5: the experience orbs; 4: the minecarts; 3: the paintings and item frames ("hangings"). A save from before one
+    // simply has none of it.
+    static constexpr int kVersion = 7;
     bool hasPlayer = false;
     SavedPlayer player;
     std::vector<ItemEntity> items;
@@ -206,6 +207,7 @@ struct WorldSave {
     int thunderTime = 0;       // ticks until the thunder turns over
     int clearWeatherTime = 0;  // ticks of clear sky /weather asked for
     NbtTag containers;                             // what the chests, furnaces ... hold (BlockStorages::toNbt); type End: none stored
+    NbtTag maps;                                   // the maps of this dimension (MapStore::toNbt); type End: none stored
     std::vector<std::pair<int, ItemStack>> enderChest;  // (slot, stack) of the player's ender chest
 };
 

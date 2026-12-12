@@ -57,6 +57,19 @@ private:
     [[nodiscard]] int bookButtonY() const { return topPos_ + 34; }
     [[nodiscard]] bool insideBookButton(double x, double y) const { return RecipeBookPanel::insideButton(bookButtonX(), bookButtonY(), x, y); }
 
+    // ---- the cartography table (CartographyTableScreen), the lectern (LecternScreen) and the crafter (CrafterScreen) ----
+    void drawCartography(GuiGraphics& graphics, int mouseX, int mouseY);
+    void drawCrafter(GuiGraphics& graphics, int mouseX, int mouseY);
+    // The book picture, the page and the arrows: LecternScreen and BookViewScreen draw the same window.
+    void drawBook(GuiGraphics& graphics, int mouseX, int mouseY);
+    [[nodiscard]] bool bookButtonAt(double x, double y, int& which) const;  // 0 the left arrow, 1 the right, 2 Take Book / Sign, 3 Done
+    // A book in the hand that is being typed into (BookEditScreen / BookSignScreen): the page box, and the title box for the sign.
+    EditBox* pageBox_ = nullptr;
+    EditBox* titleBox_ = nullptr;
+    bool signing_ = false;  // (the title is being asked for)
+    bool settingPage_ = false;
+    int pageShownFor_ = -2;  // the page the page box was filled from (and its book), so a turn refills it
+
     RemoteMenu& menu_;
     RecipeBookPanel book_{3, 3};
     std::string title_;

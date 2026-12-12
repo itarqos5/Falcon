@@ -123,6 +123,14 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("facing", kFaceName[opposite(player)]);
         return state;
     }
+    if (name == "crafter" && hasProperty(type, "orientation")) {
+        // CrafterBlock.getStateForPlacement: the block's front (the face it throws what it makes out of) turns toward the player, and its
+        // own up is the top. The game builds the twelve front/up pairs from the face that was clicked; the horizontal ones ("north_up", …)
+        // are what a placement on the ground or a wall gives, and they are what this chooses.
+        const std::string orientation = std::string(kFaceName[opposite(player)]) + "_up";
+        if (hasValue(type, "orientation", orientation.c_str())) set("orientation", orientation.c_str());
+        return state;
+    }
     if (name == "anvil" || name == "chipped_anvil" || name == "damaged_anvil") {
         set("facing", kFaceName[clockwise(player)]);
         return state;

@@ -28,6 +28,8 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "smoker") return StorageKind::Smoker;
     if (name == "brewing_stand") return StorageKind::BrewingStand;
     if (name == "beacon") return StorageKind::Beacon;
+    if (name == "lectern") return StorageKind::Lectern;
+    if (name == "crafter") return StorageKind::Crafter;
     return StorageKind::None;
 }
 
@@ -55,6 +57,8 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Smoker: return 3;
         case StorageKind::BrewingStand: return 5;  // three bottles, the ingredient and the blaze powder
         case StorageKind::Beacon: return 1;        // the payment
+        case StorageKind::Lectern: return 1;       // the book on it
+        case StorageKind::Crafter: return 9;       // its 3 x 3 grid
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -107,7 +111,9 @@ NbtTag BlockStorages::toNbt() const {
         }
         if (slots.empty() && !isFurnaceKind(storage->kind) &&  // (an empty chest is the same as none)
             !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0)) &&
-            !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty()))) {
+            !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
+            !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
+            !(storage->kind == StorageKind::Crafter && storage->crafter.disabled != 0)) {
             continue;
         }
         NbtTag t = NbtTag::compound();
@@ -128,6 +134,12 @@ NbtTag BlockStorages::toNbt() const {
             const BeaconState& b = storage->beacon;
             t.put("beaconLevel", integer(b.level)).put("primary", NbtTag::ofString(b.primary)).put("secondary", NbtTag::ofString(b.secondary));
         }
+        if (storage->kind == StorageKind::Lectern) t.put("page", integer(storage->lectern.page));
+        if (storage->kind == StorageKind::Crafter) {
+            const CrafterState& c = storage->crafter;
+            t.put("disabled", integer(c.disabled)).put("craftingTicks", integer(c.craftingTicks));
+            t.put("crafting", NbtTag::ofBool(c.crafting)).put("triggered", NbtTag::ofBool(c.triggered));
+        }
         list.push_back(std::move(t));
     }
     return NbtTag::ofList(std::move(list));
@@ -138,7 +150,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Beacon)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Crafter)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -168,6 +180,14 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             storage.beacon.level = static_cast<int>(t.getInt("beaconLevel"));
             storage.beacon.primary = t.getString("primary");
             storage.beacon.secondary = t.getString("secondary");
+        }
+        if (kind == StorageKind::Lectern) storage.lectern.page = std::max(0, static_cast<int>(t.getInt("page")));
+        if (kind == StorageKind::Crafter) {
+            CrafterState& c = storage.crafter;
+            c.disabled = static_cast<std::uint16_t>(t.getInt("disabled") & 0x1FF);
+            c.craftingTicks = static_cast<int>(t.getInt("craftingTicks"));
+            c.crafting = t.getBool("crafting", false);
+            c.triggered = t.getBool("triggered", false);
         }
     }
 }
@@ -354,6 +374,39 @@ BrewingTickResult tickBrewingStand(BlockStorage& storage, const RecipeManager* r
         b.brewTime = kBrewingTicks;
     }
     return result;
+}
+
+void setCrafterSlotEnabled(CrafterState& crafter, int slot, bool enabled) {
+    if (slot < 0 || slot >= 9) return;
+    if (enabled) crafter.disabled = static_cast<std::uint16_t>(crafter.disabled & ~(1u << slot));
+    else crafter.disabled = static_cast<std::uint16_t>(crafter.disabled | (1u << slot));
+}
+
+// CrafterBlockEntity.tryCraft: the grid is read with its switched-off slots empty (the game's CraftingInput ignores them), and the first
+// recipe that matches is made. One of every item that took part goes; the result is handed back for the block to throw out. A grid with
+// nothing in it, or one nothing can be made of, makes nothing.
+CrafterCraft craftFromGrid(BlockStorage& storage, const RecipeManager* recipes) {
+    CrafterCraft out;
+    if (recipes == nullptr || storage.kind != StorageKind::Crafter) return out;
+    std::vector<ItemStack> grid(9);
+    for (int i = 0; i < 9; ++i) {
+        if (crafterSlotEnabled(storage.crafter, i)) grid[static_cast<std::size_t>(i)] = storage.items.item(i);
+    }
+    const std::optional<CraftingMatch> match = recipes->find(CraftingInput::fromGrid(3, 3, grid));
+    if (!match || match->result.isEmpty()) return out;
+    int used = 0;
+    for (int i = 0; i < 9; ++i) {
+        if (!crafterSlotEnabled(storage.crafter, i)) continue;
+        ItemStack& stack = storage.items.item(i);
+        if (stack.isEmpty()) continue;
+        stack.shrink(1);
+        if (stack.isEmpty()) stack = ItemStack();
+        ++used;
+    }
+    if (used == 0) return out;  // (a recipe of nothing: none the game has, and nothing to spend)
+    out.made = true;
+    out.result = match->result;
+    return out;
 }
 
 }  // namespace falcon

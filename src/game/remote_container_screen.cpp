@@ -52,12 +52,55 @@ void RemoteContainerScreen::init() {
     layout();
     rename_ = nullptr;
     renamedFor_ = -2;
+    pageBox_ = nullptr;
+    titleBox_ = nullptr;
+    signing_ = false;
     if (menu_.kind() == RemoteMenuKind::Anvil) {  // AnvilScreen: the name box over the picture's own
         rename_ = &addEditBox({leftPos_ + 62, topPos_ + 24, 103, 12}, "", 50);
         rename_->bordered = false;
         rename_->onChange = [this](const std::string& value) {
             if (!settingName_ && menu_.onRename) menu_.onRename(value);
         };
+    }
+    if (menu_.kind() == RemoteMenuKind::Book && menu_.bookEditable) {
+        // BookEditScreen: the page is typed in the box the page is drawn in, and Sign asks for a title in a box of its own.
+        pageBox_ = &addEditBox({leftPos_ + 40, topPos_ + 26, 112, 12}, "Page 1", 1024);
+        pageBox_->bordered = false;
+        pageBox_->onChange = [this](const std::string& value) {
+            if (!settingPage_ && menu_.onBookPageTyped) menu_.onBookPageTyped(value);
+        };
+        titleBox_ = &addEditBox({leftPos_ + 46, topPos_ + 40, 100, 12}, "Title", 32);
+        titleBox_->bordered = false;
+        titleBox_->visible = false;
+        titleBox_->active = false;
+    }
+    // The buttons under the book: LecternScreen's "Take Book" and "Done", BookEditScreen's "Sign" and "Done" (BookViewScreen's "Done").
+    if (menu_.kind() == RemoteMenuKind::Lectern) {
+        addButton(text("lectern.take_book"), {leftPos_ + 6, topPos_ + 172, 88, 16}, [this] {
+            if (menu_.onTakeBook) menu_.onTakeBook();
+        });
+        addButton(text("gui.done"), {leftPos_ + 98, topPos_ + 172, 88, 16}, [this] {
+            if (menu_.onBookDone) menu_.onBookDone();
+        });
+    } else if (menu_.kind() == RemoteMenuKind::Book) {
+        if (menu_.bookEditable) {
+            addButton(text("book.signButton"), {leftPos_ + 6, topPos_ + 172, 88, 16}, [this] {
+                signing_ = true;
+                if (pageBox_ != nullptr) pageBox_->visible = false;
+                if (titleBox_ != nullptr) {
+                    titleBox_->visible = true;
+                    titleBox_->active = true;
+                    setFocus(titleBox_);
+                }
+            });
+        }
+        addButton(text("gui.done"), {leftPos_ + 98, topPos_ + 172, 88, 16}, [this] {
+            if (titleBox_ != nullptr && signing_ && menu_.onBookSigned) {  // (BookSignScreen's Done signs it)
+                menu_.onBookSigned(titleBox_->text());
+                return;
+            }
+            if (menu_.onBookDone) menu_.onBookDone();
+        });
     }
 }
 
@@ -166,6 +209,19 @@ void RemoteContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const
         }
         rename_->active = !first.isEmpty();
     }
+    if (pageBox_ != nullptr && !signing_) {
+        // A writable book: the box holds the page that is shown, and is refilled whenever the page turns.
+        const int key = menu_.bookPage + 1;
+        if (key != pageShownFor_) {
+            pageShownFor_ = key;
+            settingPage_ = true;
+            pageBox_->setText(plainText(menu_.bookText));
+            settingPage_ = false;
+            pageBox_->visible = true;
+            pageBox_->active = true;
+            setFocus(pageBox_);
+        }
+    }
     ContainerScreen::render(g, mouseX, mouseY, time);
 }
 
@@ -174,12 +230,38 @@ bool RemoteContainerScreen::keyPressed(int key, int mods) {
         if (rename_->keyPressed(key, mods)) return true;
         return true;
     }
+    // A book being typed into: the box that has the focus takes the keys (Escape leaves it, as the game's editor does).
+    for (EditBox* box : {pageBox_, titleBox_}) {
+        if (box == nullptr || !box->visible || !box->focused) continue;
+        if (key == GLFW_KEY_ESCAPE) {
+            box->focused = false;
+            return true;
+        }
+        if (box->keyPressed(key, mods)) return true;
+        return true;
+    }
+    // A book's pages turn with the left and right arrows as the game's do (BookViewScreen's KeyMapping of the page buttons).
+    if ((menu_.kind() == RemoteMenuKind::Lectern || menu_.kind() == RemoteMenuKind::Book) && !signing_) {
+        if (key == GLFW_KEY_LEFT && menu_.onBookPageTurned) {
+            menu_.onBookPageTurned(-1);
+            return true;
+        }
+        if (key == GLFW_KEY_RIGHT && menu_.onBookPageTurned) {
+            menu_.onBookPageTurned(1);
+            return true;
+        }
+    }
     return ContainerScreen::keyPressed(key, mods);
 }
 
 void RemoteContainerScreen::charTyped(unsigned int codePoint) {
     if (rename_ != nullptr && rename_->focused) {
         rename_->charTyped(codePoint);
+        return;
+    }
+    for (EditBox* box : {pageBox_, titleBox_}) {
+        if (box == nullptr || !box->visible || !box->focused) continue;
+        box->charTyped(codePoint);
         return;
     }
     ContainerScreen::charTyped(codePoint);
@@ -246,6 +328,23 @@ bool RemoteContainerScreen::mouseClicked(double x, double y, int button) {
             return true;
         }
     }
+    if ((menu_.kind() == RemoteMenuKind::Lectern || menu_.kind() == RemoteMenuKind::Book) && button == 0) {
+        int which = -1;
+        if (bookButtonAt(x, y, which)) {
+            if (which == 0 || which == 1) {
+                if (menu_.onBookPageTurned) menu_.onBookPageTurned(which == 0 ? -1 : 1);
+            } else if (which == 2) {
+                if (menu_.kind() == RemoteMenuKind::Lectern) {
+                    if (menu_.onTakeBook) menu_.onTakeBook();
+                } else if (menu_.bookEditable) {
+                    signing_ = true;  // (the Sign button is a widget of its own; this is the same thing reached through the picture)
+                }
+            } else if (menu_.onBookDone) {
+                menu_.onBookDone();
+            }
+            return true;
+        }
+    }
     if (hasRecipeBook() && button == 0) {
         if (insideBookButton(x, y)) {
             book_.toggle(session().inventory());
@@ -258,12 +357,21 @@ bool RemoteContainerScreen::mouseClicked(double x, double y, int button) {
 }
 
 void RemoteContainerScreen::slotClicked(const SlotView* view, int slotId, int button, ClickType type) {
+    // CrafterScreen's switches: a RIGHT click on an empty slot of the crafter's grid flips whether that slot takes part in the craft. (The
+    // game's own screen answers the click on the little switch it draws in the slot's corner; a right click on the empty slot is the same
+    // thing without having to hit a 12 pixel overlay, and a left click still puts an item there.)
+    if (menu_.kind() == RemoteMenuKind::Crafter && view != nullptr && slotId >= 0 && slotId < 9 && !menu_.slot(slotId).hasItem() &&
+        type == ClickType::Pickup && button == 1) {
+        if (menu_.onCrafterToggle) menu_.onCrafterToggle(slotId);
+        return;
+    }
     ContainerScreen::slotClicked(view, slotId, button, type);
     book_.refresh(session().inventory());  // (what can be made changed with what moved)
 }
 
 std::vector<SlotView> RemoteContainerScreen::slotViews() {
     std::vector<SlotView> views;
+    if (menu_.kind() == RemoteMenuKind::Lectern) return views;  // (the lectern's book is its page, not a slot: nothing to click)
     for (int i = 0; i < menu_.slotCount(); ++i) views.push_back({&menu_.slot(i), menu_.slot(i).x, menu_.slot(i).y});
     return views;
 }
@@ -384,8 +492,9 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
             }
             break;
         }
-        case RemoteMenuKind::Cartography: {  // CartographyTableScreen: the map, what is put with it, and the result
+        case RemoteMenuKind::Cartography: {  // CartographyTableScreen: the map, what is put with it, and what it becomes
             picture("gui/container/cartography_table.png");
+            drawCartography(g, mouseX, mouseY);
             break;
         }
         case RemoteMenuKind::Beacon: {  // BeaconScreen: the two rows of powers, the payment and the confirm and cancel buttons
@@ -393,6 +502,15 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
             drawBeaconPowers(g, mouseX, mouseY);
             break;
         }
+        case RemoteMenuKind::Crafter: {  // CrafterScreen: the grid with a switch on each slot, the arrow and what a pulse would make
+            picture("gui/container/crafter.png");
+            drawCrafter(g, mouseX, mouseY);
+            break;
+        }
+        case RemoteMenuKind::Lectern:  // LecternScreen: the book picture with the page and the arrows (no window round it)
+        case RemoteMenuKind::Book:     // BookViewScreen / BookEditScreen: the same picture, without the lectern's Take Book
+            drawBook(g, mouseX, mouseY);
+            break;
     }
 }
 
@@ -548,8 +666,120 @@ void RemoteContainerScreen::drawBeaconPowers(GuiGraphics& g, int mouseX, int mou
     if (!tip.empty()) g.setItemTooltip(tip, mouseX, mouseY);
 }
 
-void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {
-    if (menu_.kind() == RemoteMenuKind::Merchant) {  // the villager's name (with its level) over the slots, "Trades" over the list, "Inventory" in its place
+// CartographyTableScreen: the map that is in the first slot drawn in the box the game puts it in (66 x 66 at (67, 13)), its padlock when it
+// is locked, and the crossed-out arrow when the two slots make nothing. The picture is the map's own pixels, so the map that is copied,
+// zoomed or locked is drawn as it is.
+void RemoteContainerScreen::drawCartography(GuiGraphics& g, int mouseX, int mouseY) {
+    const ItemStack& map = menu_.slot(0).getItem();
+    if (!menu_.slot(2).hasItem() && menu_.slot(1).hasItem() && !map.isEmpty() && menu_.cartographyOperation.empty()) {
+        g.blitSprite("container/cartography_table/error", leftPos_ + 143, topPos_ + 36, 28, 21);  // (nothing can be made of these: the game's crossed-out arrow)
+    }
+    if (map.isEmpty() || map.type().name != "filled_map" || map.mapId < 0) return;
+    if (const Texture2D* texture = session().mapTexture(map.mapId)) {
+        g.blit(*texture, leftPos_ + 67, topPos_ + 13, 0.0f, 0.0f, 66, 66, texture->width(), texture->height());
+    }
+    if (session().mapLocked(map.mapId)) g.blitSprite("container/cartography_table/locked", leftPos_ + 77, topPos_ + 59, 10, 14);
+    (void)mouseX;
+    (void)mouseY;
+}
+
+// CrafterScreen: the switch in the corner of every slot of the grid (on: the slot takes part in the craft, off: it is left out), the arrow
+// that turns red while a pulse is crafting, and the preview of the recipe the grid makes over it.
+void RemoteContainerScreen::drawCrafter(GuiGraphics& g, int mouseX, int mouseY) {
+    for (int i = 0; i < 9; ++i) {
+        const int x = leftPos_ + 26 + (i % 3) * 18, y = topPos_ + 17 + (i / 3) * 18;
+        const bool on = !menu_.crafterSlotDisabled(i);
+        // CrafterScreen draws the switch in the slot's corner: the lit sprite while the slot takes part in the craft, the dark one and the
+        // disabled overlay while it does not.
+        g.blitSprite(on ? "container/crafter/powered_redstone" : "container/crafter/unpowered_redstone", x + 1, y + 1, 12, 12);
+        if (!on) g.blitSprite("container/crafter/disabled_slot", x, y, 18, 18);
+    }
+    // The arrow: the preview of the recipe the grid makes, on top of the arrow sprite the picture has, which turns red while a pulse is
+    // crafting.
+    if (menu_.crafterTriggered) g.blitSprite("container/crafter/powered_redstone", leftPos_ + 90, topPos_ + 35, 16, 16);
+    if (!menu_.crafterPreview.isEmpty()) {
+        drawItem(g, session().itemIcons(), menu_.crafterPreview, leftPos_ + 90, topPos_ + 35);
+        if (mouseX >= leftPos_ + 90 && mouseX < leftPos_ + 106 && mouseY >= topPos_ + 35 && mouseY < topPos_ + 51) {
+            std::vector<TooltipLine> tip;
+            tip.push_back({itemDisplayName(menu_.crafterPreview, services_.language), 0xFFFFFFFFu});
+            g.setItemTooltip(tip, mouseX, mouseY);
+        }
+    }
+}
+
+// LecternScreen and BookViewScreen: the book picture (192 x 192), the page inside it, the page number under it, and the two arrows. A
+// writable book's page is typed in the box the page is drawn in (BookEditScreen), and its Sign asks for a title over the page.
+void RemoteContainerScreen::drawBook(GuiGraphics& g, int mouseX, int mouseY) {
+    const Texture2D& texture = g.textures().get("gui/book.png");
+    const int left = leftPos_, top = topPos_;
+    g.blit(texture, left, top, 0.0f, 0.0f, 192, 192, 256, 256);
+    // The page: the picture's own page is 114 x 128 at (36, 32); the text starts a little inside it.
+    const int pageX = left + 42, pageY = top + 38, pageWidth = 102;
+    if (signing_ && titleBox_ != nullptr) {
+        // BookSignScreen: the title box and the warning the game gives ("Note: When you finish writing, you may not be able to edit...")
+        g.text(text("book.editTitle"), static_cast<float>(left + 36), static_cast<float>(top + 34), 0xFF000000u, false);
+        g.text(text("book.finalizeWarning"), static_cast<float>(left + 36), static_cast<float>(top + 60), 0xFF606060u, false);
+        return;
+    }
+    // The page's text, wrapped to the page and cut to what fits (the game cuts a page at 16 lines), with the colours its spans carry. A
+    // page that is being typed is drawn by its box instead.
+    int lines = 0;
+    const bool typed = pageBox_ != nullptr && pageBox_->visible;
+    if (!typed && !menu_.bookText.empty()) {
+        for (const StyledText& line : wrapStyledText(g.font(), menu_.bookText, pageWidth, 16)) {
+            float x = static_cast<float>(pageX);
+            const float y = static_cast<float>(pageY + lines * 9);
+            for (const TextSpan& span : line) {
+                g.text(span.text, x, y, span.hasColor ? 0xFF000000u | span.rgb : 0xFF000000u, false, span.underlined, span.bold);
+                x += static_cast<float>(g.textWidth(span.text, span.bold));
+            }
+            ++lines;
+        }
+    }
+    // The page number under the page, and the arrows beside it (LecternScreen and BookViewScreen put them in the same place).
+    const std::string indicator = formatText(text("book.pageIndicator"), {std::to_string(menu_.bookPage + 1), std::to_string(std::max(1, menu_.bookPages))});
+    g.text(indicator, static_cast<float>(left + 192 / 2 - g.textWidth(indicator) / 2), static_cast<float>(top + 156), 0xFF000000u, false);
+    const bool back = menu_.bookPage > 0, forward = menu_.bookPage < menu_.bookPages - 1;
+    g.blitSprite(back ? "widget/page_backward_highlighted" : "widget/page_backward", left + 110, top + 154, 23, 13);
+    g.blitSprite(forward ? "widget/page_forward_highlighted" : "widget/page_forward", left + 146, top + 154, 23, 13);
+    if (menu_.kind() == RemoteMenuKind::Lectern) {  // (the book's own title and who wrote it, over the page)
+        if (!menu_.bookTitle.empty()) g.text(menu_.bookTitle, static_cast<float>(pageX), static_cast<float>(top + 20), 0xFF000000u, false);
+        if (!menu_.bookAuthor.empty()) {
+            g.text(formatText(text("book.byAuthor"), {menu_.bookAuthor}), static_cast<float>(pageX), static_cast<float>(top + 20 + 9), 0xFF404040u, false);
+        }
+    }
+    (void)mouseX;
+    (void)mouseY;
+}
+
+// Where a click on the book picture lands: 0 the page back, 1 the page forward, 2 the left button (Take Book or Sign), 3 the right button
+// (Done). False for a click that is none of them.
+bool RemoteContainerScreen::bookButtonAt(double x, double y, int& which) const {
+    const int left = leftPos_, top = topPos_;
+    if (y >= top + 154 && y < top + 167) {
+        if (x >= left + 110 && x < left + 133) {
+            which = 0;
+            return true;
+        }
+        if (x >= left + 146 && x < left + 169) {
+            which = 1;
+            return true;
+        }
+    }
+    if (y >= top + 172 && y < top + 188) {
+        if (x >= left + 6 && x < left + 94) {
+            which = 2;
+            return true;
+        }
+        if (x >= left + 98 && x < left + 186) {
+            which = 3;
+            return true;
+        }
+    }
+    return false;
+}
+
+void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {    if (menu_.kind() == RemoteMenuKind::Merchant) {  // the villager's name (with its level) over the slots, "Trades" over the list, "Inventory" in its place
         std::string title = title_;
         if (menu_.showProgress && menu_.traderLevel >= 1 && menu_.traderLevel <= 5) title = formatText(text("merchant.title"), {title_, text("merchant.level." + std::to_string(menu_.traderLevel))});
         g.text(title, static_cast<float>(leftPos_ + 49 + imageWidth_ / 2 - g.textWidth(title) / 2), static_cast<float>(topPos_ + 6), kLabelColor, /*shadow=*/false);
@@ -600,6 +830,8 @@ void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {
     (void)mouseY;
     const bool centered = menu_.kind() == RemoteMenuKind::Dispenser || menu_.kind() == RemoteMenuKind::Furnace || menu_.kind() == RemoteMenuKind::BlastFurnace ||
                           menu_.kind() == RemoteMenuKind::Smoker;
+    // (a book's window is the book's own picture: its title is written on the page, and it has no inventory label)
+    if (menu_.kind() == RemoteMenuKind::Lectern || menu_.kind() == RemoteMenuKind::Book) return;
     const int titleX = menu_.kind() == RemoteMenuKind::Anvil ? 60 : centered ? (imageWidth_ - g.textWidth(title_)) / 2 : 8;  // (the anvil's title is beside its hammer)
     g.text(title_, static_cast<float>(leftPos_ + titleX), static_cast<float>(topPos_ + 6), kLabelColor, /*shadow=*/false);
     const std::string inventory = text("container.inventory");

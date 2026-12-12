@@ -185,6 +185,16 @@ private:
     const RemoteMenu& menu_;
 };
 
+// A lectern's book (LecternMenu's one slot): a written or a writable book, and nothing else (#minecraft:lectern_books).
+class LecternBookSlot final : public Slot {
+public:
+    using Slot::Slot;
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override {
+        return !stack.isEmpty() && (stack.type().name == "written_book" || stack.type().name == "writable_book");
+    }
+    [[nodiscard]] int maxStackSize() const override { return 1; }
+};
+
 }  // namespace
 
 bool remoteMenuKindOf(const std::string& typeName, RemoteMenuKind& kind, int& rows) {
@@ -211,6 +221,8 @@ bool remoteMenuKindOf(const std::string& typeName, RemoteMenuKind& kind, int& ro
     if (typeName == "smithing") { kind = RemoteMenuKind::Smithing; return true; }
     if (typeName == "cartography_table") { kind = RemoteMenuKind::Cartography; return true; }
     if (typeName == "beacon") { kind = RemoteMenuKind::Beacon; return true; }
+    if (typeName == "lectern") { kind = RemoteMenuKind::Lectern; return true; }
+    if (typeName == "crafter_3x3") { kind = RemoteMenuKind::Crafter; return true; }
     return false;
 }
 
@@ -402,9 +414,21 @@ RemoteMenu::RemoteMenu(MenuPlayer player, RemoteMenuKind kind, int rows, int con
         case RemoteMenuKind::Cartography:  // CartographyTableMenu: the map, what is added to it, and what it becomes
             containerSlots_ = 3;
             bindContainer(storage);
+            if (local) {
+                localCartography_ = true;
+                owned_.onChanged = [this] { slotsChanged(); };
+            }
             addSlot(std::make_unique<Slot>(*store_, 0, 15, 15));
             addSlot(std::make_unique<Slot>(*store_, 1, 15, 52));
-            addSlot(std::make_unique<ResultOnlySlot>(*store_, 2, 145, 39));
+            if (local) {
+                auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 145, 39);
+                result->onTaken = [this] {
+                    if (onCartographyTaken) onCartographyTaken();
+                };
+                addSlot(std::move(result));
+            } else {
+                addSlot(std::make_unique<ResultOnlySlot>(*store_, 2, 145, 39));
+            }
             break;
         case RemoteMenuKind::Beacon:  // BeaconMenu: one payment slot under the picture, the rest of the window is the powers
             containerSlots_ = 1;
@@ -412,9 +436,33 @@ RemoteMenu::RemoteMenu(MenuPlayer player, RemoteMenuKind kind, int rows, int con
             if (local) localBeacon_ = true;
             addSlot(std::make_unique<BeaconPaymentSlot>(*store_, 0, 136, 110, *this));
             break;
+        case RemoteMenuKind::Lectern:  // LecternMenu: one slot, the book, which the window draws rather than shows as a slot
+            containerSlots_ = 1;
+            bindContainer(storage);
+            if (local) localBook_ = true;
+            // (the slot is placed outside the window: the book is drawn as the page, and nothing may be put in or taken out of the lectern
+            // by clicking its slot; "Take Book" is the button that empties it)
+            addSlot(std::make_unique<LecternBookSlot>(*store_, 0, -1000, -1000));
+            break;
+        case RemoteMenuKind::Crafter:  // CrafterMenu: the 3 x 3 grid, a switch on each slot, and the player's inventory below
+            containerSlots_ = 9;
+            bindContainer(storage);
+            if (local) {
+                localCrafter_ = true;
+                owned_.onChanged = [this] { slotsChanged(); };
+            }
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) addSlot(std::make_unique<Slot>(*store_, r * 3 + c, 26 + c * 18, 17 + r * 18));
+            }
+            break;
+        case RemoteMenuKind::Book:  // BookViewScreen / BookEditScreen: a book in the hand, which the window itself shows (no slots at all)
+            containerSlots_ = 0;
+            localBook_ = true;
+            break;
     }
     const int inventoryX = kind == RemoteMenuKind::Merchant ? 108 : kind == RemoteMenuKind::Beacon ? 36 : 8;
     if (kind == RemoteMenuKind::Beacon) inventoryTop = 137;
+    if (kind == RemoteMenuKind::Lectern || kind == RemoteMenuKind::Book) return;  // (no player slots: the window is the book and its buttons)
     addStandardInventorySlots(*player_.inventory, inventoryX, inventoryTop);
 }
 
@@ -444,7 +492,9 @@ void RemoteMenu::updateCraftingResult() {
 void RemoteMenu::slotsChanged() {
     if (localCrafting_) updateCraftingResult();
     if (updating_) return;  // (putting the result in must not ask for the result again)
-    if ((localEnchanting_ || localAnvil_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_) && onSlotsChanged) onSlotsChanged();
+    if ((localEnchanting_ || localAnvil_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_ || localCartography_ || localCrafter_) && onSlotsChanged) {
+        onSlotsChanged();
+    }
 }
 
 // StonecutterMenu: the result slot shows the chosen recipe's result (the session works it out from the input and the recipe).
@@ -476,6 +526,13 @@ void RemoteMenu::setSmithingResult(const ItemStack& result) {
     updating_ = false;
 }
 
+// CartographyTableMenu: what the two slots make sits in the result slot; the operation it is (for the window's hint) comes with it.
+void RemoteMenu::setCartographyResult(const ItemStack& result) {
+    updating_ = true;
+    slots_[2]->set(result);
+    updating_ = false;
+}
+
 // AnvilMenu.createResult's answer: the result slot, the levels it costs (the window's first ContainerData number) and how many of the
 // second slot taking it spends. The result sits in a container of its own (see the constructor), so this does not ask for it again.
 void RemoteMenu::setAnvilResult(const ItemStack& result, int cost, int materialsUsed) {
@@ -491,7 +548,10 @@ void RemoteMenu::setAnvilResult(const ItemStack& result, int cost, int materials
 // inputs — but not for its result, which the game's ResultContainer throws away with the window.
 void RemoteMenu::removed() {
     ContainerMenu::removed();
-    if (!localCrafting_ && !localEnchanting_ && !localAnvil_ && !localStonecutter_ && !localLoom_ && !localGrindstone_ && !localSmithing_) return;
+    if (!localCrafting_ && !localEnchanting_ && !localAnvil_ && !localStonecutter_ && !localLoom_ && !localGrindstone_ && !localSmithing_ && !localCartography_ &&
+        !localCrafter_) {
+        return;
+    }
     resultSlots_.clearContent();
     const auto clearOwned = [this] {
         owned_.onChanged = nullptr;
@@ -503,7 +563,8 @@ void RemoteMenu::removed() {
         clearContainer(craftSlots_);
         craftSlots_.onChanged = [this] { slotsChanged(); };
     }
-    if (localEnchanting_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_) clearOwned();
+    // (a crafter's grid is the block's and stays in it, as a furnace's slots do)
+    if (localEnchanting_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_ || localCartography_) clearOwned();
     if (localAnvil_) {
         clearOwned();
         anvilMaterialsUsed_ = 0;
@@ -514,6 +575,8 @@ void RemoteMenu::removed() {
     loomSelected = -1;
     cutterResults.clear();
     loomChoices.clear();
+    cartographyOperation.clear();
+    crafterPreview = ItemStack();
 }
 
 int RemoteMenu::imageHeight() const {
@@ -522,6 +585,8 @@ int RemoteMenu::imageHeight() const {
         case RemoteMenuKind::Shulker: return 167;
         case RemoteMenuKind::Hopper: return 133;
         case RemoteMenuKind::Beacon: return 219;
+        case RemoteMenuKind::Lectern:
+        case RemoteMenuKind::Book: return 192;  // (the book picture: LecternScreen draws no window round it)
         default: return 166;
     }
 }
@@ -634,6 +699,27 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
         } else if (isBeaconPayment && isBeaconPayment(stack)) {
             if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
         }
+    } else if (localCartography_) {
+        // CartographyTableMenu.quickMoveStack: the result into the inventory, the map and what goes with it out of it, and everything else
+        // into the first two slots (the map goes to the first).
+        if (index == 2) {
+            if (!moveItemStackTo(stack, 3, 39, true)) return ItemStack();
+            slot.onQuickCraft(stack, original);
+        } else if (index < 2) {
+            if (!moveItemStackTo(stack, 3, 39, false)) return ItemStack();
+        } else if (stack.type().name == "filled_map") {
+            if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 1, 2, false) && !moveItemStackTo(stack, 0, 1, false)) {
+            return ItemStack();
+        }
+    } else if (localCrafter_) {
+        // CrafterMenu.quickMoveStack: a slot of the grid out into the inventory, and the inventory into the grid (the first slot that takes
+        // what it holds).
+        if (index < 9) {
+            if (!moveItemStackTo(stack, 9, 45, true)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 0, 9, false)) {
+            return ItemStack();
+        }
     } else if (kind_ == RemoteMenuKind::BrewingStand) {
         // BrewingStandMenu.quickMoveStack: from a slot of the stand into the inventory, and from the inventory into the powder
         // slot, the ingredient slot or a bottle slot, whichever takes it first.
@@ -712,8 +798,8 @@ ItemStack RemoteMenu::quickMoveStack(int index) {
     const bool furnaceKind = kind_ == RemoteMenuKind::Furnace || kind_ == RemoteMenuKind::BlastFurnace || kind_ == RemoteMenuKind::Smoker;
     const bool brewingKind = kind_ == RemoteMenuKind::BrewingStand;
     if (localMerchant_) return quickMoveMerchant(index);
-    if (localCrafting_ || localEnchanting_ || localAnvil_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_ || localBeacon_ ||
-        (furnaceKind && (isFuel || canSmelt)) || (brewingKind && isBrewIngredient)) {
+    if (localCrafting_ || localEnchanting_ || localAnvil_ || localStonecutter_ || localLoom_ || localGrindstone_ || localSmithing_ || localBeacon_ || localCartography_ ||
+        localCrafter_ || (furnaceKind && (isFuel || canSmelt)) || (brewingKind && isBrewIngredient)) {
         return quickMoveLocal(index);
     }
     Slot& slot = *slots_[static_cast<std::size_t>(index)];

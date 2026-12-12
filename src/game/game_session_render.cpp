@@ -87,6 +87,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
         pose.light = entityLightColor(sky, block, effectiveGamma());
+        pose.skyLight = sky;
+        pose.blockLight = block;
         mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog);
         // A mob that is on fire wears the game's flames (EntityRenderDispatcher draws them for every entity that is burning, whatever set it alight: the sun, lava or a blow).
         if (m.burn > 0 && !m.dead()) {
@@ -187,6 +189,10 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     const std::array<float, 3> cameraFogColor = renderer_.fogColor();
     const std::array<float, 2> cameraFogRange = renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f);
     hand_.setFog(cameraFogColor, cameraFogRange, renderer_.envFog());
+    // The pack whose gbuffers_entities program draws the mobs and the body seen from outside (null
+    // until one is loaded; the renderers fall back to their own shader).
+    if (mobs_) mobs_->setPack(renderer_.iris());
+    if (body_) body_->setPack(renderer_.iris());
     // The game draws the entities after the solid and cutout terrain and before the translucent terrain: water then blends over a mob
     // that is in it instead of the mob being painted on top of the water (and through it, from outside).
     const auto drawEntities = [&] {
@@ -199,12 +205,15 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderLocalBoats(camPos);
         renderLocalMinecarts(camPos);
         renderLocalHangings(camPos);
+        renderLecternBooks(camPos);  // the book lying open on each lectern of this world, drawn the way LecternRenderer does
+
         renderFishingRod(cam);
         renderPotions(camPos);
         renderTestMobs(camPos);
         renderDisplays(camPos);  // the block, item and text displays, and the entities a mod spawned
         renderModEntities(camPos);  // the entities a mod summoned, which the world moves: a block, an item or the mod's own boxes
-        renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
+        // (a pack can turn the beams off in shaders.properties: "beacon=off")
+        if (renderer_.iris() == nullptr || renderer_.iris()->packSwitch("beacon")) renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);
@@ -262,6 +271,8 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
+            pose.skyLight = sky;
+            pose.blockLight = block;
             pose.leftHanded = !services_.options.mainHandRight;  // the attack swing, and the main arm, follow the option
             if (usingSpyglass_) {
                 if (services_.options.mainHandRight) {
@@ -324,6 +335,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         frame.spawn = spawn_;
         frame.dimension = dimension_;
         frame.rightHanded = services_.options.mainHandRight;
+        frame.underwater = eyesInWater;
         frame.sleeve = services_.options.modelParts[frame.rightHanded ? 3 : 2];  // right_sleeve, left_sleeve
         frame.brightness = effectiveGamma();
         frame.preserveDepth = services_.shaderActive && services_.shaderActive();

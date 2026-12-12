@@ -248,16 +248,16 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         openBeacon(x, y, z);
         return true;
     }
-    if (name == "cartography_table" || name == "lectern" || name == "crafter") {
-        // What each of these still needs: a map's own data for the cartography table (its item only says which map, the pixels are the world's),
-        // a book's pages for the lectern, and a tick of the block for the crafter's redstone-driven crafting. A window that could do nothing of
-        // its own is not shown; the chat says what is missing.
-        if (!unsupportedHint_) {
-            addChatMessage(name == "cartography_table" ? "\xC2\xA7" "7Falcon does not keep a map's own data yet, so this table cannot copy, zoom or lock one."
-                              : name == "lectern"        ? "\xC2\xA7" "7Falcon does not keep a book's pages yet, so this lectern has none to show."
-                                                         : "\xC2\xA7" "7Falcon has no tick of its own for the crafter yet, so it cannot craft by redstone.");
-        }
-        unsupportedHint_ = true;
+    if (name == "cartography_table") {  // CartographyTableBlock.useWithoutItem: the map, what is put with it, and what it becomes
+        openCartographyTable(x, y, z);
+        return true;
+    }
+    if (name == "lectern") {  // LecternBlock.useWithoutItem: the page the book was left open at; an empty lectern takes the click no way
+        if (openLectern(x, y, z)) return true;
+        return false;  // (the click goes on: a book in the hand is put on it, LecternBlock.tryPlaceBook)
+    }
+    if (name == "crafter") {  // CrafterBlock.useWithoutItem: the grid, its switches and the preview of what a pulse would make
+        openCrafter(x, y, z);
         return true;
     }
     int modSlots = 0;
@@ -323,6 +323,9 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             return true;
         }
         case StorageKind::Beacon:  // (a beacon's window is opened above: its payment slot is the block's and its powers are not a container)
+            break;
+        case StorageKind::Lectern:  // (a lectern's window is opened above too: its slot is the book and its page is the block's)
+        case StorageKind::Crafter:  // (and the crafter's: its grid is the block's and its switches are the window's)
             break;
         case StorageKind::None: break;
     }

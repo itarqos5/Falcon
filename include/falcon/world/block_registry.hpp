@@ -46,6 +46,9 @@ struct StateInfo {
     std::uint8_t dampening = 0;   // light it absorbs, 0..15 (15: opaque)
     std::uint8_t push = 0;        // 0 normal, 1 destroyed by pistons, 2 blocked, 3 ignored, 4 push-only
     std::uint8_t fluidLevel = 0;   // water and lava: the "level" property (0 source, 1-7 flowing, 8+ falling)
+    // BlockState.getMapColor: the colour this state shows on a map, 0xRRGGBB (the game's MapColor, one of 63), 0 for a
+    // state a map draws as nothing (air, a plant). It is already the game's dark water blue (0x4040FF) on water.
+    std::uint32_t mapColor = 0;
     float hardness = 0.0f;        // < 0 means unbreakable
     float explosionResistance = 0.0f;
     float friction = 0.6f;

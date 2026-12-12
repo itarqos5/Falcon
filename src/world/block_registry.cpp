@@ -15,7 +15,7 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 using nlohmann::ordered_json;
 
-static_assert(sizeof(StateInfo) == 28 && std::is_trivially_copyable_v<StateInfo>, "StateInfo is stored raw in the cache");
+static_assert(sizeof(StateInfo) == 32 && std::is_trivially_copyable_v<StateInfo>, "StateInfo is stored raw in the cache");
 
 namespace {
 std::vector<int> strides(const BlockType& t);
@@ -177,6 +177,7 @@ private:
         if (k == "id") curId_ = static_cast<int>(v);
         else if (k == "emission") cur_.emission = static_cast<std::uint8_t>(std::clamp(v, 0.0, 15.0));
         else if (k == "dampening") cur_.dampening = static_cast<std::uint8_t>(std::clamp(v, 0.0, 15.0));
+        else if (k == "map_color") cur_.mapColor = static_cast<std::uint32_t>(std::clamp(v, 0.0, 16777215.0));
         else if (k == "hardness") cur_.hardness = static_cast<float>(v);
         else if (k == "explosion_resistance") cur_.explosionResistance = static_cast<float>(v);
         else if (k == "friction") cur_.friction = static_cast<float>(v);
@@ -268,7 +269,7 @@ private:
 
 // ---------------------------------------------------------------------------------------------------------------
 // The binary cache.
-constexpr char kCacheMagic[4] = {'F', 'B', 'R', '4'};  // (4: the sound volume and pitch are kept)
+constexpr char kCacheMagic[4] = {'F', 'B', 'R', '5'};  // (5: the states' map colours are kept too)
 
 struct Fingerprint {
     std::uint64_t size[4] = {};
@@ -635,7 +636,7 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::extended(const BlockRegistry
 std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     auto reg = std::make_shared<BlockRegistry>();
     int next = 0;
-    auto add = [&](const char* name, unsigned flags, std::vector<BlockProperty> props = {}) {
+    auto add = [&](const char* name, unsigned flags, std::vector<BlockProperty> props = {}, std::uint32_t mapColour = 0) {
         BlockType t;
         t.name = name;
         t.firstState = static_cast<std::uint16_t>(next);
@@ -650,25 +651,26 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
         info.flags = static_cast<std::uint16_t>(flags);
         info.dampening = (flags & kStateOpaqueCube) ? 15 : 0;
         info.hardness = (flags & kStateOpaqueCube) ? 1.5f : 0.0f;
+        info.mapColor = mapColour;
         for (int i = 0; i < count; ++i) BlockRegistryBuilder::states(*reg).push_back(info);
         next += count;
         BlockRegistryBuilder::addBlock(*reg, std::move(t));
     };
     const unsigned solid = kStateOpaqueCube | kStateCanOcclude | kStateFullCollision | kStateHasModel;
     add("air", kStateReplaceable | kStateSkylightDown);
-    add("stone", solid);
-    add("dirt", solid);
-    add("grass_block", solid, {{"snowy", {"true", "false"}}});
+    add("stone", solid, {}, 7368816);                                   // (the game's own map colours of these few, so a map can be tried)
+    add("dirt", solid, {}, 9923917);
+    add("grass_block", solid, {{"snowy", {"true", "false"}}}, 8368696);
     BlockRegistryBuilder::blocks(*reg).back().defaultState = static_cast<std::uint16_t>(next - 1);
     add("bedrock", solid);
-    add("sand", solid);
+    add("sand", solid, {}, 16247203);
     add("gravel", solid);
     add("cobblestone", solid);
-    add("water", kStateLiquid | kStateReplaceable | kStateHasModel | kStateSkylightDown, {{"level", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}}});
+    add("water", kStateLiquid | kStateReplaceable | kStateHasModel | kStateSkylightDown, {{"level", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}}}, 4210943);
     add("lava", kStateLiquid | kStateReplaceable | kStateHasModel, {{"level", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}}});
     add("deepslate", solid, {{"axis", {"x", "y", "z"}}});
     BlockRegistryBuilder::blocks(*reg).back().defaultState = static_cast<std::uint16_t>(next - 2);
-    add("oak_planks", solid);
+    add("oak_planks", solid, {}, 9402184);
     add("oak_log", solid, {{"axis", {"x", "y", "z"}}});
     BlockRegistryBuilder::blocks(*reg).back().defaultState = static_cast<std::uint16_t>(next - 2);
     add("bricks", solid);
