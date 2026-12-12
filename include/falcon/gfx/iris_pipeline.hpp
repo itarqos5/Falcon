@@ -6,6 +6,7 @@
 #include "falcon/shaderpacks/iris_uniforms.hpp"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -35,8 +36,9 @@ struct IrisFrame {
     bool eyeInWater = false;
 };
 
-// One quad vertex of a pack's non-chunk geometry (the clouds; later the weather and the hand):
-// camera-relative, with the pack's standard attribute stream.
+// One quad vertex of a pack's non-chunk geometry (the clouds, the weather, the entities, the hand):
+// camera-relative, with the pack's standard attribute stream. (The hand is drawn with the hand's own
+// projection, so its positions are in that projection's view space: see setObjectView.)
 struct IrisCloudVertex {
     float position[3];
     float uv[2];
@@ -45,11 +47,38 @@ struct IrisCloudVertex {
     float light[2];
 };
 
+// The geometry a pack can draw itself that the game otherwise draws with its own shaders: the
+// entities (mobs, items lying about, the player's body), the first-person hand, the weather, block
+// entities, the beacon beam, the selection lines and the crack overlay. Each is drawn through the
+// pack's program when the pack has one, and through the game's own shader when it does not.
+enum class IrisObject {
+    Entities,      // gbuffers_entities: mobs, the player's body seen from outside, dropped items, the item in such a hand
+    Hand,          // gbuffers_hand: the first-person arm and what it holds
+    HandWater,     // gbuffers_hand_water: the same, when the eyes are under water
+    Weather,       // gbuffers_weather: the rain and the snow
+    Block,         // gbuffers_block: the blocks that fall and the TNT that burns (block entities)
+    BeaconBeam,    // gbuffers_beaconbeam
+    Line,          // gbuffers_line: the selection outline and the debug lines
+    DamagedBlock,  // gbuffers_damagedblock: the cracks of a block being broken
+    Lightning,     // gbuffers_lightning: a bolt of lightning
+    Basic,         // gbuffers_basic: (nothing of the game's geometry is drawn with it)
+    Textured,      // gbuffers_textured: (likewise: the particles are the game's own sprite pass)
+    TexturedLit,   // gbuffers_textured_lit: (likewise)
+};
+
 // Runs an Iris/OptiFine pack: the colortex/depth/shadow/noise buffers it declares, the chunks
 // through its gbuffers_terrain/water programs, the other gbuffers over the world, then its
 // deferred*, composite* and final programs in order, each writing the buffers it names with
 // /* DRAWBUFFERS:... */ and reading the ones it samples.
 class BlockModels;
+
+// The block atlas a pack samples as `texture`, handed in rather than reached for: this pipeline lives in falcon_base and the models live above it.
+// `image` is only called when the atlas is rebuilt (the count or the tile size changed), never per frame.
+struct BlockAtlasLayers {
+    int tile = 0;
+    int count = 0;
+    std::function<Image(int)> image;
+};
 
 class IrisPipeline {
 public:
@@ -60,12 +89,17 @@ public:
 
     // Compiles the pack's programs. False, with `error`, when none of them could be built.
     bool load(const std::vector<IrisProgram>& programs, const std::string& packName, std::string& error);
+    // The pack's shaders.properties as read by readIrisProperties: the geometry switches, the const
+    // values its programs read as uniforms, and the sizes it asks its buffers to be. Call before or
+    // after load(), before the first frame.
+    void setProperties(const IrisProperties& properties);
     void setCustomTextures(const std::vector<IrisTexture>& textures);
     void clear();
 
     [[nodiscard]] bool active() const {
-        return !passes_.empty() || geometryActive() || skyBasicActive() || skyTexturedActive() || cloudsActive();
+        return !passes_.empty() || geometryActive() || skyBasicActive() || skyTexturedActive() || cloudsActive() || anyObjectActive();
     }
+    [[nodiscard]] bool anyObjectActive() const;
     [[nodiscard]] const std::string& error() const { return error_; }
     [[nodiscard]] const std::string& packName() const { return packName_; }
 
@@ -91,6 +125,33 @@ public:
     // (gbuffers_skytextured: two quads, drawn through the pack's program).
     [[nodiscard]] bool skyBasicActive() const { return skybasic_.program != 0; }
     [[nodiscard]] bool skyTexturedActive() const { return skytextured_.program != 0; }
+
+    // ---- the geometry of the entities, the hand, the weather and the rest ----
+    // Whether the pack has a program for it (and has not switched it off): the renderer draws that
+    // geometry through drawObjects instead of its own shader.
+    [[nodiscard]] bool objectActive(IrisObject which) const;
+    // Draws `count` standard-stream vertices through the pack's program for `which`, into the
+    // buffers its /* DRAWBUFFERS */ comment names and the scene's depth, sampling `texture` as the
+    // pack's `texture` (0: the block atlas). The depth test and the culling are the caller's; which
+    // of the outputs blend comes from the pack (blend.<program>, else the stage's own default).
+    // `mode` is GL_TRIANGLES, or GL_LINES for gbuffers_line. False when the pack has no program for
+    // it (the caller then draws through the game's shader).
+    bool drawObjects(IrisObject which, gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count, int entityId = -1,
+                     gl::GLenum mode = gl::TRIANGLES);
+    // The matrices a gbuffers_hand program reads: Iris gives the hand pass the hand's own projection
+    // (the game draws the first-person hand with a 70-degree lens of its own), not the world's.
+    // Cleared by setFrame and by beginScene.
+    void setObjectView(const Matrix4f& modelView, const Matrix4f& projection);
+    // A geometry switch of the pack (true unless it wrote "<name>=off"): "sun", "moon", "clouds",
+    // "rain", "beacon", "stars". A pack that turns one off must not have it drawn.
+    [[nodiscard]] bool packSwitch(const char* name) const;
+    // Whether any pack is loaded at all (the game's renderer reads this to leave its own switches alone).
+    [[nodiscard]] bool hasPack() const { return !packName_.empty(); }
+    // The atlas coordinate of a block texel, in the layout the pack's `texture` has: the block atlas,
+    // 32 layers across (the same arithmetic the chunk vertex prelude does in GLSL). `layer` is the
+    // texture array layer, `u`/`v` are in 1/1024 of a texel-unit as the mesher writes them, and
+    // `corner` is the quad corner (0..3) whose 0 .. 1 edge is snapped.
+    [[nodiscard]] std::array<float, 2> atlasUv(float layer, float u, float v, int corner) const;
     // Draws `count` cloud vertices (IrisCloudVertex) through the pack's gbuffers_clouds program,
     // sampling `texture` as the pack's `texture` (the game's cloud picture).
     void drawClouds(gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count);
@@ -101,7 +162,7 @@ public:
     // off, the sun 60 wide and the moon 40, as the game draws them. `sunDir` is the world direction
     // towards the sun; `moonSlot` is the picture of the moon's phase (0 full ... 7 waxing gibbous).
     void drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture, const std::array<float, 3>& sunDir, int moonSlot);
-    void beginGeometry(int width, int height, BlockModels& models, gl::GLuint lightmap);
+    void beginGeometry(int width, int height, const BlockAtlasLayers& atlas, gl::GLuint lightmap);
     // The shadow map pass: the pack's shadow program over shadowtex0 and shadowcolor0.
     void beginShadow();
     // Whether a section (its corner relative to the camera) can land in the shadow map at all: the
@@ -142,6 +203,8 @@ private:
         std::map<int, bool> blend;  // blend.<name>[.<buffer>] from shaders.properties
         float alphaTest = 0.1f;
         bool alphaTestOff = false;
+        bool srgb = false;          // the program's //sRGB (its outputs are sRGB-encoded)
+        int entityId = -1;          // what gbuffers_entities' `entityId` is for this run
         int stage = 0;              // the renderStage this pass is drawn with (MC_RENDER_STAGE_*)
         std::map<std::string, gl::GLint> uniforms;  // every uniform location, looked up once
         Timing timing;              // (FALCON_IRIS_PROFILE)
@@ -155,6 +218,7 @@ private:
         gl::GLenum type = 0;
         int width = 0;
         int height = 0;
+        bool srgb = false;  // the pack's //sRGB made this buffer sRGB (GL encodes writes to it)
     };
 
     struct CopyPass {
@@ -174,10 +238,13 @@ private:
     void bindTextures(const Pass& pass);
     void setUniforms(Pass& pass, const IrisFrame& frame, bool shadow = false);
     void setChunkOffsetOf(const Pass& pass);
-    void ensureAtlas(BlockModels& models);
+    void ensureAtlas(const BlockAtlasLayers& atlas);
     void ensureShadowFbo();
     void ensureCloudVao();
     [[nodiscard]] bool use(Pass& pass, bool shadow);
+    // GL_FRAMEBUFFER_SRGB: on only for a pass whose output buffer the pack asked to be sRGB (its
+    // //sRGB line), so GL encodes what that program writes and decodes what is sampled from it.
+    void setSrgb(bool on) const;
     void drawFullscreen();
     void presentColortex0(int width, int height);
     [[nodiscard]] gl::GLint uniform(const Pass& pass, const std::string& name) const;
@@ -195,8 +262,26 @@ private:
         gl::GLuint texture = 0;
     };
 
+    // The per-object programs, in the order of IrisObject.
+    static constexpr std::size_t kObjectCount = 12;
+    static std::size_t objectIndex(IrisObject which) { return static_cast<std::size_t>(which); }
+
     std::vector<Pass> passes_;
     std::vector<CustomTexture> customTextures_;
+    std::array<Pass, kObjectCount> objects_{};
+    IrisProperties properties_;
+    // The hand's own view: modelView and projection for a gbuffers_hand program (see setObjectView).
+    Matrix4f objectView_ = Matrix4f::identity();
+    Matrix4f objectProjection_ = Matrix4f::identity();
+    Matrix4f objectViewInverse_ = Matrix4f::identity();
+    Matrix4f objectProjectionInverse_ = Matrix4f::identity();
+    bool objectViewSet_ = false;
+    // size.buffer.*: a colortex's size as a fraction of the window's (0: the window's own size), or
+    // an absolute size in texels, and the shadow map's size in texels.
+    std::array<std::array<float, 2>, 16> colortexScale_{};
+    std::array<std::array<int, 2>, 16> colortexPixels_{};
+    int shadowSize_ = 2048;  // (IrisPipeline::kShadowSize until the pack asks for another)
+    bool fboErrorLogged_ = false;  // (a pack whose outputs cannot share one framebuffer: said once)
     std::array<Target, 16> colortex_{};
     std::array<bool, 16> colortexClear_{};
     // Which colortex any of the pack's programs writes (enabled or not): the buffers that hold an

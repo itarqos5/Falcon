@@ -129,7 +129,9 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // Distance option each frame, capped at 64 chunks so that the CPU cost stays small (the alpha fade hides the shorter reach).
     std::vector<IrisCloudVertex> packCloudVertices;
     bool cloudCellsBegun = false;  // (the cell quads are put in the sprite buffer now and drawn below, once the depths of the world are known)
-    if (cloudsOn_ && cloudTexture_.id() != 0) {
+    // (a pack can turn the clouds off in shaders.properties: "clouds=off")
+    const bool packWantsClouds = iris_ == nullptr || iris_->packSwitch("clouds");
+    if (cloudsOn_ && packWantsClouds && cloudTexture_.id() != 0) {
         const float worldFogEnd = static_cast<float>(drawRadius(renderDistance)) * 16.0f;
         const float fogEnd = underwater_ ? waterFogEnd_ : std::min(envFogEnd_, worldFogEnd);
         const float y = 192.0f - static_cast<float>(camera.y);  // (cloudHeight: the game's cloud level, made camera-relative like every sprite)
@@ -434,7 +436,10 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         iris_->endShadow();
 
         // The picture: colortex0 and the scene depth, through gbuffers_terrain and gbuffers_water.
-        iris_->beginGeometry(framebufferWidth, framebufferHeight, models_, lightmapTex_);
+        iris_->beginGeometry(framebufferWidth, framebufferHeight,
+                            BlockAtlasLayers{models_.tileSize(), static_cast<int>(models_.layerCount()),
+                                            [this](int layer) { return models_.layerImage(static_cast<std::uint16_t>(layer)); }},
+                            lightmapTex_);
         gl::BindVertexArray(arenaVao_);
         iris_->useTerrain(false);
         gl::Enable(gl::DEPTH_TEST);
@@ -640,7 +645,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         const std::array<float, 2> fogRange = underwater_ ? std::array<float, 2>{waterFogStart_, waterFogEnd_} : std::array<float, 2>{envFogStart_, envFogEnd_};
         // The picture the precipitation is drawn with: the game's own streaks, or its flakes where the biome under the camera is below the snow line.
         const Texture2D& weatherTexture = snow_ && snowTexture_.id() != 0 ? snowTexture_ : rainTexture_;
-        const bool precipOn = rainLevel_ > 0.02f && weatherTexture.id() != 0 && !underwater_;
+        const bool packWantsRain = iris_ == nullptr || iris_->packSwitch("rain");  // (shaders.properties' "rain=off")
+        const bool precipOn = packWantsRain && rainLevel_ > 0.02f && weatherTexture.id() != 0 && !underwater_;
         const bool boltOn = boltSecondsLeft_ > 0.0 && !underwater_;
         if (!shadows_.empty()) {  // the soft shadow under each mob, on the ground at its feet (drawn by the sprite shader's own blob: no picture is that)
             sprites_.begin(viewProj, fogColor, fogRange, cloudTexture_, nullptr, lightmapTex_);
@@ -656,7 +662,28 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         shadows_.clear();  // (the session adds them again next frame; nothing is kept when none was drawn)
         if (precipOn || boltOn) {
             const std::array<float, 3> right = {view.m[0], view.m[4], view.m[8]};
-            sprites_.begin(viewProj, fogColor, fogRange, precipOn || (boltOn && weatherTexture.id() != 0) ? weatherTexture : cloudTexture_, &models_.pictures(), lightmapTex_);
+            // A pack with gbuffers_weather (or _lightning) draws them itself: the quads go through its
+            // program, so its deferred passes see the rain and a bolt lights the world it falls on.
+            const bool packWeather = precipOn && packDraws(IrisObject::Weather);
+            const bool packBolt = boltOn && packDraws(IrisObject::Lightning);
+            std::vector<IrisCloudVertex> weatherVerts;
+            std::vector<IrisCloudVertex> boltVerts;
+            // The standard stream for a quad the sprite pass would otherwise take.
+            const auto streamQuad = [](std::vector<IrisCloudVertex>& out, const std::array<float, 3>& p0, const std::array<float, 3>& p1,
+                                       const std::array<float, 3>& p2, const std::array<float, 3>& p3, float u0, float v0, float u1, float v1,
+                                       const std::array<float, 3>& tint, float alpha) {
+                const IrisCloudVertex quad[4] = {
+                    {{p0[0], p0[1], p0[2]}, {u0, v0}, {0.0f, 0.0f, 1.0f}, {tint[0], tint[1], tint[2], alpha}, {1.0f, 1.0f}},
+                    {{p1[0], p1[1], p1[2]}, {u1, v0}, {0.0f, 0.0f, 1.0f}, {tint[0], tint[1], tint[2], alpha}, {1.0f, 1.0f}},
+                    {{p2[0], p2[1], p2[2]}, {u1, v1}, {0.0f, 0.0f, 1.0f}, {tint[0], tint[1], tint[2], alpha}, {1.0f, 1.0f}},
+                    {{p3[0], p3[1], p3[2]}, {u0, v1}, {0.0f, 0.0f, 1.0f}, {tint[0], tint[1], tint[2], alpha}, {1.0f, 1.0f}},
+                };
+                for (const int corner : {0, 1, 2, 0, 2, 3}) out.push_back(quad[corner]);
+            };
+            const bool gamePass = (precipOn && !packWeather) || (boltOn && !packBolt);
+            if (gamePass) {
+                sprites_.begin(viewProj, fogColor, fogRange, precipOn || (boltOn && weatherTexture.id() != 0) ? weatherTexture : cloudTexture_, &models_.pictures(), lightmapTex_);
+            }
             if (precipOn) {  // the drops (or the flakes) round the player, out to the Weather Radius: thin streaks that fall, each in its own place
                 const auto hash = [](unsigned n) {
                     n = (n ^ 61u) ^ (n >> 16);
@@ -688,7 +715,12 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                     const std::array<float, 3> c = {cx + right[0] * width, y - static_cast<float>(camera.y) - height, cz + right[2] * width};
                     const std::array<float, 3> d = {cx + right[0] * width, y - static_cast<float>(camera.y), cz + right[2] * width};
                     const float u0 = static_cast<float>(i % 8) * 0.125f;
-                    sprites_.quad(a, bq, c, d, u0, 0.0f, u0 + 0.125f, 1.0f, snow_ ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : std::array<float, 3>{0.75f, 0.8f, 0.95f}, 0.4f * rainLevel_);
+                    const std::array<float, 3> tint = snow_ ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : std::array<float, 3>{0.75f, 0.8f, 0.95f};
+                    if (packWeather) {
+                        streamQuad(weatherVerts, a, bq, c, d, u0, 0.0f, u0 + 0.125f, 1.0f, tint, 0.4f * rainLevel_);
+                    } else {
+                        sprites_.quad(a, bq, c, d, u0, 0.0f, u0 + 0.125f, 1.0f, tint, 0.4f * rainLevel_);
+                    }
                 }
             }
             if (boltOn) {  // a bolt: a bright streak from where it struck up into the cloud, fading out with the flash
@@ -705,10 +737,28 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                     const std::array<float, 3> bq = {bx - right[0] * w + lean, by + 80.0f, bz - right[2] * w};
                     const std::array<float, 3> c = {bx + right[0] * w + lean, by + 80.0f, bz + right[2] * w};
                     const std::array<float, 3> d = {bx + right[0] * w + lean, by, bz + right[2] * w};
-                    sprites_.quad(a, bq, c, d, 0.0f, 0.0f, 0.125f, 1.0f, {1.0f, 1.0f, 1.0f}, 0.85f * t);
+                    if (packBolt) {
+                        streamQuad(boltVerts, a, bq, c, d, 0.0f, 0.0f, 0.125f, 1.0f, {1.0f, 1.0f, 1.0f}, 0.85f * t);
+                    } else {
+                        sprites_.quad(a, bq, c, d, 0.0f, 0.0f, 0.125f, 1.0f, {1.0f, 1.0f, 1.0f}, 0.85f * t);
+                    }
                 }
             }
-            sprites_.end();
+            if (gamePass) sprites_.end();
+            // (over the world the game has already drawn: the pack's program reads depthtex0 and lights them the way it lights the rain)
+            if (!weatherVerts.empty()) {
+                gl::Enable(gl::DEPTH_TEST);
+                gl::DepthFunc(gl::LEQUAL);
+                gl::DepthMask(gl::FALSE_);
+                drawPackObjects(IrisObject::Weather, weatherTexture.id() != 0 ? weatherTexture.id() : cloudTexture_.id(), weatherVerts.data(), weatherVerts.size());
+            }
+            if (!boltVerts.empty()) {
+                gl::Enable(gl::DEPTH_TEST);
+                gl::DepthFunc(gl::LEQUAL);
+                gl::DepthMask(gl::FALSE_);
+                drawPackObjects(IrisObject::Lightning, cloudTexture_.id(), boltVerts.data(), boltVerts.size());
+            }
+            gl::DepthMask(gl::TRUE_);
             checkWorldGl("rain/bolt");
         }
     }
@@ -993,6 +1043,27 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
     gl::Enable(gl::DEPTH_TEST);
     gl::Enable(gl::BLEND);
     gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    // A pack with gbuffers_line draws the outline itself (its own colour and thickness, from at_color).
+    if (packDraws(IrisObject::Line)) {
+        std::vector<IrisCloudVertex> stream;
+        stream.reserve(lines.size() / 7);
+        for (std::size_t i = 0; i + 6 < lines.size(); i += 7) {
+            IrisCloudVertex point{};
+            point.position[0] = lines[i];
+            point.position[1] = lines[i + 1];
+            point.position[2] = lines[i + 2];
+            point.normal[0] = 0.0f;
+            point.normal[1] = 0.0f;
+            point.normal[2] = 1.0f;
+            for (int c = 0; c < 4; ++c) point.color[c] = lines[i + 3 + static_cast<std::size_t>(c)];
+            point.light[0] = point.light[1] = 1.0f;
+            stream.push_back(point);
+        }
+        if (drawPackObjects(IrisObject::Line, 0, stream.data(), stream.size(), -1, gl::LINES)) {
+            gl::Disable(gl::BLEND);
+            return;
+        }
+    }
     lines_.use();
     gl::UniformMatrix4fv(lineViewProj_, 1, 0, viewProj.m.data());
     gl::BindVertexArray(lineVao_);
@@ -1053,6 +1124,41 @@ void WorldRenderer::drawDebugLines(const Camera& camera, int framebufferWidth, i
     gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
     gl::Disable(gl::CULL_FACE);  // (a strip faces either way)
     gl::DepthMask(gl::FALSE_);
+    // A pack with gbuffers_line draws the debug lines itself, as it draws the selection outline.
+    if (packDraws(IrisObject::Line)) {
+        const auto toStream = [](const std::vector<float>& data) {
+            std::vector<IrisCloudVertex> out;
+            out.reserve(data.size() / 7);
+            for (std::size_t i = 0; i + 6 < data.size(); i += 7) {
+                IrisCloudVertex point{};
+                point.position[0] = data[i];
+                point.position[1] = data[i + 1];
+                point.position[2] = data[i + 2];
+                point.normal[2] = 1.0f;
+                for (int c = 0; c < 4; ++c) point.color[c] = data[i + 3 + static_cast<std::size_t>(c)];
+                point.light[0] = point.light[1] = 1.0f;
+                out.push_back(point);
+            }
+            return out;
+        };
+        bool drawn = true;
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass == 0) gl::Enable(gl::DEPTH_TEST);
+            else gl::Disable(gl::DEPTH_TEST);
+            if (!strips[pass].empty()) {
+                const std::vector<IrisCloudVertex> stream = toStream(strips[pass]);
+                drawn = drawPackObjects(IrisObject::Line, 0, stream.data(), stream.size(), -1, gl::TRIANGLES) && drawn;
+            }
+            if (!thin[pass].empty()) {
+                const std::vector<IrisCloudVertex> stream = toStream(thin[pass]);
+                drawn = drawPackObjects(IrisObject::Line, 0, stream.data(), stream.size(), -1, gl::LINES) && drawn;
+            }
+        }
+        gl::Enable(gl::DEPTH_TEST);
+        gl::DepthMask(gl::TRUE_);
+        gl::Disable(gl::BLEND);
+        if (drawn) return;
+    }
     lines_.use();
     gl::UniformMatrix4fv(lineViewProj_, 1, 0, viewProj.m.data());
     gl::BindVertexArray(lineVao_);
@@ -1180,6 +1286,32 @@ void WorldRenderer::drawBreakOverlay(const Camera& camera, int framebufferWidth,
         quad({{{x1, y0, z1, x1, 1 - y0}, {x1, y1, z1, x1, 1 - y1}, {x0, y1, z1, x0, 1 - y1}, {x0, y0, z1, x0, 1 - y0}}});  // south
         quad({{{x0, y0, z0, x0, 1 - y0}, {x0, y1, z0, x0, 1 - y1}, {x1, y1, z0, x1, 1 - y1}, {x1, y0, z0, x1, 1 - y0}}});  // north
     }
+    // A pack with gbuffers_damagedblock draws the cracks itself: the block's faces with the stage's
+    // picture as its `texture`, so its deferred passes see what is being broken.
+    if (packDraws(IrisObject::DamagedBlock)) {
+        std::vector<IrisCloudVertex> stream;
+        stream.reserve(v.size() / 5);
+        for (std::size_t i = 0; i + 4 < v.size(); i += 5) {
+            IrisCloudVertex point{};
+            point.position[0] = v[i];
+            point.position[1] = v[i + 1];
+            point.position[2] = v[i + 2];
+            point.uv[0] = v[i + 3];
+            point.uv[1] = v[i + 4];
+            point.normal[2] = 1.0f;
+            point.color[0] = point.color[1] = point.color[2] = point.color[3] = 1.0f;
+            point.light[0] = point.light[1] = 1.0f;
+            stream.push_back(point);
+        }
+        gl::Enable(gl::DEPTH_TEST);
+        gl::DepthMask(gl::FALSE_);
+        if (drawPackObjects(IrisObject::DamagedBlock, breakTextures_[static_cast<std::size_t>(stage)].id(), stream.data(), stream.size())) {
+            gl::DepthMask(gl::TRUE_);
+            gl::Disable(gl::BLEND);
+            return;
+        }
+        gl::DepthMask(gl::TRUE_);
+    }
     gl::Enable(gl::DEPTH_TEST);
     gl::DepthMask(gl::FALSE_);
     gl::Enable(gl::BLEND);
@@ -1206,10 +1338,66 @@ void WorldRenderer::endFrame() {
     measureGpu(false);
 }
 
-void WorldRenderer::drawHeld(const Matrix4f& mvp, const std::vector<MeshVertex>& vertices, const std::array<float, 3>& fogColor,
-                             const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
+bool WorldRenderer::packDraws(IrisObject which) const {
+    return iris_ != nullptr && iris_->objectActive(which);
+}
+
+bool WorldRenderer::drawPackObjects(IrisObject which, gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count, int entityId,
+                                    gl::GLenum mode) {
+    if (iris_ == nullptr || count == 0) return false;
+    return iris_->drawObjects(which, texture, vertices, count, entityId, mode);
+}
+
+// The standard Iris vertex stream (at_pos/at_uv/at_color/at_normal/at_light) for a model of the game's
+// own: a mesh vertex is 1/1024 of a block in the model's space, with its texture layer and the light
+// levels of the place it is drawn at.
+namespace {
+void meshToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_t count, float alpha, std::vector<IrisCloudVertex>& out,
+                  const IrisPipeline* pipeline) {
+    out.reserve(out.size() + count);
+    const float* m = model.m.data();
+    for (std::size_t i = 0; i < count; ++i) {
+        const MeshVertex& v = vertices[i];
+        const float x = static_cast<float>(v.x) * (1.0f / kMeshScale), y = static_cast<float>(v.y) * (1.0f / kMeshScale), z = static_cast<float>(v.z) * (1.0f / kMeshScale);
+        IrisCloudVertex point{};
+        point.position[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        point.position[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+        point.position[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        const auto uv = pipeline->atlasUv(static_cast<float>(v.layer), static_cast<float>(v.u), static_cast<float>(v.v), static_cast<int>(i & 3));
+        point.uv[0] = uv[0];
+        point.uv[1] = uv[1];
+        point.normal[0] = 0.0f;
+        point.normal[1] = 1.0f;
+        point.normal[2] = 0.0f;
+        point.color[0] = static_cast<float>(v.r) * (1.0f / 255.0f) * (static_cast<float>(v.shade) * (1.0f / 255.0f));
+        point.color[1] = static_cast<float>(v.g) * (1.0f / 255.0f) * (static_cast<float>(v.shade) * (1.0f / 255.0f));
+        point.color[2] = static_cast<float>(v.b) * (1.0f / 255.0f) * (static_cast<float>(v.shade) * (1.0f / 255.0f));
+        point.color[3] = alpha;
+        point.light[0] = static_cast<float>(v.block & 15) * (1.0f / 15.0f);
+        point.light[1] = static_cast<float>(v.sky & 15) * (1.0f / 15.0f);
+        out.push_back(point);
+    }
+}
+}  // namespace
+
+void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
+                             const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
     const std::size_t quads = std::min(vertices.size() / 4, kMaxQuadsPerSection);
     if (quads == 0) return;
+    // A pack that draws this kind of geometry itself is handed the model in its own vertex stream:
+    // camera-relative, with the atlas coordinates, the tint and the light of the vertices.
+    if (packKind != IrisObject::Basic && iris_ != nullptr && iris_->objectActive(packKind)) {
+        std::vector<IrisCloudVertex> stream;
+        meshToStream(model, vertices.data(), quads * 4, 1.0f, stream, iris_);
+        std::vector<IrisCloudVertex> triangles;
+        triangles.reserve(quads * 6);
+        for (std::size_t q = 0; q < quads; ++q) {
+            for (const std::size_t corner : {0u, 1u, 2u, 0u, 2u, 3u}) triangles.push_back(stream[q * 4 + corner]);
+        }
+        // (the block atlas is what the pack's `texture` is for these: the model's own layer and uv are
+        // already turned into atlas coordinates in meshToStream)
+        if (iris_->drawObjects(packKind, 0, triangles.data(), triangles.size())) return;
+    }
     if (heldVao_ == 0) {
         gl::GenVertexArrays(1, &heldVao_);
         gl::GenBuffers(1, &heldVbo_);

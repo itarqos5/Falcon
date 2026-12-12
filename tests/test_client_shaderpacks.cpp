@@ -226,6 +226,102 @@ void test_iris_program_flags() {
     std::filesystem::remove_all(folder, ec);
 }
 
+// The rest of shaders.properties that the renderer acts on: the geometry switches (sun, moon, clouds,
+// rain, beacon), the const values a program reads as uniforms, the sizes a pack asks its buffers to
+// be, and the per-program flags read from the source itself (the standard vertex stream, //sRGB).
+void test_iris_properties() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "falcon_iris_properties_test";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder / "Props" / "shaders" / "program", ec);
+    {
+        std::ofstream out(folder / "Props" / "shaders" / "shaders.properties", std::ios::binary);
+        out << "sun=false\n"
+               "moon=off\n"
+               "clouds=sunAngle > 0.0\n"  // (a condition is not a flag: the geometry stays on)
+               "rain=true\n"
+               "beacon=0\n"
+               "world0/sun=false\n"
+               "oldLighting=true\n"
+               "const.int.shadowSamples=4\n"
+               "const.float.fogStart=0.35\n"
+               "const.bool.waving=true\n"
+               "const.float.notANumber=none\n"
+               "size.buffer.shadow=1024\n"
+               "size.buffer.colortex3=0.5\n"
+               "size.buffer.colortex5=1920x1080\n"
+               "program.gbuffers_hand.enabled=false\n";
+    }
+    const auto writeProgram = [&folder](const char* name, const char* body) {
+        std::ofstream out(folder / "Props" / "shaders" / "program" / (std::string(name) + ".glsl"), std::ios::binary);
+        out << "#ifdef VERTEX_SHADER\nvoid main() { gl_Position = vec4(0.0); }\n#endif\n"
+            << "#ifdef FRAGMENT_SHADER\n" << body << "\n#endif\n";
+    };
+    writeProgram("gbuffers_entities", "/* DRAWBUFFERS:03 */\n//sRGB\nvoid main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("gbuffers_terrain", "/* DRAWBUFFERS:0 */\nvoid main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("gbuffers_hand", "void main() { gl_FragData[0] = vec4(1.0); }");
+    writeProgram("composite", "void main() { gl_FragData[0] = vec4(1.0); }");
+
+    falcon::ShaderPacks packs(folder);
+    const falcon::ShaderPackInfo* pack = packs.find("Props");
+    CHECK(pack != nullptr);
+    if (pack != nullptr) {
+        const falcon::IrisProperties properties = falcon::readIrisProperties(packs, *pack);
+        // (the switches: what the pack turns off, and only its bare flags, not its conditions)
+        CHECK(properties.switches.count("sun") == 1 && !properties.switches.at("sun"));
+        CHECK(properties.switches.count("moon") == 1 && !properties.switches.at("moon"));
+        CHECK(properties.switches.count("rain") == 1 && properties.switches.at("rain"));
+        CHECK(properties.switches.count("beacon") == 1 && !properties.switches.at("beacon"));
+        CHECK(properties.switches.count("clouds") == 0);
+        CHECK(properties.switches.count("oldLighting") == 1 && properties.switches.at("oldLighting"));
+        // (the const values its programs read: an int, a float, a bool, and a line that is not a number)
+        CHECK(properties.constants.count("shadowSamples") == 1 && properties.constants.at("shadowSamples").integer);
+        CHECK(properties.constants.count("shadowSamples") == 1 && properties.constants.at("shadowSamples").value == 4.0);
+        CHECK(properties.constants.count("fogStart") == 1 && !properties.constants.at("fogStart").integer);
+        CHECK(properties.constants.count("fogStart") == 1 && std::fabs(properties.constants.at("fogStart").value - 0.35) < 1e-6);
+        CHECK(properties.constants.count("waving") == 1 && properties.constants.at("waving").integer && properties.constants.at("waving").value == 1.0);
+        CHECK(properties.constants.count("notANumber") == 0);
+        // (the sizes: a fraction of the window, and an absolute one)
+        CHECK(properties.sizes.count("colortex3") == 1 && !properties.sizes.at("colortex3").absolute);
+        CHECK(properties.sizes.count("colortex3") == 1 && std::fabs(properties.sizes.at("colortex3").scale - 0.5f) < 1e-6f);
+        CHECK(properties.sizes.count("colortex5") == 1 && properties.sizes.at("colortex5").absolute);
+        CHECK(properties.sizes.count("colortex5") == 1 && properties.sizes.at("colortex5").width == 1920 && properties.sizes.at("colortex5").height == 1080);
+        CHECK(properties.sizes.count("shadow") == 1);
+
+        const std::vector<falcon::IrisProgram> programs = falcon::readIrisPrograms(packs, *pack);
+        const auto named = [&programs](const std::string& name) -> const falcon::IrisProgram* {
+            for (const falcon::IrisProgram& program : programs) {
+                if (program.name == name) return &program;
+            }
+            return nullptr;
+        };
+        // The chunks are drawn from the game's packed stream; the entities and the hand from Iris's own.
+        const falcon::IrisProgram* entities = named("gbuffers_entities");
+        CHECK(entities != nullptr);
+        if (entities != nullptr) {
+            CHECK(entities->sprite);
+            CHECK(entities->srgb);  // (the //sRGB line in its fragment source)
+            CHECK(entities->drawBuffers == std::vector<int>({0, 3}));
+        }
+        const falcon::IrisProgram* terrain = named("gbuffers_terrain");
+        CHECK(terrain != nullptr);
+        if (terrain != nullptr) {
+            CHECK(!terrain->sprite);
+            CHECK(!terrain->srgb);
+        }
+        const falcon::IrisProgram* hand = named("gbuffers_hand");
+        CHECK(hand != nullptr);
+        if (hand != nullptr) {
+            CHECK(hand->sprite);
+            CHECK(!hand->enabled);  // (program.gbuffers_hand.enabled=false)
+        }
+        const falcon::IrisProgram* composite = named("composite");
+        CHECK(composite != nullptr);
+        if (composite != nullptr) CHECK(composite->fullscreen);
+    }
+    std::filesystem::remove_all(folder, ec);
+}
+
 // The ids a pack gives its blocks in shaders/block.properties: the number its shaders read as
 // mc_Entity, which is how they know a leaf, water, glass or a material of their own.
 void test_iris_block_ids() {
@@ -262,6 +358,9 @@ void test_iris_block_ids() {
             CHECK(dirt.has_value() && ids->of(*dirt) == 10009);  // (a state's properties are dropped: the id is the block's)
             CHECK(bedrock.has_value() && ids->of(*bedrock) == 0);  // (0 is "no id": the entry names nothing)
             CHECK(sand.has_value() && ids->of(*sand) == 7);        // (the names on the line a '\\' wraps onto belong to it)
+            // (the pack's entity ids: what gbuffers_entities reads as entityId, -1 for one it does not name)
+            CHECK(ids->entityOf("zombie") == 1);
+            CHECK(ids->entityOf("creeper") == -1);
         }
     }
     std::filesystem::remove_all(folder, ec);

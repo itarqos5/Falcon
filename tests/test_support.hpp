@@ -228,6 +228,7 @@ void test_shader_pack_layouts();
 void test_iris_computed_values();
 void test_iris_program_flags();
 void test_iris_block_ids();
+void test_iris_properties();
 void test_mod_metadata();
 void test_mods_folder();
 void test_optimization_mods();

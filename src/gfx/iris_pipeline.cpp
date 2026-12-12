@@ -60,6 +60,48 @@ constexpr gl::GLenum kTEXTURE_COMPARE_FUNC = 0x884D;
 constexpr gl::GLenum kREAD_FRAMEBUFFER = 0x8CA8;
 constexpr gl::GLenum kDRAW_FRAMEBUFFER = 0x8CA9;
 constexpr int kShadowSize = 2048;  // (the pack's shadow map: one texel per 1/8 block over 160 blocks)
+constexpr gl::GLenum kSRGB8_ALPHA8 = 0x8C43;
+constexpr gl::GLenum kFRAMEBUFFER_SRGB = 0x8DB9;
+
+// The per-object program a gbuffers name is drawn with, or -1 for a program that is not one of them
+// (the chunks, the shadow map and the screen passes are handled elsewhere).
+int objectIndexOf(const std::string& name) {
+    if (name == "gbuffers_entities" || name == "gbuffers_entities_glowing") return static_cast<int>(IrisObject::Entities);
+    if (name == "gbuffers_hand") return static_cast<int>(IrisObject::Hand);
+    if (name == "gbuffers_hand_water") return static_cast<int>(IrisObject::HandWater);
+    if (name == "gbuffers_weather") return static_cast<int>(IrisObject::Weather);
+    if (name == "gbuffers_block") return static_cast<int>(IrisObject::Block);
+    if (name == "gbuffers_beaconbeam") return static_cast<int>(IrisObject::BeaconBeam);
+    if (name == "gbuffers_line") return static_cast<int>(IrisObject::Line);
+    if (name == "gbuffers_damagedblock") return static_cast<int>(IrisObject::DamagedBlock);
+    if (name == "gbuffers_lightning") return static_cast<int>(IrisObject::Lightning);
+    if (name == "gbuffers_basic" || name == "gbuffers_textured" || name == "gbuffers_textured_lit") return -1;
+    return -1;
+}
+
+// What renderStage a program of each object runs with (the game's own list, MC_RENDER_STAGE_*).
+int objectStage(IrisObject which) {
+    switch (which) {
+        case IrisObject::Entities: return 9;       // ENTITIES
+        case IrisObject::Hand: return 14;          // HAND_SOLID
+        case IrisObject::HandWater: return 21;     // HAND_TRANSLUCENT
+        case IrisObject::Weather: return 19;       // RAIN_SNOW
+        case IrisObject::Block: return 10;         // BLOCK_ENTITIES
+        case IrisObject::BeaconBeam: return 10;    // (the game draws a beam as a block entity)
+        case IrisObject::Line: return 12;          // OUTLINE
+        case IrisObject::DamagedBlock: return 11;  // DESTROY
+        case IrisObject::Lightning: return 19;     // (the weather's stage)
+        default: return 0;                         // NONE
+    }
+}
+
+// Whether such a program's outputs blend by default: the weather, the hand under water, the beam and
+// a bolt are see-through; the entities, the hand and the cracks are not.
+bool objectBlends(IrisObject which) {
+    return which == IrisObject::Weather || which == IrisObject::HandWater || which == IrisObject::BeaconBeam ||
+           which == IrisObject::Lightning || which == IrisObject::Line;
+}
+
 
 struct BufferFormat {
     const char* name;
@@ -193,6 +235,13 @@ void IrisPipeline::release() {
         if (geometry->timing.query != 0) gl::DeleteQueries(1, &geometry->timing.query);
         *geometry = {};
     }
+    for (Pass& object : objects_) {
+        if (object.fbo != 0) gl::DeleteFramebuffers(1, &object.fbo);
+        if (object.program != 0) gl::DeleteProgram(object.program);
+        if (object.timing.query != 0) gl::DeleteQueries(1, &object.timing.query);
+        object = {};
+    }
+    objectViewSet_ = false;
     if (shadowFbo_ != 0) gl::DeleteFramebuffers(1, &shadowFbo_);
     if (shadowDepth1Fbo_ != 0) gl::DeleteFramebuffers(1, &shadowDepth1Fbo_);
     if (atlas_ != 0) gl::DeleteTextures(1, &atlas_);
@@ -252,6 +301,11 @@ void IrisPipeline::release() {
 void IrisPipeline::clear() {
     release();
     packName_.clear();
+    // (setProperties() is called again after load: a pack's switches, consts and buffer sizes are its own)
+    properties_ = {};
+    colortexScale_ = {};
+    colortexPixels_ = {};
+    shadowSize_ = kShadowSize;
 }
 
 void IrisPipeline::setFrame(const IrisFrame& frame) {
@@ -261,6 +315,8 @@ void IrisPipeline::setFrame(const IrisFrame& frame) {
     previousProjection_ = frame_.projection;
     previousCamera_ = frame_.camera;
     frame_ = frame;
+    // (the hand's own view is set by the hand renderer each frame, and forgotten here)
+    objectViewSet_ = false;
     // The matrices a pass is given as inverses, made once a frame rather than once a pass.
     viewInverse_ = inverse(frame_.view);
     projectionInverse_ = inverse(frame_.projection);
@@ -284,6 +340,7 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     pass.blend = program.blend;
     pass.alphaTest = program.alphaTest;
     pass.alphaTestOff = program.alphaTestOff;
+    pass.srgb = program.srgb;
 
     const std::string fragment = irisProgramSource(program, false);
     const std::string vertex = fullscreen ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite);
@@ -376,14 +433,17 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
     // ones any program writes (a disabled one's buffer is cleared too: a pass that samples it must
     // read black, not an undefined picture).
     colortexWritten_.fill(false);
+    bool srgbWindowAsked = false;
     for (int i = 0; i < 16; ++i) {
         std::string name;
         bool shouldClear = true;
+        bool srgbWanted = false;
         for (const IrisProgram& program : programs) {
             if (name.empty()) name = formatOf(program.fragmentSource, i);
             if (!clearOf(program.fragmentSource, i)) shouldClear = false;
             if (std::find(program.drawBuffers.begin(), program.drawBuffers.end(), i) != program.drawBuffers.end()) {
                 colortexWritten_[static_cast<std::size_t>(i)] = true;
+                if (program.srgb) srgbWanted = true;
             }
         }
         colortexClear_[static_cast<std::size_t>(i)] = shouldClear;
@@ -396,6 +456,22 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
             target.format = format->format;
             target.type = format->type;
         }
+        // The pack's //sRGB: the buffer that program writes is sRGB, so GL encodes what is written
+        // and decodes what is sampled. colortex0 keeps a plain format: the sky, the clouds and the
+        // LODs are drawn into it by the game's own shaders, which write display-ready colour, and
+        // the scene's depth texture is the window's (a framebuffer needs attachments of one size).
+        if (srgbWanted && name.empty()) {
+            if (i == 0) {
+                srgbWindowAsked = true;
+            } else {
+                target.internal = kSRGB8_ALPHA8;
+                target.srgb = true;
+            }
+        }
+    }
+    if (srgbWindowAsked) {
+        log::line("shaders: '%s' asks for colortex0 to be sRGB: it stays RGBA8 (the game draws the sky and the LODs into it)\n",
+                  packName_.c_str());
     }
 
     std::string firstError;
@@ -471,6 +547,25 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
             continue;
         }
         const bool geometry = name.rfind("gbuffers", 0) == 0 || name.rfind("shadow_", 0) == 0 || name.rfind("dh_", 0) == 0;
+        // The per-object gbuffers: the geometry the game's own shaders otherwise draw (the mobs, the
+        // hand, the weather, the cracks, the selection, a bolt). Each is drawn from Iris's standard
+        // vertex stream, so the pack's program is built with it.
+        if (const int which = objectIndexOf(name); which >= 0) {
+            Pass pass;
+            std::string why;
+            if (!buildPass(program, pass, why, false, true)) {
+                log::warn("shaders", "'%s' pass %s did not compile: %s", packName_.c_str(), name.c_str(), why.c_str());
+                continue;
+            }
+            Pass& slot = objects_[static_cast<std::size_t>(which)];
+            if (slot.program != 0) {
+                // (gbuffers_entities next to gbuffers_entities_glowing: one pass draws them all)
+                gl::DeleteProgram(pass.program);
+                continue;
+            }
+            slot = std::move(pass);
+            continue;
+        }
         if (geometry) {
             byTheGame.push_back(name);
             continue;
@@ -488,8 +583,10 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         passes_.push_back(std::move(pass));
     }
 
+    bool anyObject = false;
+    for (const Pass& pass : objects_) anyObject = anyObject || pass.program != 0;
     if (passes_.empty() && terrain_.program == 0 && skybasic_.program == 0 && skytextured_.program == 0 &&
-        clouds_.program == 0) {
+        clouds_.program == 0 && !anyObject) {
         error = firstError.empty() ? "the pack has no programs this renderer can run" : firstError;
         error_ = error;
         log::warn("shaders", "'%s': %s", packName_.c_str(), error_.c_str());
@@ -506,12 +603,142 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         log::line("shaders: '%s': %s are drawn by the game's own shaders (no pack program for them)\n",
                   packName_.c_str(), names.c_str());
     }
+    if (anyObject) {
+        static const char* const kObjectNames[] = {"entities", "hand", "hand_water", "weather", "block",
+                                                   "beaconbeam", "line", "damagedblock", "lightning", "basic", "textured", "textured_lit"};
+        std::string names;
+        for (std::size_t i = 0; i < kObjectCount; ++i) {
+            if (objects_[i].program != 0) names += (names.empty() ? "" : ", ") + std::string(kObjectNames[i]);
+        }
+        log::line("shaders: '%s': draws its own %s\n", packName_.c_str(), names.c_str());
+    }
 
     // A screen pass that did not compile is the pack's own missing piece (Complementary keeps
     // reserved, invalid placeholders); the pack still runs without it, so it is only a warning.
     log::line("shaders: '%s' loaded (%zu screen passes%s%s)\n", packName_.c_str(), passes_.size(),
               skipped > 0 ? (", " + std::to_string(skipped) + " failed").c_str() : "",
               clouds_.program != 0 ? ", clouds" : "");
+    return true;
+}
+
+void IrisPipeline::setProperties(const IrisProperties& properties) {
+    properties_ = properties;
+    // size.buffer.*: what the pack wants its own buffers to be. colortex0 keeps the window's size
+    // (the scene's depth texture is the window's, and every attachment of a framebuffer must have
+    // the same size), and so does everything a geometry pass draws into.
+    bool windowAsked = false;
+    for (int i = 0; i < 16; ++i) {
+        colortexScale_[static_cast<std::size_t>(i)] = {0.0f, 0.0f};
+        colortexPixels_[static_cast<std::size_t>(i)] = {0, 0};
+        const auto it = properties_.sizes.find("colortex" + std::to_string(i));
+        if (it == properties_.sizes.end()) continue;
+        if (i == 0) {
+            windowAsked = true;
+            continue;
+        }
+        if (it->second.absolute) {
+            colortexPixels_[static_cast<std::size_t>(i)] = {it->second.width, it->second.height};
+        } else {
+            colortexScale_[static_cast<std::size_t>(i)] = {it->second.scale, it->second.scale};
+        }
+    }
+    if (windowAsked) log::line("shaders: '%s' resizes colortex0: it stays the window's (the scene's depth is)\n", packName_.c_str());
+    // The shadow map: size.buffer.shadow (Iris's spelling) or any of its textures, in texels.
+    shadowSize_ = kShadowSize;
+    for (const char* name : {"shadow", "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1"}) {
+        const auto it = properties_.sizes.find(name);
+        if (it == properties_.sizes.end()) continue;
+        if (it->second.absolute) {
+            shadowSize_ = std::clamp(std::max(it->second.width, it->second.height), 256, 8192);
+        } else {
+            shadowSize_ = std::clamp(static_cast<int>(std::lround(static_cast<float>(kShadowSize) * it->second.scale)), 256, 8192);
+        }
+        break;
+    }
+}
+
+bool IrisPipeline::packSwitch(const char* name) const {
+    const auto it = properties_.switches.find(name);
+    return it == properties_.switches.end() ? true : it->second;
+}
+
+void IrisPipeline::setObjectView(const Matrix4f& modelView, const Matrix4f& projection) {
+    objectView_ = modelView;
+    objectProjection_ = projection;
+    objectViewInverse_ = inverse(modelView);
+    objectProjectionInverse_ = inverse(projection);
+    objectViewSet_ = true;
+}
+
+bool IrisPipeline::objectActive(IrisObject which) const { return objects_[objectIndex(which)].program != 0; }
+
+bool IrisPipeline::anyObjectActive() const {
+    for (const Pass& pass : objects_) {
+        if (pass.program != 0) return true;
+    }
+    return false;
+}
+
+std::array<float, 2> IrisPipeline::atlasUv(float layer, float u, float v, int corner) const {
+    const float columns = 32.0f;
+    const float tileX = std::fmod(layer, columns);
+    const float tileY = std::floor(layer / columns);
+    const float rows = static_cast<float>(std::max(32, atlasRows_));
+    float x = (u * (1.0f / 1024.0f)) - std::floor(u * (1.0f / 1024.0f));
+    float y = (v * (1.0f / 1024.0f)) - std::floor(v * (1.0f / 1024.0f));
+    if (x == 0.0f && corner >= 2) x = 1.0f;
+    if (y == 0.0f && (corner == 1 || corner == 2)) y = 1.0f;
+    return {(x + tileX) * (1.0f / columns), (y + tileY) / rows};
+}
+
+void IrisPipeline::setSrgb(bool on) const {
+    if (on) {
+        gl::Enable(kFRAMEBUFFER_SRGB);
+    } else {
+        gl::Disable(kFRAMEBUFFER_SRGB);
+    }
+}
+
+bool IrisPipeline::drawObjects(IrisObject which, gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count, int entityId,
+                               gl::GLenum mode) {
+    Pass& pass = objects_[objectIndex(which)];
+    if (pass.program == 0 || count == 0 || sceneFbo_ == 0) return false;
+    ensureCloudVao();
+    pass.texture0 = texture;
+    pass.stage = objectStage(which);
+    pass.entityId = entityId;
+    if (!use(pass, false)) return false;
+    // Which of the pack's outputs blend: what shaders.properties says, else the stage's own default
+    // (the weather and a bolt are see-through, a mob is not).
+    bool anyBlend = false;
+    for (std::size_t slot = 0; slot < pass.targets.size() && slot < 8; ++slot) {
+        const int index = pass.targets[slot];
+        bool blend = objectBlends(which);
+        if (const auto it = pass.blend.find(index); it != pass.blend.end()) blend = it->second;
+        else if (const auto all = pass.blend.find(-1); all != pass.blend.end()) blend = all->second;
+        if (blend) gl::Enablei(gl::BLEND, static_cast<gl::GLuint>(slot));
+        else gl::Disablei(gl::BLEND, static_cast<gl::GLuint>(slot));
+        anyBlend = anyBlend || blend;
+    }
+    if (anyBlend) {
+        gl::Enable(gl::BLEND);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    } else {
+        gl::Disable(gl::BLEND);
+    }
+    gl::BindVertexArray(cloudVao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, cloudVbo_);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(count * sizeof(IrisCloudVertex)), vertices, gl::STREAM_DRAW);
+    gl::Viewport(0, 0, width_, height_);
+    gl::DrawArrays(mode, 0, static_cast<gl::GLsizei>(count));
+    gl::BindVertexArray(0);
+    gl::Disable(gl::BLEND);
+    current_ = nullptr;
+    gl::UseProgram(0);
+    setSrgb(false);
+    // (the frame goes on into the scene's own buffers, as after the clouds)
+    gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
     return true;
 }
 
@@ -551,15 +778,20 @@ void IrisPipeline::ensureTargets(int width, int height) {
         Target& target = colortex_[static_cast<std::size_t>(i)];
         if (target.texture != 0) gl::DeleteTextures(1, &target.texture);
         if (target.altTexture != 0) gl::DeleteTextures(1, &target.altTexture);
-        target.width = width;
-        target.height = height;
+        // size.buffer.colortexN: a fraction of the window, an absolute size, or (0) the window's own.
+        const float scaleX = colortexScale_[static_cast<std::size_t>(i)][0];
+        const float scaleY = colortexScale_[static_cast<std::size_t>(i)][1];
+        const int fixedX = colortexPixels_[static_cast<std::size_t>(i)][0];
+        const int fixedY = colortexPixels_[static_cast<std::size_t>(i)][1];
+        target.width = fixedX > 0 ? fixedX : scaleX > 0.0f ? std::max(1, static_cast<int>(std::lround(static_cast<float>(width) * scaleX))) : width;
+        target.height = fixedY > 0 ? fixedY : scaleY > 0.0f ? std::max(1, static_cast<int>(std::lround(static_cast<float>(height) * scaleY))) : height;
         // Only the live buffer is made here: the second one is the full-screen passes' ping-pong
         // target, and most packs never write most of the sixteen (a float buffer of the screen's
         // size is tens of megabytes, and the screen used to carry two of every one of them).
         gl::GLuint tex = 0;
         gl::GenTextures(1, &tex);
         gl::BindTexture(gl::TEXTURE_2D, tex);
-        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), width, height, 0, target.format, target.type, nullptr);
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), target.width, target.height, 0, target.format, target.type, nullptr);
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
@@ -586,7 +818,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
         Target& target = targets_[name];
         if (target.texture == 0) gl::GenTextures(1, &target.texture);
         gl::BindTexture(gl::TEXTURE_2D, target.texture);
-        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(kDEPTH24_STENCIL8), kShadowSize, kShadowSize, 0, kDEPTH_STENCIL,
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(kDEPTH24_STENCIL8), shadowSize_, shadowSize_, 0, kDEPTH_STENCIL,
                        kUNSIGNED_INT_24_8, nullptr);
         // Packs declare these as sampler2DShadow and read them with texture(): that is a hardware depth
         // comparison, which a depth texture only does with the comparison mode switched on (without it
@@ -608,7 +840,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
         const Target& format = shadowColorFormat_[static_cast<std::size_t>(i)];
         if (target.texture == 0) gl::GenTextures(1, &target.texture);
         gl::BindTexture(gl::TEXTURE_2D, target.texture);
-        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(format.internal), kShadowSize, kShadowSize, 0,
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(format.internal), shadowSize_, shadowSize_, 0,
                        format.format, format.type, nullptr);
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
@@ -651,6 +883,10 @@ void IrisPipeline::ensureTargets(int width, int height) {
         if (pass.fbo != 0) gl::DeleteFramebuffers(1, &pass.fbo);
         pass.fbo = 0;
     }
+    for (Pass& pass : objects_) {
+        if (pass.fbo != 0) gl::DeleteFramebuffers(1, &pass.fbo);
+        pass.fbo = 0;
+    }
 }
 
 void IrisPipeline::ensureFbo(Pass& pass) {
@@ -667,6 +903,13 @@ void IrisPipeline::ensureFbo(Pass& pass) {
     }
     gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
     if (pass.geometry) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, sceneDepth_, 0);
+    // A pass that writes two buffers of different sizes (size.buffer.colortex0=0.5 next to colortex1)
+    // has no complete framebuffer in OpenGL: say so once, the driver would only drop the draw.
+    if (!fboErrorLogged_ && gl::CheckFramebufferStatus(gl::FRAMEBUFFER) != 0x8CD5) {  // FRAMEBUFFER_COMPLETE
+        fboErrorLogged_ = true;
+        log::warn("shaders", "'%s': pass %s writes buffers that cannot share a framebuffer (their size.buffer sizes differ)",
+                  packName_.c_str(), pass.name.c_str());
+    }
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
 }
 
@@ -804,8 +1047,10 @@ void IrisPipeline::bindTextures(const Pass& pass) {
 }
 
 void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) {
-    const Matrix4f cameraView = shadow ? shadowView_ : frame.view;
-    const Matrix4f cameraProjection = shadow ? shadowProjection_ : frame.projection;
+    // The hand pass reads the hand's own projection (the game draws the first-person hand with a
+    // lens of its own), which setObjectView hands over; every other pass reads the frame's.
+    const Matrix4f cameraView = objectViewSet_ ? objectView_ : (shadow ? shadowView_ : frame.view);
+    const Matrix4f cameraProjection = objectViewSet_ ? objectProjection_ : (shadow ? shadowProjection_ : frame.projection);
     const auto matrix = [&](const char* name, const Matrix4f& value) {
         const gl::GLint location = uniform(pass, name);
         if (location >= 0) gl::UniformMatrix4fv(location, 1, 0, value.m.data());
@@ -823,8 +1068,8 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
         if (location >= 0) gl::Uniform1i(location, value);
     };
 
-    const Matrix4f viewInverse = shadow ? shadowViewInverse_ : viewInverse_;
-    const Matrix4f projectionInverse = shadow ? shadowProjectionInverse_ : projectionInverse_;
+    const Matrix4f viewInverse = objectViewSet_ ? objectViewInverse_ : (shadow ? shadowViewInverse_ : viewInverse_);
+    const Matrix4f projectionInverse = objectViewSet_ ? objectProjectionInverse_ : (shadow ? shadowProjectionInverse_ : projectionInverse_);
     matrix("gbufferModelView", cameraView);
     matrix("gbufferModelViewInverse", viewInverse);
     matrix("gbufferProjection", cameraProjection);
@@ -898,7 +1143,8 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     integer("worldTime", frame.worldTime);
     integer("worldDay", frame.worldDay);
     integer("moonPhase", 0);
-    integer("entityId", -1);
+    // What the pack's entity.properties names this draw (entities) or -1: Iris's value for "no id".
+    integer("entityId", pass.entityId);
     integer("blockEntityId", -1);
     integer("currentRenderedItemId", -1);
     integer("heldItemId", -1);
@@ -921,6 +1167,21 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
             gl::Uniform1f(found->second, static_cast<float>(value));
         } else {
             gl::Uniform1i(found->second, static_cast<int>(value));
+        }
+    }
+
+    // The const values the pack declares in shaders.properties (const.int/float/bool.name=value):
+    // its programs read them as uniforms of that type, with the value the pack wrote.
+    for (const auto& [name, constant] : properties_.constants) {
+        auto found = pass.uniforms.find(name);
+        if (found == pass.uniforms.end()) {
+            found = pass.uniforms.emplace(name, gl::GetUniformLocation(pass.program, name.c_str())).first;
+        }
+        if (found->second < 0) continue;
+        if (constant.integer) {
+            gl::Uniform1i(found->second, static_cast<int>(constant.value));
+        } else {
+            gl::Uniform1f(found->second, static_cast<float>(constant.value));
         }
     }
 }
@@ -1049,13 +1310,28 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
         if (buffers.empty()) return;
         gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
     }
-    gl::Viewport(0, 0, width_, height_);
+    // The pass draws over the whole of the buffer it writes, which size.buffer.* may have made
+    // smaller than the window.
+    int targetWidth = width_;
+    int targetHeight = height_;
+    if (!toScreen && !pass.targets.empty()) {
+        const int first = pass.targets.front();
+        if (first >= 0 && first < 16 && colortex_[static_cast<std::size_t>(first)].texture != 0) {
+            targetWidth = colortex_[static_cast<std::size_t>(first)].width;
+            targetHeight = colortex_[static_cast<std::size_t>(first)].height;
+        }
+    }
+    gl::Viewport(0, 0, targetWidth, targetHeight);
     gl::UseProgram(pass.program);
     setUniforms(pass, frame);
     bindTextures(pass);
+    // (the pack's //sRGB: GL encodes what this program writes; the window is not an sRGB framebuffer,
+    // so a final that asks for it writes the display-ready colour it computes either way)
+    setSrgb(pass.srgb);
     beginTiming(pass.timing);
     drawFullscreen();
     endTiming(pass.timing);
+    setSrgb(false);
     if (!toScreen) {
         // A pass that writes the same buffer under two of its outputs swaps it once, not twice (a
         // double swap would leave the pass's own picture in the buffer it just read).
@@ -1183,6 +1459,9 @@ void IrisPipeline::runBeginPasses() {
 void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
     checkGl("finishScene");
     if (!active()) return;
+    // (a gbuffers_hand program read the hand's own projection during the frame: the screen passes
+    // that end it are the world's)
+    objectViewSet_ = false;
     // (for finding out which stage is wrong: FALCON_IRIS_NOCHAIN shows the gbuffers' own colortex0)
     if (std::getenv("FALCON_IRIS_NOCHAIN") != nullptr) {
         presentColortex0(width, height);
@@ -1283,9 +1562,9 @@ Matrix4f shadowProjectionMatrix() {
 
 }  // namespace
 
-void IrisPipeline::ensureAtlas(BlockModels& models) {
-    const std::size_t layers = models.layerCount();
-    const int tile = std::max(1, models.tileSize());
+void IrisPipeline::ensureAtlas(const BlockAtlasLayers& atlas) {
+    const std::size_t layers = static_cast<std::size_t>(std::max(0, atlas.count));
+    const int tile = std::max(1, atlas.tile);
     if (layers == 0) return;
     if (atlas_ != 0 && layers == atlasLayers_ && tile == atlasTile_) return;
 
@@ -1297,7 +1576,7 @@ void IrisPipeline::ensureAtlas(BlockModels& models) {
     const int height = static_cast<int>(rows) * tile;
     std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 0);
     for (std::size_t layer = 0; layer < layers; ++layer) {
-        const Image image = models.layerImage(static_cast<std::uint16_t>(layer));
+        const Image image = atlas.image ? atlas.image(static_cast<int>(layer)) : Image{};
         if (image.empty()) continue;
         const int cellX = static_cast<int>(layer % columns) * tile;
         const int cellY = static_cast<int>(layer / columns) * tile;
@@ -1469,8 +1748,9 @@ void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture
         gl::BindVertexArray(cloudVao_);
         gl::DrawArrays(gl::TRIANGLES, first, 6);
     };
-    drawOne(sunTexture, 2, 0);
-    drawOne(moonTexture, 3, 6);
+    // (the pack can turn either of them off in shaders.properties: "sun=false", "moon=false")
+    if (packSwitch("sun")) drawOne(sunTexture, 2, 0);
+    if (packSwitch("moon")) drawOne(moonTexture, 3, 6);
 
     gl::BindVertexArray(0);
     gl::Disable(gl::BLEND);
@@ -1531,11 +1811,11 @@ void IrisPipeline::drawClouds(gl::GLuint texture, const IrisCloudVertex* vertice
     checkGl("clouds");
 }
 
-void IrisPipeline::beginGeometry(int width, int height, BlockModels& models, gl::GLuint lightmap) {
+void IrisPipeline::beginGeometry(int width, int height, const BlockAtlasLayers& atlas, gl::GLuint lightmap) {
     checkGl("beginGeometry");
     if (terrain_.program == 0) return;
     ensureTargets(width, height);
-    ensureAtlas(models);
+    ensureAtlas(atlas);
     lightmap_ = lightmap;
     chunkOffset_[0] = chunkOffset_[1] = chunkOffset_[2] = 0.0f;
     inShadow_ = false;
@@ -1570,7 +1850,7 @@ void IrisPipeline::beginShadow() {
     shadowViewInverse_ = inverse(shadowView_);
     shadowProjectionInverse_ = inverse(shadowProjection_);
     gl::BindFramebuffer(gl::FRAMEBUFFER, shadowFbo_);
-    gl::Viewport(0, 0, kShadowSize, kShadowSize);
+    gl::Viewport(0, 0, shadowSize_, shadowSize_);
     gl::ClearColor(1.0f, 1.0f, 1.0f, 1.0f);
     gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
     gl::Enable(gl::DEPTH_TEST);
@@ -1622,6 +1902,14 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
     current_ = &pass;
     gl::UseProgram(pass.program);
     setUniforms(pass, frame_, shadow);
+    // A program whose //sRGB output buffer is one of the ones it writes has GL encode what it writes.
+    bool srgb = false;
+    if (!shadow) {
+        for (const int index : pass.targets) {
+            if (index >= 0 && index < 16) srgb = srgb || colortex_[static_cast<std::size_t>(index)].srgb;
+        }
+    }
+    setSrgb(srgb);
     // The two pictures every geometry stage samples: the pack's `texture` (the block atlas, or the
     // clouds' own picture) and the game's light map. (The uniform locations were looked up once.)
     gl::ActiveTexture(kTEXTURE0);
@@ -1710,7 +1998,7 @@ void IrisPipeline::copyShadowOpaqueDepth() {
     if (shadowDepth1Fbo_ != 0) {
         gl::BindFramebuffer(kREAD_FRAMEBUFFER, shadowFbo_);
         gl::BindFramebuffer(kDRAW_FRAMEBUFFER, shadowDepth1Fbo_);
-        gl::BlitFramebuffer(0, 0, kShadowSize, kShadowSize, 0, 0, kShadowSize, kShadowSize, gl::DEPTH_BUFFER_BIT, kNEAREST);
+        gl::BlitFramebuffer(0, 0, shadowSize_, shadowSize_, 0, 0, shadowSize_, shadowSize_, gl::DEPTH_BUFFER_BIT, kNEAREST);
         gl::BindFramebuffer(gl::FRAMEBUFFER, shadowFbo_);
     }
 }

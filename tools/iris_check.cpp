@@ -109,12 +109,42 @@ int main(int argc, char** argv) {
     const std::vector<falcon::IrisProgram> programs = falcon::readIrisPrograms(packs, *pack);
     std::printf("%s: %zu programs\n", pack->name.c_str(), programs.size());
 
+    // shaders.properties as the renderer acts on it: the geometry switches, the pack's const
+    // values, its buffer sizes and the program flags.
+    const falcon::IrisProperties properties = falcon::readIrisProperties(packs, *pack);
+    for (const auto& [name, on] : properties.switches) {
+        if (!on) std::printf("switch: %s=off (the renderer leaves that geometry out)\n", name.c_str());
+    }
+    for (const auto& [name, constant] : properties.constants) {
+        std::printf("const: %s = %s%g\n", name.c_str(), constant.integer ? "(int) " : "(float) ", constant.value);
+    }
+    for (const auto& [name, size] : properties.sizes) {
+        if (size.absolute) {
+            std::printf("size: %s = %dx%d\n", name.c_str(), size.width, size.height);
+        } else {
+            std::printf("size: %s = %.3f of the window\n", name.c_str(), static_cast<double>(size.scale));
+        }
+    }
+
     int stages = 0;
     int links = 0;
     std::vector<std::string> failed;
     for (const falcon::IrisProgram& program : programs) {
-        std::printf("\n%s%s\n", program.name.c_str(), program.shadow ? " (shadow)" : program.fullscreen ? " (full screen)" : "");
+        std::printf("\n%s%s%s%s\n", program.name.c_str(), program.shadow ? " (shadow)" : program.fullscreen ? " (full screen)" : "",
+                    program.enabled ? "" : " (switched off in shaders.properties)",
+                    program.fullscreen ? "" : program.sprite ? " (standard stream)" : " (chunk stream)");
         for (const std::string& error : program.errors) std::printf("  preprocessor: %s\n", error.c_str());
+        std::string outputs;
+        for (const int target : program.drawBuffers) outputs += (outputs.empty() ? "" : ",") + std::to_string(target);
+        std::printf("  outputs   %s\n", outputs.empty() ? "(colortex0)" : outputs.c_str());
+        std::string blend;
+        for (const auto& [buffer, on] : program.blend) {
+            blend += blend.empty() ? "" : ", ";
+            blend += (buffer < 0 ? std::string("all") : "colortex" + std::to_string(buffer)) + (on ? "=on" : "=off");
+        }
+        if (!blend.empty()) std::printf("  blend     %s\n", blend.c_str());
+        if (program.alphaTestOff) std::printf("  alphaTest off\n");
+        else if (program.alphaTest != 0.1f) std::printf("  alphaTest %.3f\n", static_cast<double>(program.alphaTest));
 
         if (program.compute) {
             std::printf("  compute   skipped (a compute program needs OpenGL 4.3)\n");
@@ -125,7 +155,7 @@ int main(int argc, char** argv) {
         falcon::gl::GLuint vertex = 0;
         if (!program.vertexSource.empty()) {
             ++stages;
-            vertex = compileShader(falcon::gl::VERTEX_SHADER, falcon::irisProgramSource(program, true), vertexErrors);
+            vertex = compileShader(falcon::gl::VERTEX_SHADER, falcon::irisProgramSource(program, true, program.sprite), vertexErrors);
             std::printf("  vertex    %s\n", vertex != 0 ? "ok" : "FAILED");
             if (vertex == 0) {
                 std::printf("%s\n", firstLines(vertexErrors).c_str());

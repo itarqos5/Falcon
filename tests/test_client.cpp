@@ -32,6 +32,7 @@ int main() {
     test_iris_computed_values();
     test_iris_program_flags();
     test_iris_block_ids();
+    test_iris_properties();
     test_mod_metadata();
     test_mods_folder();
     test_optimization_mods();

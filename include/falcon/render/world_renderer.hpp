@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/texture.hpp"
 #include "falcon/render/block_models.hpp"
@@ -241,10 +242,14 @@ public:
     // used. Set once, before the first update().
     void setEdits(std::shared_ptr<WorldEdits> edits) { edits_ = std::move(edits); }
     // A small model drawn on top of the world with the world's shader (the held item): `mvp` takes its 0..1 space to the screen.
+    // `model` is the camera-relative place the model is held in, which is what the pack's own program needs
+    // (its standard vertex stream is camera-relative); `packKind` picks the pack's program it is drawn through
+    // when the pack has one (IrisObject::Entities for something lying in the world or on another player).
     // `fogColor`/`fogRange`/`envFog`: the camera's fog, so a dropped item at the render distance or under water fades like the world
     // (the hand of a first-person view is at the camera, where the fog never reaches it anyway).
-    void drawHeld(const Matrix4f& mvp, const std::vector<MeshVertex>& vertices, const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f},
-                  const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f}, const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f});
+    void drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
+                  const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f}, const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f},
+                  const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f});
     // The quads with a picture on them (the clouds, the rain, a mob's shadow), for something else that draws into the world with its own matrix: a
     // text display pushes the font's glyph quads through it, one billboard at a time (begin, the quads, end).
     [[nodiscard]] SpriteRenderer& sprites() { return sprites_; }
@@ -257,6 +262,15 @@ public:
     // A shader pack whose gbuffers and shadow programs draw the chunks instead of the game's own
     // world shader (nullptr: the game's).
     void setIris(IrisPipeline* pipeline);
+    // The pack's pipeline (nullptr: none, or the game's own shaders).
+    [[nodiscard]] IrisPipeline* iris() const { return iris_; }
+    // Whether the pack draws that geometry itself (IrisObject::Weather, ::Line, ...): the renderer
+    // then hands it the quads instead of drawing them with its own shader.
+    [[nodiscard]] bool packDraws(IrisObject which) const;
+    // Draws camera-relative quads (IrisCloudVertex) through one of the pack's own programs. False
+    // when the pack has no program for it: the caller then draws through the game's shader.
+    bool drawPackObjects(IrisObject which, gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count, int entityId = -1,
+                         gl::GLenum mode = gl::TRIANGLES);
     // The sky and block light (0..15) of a block (full sky where no light is known yet).
     void lightAt(int x, int y, int z, int& sky, int& block) const;
     // The same with the light the player carries (a held torch) counted in: what lights things drawn near the player that are not part of a mesh (dropped items).

@@ -287,51 +287,67 @@ runs its own ahead-of-time shaders, so a pack selected there is logged and ignor
    built above, camera-relative, renderStage `CLOUDS`).
 6. **`deferred`**, `deferred1`… after the opaque layer and before the translucent one, with depthtex1 holding the opaque depth.
 7. **`gbuffers_water`** for the translucent layer (blend per output).
-8. `finishScene`: **`composite`**, `composite1`…, then **`final`** onto the window.
+8. Then, still inside those passes, the per-object programs over the geometry the game draws itself: **`gbuffers_entities`** (mobs, the player's body seen from
+   outside, dropped items and the items a player seen from outside holds), **`gbuffers_hand`** / **`gbuffers_hand_water`** (the first-person arm and what it holds),
+   **`gbuffers_weather`** (the rain and the snow) and **`gbuffers_lightning`** (a bolt). The selection outline and the debug lines go through **`gbuffers_line`**, the
+   cracks of a block being broken through **`gbuffers_damagedblock`**, the blocks that fall and the TNT that burns through **`gbuffers_block`**. Each is the game's own
+   geometry, handed over in Iris's standard vertex stream; a pack that does not have the program keeps the game's shader for that geometry (the load log lists those).
+9. `finishScene`: **`composite`**, `composite1`…, then **`final`** onto the window.
 
-Entities (mobs, items, the player's body and held items) are drawn by the game's own shaders into the pack's colortex0 after the terrain and clouds and before `deferred`, so a
-pack's deferred sees them; particles, the block-breaking overlay and the first-person hand are drawn after the world into colortex0, before `finishScene`. None of them has a
-`gbuffers_entities`/`gbuffers_hand` program (the load log lists the pack's programs that are drawn that way).
+Entities and the hand are drawn after the clouds and before `deferred` (as Iris draws them), the weather and the cracks after the world and before `finishScene`.
+Particles are still drawn by the game's sprite shader into colortex0 after `endGeometry`, so a deferred pass sees their colour but not their own program.
 
 ### Supported
 
 * Programs: `setup`, `begin`, `shadow`, `shadow_solid`, `shadow_cutout`, `shadow_water`, `gbuffers_terrain`, `gbuffers_terrain_solid`, `gbuffers_terrain_cutout`, `gbuffers_water`,
-  `gbuffers_skybasic`, `gbuffers_skytextured`, `gbuffers_clouds`, `deferred`+`deferredN`, `composite`+`compositeN` (up to 127), `final`. Both layouts: `shaders/program/<name>.glsl`
-  with `VERTEX_SHADER`/`FRAGMENT_SHADER` blocks, and the old `shaders/<name>.vsh`/`.fsh`.
+  `gbuffers_skybasic`, `gbuffers_skytextured`, `gbuffers_clouds`, `gbuffers_entities` (+`_glowing`), `gbuffers_hand`, `gbuffers_hand_water`, `gbuffers_weather`, `gbuffers_block`,
+  `gbuffers_line`, `gbuffers_damagedblock`, `gbuffers_lightning`, `deferred`+`deferredN`, `composite`+`compositeN` (up to 127), `final`. Both layouts:
+  `shaders/program/<name>.glsl` with `VERTEX_SHADER`/`FRAGMENT_SHADER` blocks, and the old `shaders/<name>.vsh`/`.fsh`.
 * `shaders.properties`: `program.<name>.enabled` (literal true/false; `world0/` prefixes; a condition is left on), `blend.<name>[.colortexN]=on|off`, `alphaTest.<name>=off|0..1`,
-  `texture.<stage>.<sampler>=<png>`, and `variable.`/`uniform.` values (with `#if`/`#define`) including the packs' little expression language (BSL's `timeAngle`, `brightness`).
+  `texture.<stage>.<sampler>=<png>`, `const.int|float|bool.<name>=<value>` (given to the programs as uniforms of that type), `size.buffer.<buffer>=<scale>|WxH` (colortex1–15 and
+  the shadow map), the geometry switches `sun`, `moon`, `clouds`, `rain`, `beacon` (a switch the pack turns off is not drawn: no sun or moon quad, no clouds, no rain, no
+  beam), and `variable.`/`uniform.` values (with `#if`/`#define`) including the packs' little expression language (BSL's `timeAngle`, `brightness`).
 * Buffers: colortex0–15 with `colortexNFormat` (`RGBA8`, `RGBA16F`, `RGBA32F`, `R11F_G11F_B10F`, `RGB10_A2`, the 8/16-bit normals, `R8`/`RG8`/`R16F`/`RG32F`, …) and
   `colortexNClear`; depthtex0/1/2; shadowtex0/1 (2048², hardware depth compare); shadowcolor0/1 with `shadowcolorNFormat`; noisetex (generated once); custom textures.
   Every full-screen pass writes into a second (ping-pong) texture of the buffer it names and the buffers swap after the pass, so a pass may read and write the same colortex.
+  A program's `//sRGB` line makes the colortex it writes an sRGB buffer (GL encodes what it writes, decodes what is sampled from it); colortex0 is the exception (below).
 * Geometry: the packed chunk vertex stream (`vaPosition`, `vaUV0`, `vaColor`, `vaUV2`, the face at location 5, the block id at 7) is mapped onto what a pack writes: `gl_Vertex`,
   `gl_Color`, `gl_Normal`, `gl_MultiTexCoord0/1`, `mc_Entity`, `mc_midTexCoord`, `at_tangent`, `ftransform`, `gl_ModelViewProjectionMatrix`, `gl_TextureMatrix`. The blocks'
-  `mc_Entity` ids come from the pack's `shaders/block.properties` (read once and looked up in the game's registry). The other geometry (clouds, sun, moon) uses the standard
-  `at_pos`/`at_uv`/`at_color`/`at_normal`/`at_light` stream.
+  `mc_Entity` ids come from the pack's `shaders/block.properties` (read once and looked up in the game's registry). Everything else (clouds, sun, moon, entities, the hand, the
+  weather, the cracks, the lines) uses the standard `at_pos`/`at_uv`/`at_color`/`at_normal`/`at_light` stream; an entity's `entityId` is the pack's
+  `entity.<id>=minecraft:<type>` line of `shaders/block.properties`, -1 for one it does not name.
 * Uniforms: the full Iris set (matrices and their inverses, camera and previous camera, sun/moon/up/shadowLight directions, fogColor/skyColor, times, day, rain/wetness, eye light,
-  view size, near/far, alphaTestRef, renderStage, texelSize, the computed values). `gbufferPreviousModelView/Projection` and `previousCameraPosition` are the frame before this one.
+  view size, near/far, alphaTestRef, renderStage, texelSize, the computed values, the pack's consts). `gbufferPreviousModelView/Projection` and `previousCameraPosition` are
+  the frame before this one. `gbuffers_hand` reads the hand's own matrices (`gbufferProjection` is the hand's 70-degree lens, `gbufferModelView` its bob), as Iris gives them.
 
 ### What a pack cannot rely on
 
 * `setup` and `begin` run before the sky and the shadow pass here (Iris runs `begin` after the shadow pass): a `begin` that samples shadowtex sees the frame before
   this one's shadow map.
-* The game's terrain is not drawn through `gbuffers_entities`, `gbuffers_hand`, `gbuffers_hand_water`, `gbuffers_weather`, `gbuffers_block`, `gbuffers_textured*`,
-  `gbuffers_basic`, `gbuffers_line`, `gbuffers_damagedblock`, `gbuffers_armor_glint`, `gbuffers_beaconbeam`, `gbuffers_spidereyes`, `gbuffers_lightning`,
-  `deferred_pre`, `shadowcomp`/`shadowcompN` (compute: OpenGL 4.3). Colored shadows from entities and the hand are therefore absent.
-* `size.buffer.*` is not read: every buffer is the window's size, the shadow map 2048². `const` values a pack declares in `shaders.properties` are not yet given to programs
-  (a program's own `const` is). The `sun`, `moon`, `clouds`, `rain` and `beacon` switches of `shaders.properties` are not read either: a program the pack has is used, and a
-  program it does not have is left to the game.
-* Distant LOD columns, the selection outline and the hand are drawn by the game's shaders over colortex0. The Chunk Fade option is off while a pack draws the terrain (a section
-  appears whole), and `depthtex2` is the opaque depth like `depthtex1` (there is no separate pass to give it).
+* Still the game's own shaders: `gbuffers_basic`, `gbuffers_textured`, `gbuffers_textured_lit` (the particle engine and the sprite renderer draw through their own
+  shader: their quads land in colortex0 but never in the pack's extra buffers), `gbuffers_armor_glint` and `gbuffers_spidereyes` (this renderer has no glint pass and draws
+  a spider's eyes as part of its one model), `gbuffers_beaconbeam` (the beam goes through the sprite renderer too: `beacon=off` is honoured, the program is not run),
+  `gbuffers_entities_glowing` (one entities pass draws them), `shadow_entities`/`shadow_block`/`shadow_lightning` (the shadow map still holds the terrain only, so
+  colored shadows from entities and the hand are absent), `deferred_pre`, `shadowcomp`/`shadowcompN` (compute: OpenGL 4.3). Item frames, paintings, flames, fishing hooks and
+  experience orbs are drawn into colortex0 with the game's entity shader (visible to a deferred pass, not to its own program). A remote player's and a test mob's
+  `gbuffers_entities` light map is full sky light: their pose is built where the block's light levels are not read (local mobs and the player's own body carry them).
+* `size.buffer.colortex0` and `size.buffer.depthtex*` are not applied: the scene's depth texture is the window's and a framebuffer needs attachments of one size. `size.buffer`
+  on the shadow map is.
+* Distant LOD columns and the mob shadow blobs are drawn by the game's shaders over colortex0. The Chunk Fade option is off while a pack draws the terrain: the fade is a
+  per-vertex attribute of the game's own world shader, so a pack's `gbuffers_terrain` would need a uniform per section and a full re-upload at every step of every fade.
+  `depthtex2` is the opaque depth like `depthtex1` (there is no separate pass to give it).
 * The skybox is a box, not a dome; `gbuffers_skybasic` gets no stars of its own (the game's stars are not drawn when the pack draws the sky).
-* No sRGB conversion is applied to a pack's output; a pack that expects Iris's `final` to write in gamma space is on its own (the game's window is not an sRGB framebuffer).
+* A pack's `//sRGB` on colortex0 is read and reported but not applied: the sky, the clouds and the LODs are drawn into colortex0 by the game's own shaders, which write
+  display-ready colour. `final` writes to the window, which is not an sRGB framebuffer, so a pack that tonemaps to gamma space (what Iris packs expect) is right.
 
 ### Fallbacks (a pack never leaves the window black or half-defined)
 
 * No program of the pack could be built: `load` returns false (the game's renderer draws the frame, one log line).
-* One pass fails: it is logged and left out; the rest of the chain still runs.
+* One pass fails: it is logged and left out; the rest of the chain still runs, and that geometry keeps the game's shader for the frame.
 * No `final` (or its program failed): colortex0 is shown on the window through a built-in copy pass.
 * A program is switched off in `shaders.properties`: it does not run, and the buffer it would have written is still cleared at the start of the frame.
 * A pack with no terrain program: the game's world shader draws into colortex0 and the pack's screen passes run over it.
+* A pack with no `gbuffers_entities`/`_hand`/`_weather` and so on: the game's own shader draws that geometry, into colortex0 and in the same frame order.
 
 ### Performance
 

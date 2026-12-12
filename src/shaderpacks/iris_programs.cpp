@@ -549,19 +549,6 @@ layout(location = 0) out vec4 irisFragData[8];
 
 )GLSL";
 
-// The lines of shaders.properties this renderer acts on: which programs run, which outputs blend,
-// and the alpha test of each. (The pack's options, screen layout and profile lines are its own
-// settings UI and are not needed to draw.)
-struct PackProperties {
-    std::map<std::string, bool> enabled;               // program.<name>.enabled=...
-    std::map<std::string, std::map<int, bool>> blend;  // blend.<name>[.<buffer>]=on|off (-1: all)
-    struct AlphaTest {
-        float value = 0.1f;
-        bool off = false;
-    };
-    std::map<std::string, AlphaTest> alphaTest;  // alphaTest.<name>=off|0..1
-};
-
 // "colortex3", "gcolor", "gaux1": the colortex index a blend line names, or -1 when it names none.
 int bufferIndexOf(const std::string& name) {
     if (name.rfind("colortex", 0) == 0) {
@@ -595,8 +582,30 @@ bool readOnOff(const std::string& value, bool& out) {
     return false;
 }
 
-PackProperties readPackProperties(const std::optional<std::string>& properties) {
-    PackProperties props;
+// A pack's `//sRGB` line: the buffer that program writes is sRGB. Read from the file as the pack
+// wrote it — the preprocessor blanks every comment it does not keep (DRAWBUFFERS, RENDERTARGETS), so
+// this cannot be asked of the source that comes out of it.
+bool wantsSrgb(const std::string& source) {
+    std::size_t pos = 0;
+    while ((pos = source.find("//", pos)) != std::string::npos) {
+        std::size_t end = source.find('\n', pos);
+        if (end == std::string::npos) end = source.size();
+        const std::string comment = trimText(source.substr(pos + 2, end - pos - 2));
+        // (case-insensitive, as Iris reads it: `//sRGB` and `//srgb`)
+        if (comment.size() == 4 && (comment[0] == 's' || comment[0] == 'S') && (comment[1] == 'r' || comment[1] == 'R') &&
+            (comment[2] == 'g' || comment[2] == 'G') && (comment[3] == 'b' || comment[3] == 'B')) {
+            return true;
+        }
+        pos = end;
+    }
+    return false;
+}
+
+}  // namespace
+
+IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+    IrisProperties props;
+    const std::optional<std::string> properties = packs.readShaderFile(pack, "shaders/shaders.properties");
     if (!properties) return props;
     std::size_t start = 0;
     while (start < properties->size()) {
@@ -642,7 +651,7 @@ PackProperties readPackProperties(const std::optional<std::string>& properties) 
         if (key.rfind("alphaTest.", 0) == 0) {
             const std::string name = key.substr(10);
             if (name.empty()) continue;
-            PackProperties::AlphaTest test;
+            IrisProperties::AlphaTest test;
             if (value == "off") {
                 test.off = true;
             } else {
@@ -652,12 +661,70 @@ PackProperties readPackProperties(const std::optional<std::string>& properties) 
                 test.value = std::clamp(number, 0.0f, 1.0f);
             }
             props.alphaTest[name] = test;
+            continue;
+        }
+        // const.<int|float|bool>.<name>=<value>: a number the pack's own shaders read as a uniform
+        // (OptiFine and Iris both give it to them that way, so no source is rewritten).
+        if (key.rfind("const.", 0) == 0) {
+            const std::size_t dot = key.find('.', 6);
+            if (dot == std::string::npos) continue;
+            const std::string type = key.substr(6, dot - 6);
+            const std::string name = key.substr(dot + 1);
+            if (name.empty()) continue;
+            IrisProperties::Constant constant;
+            if (type == "bool") {
+                bool on = false;
+                if (!readOnOff(value, on)) continue;
+                constant.integer = true;
+                constant.value = on ? 1.0 : 0.0;
+            } else if (type == "int") {
+                char* stop = nullptr;
+                const long number = std::strtol(value.c_str(), &stop, 10);
+                if (stop == value.c_str()) continue;
+                constant.integer = true;
+                constant.value = static_cast<double>(number);
+            } else if (type == "float") {
+                char* stop = nullptr;
+                const float number = std::strtof(value.c_str(), &stop);
+                if (stop == value.c_str()) continue;
+                constant.value = static_cast<double>(number);
+            } else {
+                continue;
+            }
+            props.constants[name] = constant;
+            continue;
+        }
+        // size.buffer.<name>=<scale> | <width>x<height>
+        if (key.rfind("size.buffer.", 0) == 0) {
+            const std::string name = key.substr(12);
+            if (name.empty()) continue;
+            IrisBufferSize size;
+            const std::size_t cross = value.find('x');
+            char* stop = nullptr;
+            if (cross != std::string::npos) {
+                const int width = std::atoi(value.c_str());
+                const int height = std::atoi(value.c_str() + cross + 1);
+                if (width <= 0 || height <= 0) continue;
+                size.absolute = true;
+                size.width = width;
+                size.height = height;
+            } else {
+                const float scale = std::strtof(value.c_str(), &stop);
+                if (stop == value.c_str() || !(scale > 0.0f)) continue;
+                size.scale = std::clamp(scale, 0.05f, 8.0f);
+            }
+            props.sizes[name] = size;
+            continue;
+        }
+        // A geometry switch (sun=false, clouds=off, ...): a bare key. A condition ("clouds=sunAngle > 0")
+        // is not a flag and leaves the geometry on, as a value this renderer cannot work out must.
+        if (key.find('.') == std::string::npos) {
+            bool on = false;
+            if (readOnOff(value, on)) props.switches[key] = on;
         }
     }
     return props;
 }
-
-}  // namespace
 
 std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack) {
     const auto readFile = [&packs, &pack](const std::string& path) {
@@ -669,7 +736,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
     // test each program draws cutouts with ("alphaTest.gbuffers_terrain=0.5"). Only flags are
     // followed: a condition (BSL's "shadow.enabled=SHADOW") leaves the program on, which is what a
     // pack expects when it asks for a switch this renderer does not implement.
-    const PackProperties properties = readPackProperties(readFile("shaders.properties"));
+    const IrisProperties properties = readIrisProperties(packs, pack);
 
     std::vector<IrisProgram> programs;
     for (const ProgramSpec& spec : allPrograms()) {
@@ -678,17 +745,23 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         program.shadow = spec.shadow;
         program.fullscreen = spec.fullscreen;
         program.compute = spec.compute;
+        // The chunks and the shadow map are drawn from the game's packed chunk stream; every other
+        // gbuffer (entities, the hand, the weather, the sky, the clouds, ...) from Iris's standard
+        // at_pos/at_uv/... stream.
+        program.sprite = !spec.shadow && spec.name != "gbuffers_water" && spec.name.rfind("gbuffers_terrain", 0) != 0;
         if (const auto it = properties.enabled.find(spec.name); it != properties.enabled.end()) program.enabled = it->second;
         if (const auto it = properties.blend.find(spec.name); it != properties.blend.end()) program.blend = it->second;
         if (const auto it = properties.alphaTest.find(spec.name); it != properties.alphaTest.end()) {
             program.alphaTest = it->second.value;
             program.alphaTestOff = it->second.off;
         }
-
         // The current layout: one file for the program, each stage inside its own #ifdef (of
         // VERTEX_SHADER or VSH, and FRAGMENT_SHADER or FSH).
         const std::string programFile = "program/" + spec.name + ".glsl";
         if (const auto text = readFile(programFile)) {
+            // (the pack's own //sRGB, from the file as it wrote it: the preprocessor turns comments
+            // into spaces, so it is not in what comes out of the two runs below)
+            program.srgb = wantsSrgb(*text);
             {
                 GlslPreprocessor preprocessor(readFile, environment(spec, true));
                 auto result = preprocessor.run(programFile);
@@ -723,6 +796,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         }
         const std::string fragmentFile = spec.name + ".fsh";
         if (const auto text = readFile(fragmentFile)) {
+            program.srgb = wantsSrgb(*text);  // (from the file, not from the preprocessed source)
             GlslPreprocessor preprocessor(readFile, environment(spec, false));
             auto result = preprocessor.run(fragmentFile);
             program.errors.insert(program.errors.end(), result.errors.begin(), result.errors.end());
