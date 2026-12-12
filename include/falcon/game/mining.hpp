@@ -30,12 +30,13 @@ public:
     // The tool's speed, a fifth of it when the digger is not on the ground, another fifth with the eyes under water, times `digSpeedMultiplier` (the haste and
     // mining fatigue of the one digging, Player.getDigSpeed; 1 when there is none, so the rules stay a question of the tool and the block). `efficiencyBonus`
     // is what the tool's efficiency adds (EnchantmentHelper.getBlockEfficiency: level * level + 1), which the game adds to a tool that is faster than bare
-    // hands before the effect's multiplier.
+    // hands before the effect's multiplier. `submergedFactor` is the submerged mining speed attribute: 0.2 with nothing to help, and 1 with aqua affinity
+    // (0.2 * (1 + 4), its add_multiplied_total), which is the one number that changes what the water takes away.
     [[nodiscard]] float destroySpeed(const ItemStack& tool, Block block, bool onGround, bool eyesInWater, float digSpeedMultiplier = 1.0f,
-                                     float efficiencyBonus = 0.0f) const;
+                                     float efficiencyBonus = 0.0f, float submergedFactor = 0.2f) const;
     // How much of the block one tick of digging removes (0 for an unbreakable block, enormous for hardness 0).
     [[nodiscard]] float progressPerTick(const ItemStack& tool, Block block, bool onGround, bool eyesInWater, float digSpeedMultiplier = 1.0f,
-                                       float efficiencyBonus = 0.0f) const;
+                                       float efficiencyBonus = 0.0f, float submergedFactor = 0.2f) const;
     [[nodiscard]] float hardness(Block block) const { return registry_.state(block).hardness; }
 
 private:

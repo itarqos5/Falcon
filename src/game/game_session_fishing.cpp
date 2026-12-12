@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-
 // GameSession: the fishing rod cast into a world of this computer. FishingRodItem.use throws a bobber out from the eye (the game's
 // FishingHook); it flies, lands on water and floats there, the water it waits in decides whether the fishing loot table may roll its
 // treasure, and after a wait of a hundred to six hundred ticks a fish bites (the bobber dips and splashes) for a moment that a right
@@ -104,7 +103,13 @@ void GameSession::reelInFishingRod(ItemStack& stack) {
     int wear = 0;
     if (hook.biting()) {
         std::vector<ItemStack> caught;
-        if (loot_) caught = loot_->roll("gameplay/fishing", rng_, lootLuck(), hook.openWater, stack);
+        // Luck of the Sea (the data's fishing_luck_bonus, a level of luck a level of it): FishingHook.retrieve adds it to the loot's own
+        // luck, which is what weighs the table's junk, fish and treasure entries by their quality.
+        float luck = lootLuck();
+        if (!stack.enchantments.empty()) {
+            if (const EnchantmentRegistry* registry = enchantments()) luck += enchantmentEffectValue(stack, "fishing_luck_bonus", *registry);
+        }
+        if (loot_) caught = loot_->roll("gameplay/fishing", rng_, luck, hook.openWater, stack);
         const double dx = player_.x - hook.x, dy = player_.y - hook.y, dz = player_.z - hook.z;
         const double lift = std::sqrt(std::sqrt(dx * dx + dy * dy + dz * dz)) * 0.08;  // (the game's arc towards the player)
         for (const ItemStack& item : caught) {
@@ -143,6 +148,13 @@ void GameSession::tickFishing() {
         fishing_.reset();
         return;
     }
+    // Lure (the data's fishing_time_reduction, five seconds a level): what the rod takes off the wait the bobber rolls for its next fish.
+    const ItemStack& rod = !main.isEmpty() && main.type().name == "fishing_rod" ? main : off;
+    float lureReduction = 0.0f;
+    if (!rod.isEmpty() && !rod.enchantments.empty()) {
+        if (const EnchantmentRegistry* registry = enchantments()) lureReduction = enchantmentEffectValue(rod, "fishing_time_reduction", *registry);
+    }
+    hook.timeReductionTicks = static_cast<int>(std::lround(lureReduction * 20.0f));
     if (hook.tick(fishingLevel(), rng_)) {  // the bite: the dip and the splash
         const std::array<double, 3> at = {hook.x, hook.y, hook.z};
         playWorldSound("entity.fishing_bobber.splash", SoundSource::Neutral, 0.25f, 1.0f + (randomFloat() - randomFloat()) * 0.4f, &at);

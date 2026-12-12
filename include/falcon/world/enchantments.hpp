@@ -22,8 +22,9 @@ namespace falcon {
 // the order a tooltip lists them in, and the rules of EnchantmentHelper and EnchantmentMenu: the three offers of a table, and what a
 // click on one rolls.
 //
-// The five effects Falcon honours are read from each enchantment's own data (its `effects`), so a data pack that changes their
-// numbers changes what they do here; the enchantments whose effects are not modelled are listed in docs/GAMEPLAY.md.
+// What each enchantment does is read from its own `effects` (the data's attribute modifiers, its post_attack sides, its "add"
+// values), so a data pack that changes their numbers changes what they do here. The rules the numbers are read by, and the
+// enchantments whose effects are not modelled, are listed in docs/GAMEPLAY.md.
 
 // A "level cost" of the game's data: the base of level I plus so much for each level after the first (min_cost / max_cost).
 struct LevelCost {
@@ -48,6 +49,45 @@ struct ProtectionBonus {
     float perLevelAboveFirst = 0.0f;
     std::string against;
     [[nodiscard]] float at(int level) const { return base + perLevelAboveFirst * static_cast<float>(level - 1); }
+};
+
+// One number that grows a level at a time (minecraft:linear) or not at all (minecraft:constant): `at(level)`.
+struct LinearAmount {
+    float base = 0.0f;
+    float perLevelAboveFirst = 0.0f;
+    [[nodiscard]] float at(int level) const { return base + perLevelAboveFirst * static_cast<float>(level - 1); }
+};
+
+// The amount of an effect: a linear (or constant) value, or a fraction (minecraft:fraction: a numerator over a denominator, each
+// linear) — sweeping edge's damage ratio is the second shape.
+struct EffectAmount {
+    bool fraction = false;
+    LinearAmount value;                    // the plain one
+    LinearAmount numerator, denominator;   // the fraction's two halves
+    [[nodiscard]] float at(int level) const;
+};
+
+// One minecraft:attribute effect of an enchantment: which attribute it moves, how, and by how much.
+struct AttributeBonus {
+    std::string attribute;  // "oxygen_bonus" (the game's Attributes name, without its namespace)
+    std::string operation;  // "add_value", "add_multiplied_base", "add_multiplied_total"
+    EffectAmount amount;
+    [[nodiscard]] float at(int level) const { return amount.at(level); }
+};
+
+// What one piece of armour with thorns answers a blow taken with: the chance it does (0..1), the damage given back, and the wear
+// it costs the piece (the game's minecraft:post_attack with `enchanted: victim`, `affected: attacker`).
+struct ThornsReply {
+    float chance = 0.0f;
+    float minDamage = 1.0f;
+    float maxDamage = 1.0f;
+    int itemDamage = 0;
+};
+
+// Frost walker: the block its replace_disk turns the water into, and how far the disc of it reaches (3 blocks at level I).
+struct FrostWalker {
+    std::string block;  // "frosted_ice"
+    float radius = 0.0f;
 };
 
 // minecraft:item_damage with remove_binomial: what unbreaking does to a point of wear. The chance that wear is skipped is a
@@ -79,11 +119,27 @@ struct EnchantmentDef {
     bool inEnchantingTable = false;      // the in_enchanting_table tag
     bool curse = false;                  // the curse tag
     int tooltipOrder = 1000;             // where the tooltip lists it (tooltip_order; unlisted ones come after, by id)
+    // What the effect components below the ones the class is named for carry (the data's own numbers).
+    std::vector<AttributeBonus> attributeBonuses;  // every minecraft:attribute effect: respiration's oxygen bonus, aqua affinity, depth
+                                                  // strider, swift sneak, soul speed, sweeping edge ...
+    std::map<std::string, std::vector<EffectAmount>> effectAdds;  // the "add" effects, by the data's key: "knockback",
+                                                                  // "fishing_luck_bonus", "fishing_time_reduction", "smash_damage_per_fallen_block"
+    LinearAmount igniteSeconds;             // fire aspect: minecraft:post_attack's ignite (seconds, on the victim)
+    LinearAmount thornsChance;              // thorns: the chance its post_attack fires, a level at a time
+    float thornsMinDamage = 1.0f;           // ... and the damage it gives back
+    float thornsMaxDamage = 1.0f;
+    int thornsItemDamage = 0;               // ... at the price of this much wear
+    std::string freezeBlock;                // frost walker: the block its replace_disk sets ("frosted_ice")
+    LinearAmount freezeRadius;              // ... and how far the disc of it reaches (3, one more a level)
+    bool preventArmorChange = false;        // the binding curse: minecraft:prevent_armor_change
+    bool preventEquipmentDrop = false;      // the vanishing curse: minecraft:prevent_equipment_drop
+    [[nodiscard]] float effectValue(std::string_view effect, int level) const;  // the sum of the "add" effects of that key
     [[nodiscard]] bool supports(Item item) const;
 };
 
-// The damage kinds Falcon tells apart for the protection family (DamageTypeTags).
-enum class DamageKind : std::uint8_t { Generic, Fire, Explosion, Projectile, Fall };
+// The damage kinds Falcon tells apart for the protection family (DamageTypeTags). OutOfWorld is the game's OutOfWorld/genericKill
+// (#minecraft:bypasses_invulnerability): the void, which no protection answers.
+enum class DamageKind : std::uint8_t { Generic, Fire, Explosion, Projectile, Fall, OutOfWorld };
 
 // The enchantments of one data root, and the tags that decide how they behave at a table. Main thread only: read once, when the
 // first enchanting table is opened (or the first item with one of them is drawn).
@@ -150,8 +206,34 @@ private:
 [[nodiscard]] float enchantmentAttackBonus(const ItemStack& weapon, std::string_view victim, const EnchantmentRegistry& registry);
 
 // The protection of everything worn, in the game's points (EnchantmentHelper.getDamageProtection): 4 % of a hit a point, at most
-// 20 points. `kind` is what did the damage (the data decides which enchantments answer it).
+// 20 points. `kind` is what did the damage (the data decides which enchantments answer it); a hit that bypasses invulnerability
+// (the void) is answered by nothing.
 [[nodiscard]] int enchantmentProtection(const std::vector<ItemStack>& worn, DamageKind kind, const EnchantmentRegistry& registry);
+
+// The total an attribute of one item (or of several) comes to under the game's AttributeModifier operations: `base` is the
+// attribute's own value, then every add_value is added, then `base` is added once more per add_multiplied_base, then the whole is
+// multiplied by one plus the add_multiplied_total. A worn item's are the modifiers the game gives the wearer.
+[[nodiscard]] float enchantmentAttribute(const ItemStack& item, std::string_view attribute, float base, const EnchantmentRegistry& registry);
+[[nodiscard]] float enchantmentAttribute(const std::vector<ItemStack>& items, std::string_view attribute, float base, const EnchantmentRegistry& registry);
+
+// The sum of one effect of the data over an item's enchantments ("minecraft:knockback" and the like: the "add" effects only,
+// their requirements not looked at).
+[[nodiscard]] float enchantmentEffectValue(const ItemStack& item, std::string_view effect, const EnchantmentRegistry& registry);
+[[nodiscard]] float enchantmentEffectValue(const std::vector<ItemStack>& items, std::string_view effect, const EnchantmentRegistry& registry);
+
+// Fire aspect: the seconds a weapon's enchantments set what it hits alight for (0 without it).
+[[nodiscard]] float enchantmentIgniteSeconds(const ItemStack& weapon, const EnchantmentRegistry& registry);
+
+// Thorns: what a piece of armour gives back to whoever hit the wearer, at its own level (nullopt when it has none).
+[[nodiscard]] std::optional<ThornsReply> enchantmentThorns(const ItemStack& armour, const EnchantmentRegistry& registry);
+
+// Frost walker: the ice the boots leave under the player, and the radius of the disc it covers (nullopt when the item has none).
+[[nodiscard]] std::optional<FrostWalker> enchantmentFrostWalker(const ItemStack& boots, const EnchantmentRegistry& registry);
+
+// The curses' two flags: an item that cannot be taken off the body (binding) and one that is destroyed with the player rather
+// than dropped (vanishing).
+[[nodiscard]] bool enchantmentKeepsArmorOn(const ItemStack& armour, const EnchantmentRegistry& registry);
+[[nodiscard]] bool enchantmentDestroysOnDeath(const ItemStack& item, const EnchantmentRegistry& registry);
 
 // The chance that a point of wear on this item is skipped (unbreaking); `random` a number in [0, 1).
 [[nodiscard]] float durabilityIgnoreChance(const ItemStack& stack, const EnchantmentRegistry& registry);

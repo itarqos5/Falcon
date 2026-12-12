@@ -1,6 +1,7 @@
 #include "falcon/world/loot.hpp"
 
 #include "falcon/game/effect_rules.hpp"
+#include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
 
 #include <nlohmann/json.hpp>
@@ -40,6 +41,12 @@ struct BlockLoot::Context {
     std::mt19937& random;
     bool openWater = false;  // the fishing hook's own condition (a bobber waiting over open water, or not)
     float luck = 0.0f;       // LootContextParams luck: the luck effect, plus (for fishing) the luck of the sea on the rod
+    // The level of an enchantment on the tool in hand: what the tables' table_bonus chances and apply_bonus formulas are read by
+    // (fortune on a pickaxe, luck of the sea and lure on a rod, looting on a weapon). 0 when the tool has it not, or there is none.
+    [[nodiscard]] int enchantedLevel(const std::string& id) const {
+        if (id.empty() || tool.isEmpty() || tool.enchantments.empty()) return 0;
+        return enchantmentLevel(tool, id);
+    }
     [[nodiscard]] float unit() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(random); }
     [[nodiscard]] int between(int lo, int hi) { return hi <= lo ? lo : std::uniform_int_distribution<int>(lo, hi)(random); }
 };
@@ -117,10 +124,12 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
         const float p = chance == condition.end() ? 1.0f : chance->is_number() ? chance->get<float>() : static_cast<float>(sampleCount(*chance, c));
         return c.unit() < p;
     }
-    if (type == "table_bonus") {  // chances by enchantment level: level 0 here
+    if (type == "table_bonus") {  // chances by enchantment level (fortune on the block's tool): LootItemRandomChanceWithEnchantedBonusCondition
         const auto chances = condition.find("chances");
         if (chances == condition.end() || !chances->is_array() || chances->empty()) return true;
-        return c.unit() < (*chances)[0].get<float>();
+        const int level = c.enchantedLevel(condition.value("enchantment", std::string()));
+        const int last = static_cast<int>(chances->size()) - 1;
+        return c.unit() < (*chances)[static_cast<std::size_t>(std::clamp(level, 0, last))].get<float>();
     }
     if (type == "match_block") {
         const auto blocks = condition.find("blocks");
@@ -151,7 +160,29 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
     if (type == "match_tool") {
         const auto pred = condition.find("predicate");
         if (pred == condition.end() || !pred->is_object()) return true;
-        if (pred->contains("predicates")) return false;  // enchantments (silk touch) and other components: this player has none
+        // The tool's own component predicates. Only the enchantments are kept here (silk touch's whole rule, and the smelts_loot of a
+        // kill's equipment): a component Falcon does not copy is not met, as before.
+        if (const auto predicates = pred->find("predicates"); predicates != pred->end()) {
+            if (!predicates->is_object()) return false;
+            bool any = false;
+            for (const auto& [key, value] : predicates->items()) {
+                if (withoutNamespace(key) != "enchantments" || !value.is_array()) return false;
+                for (const json& entry : value) {
+                    if (!entry.is_object()) return false;
+                    const std::string id = entry.value("enchantments", std::string());
+                    if (id.empty() || id.front() == '#') return false;  // an enchantment tag: no registry here resolves it
+                    const int level = c.enchantedLevel(id);
+                    if (const auto levels = entry.find("levels"); levels != entry.end() && levels->is_object()) {
+                        if (levels->contains("min") && level < (*levels)["min"].get<int>()) return false;
+                        if (levels->contains("max") && level > (*levels)["max"].get<int>()) return false;
+                    } else if (level <= 0) {
+                        return false;
+                    }
+                    any = true;
+                }
+            }
+            if (!any) return false;
+        }
         const auto items = pred->find("items");
         if (items == pred->end()) return !c.tool.isEmpty();
         if (c.tool.isEmpty()) return false;
@@ -215,14 +246,25 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                                                  : static_cast<float>(number("value", 0.0));
             }
             stack.damage = static_cast<int>(std::lround(static_cast<double>(fraction) * static_cast<double>(stack.maxDamage())));
-        } else if (type == "apply_bonus") {  // the fortune formulas at level 0
+        } else if (type == "apply_bonus") {  // the fortune and looting formulas of the tables
             const std::string formula = withoutNamespace(m.value("formula", std::string()));
+            const int level = c.enchantedLevel(m.value("enchantment", std::string()));
             const json parameters = m.contains("parameters") && m["parameters"].is_object() ? m["parameters"] : json::object();
             if (formula == "binomial_with_bonus_count") {
+                // extra + level trials, each adding one at `probability` (ApplyBonusCount.binomialWithBonusCount).
                 const int extra = parameters.value("extra", 0);
                 const float probability = parameters.value("probability", 0.5f);
-                for (int i = 0; i < extra; ++i) stack.count += c.unit() < probability ? 1 : 0;
-            }  // uniform_bonus_count adds nextInt(multiplier * 0 + 1) = 0, ore_drops multiplies by 1
+                for (int i = 0; i < extra + level; ++i) stack.count += c.unit() < probability ? 1 : 0;
+            } else if (formula == "uniform_bonus_count") {
+                // count += nextInt(bonusMultiplier * level + 1) (ApplyBonusCount.uniformBonusCount; the data keys the multiplier "bonusMultiplier").
+                const double multiplier = parameters.contains("bonusMultiplier") && parameters["bonusMultiplier"].is_number() ? parameters["bonusMultiplier"].get<double>()
+                                                                                                                            : parameters.value("multiplier", 1.0);
+                stack.count += c.between(0, static_cast<int>(std::lround(multiplier * static_cast<double>(level))));
+            } else if (formula == "ore_drops") {
+                // An ore at level 0 gives what it gives; each level doubles the most it can (ApplyBonusCount.oreDrops:
+                // count *= 1 + max(0, nextInt(level + 2) - 1)).
+                if (level > 0) stack.count *= 1 + std::max(0, c.between(0, level + 1) - 1);
+            }
         }
         // explosion_decay, copy_state, copy_components, set_components ...: nothing to do here
     }

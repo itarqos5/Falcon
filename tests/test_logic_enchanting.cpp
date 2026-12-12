@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -50,6 +52,53 @@ std::shared_ptr<EnchantmentRegistry> testRegistry(const ItemRegistry& items) {
     add("fire_protection", 4, 5, {10, 8}, {18, 8}, "exclusive_set/armor", {chest}, [](EnchantmentDef& def) { def.protection = {{2.0f, 2.0f, "#is_fire"}}; });
     // Unbreaking's roll: level / (level + 1).
     add("unbreaking", 3, 5, {5, 8}, {55, 8}, "", {pick}, [](EnchantmentDef& def) { def.durability = {{1.0f, 1.0f, 2.0f, 1.0f, false}}; });
+    // The enchantments that move the body's attributes and the fight, with the numbers the game's data files carry.
+    const std::uint16_t helmet = itemId(*items.find("iron_helmet"));
+    const std::uint16_t swordItem = itemId(*items.find("iron_sword"));
+    const auto linear = [](float base, float perLevel) {
+        EffectAmount amount;
+        amount.value = {base, perLevel};
+        return amount;
+    };
+    const auto attribute = [](const char* name, const char* operation, EffectAmount amount) { return AttributeBonus{name, operation, amount}; };
+    add("respiration", 3, 2, {10, 10}, {40, 10}, "", {helmet},
+        [&](EnchantmentDef& def) { def.attributeBonuses.push_back(attribute("oxygen_bonus", "add_value", linear(1.0f, 1.0f))); });
+    add("aqua_affinity", 1, 2, {1, 0}, {41, 0}, "", {helmet},
+        [&](EnchantmentDef& def) { def.attributeBonuses.push_back(attribute("submerged_mining_speed", "add_multiplied_total", linear(4.0f, 4.0f))); });
+    add("depth_strider", 3, 2, {10, 10}, {25, 10}, "exclusive_set/boots", {helmet},
+        [&](EnchantmentDef& def) { def.attributeBonuses.push_back(attribute("water_movement_efficiency", "add_value", linear(1.0f / 3.0f, 1.0f / 3.0f))); });
+    add("swift_sneak", 3, 1, {25, 25}, {75, 25}, "", {chest},
+        [&](EnchantmentDef& def) { def.attributeBonuses.push_back(attribute("sneaking_speed", "add_value", linear(0.15f, 0.15f))); });
+    add("soul_speed", 3, 1, {10, 10}, {25, 10}, "exclusive_set/boots", {helmet}, [&](EnchantmentDef& def) {
+        def.attributeBonuses.push_back(attribute("movement_speed", "add_value", linear(0.0405f, 0.0105f)));
+        def.attributeBonuses.push_back(attribute("movement_efficiency", "add_value", linear(1.0f, 0.0f)));
+    });
+    add("sweeping_edge", 3, 2, {5, 9}, {20, 9}, "", {swordItem}, [](EnchantmentDef& def) {
+        EffectAmount fraction;
+        fraction.fraction = true;
+        fraction.numerator = {1.0f, 1.0f};
+        fraction.denominator = {2.0f, 1.0f};
+        def.attributeBonuses.push_back(AttributeBonus{"sweeping_damage_ratio", "add_value", fraction});
+    });
+    add("knockback", 2, 5, {5, 20}, {55, 20}, "", {swordItem},
+        [&](EnchantmentDef& def) { def.effectAdds["knockback"].push_back(linear(1.0f, 1.0f)); });
+    add("fire_aspect", 2, 2, {10, 20}, {60, 20}, "", {swordItem}, [](EnchantmentDef& def) { def.igniteSeconds = {4.0f, 4.0f}; });
+    add("luck_of_the_sea", 3, 2, {15, 9}, {65, 9}, "", {pick},
+        [&](EnchantmentDef& def) { def.effectAdds["fishing_luck_bonus"].push_back(linear(1.0f, 1.0f)); });
+    add("lure", 3, 2, {15, 9}, {65, 9}, "", {pick},
+        [&](EnchantmentDef& def) { def.effectAdds["fishing_time_reduction"].push_back(linear(5.0f, 5.0f)); });
+    add("thorns", 3, 1, {10, 20}, {60, 20}, "", {chest}, [](EnchantmentDef& def) {
+        def.thornsChance = {0.15f, 0.15f};
+        def.thornsMinDamage = 1.0f;
+        def.thornsMaxDamage = 5.0f;
+        def.thornsItemDamage = 2;
+    });
+    add("frost_walker", 2, 2, {10, 10}, {25, 10}, "exclusive_set/boots", {helmet}, [](EnchantmentDef& def) {
+        def.freezeBlock = "frosted_ice";
+        def.freezeRadius = {3.0f, 1.0f};
+    });
+    add("binding_curse", 1, 1, {25, 0}, {50, 0}, "", {chest}, [](EnchantmentDef& def) { def.preventArmorChange = true; });
+    add("vanishing_curse", 1, 1, {25, 0}, {50, 0}, "", {swordItem}, [](EnchantmentDef& def) { def.preventEquipmentDrop = true; });
     registry->defineTag("in_enchanting_table", {"sharpness", "smite", "silk_touch", "fortune", "efficiency", "protection", "fire_protection", "unbreaking"});
     registry->defineTag("exclusive_set/damage", {"sharpness", "smite"});
     registry->defineTag("exclusive_set/mining", {"silk_touch", "fortune"});
@@ -190,6 +239,71 @@ void testEnchanting() {
         LCHECK(durabilityIgnoreChance(plain, *registry) == 0.0f);
         // Efficiency's attribute is level * level + 1.
         LCHECK(registry->find("minecraft:efficiency") != nullptr && registry->find("minecraft:efficiency")->maxLevel == 5);
+    }
+
+    // ---- the effects that move the body and the fight ----
+    {
+        const auto near = [](float a, float b) { return std::fabs(a - b) < 1.0e-4f; };
+        ItemStack helmet(*itemRegistry().find("iron_helmet"), 1);
+        applyEnchantment(helmet, "minecraft:respiration", 3);
+        applyEnchantment(helmet, "minecraft:aqua_affinity", 1);
+        applyEnchantment(helmet, "minecraft:depth_strider", 3);
+        applyEnchantment(helmet, "minecraft:soul_speed", 3);
+        applyEnchantment(helmet, "minecraft:frost_walker", 2);
+        ItemStack chestplate(*itemRegistry().find("iron_chestplate"), 1);
+        applyEnchantment(chestplate, "minecraft:swift_sneak", 3);
+        applyEnchantment(chestplate, "minecraft:thorns", 3);
+        applyEnchantment(chestplate, "minecraft:binding_curse", 1);
+        ItemStack sword(*itemRegistry().find("iron_sword"), 1);
+        applyEnchantment(sword, "minecraft:knockback", 2);
+        applyEnchantment(sword, "minecraft:fire_aspect", 2);
+        applyEnchantment(sword, "minecraft:sweeping_edge", 3);
+        applyEnchantment(sword, "minecraft:vanishing_curse", 1);
+        ItemStack rod(*itemRegistry().find("diamond_pickaxe"), 1);
+        applyEnchantment(rod, "minecraft:luck_of_the_sea", 3);
+        applyEnchantment(rod, "minecraft:lure", 2);
+        // Respiration: oxygen_bonus +1 a level, so level III keeps the air through 3/4 of a tick's worth of it (f / (f + 1)).
+        LCHECK(near(enchantmentAttribute(helmet, "oxygen_bonus", 0.0f, *registry), 3.0f));
+        // Aqua affinity: add_multiplied_total of 4 on the submerged mining speed's own 0.2 is all of it back (0.2 * (1 + 4)).
+        LCHECK(near(enchantmentAttribute(helmet, "submerged_mining_speed", 0.2f, *registry), 1.0f));
+        LCHECK(near(enchantmentAttribute(ItemStack(*itemRegistry().find("iron_helmet"), 1), "submerged_mining_speed", 0.2f, *registry), 0.2f));
+        // Depth strider: a third a level, added to whatever dolphin's grace gave (0 without it).
+        LCHECK(near(enchantmentAttribute(helmet, "water_movement_efficiency", 0.0f, *registry), 1.0f));
+        // Swift sneak: +0.15 a level on the sneaking speed's own 0.3 (level III is 0.75, two and a half times the walk of a crouch).
+        LCHECK(near(enchantmentAttribute(chestplate, "sneaking_speed", 0.3f, *registry), 0.75f));
+        // Soul speed: +0.0405 and +0.0105 a level of movement speed, and a movement efficiency of 1 (soul sand no longer slows the walk).
+        LCHECK(near(enchantmentAttribute(helmet, "movement_speed", 0.0f, *registry), 0.0405f + 2.0f * 0.0105f));
+        LCHECK(near(enchantmentAttribute(helmet, "movement_efficiency", 0.0f, *registry), 1.0f));
+        // Sweeping edge: the data's fraction, 1/2, 2/3 and 3/4 for levels I to III.
+        LCHECK(near(enchantmentAttribute(sword, "sweeping_damage_ratio", 0.0f, *registry), 0.75f));
+        // Knockback and fire aspect: the data's "add" effect and its post_attack ignite.
+        LCHECK(near(enchantmentEffectValue(sword, "minecraft:knockback", *registry), 2.0f));
+        LCHECK(near(enchantmentIgniteSeconds(sword, *registry), 8.0f));
+        LCHECK(enchantmentIgniteSeconds(chestplate, *registry) == 0.0f);
+        // Luck of the Sea and Lure, on the rod.
+        LCHECK(near(enchantmentEffectValue(rod, "minecraft:fishing_luck_bonus", *registry), 3.0f));
+        LCHECK(near(enchantmentEffectValue(rod, "minecraft:fishing_time_reduction", *registry), 10.0f));
+        // Thorns: 0.15 + 0.15 a level, 1 to 5 damage, two points of wear.
+        const std::optional<ThornsReply> thorns = enchantmentThorns(chestplate, *registry);
+        LCHECK(thorns.has_value() && near(thorns->chance, 0.45f) && thorns->minDamage == 1.0f && thorns->maxDamage == 5.0f && thorns->itemDamage == 2);
+        LCHECK(!enchantmentThorns(helmet, *registry).has_value());
+        // Frost walker: the ice and the reach of its disc (3 at level I, one more a level).
+        const std::optional<FrostWalker> frost = enchantmentFrostWalker(helmet, *registry);
+        LCHECK(frost.has_value() && frost->block == "frosted_ice" && near(frost->radius, 4.0f));
+        // The curses.
+        LCHECK(enchantmentKeepsArmorOn(chestplate, *registry));
+        LCHECK(!enchantmentKeepsArmorOn(helmet, *registry));
+        LCHECK(enchantmentDestroysOnDeath(sword, *registry));
+        LCHECK(!enchantmentDestroysOnDeath(helmet, *registry));
+        // Protection: nothing answers a hit that bypasses invulnerability (the void), and the plain protection answers every other kind.
+        ItemStack plain(*itemRegistry().find("iron_chestplate"), 1);
+        applyEnchantment(plain, "minecraft:protection", 4);
+        LCHECK(enchantmentProtection({plain}, DamageKind::Projectile, *registry) == 4);
+        LCHECK(enchantmentProtection({plain}, DamageKind::OutOfWorld, *registry) == 0);
+        ItemStack fireCharm(*itemRegistry().find("iron_chestplate"), 1);
+        applyEnchantment(fireCharm, "minecraft:fire_protection", 2);
+        LCHECK(enchantmentProtection({fireCharm}, DamageKind::Fire, *registry) == 4);
+        LCHECK(enchantmentProtection({fireCharm}, DamageKind::Projectile, *registry) == 0);
     }
 
     // ---- through the save ----

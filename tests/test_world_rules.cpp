@@ -8,6 +8,7 @@
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/block_support.hpp"
 #include "falcon/world/block_tags.hpp"
+#include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
 #include "falcon/world/loot.hpp"
 #include "falcon/world/minecart.hpp"
@@ -280,6 +281,46 @@ void test_mining_real(const std::filesystem::path& dataDir, const BlockRegistry&
     // A slab: two slabs when it is double.
     CHECK(only(loot.drops(b("oak_slab[type=double,waterlogged=false]"), hand, random), "oak_slab", 2));
     CHECK(only(loot.drops(b("oak_slab[type=bottom,waterlogged=false]"), hand, random), "oak_slab", 1));
+    // Silk touch: a block broken with it gives itself instead of its loot table (the tables' minecraft:tool/can_silk_touch predicate,
+    // which is a match_tool over the item's enchantments) — and glass, which gives nothing by hand at all.
+    ItemStack silk = stack("diamond_pickaxe");
+    applyEnchantment(silk, "minecraft:silk_touch", 1);
+    CHECK(only(loot.drops(stone, silk, random), "stone", 1));
+    CHECK(only(loot.drops(b("grass_block[snowy=false]"), silk, random), "grass_block", 1));
+    CHECK(only(loot.drops(b("oak_leaves[distance=1,persistent=true,waterlogged=false]"), silk, random), "oak_leaves", 1));
+    CHECK(loot.drops(b("glass"), hand, random).empty());
+    CHECK(only(loot.drops(b("glass"), silk, random), "glass", 1));
+    // Fortune is read from the tool by the tables themselves: a melon's 3..7 gains up to three more (uniform_bonus_count, limited to 9),
+    // gravel's flint goes from a tenth to certain (table_bonus, 0.1 .. 1.0), and an ore's count multiplies (ore_drops).
+    ItemStack fortune = stack("diamond_pickaxe");
+    applyEnchantment(fortune, "minecraft:fortune", 3);
+    int plainMelons = 0, luckyMelons = 0;
+    for (int i = 0; i < 200; ++i) {
+        const std::vector<ItemStack> plain = loot.drops(b("melon"), hand, random);
+        const std::vector<ItemStack> lucky = loot.drops(b("melon"), fortune, random);
+        plainMelons += plain.empty() ? 0 : plain[0].count;
+        luckyMelons += lucky.empty() ? 0 : lucky[0].count;
+    }
+    CHECK(plainMelons > 200 * 3 && plainMelons < 200 * 7);
+    CHECK(luckyMelons > plainMelons);
+    int plainFlint = 0, luckyFlint = 0;
+    for (int i = 0; i < 200; ++i) {
+        const std::vector<ItemStack> plain = loot.drops(b("gravel"), hand, random);
+        const std::vector<ItemStack> lucky = loot.drops(b("gravel"), fortune, random);
+        plainFlint += (!plain.empty() && plain[0].type().name == "flint") ? 1 : 0;
+        luckyFlint += (!lucky.empty() && lucky[0].type().name == "flint") ? 1 : 0;
+    }
+    CHECK(plainFlint > 0 && plainFlint < 60);  // (about a tenth)
+    CHECK(luckyFlint == 200);                  // (certain at level III)
+    int plainCopper = 0, luckyCopper = 0;
+    for (int i = 0; i < 200; ++i) {
+        const std::vector<ItemStack> plain = loot.drops(b("copper_ore"), hand, random);
+        const std::vector<ItemStack> lucky = loot.drops(b("copper_ore"), fortune, random);
+        plainCopper += plain.empty() ? 0 : plain[0].count;
+        luckyCopper += lucky.empty() ? 0 : lucky[0].count;
+    }
+    CHECK(plainCopper > 200 * 2 && plainCopper < 200 * 5);
+    CHECK(luckyCopper > plainCopper);
 }
 
 // Redstone: a lever through dust and a repeater to a lamp, a button's pulse, a door, TNT, a pressure plate and an observer.
@@ -418,6 +459,99 @@ void test_redstone_real(const BlockRegistry& blocks) {
     CHECK(get(2, 61, 10, "lit") == "false");
 }
 
+
+// The enchantments of the game's own data: the effect components Falcon now reads (the attributes respiration, aqua affinity, depth strider,
+// swift sneak, soul speed and sweeping edge move; thorns' chance and damage; fire aspect's ignite; knockback; the fishing bonuses; the two
+// curses), and the entity tags smite and impaling ask the species about.
+void test_enchantments_real(const std::filesystem::path& dataDir, const ItemRegistry& items) {
+    std::string error;
+    const auto registry = EnchantmentRegistry::loadFromGameData(dataDir, items, error);
+    CHECK(registry != nullptr);
+    if (!registry) {
+        std::printf("  enchantments failed: %s\n", error.c_str());
+        return;
+    }
+    CHECK(registry->all().size() >= 40);  // (the 43 files of data/minecraft/enchantment)
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1.0e-4f * std::max(1.0f, std::fabs(b)); };
+    const auto item = [&](const char* name) {
+        const auto found = items.find(name);
+        CHECK(found.has_value());
+        return ItemStack(found ? *found : Item::Air, 1);
+    };
+    ItemStack helmet = item("iron_helmet");
+    applyEnchantment(helmet, "minecraft:respiration", 3);
+    applyEnchantment(helmet, "minecraft:aqua_affinity", 1);
+    applyEnchantment(helmet, "minecraft:depth_strider", 3);
+    applyEnchantment(helmet, "minecraft:soul_speed", 2);
+    applyEnchantment(helmet, "minecraft:frost_walker", 2);
+    ItemStack leggings = item("iron_leggings");
+    applyEnchantment(leggings, "minecraft:swift_sneak", 3);
+    ItemStack chestplate = item("iron_chestplate");
+    applyEnchantment(chestplate, "minecraft:thorns", 3);
+    applyEnchantment(chestplate, "minecraft:binding_curse", 1);
+    ItemStack sword = item("iron_sword");
+    applyEnchantment(sword, "minecraft:knockback", 2);
+    applyEnchantment(sword, "minecraft:fire_aspect", 2);
+    applyEnchantment(sword, "minecraft:sweeping_edge", 3);
+    applyEnchantment(sword, "minecraft:vanishing_curse", 1);
+    ItemStack rod = item("fishing_rod");
+    applyEnchantment(rod, "minecraft:luck_of_the_sea", 3);
+    applyEnchantment(rod, "minecraft:lure", 3);
+    ItemStack mace = item("mace");
+    applyEnchantment(mace, "minecraft:density", 3);
+    // The attributes: respiration's +1 oxygen_bonus a level, aqua affinity's all of the submerged speed back, a third a level of water
+    // movement, 0.15 a level of sneaking speed, soul speed's movement speed and efficiency, and sweeping edge's 3/4.
+    CHECK(near(enchantmentAttribute(helmet, "oxygen_bonus", 0.0f, *registry), 3.0f));
+    CHECK(near(enchantmentAttribute(helmet, "submerged_mining_speed", 0.2f, *registry), 1.0f));
+    CHECK(near(enchantmentAttribute(helmet, "water_movement_efficiency", 0.0f, *registry), 1.0f));
+    CHECK(near(enchantmentAttribute(leggings, "sneaking_speed", 0.3f, *registry), 0.75f));
+    CHECK(near(enchantmentAttribute(helmet, "movement_speed", 0.0f, *registry), 0.0405f + 0.0105f));
+    CHECK(near(enchantmentAttribute(helmet, "movement_efficiency", 0.0f, *registry), 1.0f));
+    CHECK(near(enchantmentAttribute(sword, "sweeping_damage_ratio", 0.0f, *registry), 0.75f));
+    CHECK(near(enchantmentAttribute(item("iron_sword"), "sweeping_damage_ratio", 0.0f, *registry), 0.0f));
+    // The "add" effects and the post_attack ones.
+    CHECK(near(enchantmentEffectValue(sword, "minecraft:knockback", *registry), 2.0f));
+    CHECK(near(enchantmentEffectValue(rod, "minecraft:fishing_luck_bonus", *registry), 3.0f));
+    CHECK(near(enchantmentEffectValue(rod, "minecraft:fishing_time_reduction", *registry), 15.0f));
+    CHECK(near(enchantmentEffectValue(mace, "minecraft:smash_damage_per_fallen_block", *registry), 1.5f));
+    CHECK(near(enchantmentIgniteSeconds(sword, *registry), 8.0f));
+    // Thorns: 0.15 + 0.15 a level, the data's 1 to 5 damage, two points of wear.
+    const std::optional<ThornsReply> thorns = enchantmentThorns(chestplate, *registry);
+    CHECK(thorns.has_value() && near(thorns->chance, 0.45f) && thorns->minDamage == 1.0f && thorns->maxDamage == 5.0f && thorns->itemDamage == 2);
+    // Frost walker: frosted ice, in a disc of 4 at level II.
+    const std::optional<FrostWalker> frost = enchantmentFrostWalker(helmet, *registry);
+    CHECK(frost.has_value() && frost->block == "frosted_ice" && near(frost->radius, 4.0f));
+    // The curses' flags (and that they are tagged as curses).
+    CHECK(enchantmentKeepsArmorOn(chestplate, *registry));
+    CHECK(enchantmentDestroysOnDeath(sword, *registry));
+    CHECK(!enchantmentDestroysOnDeath(chestplate, *registry));
+    CHECK(registry->find("minecraft:binding_curse") != nullptr && registry->find("minecraft:binding_curse")->curse);
+    CHECK(registry->find("minecraft:vanishing_curse") != nullptr && registry->find("minecraft:vanishing_curse")->curse);
+    // The protection family over the game's own data: the plain protection for any kind the game hurts with, projectile protection only
+    // for a shot, blast protection only for a bang, and nothing at all for the void.
+    ItemStack protections = item("diamond_chestplate");
+    applyEnchantment(protections, "minecraft:protection", 4);
+    CHECK(enchantmentProtection({protections}, DamageKind::Generic, *registry) == 4);
+    CHECK(enchantmentProtection({protections}, DamageKind::Projectile, *registry) == 4);
+    CHECK(enchantmentProtection({protections}, DamageKind::Explosion, *registry) == 4);
+    CHECK(enchantmentProtection({protections}, DamageKind::OutOfWorld, *registry) == 0);
+    ItemStack projectileGuard = item("iron_chestplate");
+    applyEnchantment(projectileGuard, "minecraft:projectile_protection", 4);
+    CHECK(enchantmentProtection({projectileGuard}, DamageKind::Projectile, *registry) == 8);
+    CHECK(enchantmentProtection({projectileGuard}, DamageKind::Generic, *registry) == 0);
+    ItemStack blastGuard = item("iron_chestplate");
+    applyEnchantment(blastGuard, "minecraft:blast_protection", 4);
+    CHECK(enchantmentProtection({blastGuard}, DamageKind::Explosion, *registry) == 8);
+    CHECK(enchantmentProtection({blastGuard}, DamageKind::Projectile, *registry) == 0);
+    // Smite's tag and impaling's (the aquatic: guardians, squid and fish, not the drowned): the species a trident's impaling bites.
+    CHECK(registry->entityTag("sensitive_to_smite", "zombie"));
+    CHECK(registry->entityTag("sensitive_to_impaling", "guardian"));
+    CHECK(!registry->entityTag("sensitive_to_impaling", "zombie"));
+    ItemStack trident = item("trident");
+    applyEnchantment(trident, "minecraft:impaling", 3);
+    CHECK(near(enchantmentAttackBonus(trident, "guardian", *registry), 7.5f));
+    CHECK(enchantmentAttackBonus(trident, "zombie", *registry) == 0.0f);
+}
 
 // The fishing rod's loot: gameplay/fishing.json and the fish, junk and treasure tables it rolls. The categories are the game's own
 // weights (junk 10, fish 85, treasure 5 only over open water), so the test counts what a thousand bites give each way.
@@ -732,6 +866,7 @@ int main() {
     installBlockRegistry(blocks);
     installItemRegistry(items);
     test_mining_real(dataDir, *blocks, *items);
+    test_enchantments_real(dataDir, *items);
     test_fishing_loot_real(dataDir, *blocks, *items);
     test_block_physics_real(dataDir, *blocks);
     test_commands_real(dataDir, *blocks);

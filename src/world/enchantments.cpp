@@ -7,7 +7,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <tuple>
 
@@ -157,6 +159,32 @@ void linearOfValue(const json& value, float& base, float& perLevel) {
     }
 }
 
+// The same as a LinearAmount, for the callers that keep one. A plain number is the constant it is (soul speed's movement_efficiency
+// of 1 is written as `"amount": 1.0`, not as a constant provider); false for a value of another kind (levels_squared and so on).
+bool linearAmountOf(const json& value, LinearAmount& out) {
+    if (value.is_number()) {
+        out.base = value.get<float>();
+        return true;
+    }
+    if (!value.is_object()) return false;
+    const std::string type = std::string(stripNamespace(value.value("type", std::string())));
+    if (type != "linear" && type != "constant") return false;
+    linearOfValue(value, out.base, out.perLevelAboveFirst);
+    return true;
+}
+
+// An effect's amount: a linear/constant value, a plain number, or a fraction of two of them.
+bool amountOf(const json& value, EffectAmount& out) {
+    if (!value.is_object()) return linearAmountOf(value, out.value);
+    if (std::string(stripNamespace(value.value("type", std::string()))) != "fraction") return linearAmountOf(value, out.value);
+    const auto numerator = value.find("numerator");
+    const auto denominator = value.find("denominator");
+    if (numerator == value.end() || denominator == value.end()) return false;
+    if (!linearAmountOf(*numerator, out.numerator) || !linearAmountOf(*denominator, out.denominator)) return false;
+    out.fraction = true;
+    return true;
+}
+
 // The value of an effect of the form {"effect": {"type": "minecraft:add", "value": {...}}}.
 void linearOf(const json& effect, float& base, float& perLevel) {
     const auto value = effect.find("value");
@@ -244,11 +272,130 @@ void parseDurability(const json& effects, EnchantmentDef& def) {
     }
 }
 
+// Every minecraft:attribute effect of an enchantment, wherever it is nested: the top-level minecraft:attributes of respiration,
+// aqua affinity and swift sneak, and the minecraft:location_changed of soul speed, whose two attributes sit inside its all_of.
+void parseAttributes(const json& node, EnchantmentDef& def) {
+    if (node.is_array()) {
+        for (const json& entry : node) parseAttributes(entry, def);
+        return;
+    }
+    if (!node.is_object()) return;
+    const auto attribute = node.find("attribute");
+    const auto amount = node.find("amount");
+    const auto operation = node.find("operation");
+    if (attribute != node.end() && attribute->is_string() && amount != node.end() && operation != node.end() && operation->is_string()) {
+        AttributeBonus bonus;
+        bonus.attribute = std::string(stripNamespace(attribute->get<std::string>()));
+        bonus.operation = std::string(stripNamespace(operation->get<std::string>()));
+        if (amountOf(*amount, bonus.amount)) def.attributeBonuses.push_back(std::move(bonus));
+    }
+    for (const auto& [key, value] : node.items()) {
+        (void)key;
+        parseAttributes(value, def);
+    }
+}
+
+// The plain "add" effects of the data by their key (minecraft:knockback, minecraft:fishing_luck_bonus, minecraft:fishing_time_reduction,
+// minecraft:smash_damage_per_fallen_block ...). The requirements an entry may carry are not looked at: the ones Falcon reads are the
+// unconditional ones (a weapon's knockback, a rod's luck and lure, a mace's smash). Protection and damage are "add" effects too, and
+// are read by parseDamage / parseProtection instead.
+void parseEffectAdds(const json& effects, EnchantmentDef& def) {
+    for (const auto& [key, value] : effects.items()) {
+        if (!value.is_array()) continue;
+        for (const json& entry : value) {
+            if (!entry.is_object()) continue;
+            const auto effect = entry.find("effect");
+            if (effect == entry.end() || !effect->is_object()) continue;
+            if (std::string(stripNamespace(effect->value("type", std::string()))) != "add") continue;
+            const auto amount = effect->find("value");
+            if (amount == effect->end()) continue;
+            EffectAmount parsed;
+            if (!amountOf(*amount, parsed)) continue;
+            def.effectAdds[std::string(stripNamespace(key))].push_back(parsed);
+        }
+    }
+}
+
+// The effects of one tree: an effect may be an all_of (thorns) or a single one (fire aspect's ignite).
+void visitEffects(const json& node, const std::function<void(const json&)>& visit) {
+    if (node.is_array()) {
+        for (const json& entry : node) visitEffects(entry, visit);
+        return;
+    }
+    if (!node.is_object()) return;
+    if (node.contains("type") && node["type"].is_string()) visit(node);
+    if (const auto children = node.find("effects"); children != node.end()) visitEffects(*children, visit);
+}
+
+// minecraft:post_attack, the two sides Falcon acts on: fire aspect (the attacker's own weapon sets the victim alight) and thorns
+// (the victim's armour answers the attacker, for the chance its requirements give).
+void parsePostAttack(const json& effects, EnchantmentDef& def) {
+    const auto list = effects.find("minecraft:post_attack");
+    if (list == effects.end() || !list->is_array()) return;
+    for (const json& entry : *list) {
+        if (!entry.is_object()) continue;
+        const std::string enchanted = entry.value("enchanted", std::string());
+        const std::string affected = entry.value("affected", std::string());
+        const auto effect = entry.find("effect");
+        if (effect == entry.end()) continue;
+        if (enchanted == "attacker" && affected == "victim") {
+            visitEffects(*effect, [&def](const json& e) {
+                if (stripNamespace(e.value("type", std::string())) != "ignite") return;
+                if (const auto duration = e.find("duration"); duration != e.end()) (void)linearAmountOf(*duration, def.igniteSeconds);
+            });
+        } else if (enchanted == "victim" && affected == "attacker") {
+            visitEffects(*effect, [&def](const json& e) {
+                const std::string type(stripNamespace(e.value("type", std::string())));
+                if (type == "damage_entity") {
+                    def.thornsMinDamage = number(e, "min_damage", def.thornsMinDamage);
+                    def.thornsMaxDamage = number(e, "max_damage", def.thornsMaxDamage);
+                } else if (type == "change_item_damage") {
+                    def.thornsItemDamage = static_cast<int>(std::lround(static_cast<double>(number(e, "amount", 0.0f))));
+                }
+            });
+            // The chance is the entry's own requirement: minecraft:random_chance over the enchantment's level (0.15 + 0.15 a level).
+            const auto requirements = entry.find("requirements");
+            if (requirements == entry.end() || !requirements->is_object()) continue;
+            const auto chance = requirements->find("chance");
+            if (chance == requirements->end()) continue;
+            if (chance->is_number()) def.thornsChance.base = chance->get<float>();
+            else if (chance->is_object()) {
+                if (const auto amount = chance->find("amount"); amount != chance->end()) (void)linearAmountOf(*amount, def.thornsChance);
+            }
+        }
+    }
+}
+
+// minecraft:location_changed's replace_disk: the ice frost walker leaves under the player, and how far the disc reaches.
+void parseLocationChanged(const json& effects, EnchantmentDef& def) {
+    const auto list = effects.find("minecraft:location_changed");
+    if (list == effects.end() || !list->is_array()) return;
+    for (const json& entry : *list) {
+        if (!entry.is_object()) continue;
+        const auto effect = entry.find("effect");
+        if (effect == entry.end() || !effect->is_object()) continue;
+        if (std::string(stripNamespace(effect->value("type", std::string()))) != "replace_disk") continue;
+        if (const auto state = effect->find("block_state"); state != effect->end() && state->is_object()) {
+            def.freezeBlock = std::string(stripNamespace(state->value("id", std::string())));
+        }
+        // The radius is a clamped provider: the value inside it is the one a level moves.
+        if (const auto radius = effect->find("radius"); radius != effect->end() && radius->is_object()) {
+            if (const auto value = radius->find("value"); value != radius->end()) (void)linearAmountOf(*value, def.freezeRadius);
+        }
+    }
+}
+
 void parseEffects(const json& effects, EnchantmentDef& def) {
     if (!effects.is_object()) return;
     parseDamage(effects, def);
     parseProtection(effects, def);
     parseDurability(effects, def);
+    parseAttributes(effects, def);
+    parseEffectAdds(effects, def);
+    parsePostAttack(effects, def);
+    parseLocationChanged(effects, def);
+    def.preventArmorChange = effects.contains("minecraft:prevent_armor_change");
+    def.preventEquipmentDrop = effects.contains("minecraft:prevent_equipment_drop");
     if (const auto attributes = effects.find("minecraft:attributes"); attributes != effects.end() && attributes->is_array()) {
         for (const json& entry : *attributes) {
             if (!entry.is_object()) continue;
@@ -286,6 +433,21 @@ float DurabilityIgnore::chance(int level) const {
     const float denominator = denominatorBase + denominatorPerLevelAboveFirst * static_cast<float>(level - 1);
     if (numerator <= 0.0f || denominator <= 0.0f) return 0.0f;
     return std::min(1.0f, numerator / denominator);
+}
+
+float EffectAmount::at(int level) const {
+    if (!fraction) return value.at(level);
+    const float below = denominator.at(level);
+    return below == 0.0f ? 0.0f : numerator.at(level) / below;
+}
+
+// The sum of the "add" effects of one key ("knockback", "fishing_luck_bonus", ...) that this enchantment carries.
+float EnchantmentDef::effectValue(std::string_view effect, int level) const {
+    const auto it = effectAdds.find(std::string(stripNamespace(effect)));
+    if (it == effectAdds.end()) return 0.0f;
+    float total = 0.0f;
+    for (const EffectAmount& amount : it->second) total += amount.at(level);
+    return total;
 }
 
 bool EnchantmentDef::supports(Item item) const { return std::binary_search(supportedItems.begin(), supportedItems.end(), itemId(item)); }
@@ -387,7 +549,7 @@ std::shared_ptr<const EnchantmentRegistry> EnchantmentRegistry::loadFromGameData
     // The entity type tags that decide what smite and bane of arthropods hit.
     TagFiles entityFiles;
     entityFiles.load(dataRoot / "data" / "minecraft" / "tags" / "entity_type");
-    static const char* const kEntityTags[] = {"sensitive_to_smite", "sensitive_to_bane_of_arthropods", "undead", "arthropod"};
+    static const char* const kEntityTags[] = {"sensitive_to_smite", "sensitive_to_bane_of_arthropods", "sensitive_to_impaling", "undead", "arthropod", "aquatic"};
     for (const char* tag : kEntityTags) reg->entityTags_[tag] = entityFiles.members(tag);
 
     std::string tagError;
@@ -540,6 +702,7 @@ const char* damageKindTag(DamageKind kind) {
         case DamageKind::Explosion: return "#is_explosion";
         case DamageKind::Projectile: return "#is_projectile";
         case DamageKind::Fall: return "#is_fall";
+        case DamageKind::OutOfWorld: return "#out_of_world";
         default: return "";
     }
 }
@@ -560,6 +723,9 @@ float enchantmentAttackBonus(const ItemStack& weapon, std::string_view victim, c
 }
 
 int enchantmentProtection(const std::vector<ItemStack>& worn, DamageKind kind, const EnchantmentRegistry& registry) {
+    // Damage that bypasses invulnerability (the void) is answered by no protection: every entry of the family carries that
+    // requirement (DamageTypeTags.BYPASSES_INVULNERABILITY), and plain protection carries nothing else.
+    if (kind == DamageKind::OutOfWorld) return 0;
     const std::string tag = damageKindTag(kind);
     int points = 0;
     for (const ItemStack& stack : worn) {
@@ -575,6 +741,114 @@ int enchantmentProtection(const std::vector<ItemStack>& worn, DamageKind kind, c
         }
     }
     return points;
+}
+
+namespace {
+// The attribute modifiers of one item, in the order an AttributeInstance applies them.
+struct AttributeTotal {
+    float added = 0.0f, multipliedBase = 0.0f, multipliedTotal = 0.0f;
+};
+
+void addAttributeModifiers(const ItemStack& stack, std::string_view attribute, const EnchantmentRegistry& registry, AttributeTotal& total) {
+    if (stack.isEmpty() || stack.enchantments.empty()) return;
+    const std::string wanted(stripNamespace(attribute));
+    for (const AppliedEnchantment& e : stack.enchantments) {
+        const EnchantmentDef* def = registry.find(e.id);
+        if (def == nullptr) continue;
+        for (const AttributeBonus& bonus : def->attributeBonuses) {
+            if (bonus.attribute != wanted) continue;
+            const float amount = bonus.at(e.level);
+            if (bonus.operation == "add_value") total.added += amount;
+            else if (bonus.operation == "add_multiplied_base") total.multipliedBase += amount;
+            else if (bonus.operation == "add_multiplied_total") total.multipliedTotal += amount;
+        }
+    }
+}
+
+float totalOf(const AttributeTotal& total, float base) {
+    // AttributeInstance.calculateValue: the added values, then the base once more per add_multiplied_base, then the multiplied total.
+    float value = base + total.added + base * total.multipliedBase;
+    return value * (1.0f + total.multipliedTotal);
+}
+}  // namespace
+
+float enchantmentAttribute(const ItemStack& item, std::string_view attribute, float base, const EnchantmentRegistry& registry) {
+    AttributeTotal total;
+    addAttributeModifiers(item, attribute, registry, total);
+    return totalOf(total, base);
+}
+
+float enchantmentAttribute(const std::vector<ItemStack>& items, std::string_view attribute, float base, const EnchantmentRegistry& registry) {
+    AttributeTotal total;
+    for (const ItemStack& item : items) addAttributeModifiers(item, attribute, registry, total);
+    return totalOf(total, base);
+}
+
+float enchantmentEffectValue(const ItemStack& item, std::string_view effect, const EnchantmentRegistry& registry) {
+    return enchantmentEffectValue(std::vector<ItemStack>{item}, effect, registry);
+}
+
+float enchantmentEffectValue(const std::vector<ItemStack>& items, std::string_view effect, const EnchantmentRegistry& registry) {
+    float total = 0.0f;
+    for (const ItemStack& item : items) {
+        if (item.isEmpty() || item.enchantments.empty()) continue;
+        for (const AppliedEnchantment& e : item.enchantments) {
+            if (const EnchantmentDef* def = registry.find(e.id)) total += def->effectValue(effect, e.level);
+        }
+    }
+    return total;
+}
+
+float enchantmentIgniteSeconds(const ItemStack& weapon, const EnchantmentRegistry& registry) {
+    if (weapon.isEmpty() || weapon.enchantments.empty()) return 0.0f;
+    float seconds = 0.0f;
+    for (const AppliedEnchantment& e : weapon.enchantments) {
+        const EnchantmentDef* def = registry.find(e.id);
+        if (def != nullptr) seconds += def->igniteSeconds.at(e.level);
+    }
+    return seconds;
+}
+
+std::optional<ThornsReply> enchantmentThorns(const ItemStack& armour, const EnchantmentRegistry& registry) {
+    if (armour.isEmpty() || armour.enchantments.empty()) return std::nullopt;
+    for (const AppliedEnchantment& e : armour.enchantments) {
+        const EnchantmentDef* def = registry.find(e.id);
+        if (def == nullptr || def->thornsChance.base <= 0.0f) continue;
+        ThornsReply reply;
+        reply.chance = def->thornsChance.at(e.level);
+        reply.minDamage = std::min(def->thornsMinDamage, def->thornsMaxDamage);
+        reply.maxDamage = std::max(def->thornsMinDamage, def->thornsMaxDamage);
+        reply.itemDamage = def->thornsItemDamage;
+        return reply;
+    }
+    return std::nullopt;
+}
+
+std::optional<FrostWalker> enchantmentFrostWalker(const ItemStack& boots, const EnchantmentRegistry& registry) {
+    if (boots.isEmpty() || boots.enchantments.empty()) return std::nullopt;
+    for (const AppliedEnchantment& e : boots.enchantments) {
+        const EnchantmentDef* def = registry.find(e.id);
+        if (def == nullptr || def->freezeBlock.empty()) continue;
+        FrostWalker frost;
+        frost.block = def->freezeBlock;
+        frost.radius = def->freezeRadius.at(e.level);
+        return frost;
+    }
+    return std::nullopt;
+}
+
+bool enchantmentKeepsArmorOn(const ItemStack& armour, const EnchantmentRegistry& registry) {
+    for (const AppliedEnchantment& e : armour.enchantments) {
+        if (const EnchantmentDef* def = registry.find(e.id); def != nullptr && def->preventArmorChange) return true;
+    }
+    return false;
+}
+
+bool enchantmentDestroysOnDeath(const ItemStack& item, const EnchantmentRegistry& registry) {
+    for (const AppliedEnchantment& e : item.enchantments) {
+        if (const EnchantmentDef* def = registry.find(e.id); def != nullptr && def->preventEquipmentDrop) return true;
+    }
+    return false;
 }
 
 float durabilityIgnoreChance(const ItemStack& stack, const EnchantmentRegistry& registry) {

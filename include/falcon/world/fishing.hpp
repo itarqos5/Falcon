@@ -99,6 +99,7 @@ struct FishingBobber {
     int biteTicks = 0;            // FishingHook.nibble: the dip a right click reels in, and how long it lasts
     int groundTicks = 0;          // FishingHook.life
     int dimension = 0;            // the dimension it was cast in (a bobber does not swim through a portal)
+    int timeReductionTicks = 0;   // lure: what the rod takes off the wait it rolls (the data's fishing_time_reduction, five seconds a level)
 
     [[nodiscard]] bool biting() const { return biteTicks > 0; }  // a right click now catches something
     [[nodiscard]] bool floating() const { return state == State::Floating; }
@@ -195,7 +196,7 @@ struct FishingBobber {
             if (lureTicks <= 0) approachTicks = fishing::nextInt(random, fishing::kMinApproachTicks, fishing::kMaxApproachTicks);
             return false;
         }
-        lureTicks = fishing::nextInt(random, fishing::kMinLureTicks, fishing::kMaxLureTicks);
+        lureTicks = std::max(0, fishing::nextInt(random, fishing::kMinLureTicks, fishing::kMaxLureTicks) - timeReductionTicks);
         return false;
     }
 
