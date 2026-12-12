@@ -62,7 +62,8 @@ int lodTreeCrownRadius(std::uint8_t kind) {
 
 namespace {
 
-// The trunk of a tree, in blocks of log (Decorator::placeTree draws it the same way, first, from the tree's hash).
+// The trunk of a tree, in blocks of log: the shape the LOD forest draws, which is this client's own approximation of a tree, not the game's trunk
+// (world/feature_tree.cpp).
 int trunkHeight(std::uint64_t& state, std::uint8_t kind) {
     switch (kind) {
         case 1: return 5 + static_cast<int>(rnd(state, 3));
@@ -84,8 +85,9 @@ int lodTreeTop(std::uint8_t kind, std::uint64_t h) {
 }
 
 int lodTreeCrown(std::uint8_t kind, std::uint64_t h, LodCrownColumn* out, int capacity) {
-    // The crown exactly as the decoration lays it (Decorator::placeTree's blobs): the same draws from the tree's hash, so a crown far away is the crown of the tree that stands
-    // there, column for column. A layer is `depth` layers under the highest one, and (dx, dz) its place from the trunk.
+    // The crown of the LOD forest's own tree, from the tree's hash: round blobs laid layer by layer. The chunks' trees are the game's own now (world/feature_tree.cpp)
+    // and do not stand at these hashes; a distant forest is a scatter of crowns of the right size and density, not the trees of the chunks. A layer is `depth` layers
+    // under the highest one, and (dx, dz) its place from the trunk.
     std::uint64_t state = mix64(h);
     const int top = trunkHeight(state, kind);
     const int highest = top + 1;  // the y of the highest leaf layer, above the ground

@@ -4,13 +4,18 @@
 // Overworld; the game's placed features are not ported). The Nether: glowstone hanging from the ceiling, quartz and gold ore in the rock, magma at the shore of the lava sea, fire and
 // mushrooms on the floor, roots, fungi and vines in the two forests, and columns of basalt in the deltas. The End: the ten obsidian pillars round the main island, two of them in iron
 // cages. Everything is decided from the seed and the chunk, so a chunk looks the same whenever it is made, and each chunk only writes inside itself.
+//
+// The dimensions' structures go on last, as the Overworld's do (world/structures.hpp): the nether fortress on its grid in the Nether, the
+// end city and its ship in the End, each one placed by the game's own structure_set and biomes.
 
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
+#include "falcon/world/structures.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 namespace falcon {
@@ -24,8 +29,9 @@ struct EndSpike {
 
 class NetherDecorator {
 public:
-    // `dimension` is 1 for the Nether and 2 for the End.
-    NetherDecorator(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension);
+    // `dimension` is 1 for the Nether and 2 for the End; `dataRoot` is the folder that holds the game's `data/` (the structures of the
+    // dimension are placed from its structure sets, as the Overworld's are).
+    NetherDecorator(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension, std::filesystem::path dataRoot = {});
     void decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras) const;
 
 private:
@@ -40,6 +46,7 @@ private:
     int dimension_;
     Blocks b_{};
     std::array<EndSpike, 10> spikes_{};
+    Structures structures_;  // the dimension's own buildings (the fortress, the end city), placed after its features
 };
 
 }  // namespace falcon

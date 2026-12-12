@@ -1,0 +1,1349 @@
+#include "falcon/world/features.hpp"
+
+#include "features_internal.hpp"
+
+#include "falcon/util/log.hpp"
+#include "falcon/world/block_support.hpp"
+#include "falcon/world/block_tags.hpp"
+#include "falcon/worldgen/legacy_noise.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <set>
+#include <unordered_set>
+
+namespace falcon {
+namespace features {
+
+constexpr int kSeaLevel = 63;
+
+int floorDiv(int a, int b) { return a >= 0 ? a / b : -(((-a) + b - 1) / b); }
+
+// Mth.randomBetweenInclusive
+int betweenInclusive(DecorationRandom& r, int min, int max) { return r.nextInt(max - min + 1) + min; }
+
+std::optional<nlohmann::json> readJson(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
+    nlohmann::json doc = nlohmann::json::parse(in, nullptr, false, true);
+    if (doc.is_discarded() || !doc.is_object()) return std::nullopt;
+    return doc;
+}
+
+bool endsWith(std::string_view s, std::string_view suffix) { return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix; }
+
+std::string withoutNamespace(std::string_view id) {
+    std::string out(id);
+    if (out.rfind("minecraft:", 0) == 0) out.erase(0, 10);
+    return out;
+}
+
+// "minecraft:oak" out of "oak" or "minecraft:oak".
+std::string withNamespace(std::string_view id) {
+    std::string out(id);
+    if (out.empty()) return out;
+    if (out.rfind("minecraft:", 0) == 0) return out;
+    return "minecraft:" + out;
+}
+
+// An anchor of a height provider ("absolute", "above_bottom", "below_top") to a block y.
+bool anchorY(const nlohmann::json& anchor, int& out) {
+    if (anchor.is_number()) {
+        out = anchor.get<int>();
+        return true;
+    }
+    if (!anchor.is_object()) return false;
+    int value = 0;
+    if (anchor.contains("absolute")) {
+        value = anchor["absolute"].get<int>();
+        out = value;
+        return true;
+    }
+    if (anchor.contains("above_bottom")) {
+        value = anchor["above_bottom"].get<int>();
+        out = kMinY + value;
+        return true;
+    }
+    if (anchor.contains("below_top")) {
+        value = anchor["below_top"].get<int>();
+        out = kMaxY - value;
+        return true;
+    }
+    return false;
+}
+
+int intOf(const nlohmann::json& j, const char* key, int fallback) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number()) return fallback;
+    return it->get<int>();
+}
+float floatOf(const nlohmann::json& j, const char* key, float fallback) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number()) return fallback;
+    return it->get<float>();
+}
+double doubleOf(const nlohmann::json& j, const char* key, double fallback) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number()) return fallback;
+    return it->get<double>();
+}
+
+IntProvider parseIntProvider(const nlohmann::json& j) {
+    IntProvider out;
+    if (j.is_number()) {
+        out.kind = IntProvider::Kind::Constant;
+        out.min = out.max = j.get<int>();
+        return out;
+    }
+    if (!j.is_object()) return out;
+    const std::string type = j.value("type", std::string());
+    if (type.empty()) {  // (an int provider written as {"min_inclusive":..} means uniform)
+        out.kind = IntProvider::Kind::Uniform;
+        out.min = intOf(j, "min_inclusive", 0);
+        out.max = intOf(j, "max_inclusive", out.min);
+        return out;
+    }
+    if (type == "minecraft:constant") {
+        out.kind = IntProvider::Kind::Constant;
+        out.min = out.max = intOf(j, "value", 0);
+    } else if (type == "minecraft:uniform") {
+        out.kind = IntProvider::Kind::Uniform;
+        out.min = intOf(j, "min_inclusive", 0);
+        out.max = intOf(j, "max_inclusive", out.min);
+    } else if (type == "minecraft:biased_to_bottom") {
+        out.kind = IntProvider::Kind::BiasedToBottom;
+        out.min = intOf(j, "min_inclusive", 0);
+        out.max = intOf(j, "max_inclusive", out.min);
+    } else if (type == "minecraft:trapezoid") {
+        out.kind = IntProvider::Kind::Trapezoid;
+        out.min = intOf(j, "min_inclusive", 0);
+        out.max = intOf(j, "max_inclusive", out.min);
+        out.plateau = intOf(j, "plateau", 0);
+    } else if (type == "minecraft:clamped") {
+        out.kind = IntProvider::Kind::Clamped;
+        out.min = intOf(j, "min_inclusive", 0);
+        out.max = intOf(j, "max_inclusive", out.min);
+        const auto source = j.find("source");
+        // A clamped provider's own distribution is remembered as `weighted` (a nested provider is rare in this data).
+        if (source != j.end() && source->is_object()) {
+            const IntProvider inner = parseIntProvider(*source);
+            if (inner.kind == IntProvider::Kind::Constant) out.weighted.emplace_back(std::clamp(inner.min, out.min, out.max), 1);
+        }
+    } else if (type == "minecraft:weighted_list") {
+        out.kind = IntProvider::Kind::Weighted;
+        const auto distribution = j.find("distribution");
+        if (distribution != j.end() && distribution->is_array()) {
+            for (const auto& entry : *distribution) {
+                if (!entry.is_object()) continue;
+                const int value = entry.value("data", 0);
+                const int weight = std::max(1, entry.value("weight", 1));
+                out.weighted.emplace_back(value, weight);
+            }
+        }
+    }
+    return out;
+}
+
+HeightProvider parseHeightProvider(const nlohmann::json& j) {
+    HeightProvider out;
+    if (j.is_number()) {
+        out.kind = HeightProvider::Kind::Constant;
+        out.min = out.max = j.get<int>();
+        return out;
+    }
+    if (!j.is_object()) return out;
+    const std::string type = j.value("type", std::string("minecraft:uniform"));
+    auto readRange = [&out, &j]() {
+        const auto lo = j.find("min_inclusive"), hi = j.find("max_inclusive");
+        if (lo != j.end() && hi != j.end()) {
+            int a = 0, b = 0;
+            if (anchorY(*lo, a) && anchorY(*hi, b)) {
+                out.min = a;
+                out.max = b;
+            }
+        } else if (lo != j.end()) {
+            int a = 0;
+            if (anchorY(*lo, a)) out.min = out.max = a;
+        }
+    };
+    if (type == "minecraft:constant") {
+        out.kind = HeightProvider::Kind::Constant;
+        out.min = out.max = intOf(j, "value", 0);
+        const auto value = j.find("value");
+        if (value != j.end()) {
+            int a = 0;
+            if (anchorY(*value, a)) out.min = out.max = a;
+        }
+    } else if (type == "minecraft:uniform") {
+        out.kind = HeightProvider::Kind::Uniform;
+        readRange();
+    } else if (type == "minecraft:trapezoid") {
+        out.kind = HeightProvider::Kind::Trapezoid;
+        readRange();
+    } else if (type == "minecraft:very_biased_to_bottom") {
+        out.kind = HeightProvider::Kind::VeryBiasedToBottom;
+        readRange();
+    }
+    return out;
+}
+
+// A block state out of a JSON entry: "minecraft:oak_log", {"id": ..., "properties": {...}}, or a state provider
+// (weighted / randomized). Air for what this does not read.
+Block stateFromJson(const nlohmann::json& entry, const BlockRegistry& registry, DecorationRandom& random) {
+    if (entry.is_string()) return registry.parse(entry.get<std::string>()).value_or(Block::Air);
+    if (!entry.is_object()) return Block::Air;
+    const std::string type = entry.value("type", std::string());
+    if (type == "minecraft:weighted_state_provider" || type == "minecraft:weighted") {
+        const auto entries = entry.find("entries");
+        int total = 0;
+        if (entries != entry.end() && entries->is_array()) {
+            for (const auto& e : *entries) total += std::max(1, e.value("weight", 1));
+        }
+        if (total <= 0) return Block::Air;
+        int pick = random.nextInt(total);
+        for (const auto& e : *entries) {
+            pick -= std::max(1, e.value("weight", 1));
+            if (pick < 0) {
+                const auto data = e.find("data");
+                return data == e.end() ? Block::Air : stateFromJson(*data, registry, random);
+            }
+        }
+        return Block::Air;
+    }
+    if (type == "minecraft:randomized_block_state_provider") {  // (not read: the data uses the weighted one)
+        const auto source = entry.find("source");
+        return source == entry.end() ? Block::Air : stateFromJson(*source, registry, random);
+    }
+    // A plain state: {"id": ..., "properties": {...}} (26.x) or {"Name": ..., "Properties": {...}}.
+    std::string name = entry.value("id", std::string());
+    if (name.empty()) name = entry.value("Name", std::string());
+    if (name.empty()) name = entry.value("state", std::string());
+    if (name.empty()) {
+        // (to_place sometimes holds the state object itself under "state")
+        const auto state = entry.find("state");
+        if (state != entry.end() && state->is_object()) return stateFromJson(*state, registry, random);
+        return Block::Air;
+    }
+    std::string text = name;
+    const nlohmann::json* props = nullptr;
+    const auto p = entry.find("properties");
+    if (p != entry.end() && p->is_object()) props = &*p;
+    const auto capP = entry.find("Properties");
+    if (capP != entry.end() && capP->is_object()) props = &*capP;
+    if (props != nullptr && !props->empty()) {
+        text += '[';
+        bool first = true;
+        for (auto it = props->begin(); it != props->end(); ++it) {
+            if (!first) text += ',';
+            first = false;
+            text += it.key() + "=" + (it.value().is_string() ? it.value().get<std::string>() : it.value().dump());
+        }
+        text += ']';
+    }
+    return registry.parse(text).value_or(Block::Air);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Predicates
+
+BlockPredicate parsePredicate(const nlohmann::json& j) {
+    BlockPredicate out;
+    if (!j.is_object()) return out;
+    const std::string type = j.value("type", std::string());
+    auto readOffset = [&out, &j]() {
+        const auto offset = j.find("offset");
+        if (offset == j.end() || !offset->is_array() || offset->size() != 3) return;
+        out.dx = (*offset)[0].get<int>();
+        out.dy = (*offset)[1].get<int>();
+        out.dz = (*offset)[2].get<int>();
+    };
+    readOffset();
+    if (type == "minecraft:would_survive") {
+        out.kind = BlockPredicate::Kind::WouldSurvive;
+        // (the state is read when the predicate is built, see Features::load: the registry is not here)
+        out.tag = j.value("state", std::string());
+    } else if (type == "minecraft:matching_block_tag") {
+        out.kind = BlockPredicate::Kind::MatchingBlockTag;
+        out.tag = j.value("tag", std::string());
+    } else if (type == "minecraft:matching_blocks") {
+        out.kind = BlockPredicate::Kind::MatchingBlocks;
+        const auto blocks = j.find("blocks");
+        if (blocks != j.end()) {
+            if (blocks->is_string()) out.blocks.push_back(Block::Air);  // (replaced by the loader: a name)
+            out.tag = blocks->is_string() ? blocks->get<std::string>() : std::string();
+        }
+    } else if (type == "minecraft:matching_fluids") {
+        out.kind = BlockPredicate::Kind::MatchingFluids;
+    } else if (type == "minecraft:all_of" || type == "minecraft:any_of") {
+        out.kind = type == "minecraft:all_of" ? BlockPredicate::Kind::AllOf : BlockPredicate::Kind::AnyOf;
+        const auto list = j.find("predicates");
+        if (list != j.end() && list->is_array()) {
+            for (const auto& p : *list) out.children.push_back(parsePredicate(p));
+        }
+    } else if (type == "minecraft:not") {
+        out.kind = BlockPredicate::Kind::Not;
+        const auto inner = j.find("predicate");
+        if (inner != j.end()) out.children.push_back(parsePredicate(*inner));
+    } else if (type == "minecraft:solid") {
+        out.kind = BlockPredicate::Kind::Solid;
+    } else if (type == "minecraft:has_sturdy_face") {
+        out.kind = BlockPredicate::Kind::HasSturdyFace;
+        const std::string dir = j.value("direction", std::string("up"));
+        out.direction = dir == "down" ? 1 : 0;
+    } else {
+        out.kind = BlockPredicate::Kind::Unsupported;
+    }
+    return out;
+}
+
+bool testPredicate(const BlockPredicate& predicate, Context& context, int x, int y, int z);
+
+bool testPredicate(const BlockPredicate& p, Context& context, int x, int y, int z) {
+    const int px = x + p.dx, py = y + p.dy, pz = z + p.dz;
+    const Block block = context.world.get(px, py, pz);
+    const StateInfo& info = context.registry.state(block);
+    switch (p.kind) {
+        case BlockPredicate::Kind::WouldSurvive: {
+            if (p.state == Block::Air) return false;
+            auto reader = [&context](int rx, int ry, int rz) { return context.world.get(rx, ry, rz); };
+            return context.support.canSurvive(p.state, px, py, pz, reader);
+        }
+        case BlockPredicate::Kind::MatchingBlockTag:
+            return context.tags.contains(p.tag, info.block);
+        case BlockPredicate::Kind::MatchingBlocks: {
+            for (const Block wanted : p.blocks) {
+                if (context.registry.type(wanted).name == context.registry.type(block).name) return true;
+            }
+            return false;
+        }
+        case BlockPredicate::Kind::MatchingFluids:
+            return info.has(kStateWater) || info.has(kStateLava);
+        case BlockPredicate::Kind::AllOf: {
+            for (const auto& child : p.children) {
+                if (!testPredicate(child, context, x, y, z)) return false;
+            }
+            return true;
+        }
+        case BlockPredicate::Kind::AnyOf: {
+            for (const auto& child : p.children) {
+                if (testPredicate(child, context, x, y, z)) return true;
+            }
+            return false;
+        }
+        case BlockPredicate::Kind::Not:
+            return p.children.empty() ? false : !testPredicate(p.children[0], context, x, y, z);
+        case BlockPredicate::Kind::Solid:
+            return info.has(kStateFullCollision);
+        case BlockPredicate::Kind::HasSturdyFace: {
+            if (p.direction == 0) return info.has(kStateFullCollision);  // (the face below the block, which is full for a full block)
+            return info.has(kStateFullCollision);
+        }
+        default:
+            return false;
+    }
+}
+
+Modifier parseModifier(const nlohmann::json& j) {
+    Modifier out;
+    if (!j.is_object()) return out;
+    const std::string type = j.value("type", std::string());
+    if (type == "minecraft:count") {
+        out.kind = Modifier::Kind::Count;
+        const auto count = j.find("count");
+        if (count != j.end()) out.count = parseIntProvider(*count);
+    } else if (type == "minecraft:rarity_filter") {
+        out.kind = Modifier::Kind::RarityFilter;
+        out.chance = std::max(1, intOf(j, "chance", 1));
+    } else if (type == "minecraft:in_square") {
+        out.kind = Modifier::Kind::InSquare;
+    } else if (type == "minecraft:heightmap") {
+        out.kind = Modifier::Kind::Heightmap;
+        const std::string name = j.value("heightmap", std::string("WORLD_SURFACE_WG"));
+        out.heightmap = name == "OCEAN_FLOOR" || name == "OCEAN_FLOOR_WG" ? FeatureWorld::OceanFloor
+                       : name == "MOTION_BLOCKING" ? FeatureWorld::MotionBlocking
+                       : name == "MOTION_BLOCKING_NO_LEAVES" ? FeatureWorld::MotionBlockingNoLeaves
+                                                             : FeatureWorld::WorldSurface;
+    } else if (type == "minecraft:height_range") {
+        out.kind = Modifier::Kind::HeightRange;
+        const auto height = j.find("height");
+        if (height != j.end()) out.height = parseHeightProvider(*height);
+    } else if (type == "minecraft:offset") {
+        out.kind = Modifier::Kind::Offset;
+        if (j.contains("x")) out.offX = parseIntProvider(j["x"]);
+        if (j.contains("y")) out.offY = parseIntProvider(j["y"]);
+        if (j.contains("z")) out.offZ = parseIntProvider(j["z"]);
+    } else if (type == "minecraft:block_predicate_filter") {
+        out.kind = Modifier::Kind::BlockPredicate;
+        const auto predicate = j.find("predicate");
+        if (predicate != j.end()) out.predicate = parsePredicate(*predicate);
+    } else if (type == "minecraft:biome") {
+        out.kind = Modifier::Kind::Biome;
+    } else if (type == "minecraft:surface_water_depth_filter") {
+        out.kind = Modifier::Kind::SurfaceWaterDepth;
+        out.maxWaterDepth = intOf(j, "max_water_depth", 0);
+    } else if (type == "minecraft:surface_relative_threshold_filter") {
+        out.kind = Modifier::Kind::SurfaceRelative;
+        const std::string name = j.value("heightmap", std::string("OCEAN_FLOOR_WG"));
+        out.heightmap = name == "WORLD_SURFACE" || name == "WORLD_SURFACE_WG" ? FeatureWorld::WorldSurface
+                       : name == "MOTION_BLOCKING" ? FeatureWorld::MotionBlocking : FeatureWorld::OceanFloor;
+        out.relMin = intOf(j, "min", 0);
+        out.relMax = intOf(j, "max", 0);
+        if (!j.contains("min")) out.relMin = -1000000;
+        if (!j.contains("max")) out.relMax = 1000000;
+    } else if (type == "minecraft:noise_threshold_count") {
+        out.kind = Modifier::Kind::NoiseThresholdCount;
+        out.noiseLevel = doubleOf(j, "noise_level", 0.0);
+        out.belowNoise = intOf(j, "below_noise", 0);
+        out.aboveNoise = intOf(j, "above_noise", 0);
+    } else if (type == "minecraft:noise_based_count") {
+        out.kind = Modifier::Kind::NoiseBasedCount;
+        out.noiseToCountRatio = intOf(j, "noise_to_count_ratio", 0);
+        out.noiseFactor = doubleOf(j, "noise_factor", 1.0);
+        out.noiseOffset = doubleOf(j, "noise_offset", 0.0);
+    } else if (type == "minecraft:count_on_every_layer") {
+        out.kind = Modifier::Kind::CountOnEveryLayer;
+        const auto count = j.find("count");
+        if (count != j.end()) out.count = parseIntProvider(*count);
+    } else if (type == "minecraft:environment_scan") {
+        // (the cave features that use it — glow lichen, cave vines, dripstone — are not decorated by this port yet; the
+        // placement is refused so a probe names them instead of putting them in the wrong place)
+        out.kind = Modifier::Kind::Unsupported;
+    } else if (type == "minecraft:random_chance") {
+        out.kind = Modifier::Kind::RandomChance;
+        out.chanceFraction = floatOf(j, "chance", 0.0f);
+    } else if (type == "minecraft:randomly_selected") {
+        out.kind = Modifier::Kind::RandomlySelected;
+        const auto list = j.find("placements");
+        if (list != j.end() && list->is_array()) {
+            for (const auto& m : *list) out.selected.push_back(parseModifier(m));
+        }
+    } else if (type == "minecraft:fixed_placement") {
+        out.kind = Modifier::Kind::FixedPlacement;
+    } else {
+        out.kind = Modifier::Kind::Unsupported;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The random
+
+std::int32_t DecorationRandom::next(int bits) { return static_cast<std::int32_t>(static_cast<std::uint64_t>(source_.nextLong()) >> (64 - bits)); }
+
+std::int32_t DecorationRandom::nextInt() { return next(32); }
+
+std::int32_t DecorationRandom::nextInt(std::int32_t bound) {
+    if (bound <= 0) return 0;
+    if ((bound & -bound) == bound) return static_cast<std::int32_t>((static_cast<std::int64_t>(bound) * static_cast<std::int64_t>(next(31))) >> 31);
+    std::int32_t bits;
+    std::int32_t value;
+    do {
+        bits = next(31);
+        value = bits % bound;
+    } while (static_cast<std::int32_t>(static_cast<std::uint32_t>(bits) - static_cast<std::uint32_t>(value) + static_cast<std::uint32_t>(bound - 1)) < 0);
+    return value;
+}
+
+bool DecorationRandom::nextBoolean() { return next(1) != 0; }
+
+float DecorationRandom::nextFloat() { return static_cast<float>(next(24)) * 5.9604645E-8f; }
+
+double DecorationRandom::nextDouble() {
+    const std::int64_t a = next(26);
+    const std::int64_t b = next(27);
+    return static_cast<double>((static_cast<std::uint64_t>(a) << 27) + static_cast<std::uint64_t>(b)) * 1.1102230246251565E-16;
+}
+
+std::int64_t DecorationRandom::setDecorationSeed(std::int64_t levelSeed, int minBlockX, int minBlockZ) {
+    setSeed(levelSeed);
+    const std::int64_t i = nextLong() | 1L;
+    const std::int64_t j = nextLong() | 1L;
+    const std::int64_t k = (static_cast<std::int64_t>(minBlockX) * i + static_cast<std::int64_t>(minBlockZ) * j) ^ levelSeed;
+    setSeed(k);
+    return k;
+}
+
+void DecorationRandom::setFeatureSeed(std::int64_t decorationSeed, int index, int step) {
+    setSeed(decorationSeed + static_cast<std::int64_t>(index) + static_cast<std::int64_t>(10000 * step));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The providers
+
+int IntProvider::sample(DecorationRandom& random) const {
+    switch (kind) {
+        case Kind::Constant: return min;
+        case Kind::Uniform: return betweenInclusive(random, min, max);
+        case Kind::BiasedToBottom: return min + random.nextInt(random.nextInt(max - min + 1) + 1);
+        case Kind::Trapezoid:
+            if (plateau == 0 && max == -min) return random.nextInt(max + 1) - random.nextInt(max + 1);
+            {
+                const int span = max - min;
+                if (plateau == span) return betweenInclusive(random, min, max);
+                const int low = (span - plateau) / 2;
+                const int high = span - low;
+                return min + betweenInclusive(random, 0, high) + betweenInclusive(random, 0, low);
+            }
+        case Kind::Clamped: {
+            if (weighted.empty()) return min;
+            return std::clamp(weighted[0].first, min, max);
+        }
+        case Kind::Weighted: {
+            if (weighted.empty()) return 0;
+            int total = 0;
+            for (const auto& [value, weight] : weighted) {
+                (void)value;
+                total += weight;
+            }
+            int pick = random.nextInt(total);
+            for (const auto& [value, weight] : weighted) {
+                pick -= weight;
+                if (pick < 0) return value;
+            }
+            return weighted.back().first;
+        }
+    }
+    return 0;
+}
+
+double IntProvider::mean() const {
+    switch (kind) {
+        case Kind::Constant: return static_cast<double>(min);
+        case Kind::Uniform: return 0.5 * static_cast<double>(min + max);
+        case Kind::BiasedToBottom: {
+            // E[min + nextInt(nextInt(n) + 1)] with n = max - min + 1: the second draw is uniform on 0..k, so E = (n+1)/4.
+            const double n = static_cast<double>(max - min + 1);
+            return static_cast<double>(min) + (n - 1.0) * 0.25 + 0.25;
+        }
+        case Kind::Trapezoid: return 0.5 * static_cast<double>(min + max);
+        case Kind::Clamped: {
+            if (weighted.empty()) return static_cast<double>(min);
+            return static_cast<double>(std::clamp(weighted[0].first, min, max));
+        }
+        case Kind::Weighted: {
+            double total = 0.0, sum = 0.0;
+            for (const auto& [value, weight] : weighted) {
+                total += static_cast<double>(weight);
+                sum += static_cast<double>(value) * static_cast<double>(weight);
+            }
+            return total > 0.0 ? sum / total : 0.0;
+        }
+    }
+    return 0.0;
+}
+
+int HeightProvider::sample(DecorationRandom& random) const {
+    switch (kind) {
+        case Kind::Constant: return min;
+        case Kind::Uniform: return betweenInclusive(random, min, max);
+        case Kind::VeryBiasedToBottom: return min + random.nextInt(random.nextInt(max - min + 1) + 1);
+        case Kind::Trapezoid: {
+            const int span = max - min;
+            const int low = span / 2;
+            const int high = span - low;
+            return min + betweenInclusive(random, 0, high) + betweenInclusive(random, 0, low);
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The world of one chunk
+
+FeatureWorld::FeatureWorld(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, const worldgen::OverworldGenerator& generator,
+                           const BlockRegistry& registry)
+    : blocks_(static_cast<std::size_t>(kWorldHeight) * 256, Block::Air), chunkX_(chunkX), chunkZ_(chunkZ), generator_(generator), registry_(registry) {
+    for (int y = kMinY; y < kMaxY; ++y) {
+        for (int z = 0; z < 16; ++z) {
+            for (int x = 0; x < 16; ++x) blocks_[static_cast<std::size_t>(index(x, y, z))] = chunk.at(x, y, z);
+        }
+    }
+    for (int z = 0; z < 16; ++z) {
+        for (int x = 0; x < 16; ++x) {
+            const std::size_t col = static_cast<std::size_t>(z * 16 + x);
+            heights_[0 * 256 + col] = extras.heightmaps.worldSurface[static_cast<std::size_t>(x + 16 * z)];
+            heights_[1 * 256 + col] = extras.heightmaps.oceanFloor[static_cast<std::size_t>(x + 16 * z)];
+            heights_[2 * 256 + col] = extras.heightmaps.motionBlocking[static_cast<std::size_t>(x + 16 * z)];
+            heightKnown_[0 * 256 + col] = heightKnown_[1 * 256 + col] = heightKnown_[2 * 256 + col] = true;
+            heightKnown_[3 * 256 + col] = false;  // (MOTION_BLOCKING_NO_LEAVES: made on first use)
+        }
+    }
+}
+
+bool FeatureWorld::inside(int x, int z) const { return (x >> 4) == chunkX_ && (z >> 4) == chunkZ_; }
+
+Block FeatureWorld::get(int x, int y, int z) const {
+    if (y < kMinY || y >= kMaxY) return Block::Air;
+    if (!inside(x, z)) return Block::Air;
+    return blocks_[static_cast<std::size_t>(index(x & 15, y, z & 15))];
+}
+
+bool FeatureWorld::counts(int kind, Block block, int y) const {
+    (void)y;
+    const StateInfo& info = registry_.state(block);
+    switch (kind) {
+        case WorldSurface: return !info.has(kStateAir);
+        case OceanFloor: return info.has(kStateFullCollision) && !info.has(kStateLiquid);
+        case MotionBlocking: return info.has(kStateFullCollision) || info.has(kStateLiquid);
+        default: {
+            if (!(info.has(kStateFullCollision) || info.has(kStateLiquid))) return false;
+            return !endsWith(registry_.type(block).name, "_leaves");
+        }
+    }
+}
+
+void FeatureWorld::setHeight(int x, int z, int y) {
+    const std::size_t col = static_cast<std::size_t>((z & 15) * 16 + (x & 15));
+    for (int kind = 0; kind < 4; ++kind) {
+        if (!heightKnown_[static_cast<std::size_t>(kind * 256 + col)]) continue;
+        std::int16_t& h = heights_[static_cast<std::size_t>(kind * 256 + col)];
+        const bool countsHere = counts(kind, blocks_[static_cast<std::size_t>(index(x & 15, y, z & 15))], y);
+        if (countsHere) {
+            if (y + 1 > h) h = static_cast<std::int16_t>(y + 1);
+        } else if (y + 1 == h) {
+            int scan = y - 1;
+            while (scan >= kMinY) {
+                if (counts(kind, blocks_[static_cast<std::size_t>(index(x & 15, scan, z & 15))], scan)) break;
+                --scan;
+            }
+            h = static_cast<std::int16_t>(scan + 1);
+        }
+    }
+}
+
+void FeatureWorld::set(int x, int y, int z, Block block) {
+    if (y < kMinY || y >= kMaxY || !inside(x, z)) return;
+    const std::size_t i = static_cast<std::size_t>(index(x & 15, y, z & 15));
+    if (blocks_[i] == block) return;
+    blocks_[i] = block;
+    ++changes_;
+    touched_[static_cast<std::size_t>(sectionOf(y))] = true;
+    setHeight(x, z, y);
+}
+
+int FeatureWorld::height(int kind, int x, int z) const {
+    if (!inside(x, z)) {
+        // A neighbouring column: the generator's own estimate of the highest solid terrain block (it knows no plants and no
+        // water, which is what a heightmap placement means on the surface anyway).
+        return generator_.surfaceHeightAt(x, z) + 1;
+    }
+    const std::size_t col = static_cast<std::size_t>((z & 15) * 16 + (x & 15));
+    if (!heightKnown_[static_cast<std::size_t>(kind * 256 + col)]) {
+        int scan = kMaxY - 1;
+        while (scan >= kMinY) {
+            if (counts(kind, blocks_[static_cast<std::size_t>(index(x & 15, scan, z & 15))], scan)) break;
+            --scan;
+        }
+        heights_[static_cast<std::size_t>(kind * 256 + col)] = static_cast<std::int16_t>(scan + 1);
+        heightKnown_[static_cast<std::size_t>(kind * 256 + col)] = true;
+    }
+    return heights_[static_cast<std::size_t>(kind * 256 + col)];
+}
+
+worldgen::BiomeId FeatureWorld::biomeAt(int x, int y, int z) const { return generator_.biomeAt(x, y, z); }
+
+void FeatureWorld::writeBack(Chunk& chunk) {
+    for (int sy = 0; sy < kSectionCount; ++sy) {
+        if (!touched_[static_cast<std::size_t>(sy)]) continue;
+        SectionBuilder builder;
+        builder.load(chunk.sections[static_cast<std::size_t>(sy)]);
+        const int y0 = kMinY + sy * 16;
+        for (int ly = 0; ly < 16; ++ly) {
+            for (int z = 0; z < 16; ++z) {
+                for (int x = 0; x < 16; ++x) {
+                    const Block block = blocks_[static_cast<std::size_t>(index(x, y0 + ly, z))];
+                    if (builder.get(x, ly, z) != block) builder.set(x, ly, z, block);
+                }
+            }
+        }
+        chunk.sections[static_cast<std::size_t>(sy)] = builder.build();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The placement
+
+namespace {
+
+struct Pos {
+    int x, y, z;
+};
+
+// PlacementModifier emission for one position (the same draws, in the same order, as the game's modify()).
+void emit(Context& context, const Modifier& modifier, Pos pos, std::vector<Pos>& out) {
+    switch (modifier.kind) {
+        case Modifier::Kind::Count: {
+            const int count = modifier.count.sample(context.random);
+            static const bool traceCount = std::getenv("FALCON_FEATURE_COUNT_TRACE") != nullptr;
+            if (traceCount && !context.nearOnly) std::fprintf(stderr, "[count] %s -> %d\n", context.placed ? context.placed->id.c_str() : "?", count);
+            for (int i = 0; i < count; ++i) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::RarityFilter:
+            if (context.random.nextFloat() < 1.0f / static_cast<float>(modifier.chance)) out.push_back(pos);
+            break;
+        case Modifier::Kind::InSquare:
+            out.push_back({context.random.nextInt(16) + pos.x, pos.y, context.random.nextInt(16) + pos.z});
+            break;
+        case Modifier::Kind::Heightmap: {
+            const int height = context.world.height(modifier.heightmap, pos.x, pos.z);
+            static const bool traceHeight = std::getenv("FALCON_FEATURE_TRACE") != nullptr;
+            if (traceHeight && !context.nearOnly) {
+                std::fprintf(stderr, "[height] kind %d at %d,%d -> %d (%s)\n", modifier.heightmap, pos.x, pos.z, height,
+                             context.registry.describe(context.world.get(pos.x, height - 1, pos.z)).c_str());
+            }
+            if (height > kMinY) out.push_back({pos.x, height, pos.z});
+            break;
+        }
+        case Modifier::Kind::HeightRange:
+            out.push_back({pos.x, modifier.height.sample(context.random), pos.z});
+            break;
+        case Modifier::Kind::Offset:
+            out.push_back({pos.x + modifier.offX.sample(context.random), pos.y + modifier.offY.sample(context.random), pos.z + modifier.offZ.sample(context.random)});
+            break;
+        case Modifier::Kind::BlockPredicate: {
+            const bool passes = testPredicate(modifier.predicate, context, pos.x, pos.y, pos.z);
+            static const bool tracePredicate = std::getenv("FALCON_FEATURE_TRACE") != nullptr;
+            if (tracePredicate && !context.nearOnly && !passes) {
+                std::fprintf(stderr, "[predicate] kind %d tag %s at %d,%d,%d -> %s\n", static_cast<int>(modifier.predicate.kind), modifier.predicate.tag.c_str(), pos.x,
+                             pos.y, pos.z, context.registry.describe(context.world.get(pos.x, pos.y, pos.z)).c_str());
+            }
+            if (passes) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::Biome: {
+            if (context.placedIndex < 0) {
+                out.push_back(pos);
+                break;
+            }
+            const bool pass = context.features.biomeHas(static_cast<std::size_t>(context.placedIndex), context.world.biomeAt(pos.x, pos.y, pos.z));
+            static const bool traceBiome = std::getenv("FALCON_FEATURE_BIOME_TRACE") != nullptr;
+            if (traceBiome && !context.nearOnly) {
+                std::fprintf(stderr, "[biome] %s at %d,%d,%d -> %s %s\n", context.placed->id.c_str(), pos.x, pos.y, pos.z,
+                             context.generator.biomes().name(context.world.biomeAt(pos.x, pos.y, pos.z)).c_str(), pass ? "pass" : "-");
+            }
+            if (pass) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::SurfaceWaterDepth: {
+            const int floor = context.world.height(FeatureWorld::OceanFloor, pos.x, pos.z);
+            const int surface = context.world.height(FeatureWorld::WorldSurface, pos.x, pos.z);
+            if (surface - floor <= modifier.maxWaterDepth) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::SurfaceRelative: {
+            const int height = context.world.height(modifier.heightmap, pos.x, pos.z);
+            if (height + modifier.relMin <= pos.y && pos.y <= height + modifier.relMax) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::NoiseThresholdCount: {
+            const double noise = worldgen::BiomeTemperatureNoise::instance().biomeInfo(static_cast<double>(pos.x) / 200.0, static_cast<double>(pos.z) / 200.0);
+            const int count = noise < modifier.noiseLevel ? modifier.belowNoise : modifier.aboveNoise;
+            for (int i = 0; i < count; ++i) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::NoiseBasedCount: {
+            const double noise = worldgen::BiomeTemperatureNoise::instance().biomeInfo(static_cast<double>(pos.x) / modifier.noiseFactor,
+                                                                                       static_cast<double>(pos.z) / modifier.noiseFactor);
+            const int count = static_cast<int>(std::ceil((noise + modifier.noiseOffset) * static_cast<double>(modifier.noiseToCountRatio)));
+            for (int i = 0; i < count; ++i) out.push_back(pos);
+            break;
+        }
+        case Modifier::Kind::CountOnEveryLayer: {
+            bool placedSomething = true;
+            for (int layer = 0; placedSomething; ++layer) {
+                placedSomething = false;
+                const int count = modifier.count.sample(context.random);
+                for (int i = 0; i < count; ++i) {
+                    const int x = context.random.nextInt(16) + pos.x;
+                    const int z = context.random.nextInt(16) + pos.z;
+                    const int start = context.world.height(FeatureWorld::MotionBlocking, x, z);
+                    // CountOnEveryLayerPlacement.findOnGroundYPosition
+                    int state = context.world.get(x, start, z) == Block::Air ? 0 : 1;  // (0 = empty)
+                    int belowY = start;
+                    int ground = -1;
+                    int found = 0;
+                    bool hit = false;
+                    for (int y = start; y >= kMinY + 1; --y) {
+                        belowY = y - 1;
+                        const Block below = context.world.get(x, belowY, z);
+                        const bool belowEmpty = context.registry.isAir(below);
+                        if (!belowEmpty && state == 0 && context.registry.type(below).name != "bedrock") {
+                            if (found == layer) {
+                                ground = belowY + 1;
+                                hit = true;
+                                break;
+                            }
+                            ++found;
+                        }
+                        state = belowEmpty ? 0 : 1;
+                    }
+                    if (hit) {
+                        out.push_back({x, ground, z});
+                        placedSomething = true;
+                    }
+                }
+            }
+            break;
+        }
+        case Modifier::Kind::RandomChance:
+            if (context.random.nextFloat() < modifier.chanceFraction) out.push_back(pos);
+            break;
+        case Modifier::Kind::EnvironmentScan:
+        case Modifier::Kind::FixedPlacement:
+        case Modifier::Kind::Unsupported:
+            break;
+        case Modifier::Kind::RandomlySelected:
+            if (!modifier.selected.empty()) {
+                const std::size_t pick = static_cast<std::size_t>(context.random.nextInt(static_cast<std::int32_t>(modifier.selected.size())));
+                emit(context, modifier.selected[pick], pos, out);
+            }
+            break;
+    }
+}
+
+}  // namespace
+
+bool placeFeatureJson(Context& context, const nlohmann::json& feature, int x, int y, int z) {
+    if (feature.is_string()) {
+        // A name here is either a placed feature (a selector's entry) or the configured feature of an inline placed
+        // feature (`{"feature": "minecraft:oak_bees_005", "placement": []}`, which is how the data points at a tree
+        // without a placed feature of its own).
+        const std::string id = withNamespace(feature.get<std::string>());
+        if (context.features.indexOf(id) >= 0) return context.features.placeByName(id, context, x, y, z);
+        const ConfiguredFeature* configured = context.features.findConfigured(id);
+        return configured != nullptr && placeConfigured(context, *configured, x, y, z);
+    }
+    if (!feature.is_object()) return false;
+    const std::string type = feature.value("type", std::string());
+    if (type.empty()) return false;
+    return placeConfiguredType(context, type, feature, x, y, z);
+}
+
+bool placeInline(Context& context, const nlohmann::json& entry, int x, int y, int z) {
+    // A placed feature written inside a selector: an id (which brings its own placement along) or {feature, placement},
+    // placed from the position the enclosing feature reached (and with the same random continuing).
+    if (entry.is_string()) return placeFeatureJson(context, entry, x, y, z);
+    if (!entry.is_object()) return false;
+    const nlohmann::json* feature = nullptr;
+    std::vector<Modifier> placement;
+    const auto named = entry.find("feature");
+    if (named != entry.end()) {
+        feature = &*named;
+        const auto list = entry.find("placement");
+        if (list != entry.end() && list->is_array()) {
+            for (const auto& m : *list) placement.push_back(parseModifier(m));
+        }
+    } else if (entry.contains("type")) {
+        feature = &entry;
+    }
+    if (feature == nullptr) return false;
+    bool any = false;
+    int calls = 0;
+    std::function<void(std::size_t, Pos)> run = [&](std::size_t index, Pos pos) {
+        if (index >= placement.size()) {
+            if (!context.nearTarget(pos.x, pos.z)) return;
+            ++calls;
+            const bool placed = placeFeatureJson(context, *feature, pos.x, pos.y, pos.z);
+            static const bool traceInline = std::getenv("FALCON_FEATURE_TRACE") != nullptr;
+            if (traceInline && !context.nearOnly) {
+                std::fprintf(stderr, "[inline] %s at %d,%d,%d -> %s\n", feature->is_string() ? feature->get<std::string>().c_str() : "<inline>", pos.x, pos.y, pos.z,
+                             placed ? "placed" : "-");
+            }
+            if (placed) any = true;
+            return;
+        }
+        std::vector<Pos> next;
+        emit(context, placement[index], pos, next);
+        for (const Pos& p : next) run(index + 1, p);
+    };
+    run(0, {x, y, z});
+    (void)calls;
+    return any;
+}
+
+}  // namespace features
+
+// ---------------------------------------------------------------------------------------------------------------
+// The table
+
+namespace features {
+
+void resolvePredicateStates(BlockPredicate& predicate, const BlockRegistry& registry) {
+    if (predicate.kind == BlockPredicate::Kind::WouldSurvive && !predicate.tag.empty()) {
+        predicate.state = registry.parse(predicate.tag).value_or(Block::Air);
+    } else if (predicate.kind == BlockPredicate::Kind::MatchingBlocks && !predicate.tag.empty()) {
+        const std::string name = predicate.tag;
+        predicate.blocks.clear();
+        if (!name.empty() && name[0] == '#') {
+            // (a tag of blocks: kept by name, tested through BlockTags)
+            predicate.kind = BlockPredicate::Kind::MatchingBlockTag;
+            predicate.tag = name;
+        } else {
+            if (const auto block = registry.parse(withNamespace(name))) predicate.blocks.push_back(*block);
+        }
+        predicate.tag.clear();
+    }
+    for (auto& child : predicate.children) resolvePredicateStates(child, registry);
+}
+
+}  // namespace features
+}  // namespace falcon
+
+namespace falcon {
+
+namespace fs = std::filesystem;
+
+namespace features {
+namespace {
+
+bool configuredTypeSupported(const std::string& type) {
+    static const std::set<std::string> kDone = {
+        "minecraft:tree", "minecraft:random_selector", "minecraft:weighted_random_selector", "minecraft:simple_random_selector",
+        "minecraft:random_boolean_selector", "minecraft:sequence", "minecraft:simple_block", "minecraft:block_column", "minecraft:block_pile",
+        "minecraft:block_blob", "minecraft:disk", "minecraft:freeze_top_layer", "minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom",
+        "minecraft:bamboo", "minecraft:spring_feature", "minecraft:root_system", "minecraft:no_op"};
+    return kDone.count(type) != 0;
+}
+
+std::string stem(const fs::path& p) { return p.stem().string(); }
+
+// The ids a HolderSet of placed features names: a plain id, a list of ids, or "#tag".
+void appendPlacedIds(const nlohmann::json& entry, const fs::path& tagDir, std::vector<std::string>& out, int depth) {
+    if (depth > 3) return;
+    if (entry.is_string()) {
+        std::string id = entry.get<std::string>();
+        if (!id.empty() && id[0] == '#') {
+            const auto doc = readJson(tagDir / (withoutNamespace(id) + ".json"));
+            if (!doc) return;
+            const auto values = doc->find("values");
+            if (values == doc->end() || !values->is_array()) return;
+            for (const auto& v : *values) appendPlacedIds(v, tagDir, out, depth + 1);
+            return;
+        }
+        out.push_back(withNamespace(id));
+        return;
+    }
+    if (entry.is_array()) {
+        for (const auto& e : entry) appendPlacedIds(e, tagDir, out, depth + 1);
+        return;
+    }
+    if (entry.is_object()) {
+        // (the inline {feature, placement} form: the feature it names)
+        const auto feature = entry.find("feature");
+        if (feature != entry.end()) appendPlacedIds(*feature, tagDir, out, depth + 1);
+    }
+}
+
+}  // namespace
+
+// FeatureSorter.buildFeaturesPerStep: the game sorts every placed feature of every step so that one feature always comes
+// after the features that precede it in a biome's list; that sorted position is the `index` setFeatureSeed uses. A depth
+// first search over the "comes before" edges, starting at the vertices in (first-seen id, index in the biome's list) order.
+void sortFeatures(Features::Impl& impl, const std::vector<std::vector<std::vector<int>>>& biomeStepLists, std::size_t biomeCount) {
+    (void)biomeCount;
+    std::unordered_map<int, int> idOf;  // placed index -> first-seen id
+    int nextId = 0;
+    using Key = std::pair<int, int>;    // (id, spawn index) — the comparator the game uses
+    struct Data {
+        Key key;
+        int placed;
+        int step;
+    };
+    std::map<std::pair<int, int>, std::set<std::pair<int, int>>> edges;
+    std::map<std::pair<int, int>, Data> nodes;
+    for (const auto& steps : biomeStepLists) {
+        std::vector<Data> list;
+        for (std::size_t step = 0; step < steps.size(); ++step) {
+            for (int placedIndex : steps[step]) {
+                const auto [it, inserted] = idOf.emplace(placedIndex, nextId);
+                if (inserted) ++nextId;
+                Data data{{it->second, static_cast<int>(step)}, placedIndex, static_cast<int>(step)};
+                list.push_back(data);
+                nodes[data.key] = data;
+            }
+        }
+        for (std::size_t i = 0; i + 1 < list.size(); ++i) edges[list[i].key].insert(list[i + 1].key);
+    }
+    std::vector<Data> sorted;
+    std::set<Key> visiting, done;
+    std::function<void(const Key&)> visit = [&](const Key& key) {
+        if (done.count(key) != 0) return;
+        visiting.insert(key);
+        const auto it = edges.find(key);
+        if (it != edges.end()) {
+            for (const Key& next : it->second) {
+                if (visiting.count(next) != 0) continue;  // (a cycle: the game's data has none; stop instead of crashing)
+                visit(next);
+            }
+        }
+        visiting.erase(key);
+        done.insert(key);
+        sorted.push_back(nodes[key]);
+    };
+    for (const auto& [key, data] : nodes) {
+        (void)data;
+        visit(key);
+    }
+    // The depth first search adds a feature after the features it must follow, so the game reverses the list (a feature
+    // is placed before the ones that come after it in a biome's list). The order of a step IS this list: a patch of
+    // grass before the trees would put a plant on every column, and every tree after it would fail the water filter.
+    std::reverse(sorted.begin(), sorted.end());
+    impl.stepFeatures.assign(Features::kSteps, {});
+    impl.stepIndex.assign(Features::kSteps, {});
+    for (const Data& data : sorted) {
+        if (data.step < 0 || data.step >= Features::kSteps) continue;
+        impl.stepIndex[static_cast<std::size_t>(data.step)][data.placed] = static_cast<std::int32_t>(impl.stepFeatures[static_cast<std::size_t>(data.step)].size());
+        impl.stepFeatures[static_cast<std::size_t>(data.step)].push_back(data.placed);
+    }
+}
+
+}  // namespace features
+
+std::shared_ptr<const Features> Features::load(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry,
+                                              const std::filesystem::path& dataRoot, std::string& error) {
+    auto impl = std::make_unique<Impl>();
+    impl->generator = &generator;
+    impl->registry = &registry;
+    std::filesystem::path root = dataRoot;
+    if (root.empty()) {
+        const auto state = generator.router().randomState();
+        if (state) root = state->worldgenDir().parent_path().parent_path().parent_path();
+    }
+    impl->dataRoot = root;
+    const std::filesystem::path worldgen = root / "data" / "minecraft" / "worldgen";
+    if (!std::filesystem::exists(worldgen / "feature")) {
+        error = "the game's feature data is not in " + worldgen.string();
+        return nullptr;
+    }
+    // The block behaviours and tags the predicates read (the game's own canSurvive for would_survive).
+    std::string supportError;
+    impl->support = BlockSupport::loadFromGameData(root, registry, supportError);
+    if (!impl->support) {
+        error = "block behaviours: " + supportError;
+        return nullptr;
+    }
+    impl->tags = std::make_shared<const BlockTags>(root / "data" / "minecraft" / "tags" / "block", registry);
+
+    // Configured features.
+    std::unordered_map<std::string, int> configuredByName;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(worldgen / "feature", ec)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
+        const auto doc = features::readJson(entry.path());
+        if (!doc) continue;
+        features::ConfiguredFeature configured;
+        configured.id = "minecraft:" + features::stem(entry.path());
+        configured.type = doc->value("type", std::string());
+        configured.doc = std::make_shared<const nlohmann::json>(*doc);
+        configured.supported = features::configuredTypeSupported(configured.type);
+        configuredByName[configured.id] = static_cast<int>(impl->configured.size());
+        impl->configured.push_back(std::move(configured));
+    }
+    // Placed features.
+    std::unordered_map<std::string, int> placedByName;
+    for (const auto& entry : std::filesystem::directory_iterator(worldgen / "placed_feature", ec)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
+        const auto doc = features::readJson(entry.path());
+        if (!doc) continue;
+        features::PlacedFeature placed;
+        placed.id = "minecraft:" + features::stem(entry.path());
+        const std::string featureId = doc->value("feature", std::string());
+        const auto it = configuredByName.find(features::withNamespace(featureId));
+        if (it == configuredByName.end()) continue;
+        placed.configured = it->second;
+        const auto placement = doc->find("placement");
+        if (placement != doc->end() && placement->is_array()) {
+            for (const auto& m : *placement) {
+                features::Modifier modifier = features::parseModifier(m);
+                if (modifier.kind == features::Modifier::Kind::Unsupported) placed.supported = false;
+                features::resolvePredicateStates(modifier.predicate, registry);
+                for (auto& inner : modifier.selected) features::resolvePredicateStates(inner.predicate, registry);
+                placed.placement.push_back(modifier);
+            }
+        }
+        if (!impl->configured[static_cast<std::size_t>(placed.configured)].supported) placed.supported = false;
+        placedByName[placed.id] = static_cast<int>(impl->placed.size());
+        impl->placedNames.push_back(placed.id);
+        if (!placed.supported) impl->unsupportedNames.push_back(placed.id);
+        impl->placed.push_back(std::move(placed));
+    }
+    // The biome lists, in the order the biome source can produce them (FeatureSorter's ids depend on it).
+    std::vector<worldgen::BiomeId> order;
+    for (std::size_t i = 0; i < generator.biomeSource().parameters().biomes.size(); ++i) {
+        const worldgen::BiomeId id = generator.biomeSource().parameters().biomes[i];
+        if (id != worldgen::kNoBiome && std::find(order.begin(), order.end(), id) == order.end()) order.push_back(id);
+    }
+    if (order.empty()) {
+        for (std::size_t i = 0; i < generator.biomes().size(); ++i) order.push_back(static_cast<worldgen::BiomeId>(i));
+    }
+    const std::filesystem::path placedTagDir = root / "data" / "minecraft" / "tags" / "worldgen" / "placed_feature";
+    impl->biomeSteps.assign(generator.biomes().size() * static_cast<std::size_t>(kSteps), Impl::BiomeStep{});
+    impl->biomeHasFeature.assign(impl->placed.size(), std::vector<std::uint8_t>(generator.biomes().size(), 0));
+    std::vector<std::vector<std::vector<int>>> biomeStepLists;
+    for (worldgen::BiomeId biome : order) {
+        const std::string name = features::withoutNamespace(generator.biomes().name(biome));
+        const auto doc = features::readJson(worldgen / "biome" / (name + ".json"));
+        if (!doc) continue;
+        // The biome's generation settings: one list per decoration step. 26.3 writes `features` as an array of eleven
+        // lists (older data keyed them "0".."10"); both are read.
+        const auto list = doc->find("features");
+        if (list == doc->end()) continue;
+        std::vector<std::vector<int>> steps(static_cast<std::size_t>(kSteps));
+        for (int step = 0; step < kSteps; ++step) {
+            const nlohmann::json* stepList = nullptr;
+            if (list->is_array()) {
+                if (static_cast<std::size_t>(step) < list->size()) stepList = &(*list)[static_cast<std::size_t>(step)];
+            } else if (list->is_object()) {
+                const auto entry = list->find(std::to_string(step));
+                if (entry != list->end()) stepList = &*entry;
+            }
+            if (stepList == nullptr || !stepList->is_array()) continue;
+            for (const auto& holderSet : *stepList) {
+                std::vector<std::string> ids;
+                features::appendPlacedIds(holderSet, placedTagDir, ids, 0);
+                for (const std::string& id : ids) {
+                    const auto placed = placedByName.find(id);
+                    if (placed == placedByName.end()) continue;
+                    steps[static_cast<std::size_t>(step)].push_back(placed->second);
+                    impl->biomeHasFeature[static_cast<std::size_t>(placed->second)][biome] = 1;
+                }
+            }
+        }
+        // The biome's own ranges into the flat list.
+        for (int step = 0; step < kSteps; ++step) {
+            Impl::BiomeStep& out = impl->biomeSteps[static_cast<std::size_t>(biome) * static_cast<std::size_t>(kSteps) + static_cast<std::size_t>(step)];
+            out.first = static_cast<std::uint32_t>(impl->biomeFeatures.size());
+            out.count = static_cast<std::uint32_t>(steps[static_cast<std::size_t>(step)].size());
+            for (int placedIndex : steps[static_cast<std::size_t>(step)]) impl->biomeFeatures.push_back(placedIndex);
+        }
+        biomeStepLists.push_back(std::move(steps));
+    }
+    features::sortFeatures(*impl, biomeStepLists, order.size());
+    impl->treeFacts.assign(generator.biomes().size(), Impl::TreeFact{});
+    return std::shared_ptr<const Features>(new Features(std::move(impl)));
+}
+
+Features::Features(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+Features::~Features() = default;
+
+const std::vector<std::string>& Features::placedFeatureNames() const { return impl_->placedNames; }
+const std::vector<std::string>& Features::unsupportedFeatureNames() const { return impl_->unsupportedNames; }
+
+void Features::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report) const {
+    const Impl& impl = *impl_;
+    features::FeatureWorld world(chunk, chunkX, chunkZ, extras, *impl.generator, *impl.registry);
+    // (the neighbour pass is what keeps a tree of the next chunk from being cut off at the border; it can be turned off
+    // to measure what it costs)
+    bool border = true;
+    if (const char* env = std::getenv("FALCON_FEATURE_BORDER")) border = std::atoi(env) != 0;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if ((dx != 0 || dz != 0) && !border) continue;
+            const int cx = chunkX + dx, cz = chunkZ + dz;
+            const bool own = dx == 0 && dz == 0;
+            features::DecorationRandom random(0);  // (the initial seed is overwritten by setDecorationSeed below)
+            features::Context context{world, random, *impl.generator, *impl.registry, *impl.support, *impl.tags, impl};
+            context.nearOnly = !own;
+            context.targetX = chunkX * 16;
+            context.targetZ = chunkZ * 16;
+            const std::int64_t decorationSeed = random.setDecorationSeed(impl.generator->seed(), cx * 16, cz * 16);
+            // The biomes whose features this chunk asks for: its own 3 x 3 neighbourhood's (the game collects every biome
+            // of the 3 x 3 chunks and filters each position by the biome there). This chunk's own cells are exact; a
+            // neighbour's come from the biome at its middle, which is the small approximation this port makes.
+            std::vector<worldgen::BiomeId> biomes;
+            if (own) {
+                for (const std::uint8_t id : extras.biomes.ids) {
+                    if (std::find(biomes.begin(), biomes.end(), static_cast<worldgen::BiomeId>(id)) == biomes.end()) biomes.push_back(static_cast<worldgen::BiomeId>(id));
+                }
+            } else {
+                const int midX = cx * 16 + 8, midZ = cz * 16 + 8;
+                const int surface = impl.generator->surfaceHeightAt(midX, midZ);
+                for (int y : {kMinY + 8, surface, surface + 40}) {
+                    const worldgen::BiomeId id = impl.generator->biomeAt(midX, y, midZ);
+                    if (std::find(biomes.begin(), biomes.end(), id) == biomes.end()) biomes.push_back(id);
+                }
+            }
+            for (int step = 0; step < kSteps; ++step) {
+                std::vector<std::int32_t> sortedPositions;
+                for (worldgen::BiomeId biome : biomes) {
+                    if (biome >= impl.generator->biomes().size()) continue;
+                    const Impl::BiomeStep& range = impl.biomeSteps[static_cast<std::size_t>(biome) * static_cast<std::size_t>(kSteps) + static_cast<std::size_t>(step)];
+                    for (std::uint32_t i = 0; i < range.count; ++i) {
+                        const std::int32_t placedIndex = impl.biomeFeatures[range.first + i];
+                        const auto& index = impl.stepIndex[static_cast<std::size_t>(step)];
+                        const auto it = index.find(placedIndex);
+                        if (it != index.end()) sortedPositions.push_back(it->second);
+                    }
+                }
+                std::sort(sortedPositions.begin(), sortedPositions.end());
+                sortedPositions.erase(std::unique(sortedPositions.begin(), sortedPositions.end()), sortedPositions.end());
+                if (report != nullptr && own) report->push_back(StepReport{step, static_cast<int>(sortedPositions.size()), 0});
+                for (const std::int32_t sortedPosition : sortedPositions) {
+                    const std::int32_t placedIndex = impl.stepFeatures[static_cast<std::size_t>(step)][static_cast<std::size_t>(sortedPosition)];
+                    if (static_cast<std::size_t>(placedIndex) >= impl.placed.size() || !impl.placed[static_cast<std::size_t>(placedIndex)].supported) continue;
+                    random.setFeatureSeed(decorationSeed, sortedPosition, step);
+                    const bool placed = impl.place(placedIndex, context, chunkX * 16, kMinY, chunkZ * 16);
+                    if (report != nullptr && own) report->back().placed += placed ? 1 : 0;
+                    // FALCON_FEATURE_TRACE=1: every placed feature of the chunk that is being decorated, and whether it
+                    // wrote anything. The line a disagreement with the game's decoration is read from first.
+                    static const bool trace = std::getenv("FALCON_FEATURE_TRACE") != nullptr;
+                    if (trace && own) {
+                        std::fprintf(stderr, "[features] chunk %d,%d step %2d index %3d %-42s %s\n", chunkX, chunkZ, step, sortedPosition,
+                                     impl.placed[static_cast<std::size_t>(placedIndex)].id.c_str(), placed ? "placed" : "-");
+                    }
+                }
+            }
+        }
+    }
+    world.writeBack(chunk);
+}
+
+bool Features::treeFacts(worldgen::BiomeId biome, int& kind, int kinds[3], float& perChunk) const {
+    const Impl& impl = *impl_;
+    if (biome >= impl.treeFacts.size() || biome >= impl.generator->biomes().size()) return false;
+    // What the biome's own feature lists say: the tree placed feature with the most trees a chunk (the data sends its
+    // trees through a random_selector, so the kinds come from the selector's features and the count from the placed
+    // feature's `count`).
+    double bestPerChunk = 0.0;
+    int bestKind = 0;
+    int bestKinds[3] = {0, 0, 0};
+    for (int step = 0; step < kSteps; ++step) {
+        const Impl::BiomeStep& range = impl.biomeSteps[static_cast<std::size_t>(biome) * static_cast<std::size_t>(kSteps) + static_cast<std::size_t>(step)];
+        for (std::uint32_t i = 0; i < range.count; ++i) {
+            const features::PlacedFeature& placed = impl.placed[static_cast<std::size_t>(impl.biomeFeatures[range.first + i])];
+            double count = 0.0;
+            for (const features::Modifier& modifier : placed.placement) {
+                if (modifier.kind == features::Modifier::Kind::Count) count = modifier.count.mean();
+            }
+            if (count <= bestPerChunk) continue;
+            // The kinds of the trees it names (through a selector, one level deep).
+            int found[3] = {0, 0, 0};
+            int foundCount = 0;
+            const auto collect = [&](const features::ConfiguredFeature& configured) {
+                const auto& doc = *configured.doc;
+                const auto read = [&](const std::string& id) {
+                    const auto it = std::find_if(impl.configured.begin(), impl.configured.end(), [&id](const features::ConfiguredFeature& c) { return c.id == id; });
+                    if (it == impl.configured.end() || foundCount >= 3) return;
+                    if (it->type == "minecraft:tree") {
+                        const auto provider = it->doc->find("trunk_provider");
+                        if (provider == it->doc->end()) return;
+                        const std::string name = provider->is_string() ? provider->get<std::string>() : provider->value("id", std::string());
+                        found[foundCount++] = features::treeKindOf(name);
+                    }
+                };
+                if (configured.type == "minecraft:tree") {
+                    read(configured.id);
+                    return;
+                }
+                if (configured.type == "minecraft:random_selector" || configured.type == "minecraft:weighted_random_selector" ||
+                    configured.type == "minecraft:simple_random_selector" || configured.type == "minecraft:sequence") {
+                    const auto features = doc.find("features");
+                    if (features != doc.end() && features->is_array()) {
+                        for (const auto& entry : *features) {
+                            if (entry.is_string()) read(features::withNamespace(entry.get<std::string>()));
+                            else if (entry.is_object()) {
+                                if (entry.contains("feature")) {
+                                    const auto& f = entry["feature"];
+                                    if (f.is_string()) read(features::withNamespace(f.get<std::string>()));
+                                    else if (f.is_object() && f.contains("feature") && f["feature"].is_string()) read(features::withNamespace(f["feature"].get<std::string>()));
+                                }
+                            }
+                        }
+                    }
+                    if (doc.contains("default")) {
+                        const auto& f = doc["default"];
+                        if (f.is_string()) read(features::withNamespace(f.get<std::string>()));
+                        else if (f.is_object() && f.contains("feature") && f["feature"].is_string()) read(features::withNamespace(f["feature"].get<std::string>()));
+                    }
+                }
+            };
+            collect(impl.configuredOf(placed));
+            if (foundCount == 0) continue;
+            bestPerChunk = count;
+            bestKind = found[0];
+            for (int k = 0; k < 3; ++k) bestKinds[k] = found[k];
+        }
+    }
+    if (bestKind == 0) return false;
+    kind = bestKind;
+    for (int k = 0; k < 3; ++k) kinds[k] = bestKinds[k];
+    perChunk = static_cast<float>(std::max(0.0, bestPerChunk));
+    return true;
+}
+
+namespace features {
+
+Block stateOf(const nlohmann::json& entry, const BlockRegistry& registry, DecorationRandom& random) {
+    return stateFromJson(entry, registry, random);
+}
+
+int treeKindOf(std::string_view blockName) {
+    std::string name(blockName);
+    if (name.rfind("minecraft:", 0) == 0) name.erase(0, 10);
+    if (name == "oak_log") return 1;
+    if (name == "birch_log") return 2;
+    if (name == "spruce_log") return 3;
+    if (name == "acacia_log") return 4;
+    if (name == "jungle_log") return 5;
+    if (name == "cherry_log") return 6;
+    if (name == "dark_oak_log" || name == "pale_oak_log") return 7;
+    // The trees the LODs have no kind for (mangrove, poplar) are drawn as the commonest broadleaf: their crowns are
+    // round and green, which is what a distant forest shows.
+    if (name == "mangrove_log" || name == "poplar_log") return 1;
+    return 0;
+}
+
+}  // namespace features
+
+}  // namespace falcon
+
+namespace falcon {
+// (the members of Features::Impl are written in the namespace of the class, with the model of features:: in reach)
+using namespace falcon::features;
+
+bool Features::Impl::place(int placedIndex, Context& context, int x, int y, int z) const {
+    if (placedIndex < 0 || static_cast<std::size_t>(placedIndex) >= placed.size()) return false;
+    const PlacedFeature& feature = placed[static_cast<std::size_t>(placedIndex)];
+    context.placed = &feature;
+    context.placedIndex = placedIndex;
+    const ConfiguredFeature& shape = configuredOf(feature);
+    if (!feature.supported || !shape.supported) return false;
+    const Pos origin{x, y, z};
+
+    bool any = false;
+    // FeaturePlacer.place: one modifier after the other, depth first, positions in the order they are emitted.
+    std::function<void(std::size_t, Pos)> run = [&](std::size_t index, Pos pos) {
+        if (index >= feature.placement.size()) {
+            if (!context.nearTarget(pos.x, pos.z)) return;
+            if (placeConfigured(context, shape, pos.x, pos.y, pos.z)) any = true;
+            return;
+        }
+        std::vector<Pos> next;
+        emit(context, feature.placement[index], pos, next);
+        for (const Pos& p : next) run(index + 1, p);
+    };
+    run(0, origin);
+    return any;
+}
+
+std::int32_t Features::Impl::indexOf(std::string_view id) const {
+    for (std::size_t i = 0; i < placed.size(); ++i) {
+        if (placed[i].id == id) return static_cast<std::int32_t>(i);
+    }
+    return -1;
+}
+
+bool Features::Impl::placeByName(std::string_view id, Context& context, int x, int y, int z) const {
+    const std::int32_t index = indexOf(id);
+    if (index < 0) return false;
+    return place(index, context, x, y, z);
+}
+
+
+}  // namespace falcon

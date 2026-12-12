@@ -1,0 +1,272 @@
+#pragma once
+
+// The data model behind world/features.hpp: the numbers and shapes the game's feature JSON carries, the decoration
+// random, and the per-chunk world the features read and write. Only features.cpp, feature_tree.cpp and feature_kinds.cpp
+// see this.
+
+#include "falcon/world/block_registry.hpp"
+#include "falcon/world/chunk.hpp"
+#include "falcon/world/features.hpp"
+#include "falcon/worldgen/random.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace falcon {
+class BlockSupport;
+class BlockTags;
+
+namespace features {
+
+// ---------------------------------------------------------------------------------------------------------------
+// WorldgenRandom over XoroshiroRandomSource: the game's decoration random. WorldgenRandom extends LegacyRandomSource and
+// only overrides next(int) (and setSeed), so every draw goes through the LEGACY formulas (next(31) % bound for
+// nextInt(bound), next(24) * 2^-24 for nextFloat ...) over the Xoroshiro bit stream. Using the Xoroshiro drawing rules
+// here instead would make every feature land somewhere else.
+class DecorationRandom {
+public:
+    explicit DecorationRandom(std::int64_t uniqueSeed) : source_(uniqueSeed) {}
+    void setSeed(std::int64_t seed) { source_.setSeed(seed); }
+    [[nodiscard]] std::int32_t nextInt();
+    [[nodiscard]] std::int32_t nextInt(std::int32_t bound);
+    [[nodiscard]] std::int64_t nextLong() { return source_.nextLong(); }
+    [[nodiscard]] bool nextBoolean();
+    [[nodiscard]] float nextFloat();
+    [[nodiscard]] double nextDouble();
+    // The chunk's seed (WorldgenRandom.setDecorationSeed).
+    [[nodiscard]] std::int64_t setDecorationSeed(std::int64_t levelSeed, int minBlockX, int minBlockZ);
+    // One placed feature's seed (WorldgenRandom.setFeatureSeed: decorationSeed + index + 10000 * step).
+    void setFeatureSeed(std::int64_t decorationSeed, int index, int step);
+
+private:
+    [[nodiscard]] std::int32_t next(int bits);
+    worldgen::XoroshiroRandomSource source_;
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// A number provider (IntProvider) and a height provider (HeightProvider). Anchors ("above_bottom", "below_top") are
+// resolved to block heights when the data is read: the world is always -64..319 here.
+struct IntProvider {
+    enum class Kind : std::uint8_t { Constant, Uniform, Weighted, Clamped, BiasedToBottom, Trapezoid };
+    Kind kind = Kind::Constant;
+    int min = 0, max = 0, plateau = 0;
+    std::vector<std::pair<int, int>> weighted;  // (value, weight)
+    [[nodiscard]] int sample(DecorationRandom& random) const;
+    // The average, for the LODs (a feature's "how many a chunk").
+    [[nodiscard]] double mean() const;
+};
+
+struct HeightProvider {
+    enum class Kind : std::uint8_t { Constant, Uniform, Trapezoid, VeryBiasedToBottom };
+    Kind kind = Kind::Constant;
+    int min = 0, max = 0;
+    [[nodiscard]] int sample(DecorationRandom& random) const;
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// A block predicate (BlockPredicate) and a placement modifier (PlacementModifier), as the data names them.
+struct BlockPredicate {
+    enum class Kind : std::uint8_t {
+        WouldSurvive, MatchingBlockTag, MatchingBlocks, MatchingFluids, AllOf, AnyOf, Not, Solid, HasSturdyFace, Unsupported
+    };
+    Kind kind = Kind::Unsupported;
+    int dx = 0, dy = 0, dz = 0;
+    int direction = 0;           // has_sturdy_face: 0 up, 1 down
+    Block state = Block::Air;    // would_survive
+    std::string tag;             // matching_block_tag
+    std::vector<Block> blocks;   // matching_blocks
+    std::vector<BlockPredicate> children;
+};
+
+struct Modifier {
+    enum class Kind : std::uint8_t {
+        Count, RarityFilter, InSquare, Heightmap, HeightRange, Offset, BlockPredicate, Biome, SurfaceWaterDepth, SurfaceRelative,
+        NoiseThresholdCount, NoiseBasedCount, CountOnEveryLayer, EnvironmentScan, RandomChance, RandomlySelected, FixedPlacement,
+        Unsupported
+    };
+    Kind kind = Kind::Unsupported;
+    IntProvider count, offX, offY, offZ;
+    HeightProvider height;
+    int heightmap = 0;                 // Heightmap playground: 0 WORLD_SURFACE, 1 OCEAN_FLOOR, 2 MOTION_BLOCKING, 3 .._NO_LEAVES
+    int chance = 0;
+    float chanceFraction = 0.0f;
+    int maxWaterDepth = 0, relMin = 0, relMax = 0;
+    double noiseLevel = 0.0, noiseFactor = 0.0, noiseOffset = 0.0;
+    int belowNoise = 0, aboveNoise = 0, noiseToCountRatio = 0;
+    BlockPredicate predicate;
+    int direction = 0;                 // environment_scan: 0 up, 1 down
+    int maxSteps = 0;
+    std::vector<Modifier> selected;    // randomly_selected
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+struct PlacedFeature {
+    std::string id;
+    int configured = -1;               // index into the configured features of the table
+    std::vector<Modifier> placement;
+    bool supported = true;             // false: an unimplemented feature type or modifier (named in the unsupported list)
+};
+
+struct ConfiguredFeature {
+    std::string id;
+    std::string type;                  // "minecraft:tree" ...
+    std::shared_ptr<const nlohmann::json> doc;
+    bool supported = true;             // false: a type this port does not place
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// The chunk being decorated: the blocks themselves, with the game's heightmaps kept up to date, so that every feature
+// sees what the features before it did (a flower lands on the ground, not inside a trunk).
+class FeatureWorld {
+public:
+    enum HeightmapKind : std::uint8_t { WorldSurface = 0, OceanFloor = 1, MotionBlocking = 2, MotionBlockingNoLeaves = 3 };
+
+    FeatureWorld(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, const worldgen::OverworldGenerator& generator,
+                 const BlockRegistry& registry);
+    // Writes the blocks back into the chunk (one rebuilt section per touched section).
+    void writeBack(Chunk& chunk);
+
+    [[nodiscard]] int chunkX() const { return chunkX_; }
+    [[nodiscard]] int chunkZ() const { return chunkZ_; }
+    [[nodiscard]] bool inside(int x, int z) const;
+    [[nodiscard]] Block get(int x, int y, int z) const;
+    // Out of the world or out of this chunk: dropped (see the comment in features.hpp).
+    void set(int x, int y, int z, Block block);
+    // Heightmap.getFirstAvailable (the y of the first free block above the highest that counts), for an x/z anywhere:
+    // the neighbouring columns (which a patch's offset may reach) come from the generator's own surface estimate.
+    [[nodiscard]] int height(int kind, int x, int z) const;
+    // The biome the game's BiomeManager answers for a block position (nullptr when no biome data is available).
+    [[nodiscard]] worldgen::BiomeId biomeAt(int x, int y, int z) const;
+
+    [[nodiscard]] int changes() const { return changes_; }
+
+private:
+    [[nodiscard]] int index(int x, int y, int z) const { return (y - kMinY) * 256 + (z << 4) + x; }
+    [[nodiscard]] bool counts(int kind, Block block, int y) const;
+    void setHeight(int x, int z, int y);
+
+    std::vector<Block> blocks_;
+    mutable std::array<std::int16_t, 4 * 256> heights_{};
+    mutable std::array<bool, 4 * 256> heightKnown_{};
+    int chunkX_ = 0, chunkZ_ = 0;
+    int changes_ = 0;
+    const worldgen::OverworldGenerator& generator_;
+    const BlockRegistry& registry_;
+    std::array<bool, kSectionCount> touched_{};
+};
+
+// The table itself. One per world (shared by the threads that decorate chunks; everything here is read-only after
+// load()). Defined in the namespace of the class it belongs to (a nested class cannot be defined in another namespace).
+}  // namespace features
+
+namespace features { struct Context; }
+
+struct Features::Impl {
+    std::vector<features::ConfiguredFeature> configured;
+    std::vector<features::PlacedFeature> placed;
+    std::vector<std::string> placedNames, unsupportedNames;
+    // FeatureSorter: per step, every placed feature of the world in the game's sorted order (this is what setFeatureSeed
+    // numbers), and each feature's index in it.
+    std::vector<std::vector<std::int32_t>> stepFeatures;
+    std::vector<std::unordered_map<std::int32_t, std::int32_t>> stepIndex;
+    // Per biome: which placed features it lists, at which step (BiomeGenerationSettings.features()).
+    struct BiomeStep {
+        std::uint32_t first = 0, count = 0;  // into biomeFeatures
+    };
+    std::vector<BiomeStep> biomeSteps;                    // by biome id, kSteps entries each
+    std::vector<std::int32_t> biomeFeatures;              // the placed features the biome lists, step by step
+    std::vector<std::vector<std::uint8_t>> biomeHasFeature;  // by placed feature: a byte per biome (BiomeFilter)
+    // The trees a biome grows, for the LODs (treeFacts).
+    struct TreeFact {
+        int kind = 0;
+        int kinds[3] = {0, 0, 0};
+        float perChunk = 0.0f;
+    };
+    std::vector<TreeFact> treeFacts;  // by biome id
+
+    const worldgen::OverworldGenerator* generator = nullptr;
+    const BlockRegistry* registry = nullptr;
+    std::shared_ptr<const BlockSupport> support;
+    std::shared_ptr<const BlockTags> tags;
+    std::filesystem::path dataRoot;
+
+    [[nodiscard]] const features::ConfiguredFeature& configuredOf(const features::PlacedFeature& feature) const {
+        return configured[static_cast<std::size_t>(feature.configured)];
+    }
+    // A configured feature by id (an inline placed feature inside a selector names one this way), null when there is none.
+    [[nodiscard]] const features::ConfiguredFeature* findConfigured(std::string_view id) const {
+        for (const auto& feature : configured) {
+            if (feature.id == id) return &feature;
+        }
+        return nullptr;
+    }
+    [[nodiscard]] bool biomeHas(std::size_t featureIndex, worldgen::BiomeId biome) const {
+        return featureIndex < biomeHasFeature.size() && biome < biomeHasFeature[featureIndex].size() && biomeHasFeature[featureIndex][biome] != 0;
+    }
+    // Places `feature` through its placement modifiers and then the feature itself (FeaturePlacer::placeWithBiomeCheck).
+    bool place(int placedIndex, features::Context& context, int x, int y, int z) const;
+    // The same for a placed feature named inside a selector's config.
+    bool placeByName(std::string_view id, features::Context& context, int x, int y, int z) const;
+    [[nodiscard]] std::int32_t indexOf(std::string_view id) const;
+};
+
+namespace features {
+
+// What a feature places with: the world, the random, the chunk generator and the tables it reads.
+struct Context {
+    FeatureWorld& world;
+    DecorationRandom& random;
+    const worldgen::OverworldGenerator& generator;
+    const BlockRegistry& registry;
+    const BlockSupport& support;     // BlockBehaviour.canSurvive (the would_survive predicate)
+    const BlockTags& tags;
+    const Features::Impl& features;
+    // The placed feature being placed (the biome filter asks whether the biome there grows it).
+    const PlacedFeature* placed = nullptr;
+    std::int32_t placedIndex = -1;
+    // A neighbour chunk's features are run by this chunk only for the part that reaches into it: a feature is only called
+    // for a position within this margin of the chunk (the game writes into its neighbours; here each chunk does the
+    // neighbour's part itself, see features.hpp).
+    bool nearOnly = false;
+    int targetX = 0, targetZ = 0;
+    static constexpr int kBorderMargin = 8;
+
+    [[nodiscard]] bool nearTarget(int x, int z) const {
+        return !nearOnly || (x >= targetX - kBorderMargin && x < targetX + 16 + kBorderMargin && z >= targetZ - kBorderMargin && z < targetZ + 16 + kBorderMargin);
+    }
+    [[nodiscard]] worldgen::BiomeId biomeAt(int x, int y, int z) const { return world.biomeAt(x, y, z); }
+};
+
+// feature_tree.cpp
+[[nodiscard]] bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int z);
+// feature_kinds.cpp
+[[nodiscard]] bool placeConfigured(Context& context, const ConfiguredFeature& feature, int x, int y, int z);
+[[nodiscard]] bool placeConfiguredType(Context& context, std::string_view type, const nlohmann::json& doc, int x, int y, int z);
+
+// features.cpp: the data of one placement modifier / predicate, and a placed feature written inside a selector's config.
+[[nodiscard]] IntProvider parseIntProvider(const nlohmann::json& j);
+[[nodiscard]] BlockPredicate parsePredicate(const nlohmann::json& j);
+void resolvePredicateStates(BlockPredicate& predicate, const BlockRegistry& registry);
+[[nodiscard]] bool testPredicate(const BlockPredicate& predicate, Context& context, int x, int y, int z);
+[[nodiscard]] Modifier parseModifier(const nlohmann::json& j);
+// `entry` is a placed-feature form (an id, or {feature, placement}) seen inside a selector, placed from (x, y, z).
+[[nodiscard]] bool placeInline(Context& context, const nlohmann::json& entry, int x, int y, int z);
+// A configured feature as JSON (an id, or the feature itself).
+[[nodiscard]] bool placeFeatureJson(Context& context, const nlohmann::json& feature, int x, int y, int z);
+
+// A block state out of the game's JSON: a plain id, a {id, properties} object, or a weighted provider (which draws from
+// `random`). Air when the entry is of a kind this port does not read.
+[[nodiscard]] Block stateOf(const nlohmann::json& entry, const BlockRegistry& registry, DecorationRandom& random);
+// The log kind a tree's trunk provider is (worldgen/lod_trees.hpp numbering: 1 oak ... 7 dark oak), 0 for another block.
+[[nodiscard]] int treeKindOf(std::string_view blockName);
+
+}  // namespace features
+}  // namespace falcon

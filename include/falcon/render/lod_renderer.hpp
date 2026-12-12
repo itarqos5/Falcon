@@ -85,7 +85,8 @@ struct LodTextures {
 
 class LodRenderer {
 public:
-    // `trees`: what each biome grows, by biome id (Decorator::treeFacts), so that forests are drawn; `seed`: the world's, which puts the trees where the decoration does.
+    // `trees`: what each biome grows, by biome id (Decorator::treeFacts), so that forests are drawn; `seed`: the world's, which scatters the far crowns. (The chunks' own
+    // trees are the game's placed features; the far crowns are this client's approximation of them, not their positions.)
     // `models` has the pictures (and the colour maps) the faces are drawn with.
     LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models);
     ~LodRenderer();

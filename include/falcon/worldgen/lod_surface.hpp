@@ -23,7 +23,8 @@ enum class LodPredictor : std::uint8_t {
 
 // What a biome grows, as far as a distant forest needs to be drawn: how many trees a chunk has, the kinds it grows (0 none, 1 oak, 2 birch, 3 spruce, 4 acacia, 5 jungle,
 // 6 cherry, 7 dark oak, in the order the decoration picks them) and the height of the commonest. The decorator knows (Decorator::treeFacts); the surface asks
-// worldgen/lod_trees.hpp for the trees themselves, which the decoration puts in the same places.
+// worldgen/lod_trees.hpp for the trees themselves. This is the far LODs' own approximation of a forest: the chunks grow the game's placed features, which stand where
+// the game puts them, not where these hashes do.
 struct LodTrees {
     float perChunk = 0.0f;
     int kind = 0;

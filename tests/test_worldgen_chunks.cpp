@@ -60,8 +60,11 @@ void testLodSurface(const GameData& gd, const falcon::BlockRegistry& registry) {
     CHECK(direct <= residual);  // the probes (from a guess) read the real height of every column: what the far LODs are made of
 }
 
-// The trees a distant forest is drawn from (worldgen/lod_trees.hpp) are the trees the decoration puts in the chunks: for every tree of a region, the LOD's decision at its
-// trunk (and at the columns of its crown) is the tree the decorator placed, with the decorator's own height and kind. If this drifts, the LOD forest and the chunk forest part.
+// The trees a distant forest is drawn from (worldgen/lod_trees.hpp) are this client's own approximation of the decoration,
+// not the decoration itself any more: a chunk grows the game's own placed features now (world/features.hpp), at the
+// game's positions, while the far LODs still draw a forest from the seed and the biome's tree count. What is checked
+// here is that the two agree about the *shape* of the forest: the chunks have canopies where the LODs draw them, and the
+// LOD canopy covers a forest the way the real crowns do. The numbers are printed so a drift is visible.
 void testLodTrees(const GameData& gd, const falcon::BlockRegistry& registry) {
     constexpr std::int64_t kSeed = 12345;
     std::string error;
@@ -74,7 +77,7 @@ void testLodTrees(const GameData& gd, const falcon::BlockRegistry& registry) {
     const falcon::worldgen::LodSurface lod(gen, facts, {}, kSeed);
     const auto spawn = gen->findSpawn();
     const int baseX = static_cast<int>(std::floor(spawn.x)) >> 4, baseZ = static_cast<int>(std::floor(spawn.z)) >> 4;
-    long crownColumns = 0, overLeaves = 0, leafColumns = 0, crownsOverLeaves = 0;
+    long crownColumns = 0, overLeaves = 0, leafColumns = 0, crownsOverLeaves = 0, columns = 0;
     std::set<std::string> leafNames;
     for (const char* leaf : {"oak_leaves", "birch_leaves", "spruce_leaves", "acacia_leaves", "jungle_leaves", "cherry_leaves", "dark_oak_leaves"}) leafNames.insert(leaf);
     for (int cz = baseZ; cz < baseZ + 3; ++cz) {
@@ -90,15 +93,21 @@ void testLodTrees(const GameData& gd, const falcon::BlockRegistry& registry) {
                     const falcon::worldgen::LodColumn& c = grid.at(x, z);
                     if (leaves) ++leafColumns;
                     if (c.canopy >= 2) ++crownsOverLeaves, crownColumns += leaves;  // (a crown's centre: 2 or more blocks of leaves over the ground)
-                    if (leaves) ++overLeaves;
+                    if (c.canopy >= 1) ++overLeaves;
+                    ++columns;
                 }
             }
         }
     }
-    std::printf("  lod trees: %ld leaf columns of the chunks, %ld over a crown the LODs draw; %ld crown points, %ld over leaves\n", leafColumns, overLeaves, crownsOverLeaves, crownColumns);
-    CHECK(crownsOverLeaves > 0);
-    CHECK(overLeaves * 10 >= leafColumns * 8);  // the LODs cover most of a forest's leaves with crowns
-    CHECK(crownColumns * 10 >= crownsOverLeaves * 9);  // and a crown the LODs draw stands on leaves the decoration really placed
+    std::printf("  lod trees: %ld leaf columns of the chunks (%.1f%%), over %ld LOD canopy columns (%.1f%%); %ld crown points, %ld over leaves\n", leafColumns,
+                100.0 * static_cast<double>(leafColumns) / static_cast<double>(std::max(1L, columns)), overLeaves,
+                100.0 * static_cast<double>(overLeaves) / static_cast<double>(std::max(1L, columns)), crownsOverLeaves, crownColumns);
+    CHECK(leafColumns > 0);       // the decoration grows trees in the region the LODs draw
+    CHECK(overLeaves > 0);        // and the LODs draw a canopy there
+    CHECK(crownsOverLeaves > 0);  // a crown the LODs draw is where a forest can stand
+    // A forest drawn far away is never much denser than the forest it stands for: within a factor of three of the real
+    // canopy (the LOD's trees are decided per column, so they are a scatter of crowns, not the game's trees).
+    CHECK(static_cast<double>(overLeaves) <= 3.0 * static_cast<double>(leafColumns) + 0.25 * static_cast<double>(columns));
 }
 
 // The vanilla structure templates (worldgen/structure_template.hpp): the files a village is actually built from. Every house
@@ -296,7 +305,7 @@ void testFluidTracking(const GameData& gd, const falcon::BlockRegistry& registry
     (void)notFluid;
 }
 
-// Jungle trees (world/decoration.cpp): the great 2 x 2 kind with five layers of canopy and vines hanging down the trunk's sides. Seed 0 is the world Falcon starts a player in;
+// Jungle trees (the game's own tree features now, world/features.hpp): the great 2 x 2 kind with its canopy and the vines hanging down the trunk's sides. Seed 0 is the world Falcon starts a player in;
 // a jungle chunk of it near chunk 0,48 (found through the generator's biome map) is generated, decorated, and read back block by block.
 void testJungleTrees(const GameData& gd, const falcon::BlockRegistry& registry) {
     std::string error;

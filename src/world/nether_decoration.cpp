@@ -87,8 +87,10 @@ std::array<EndSpike, 10> endSpikes(std::int64_t seed) {
     return spikes;
 }
 
-NetherDecorator::NetherDecorator(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension)
-    : generator_(generator), registry_(registry), seed_(seed), dimension_(dimension) {
+NetherDecorator::NetherDecorator(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension,
+                                 std::filesystem::path dataRoot)
+    : generator_(generator), registry_(registry), seed_(seed), dimension_(dimension),
+      structures_(std::move(dataRoot), generator, registry, seed, dimension == 2 ? 2 : 1) {
     const auto find = [&](const char* name) {
         const auto b = registry.find(name);
         return b ? *b : Block::Air;
@@ -187,6 +189,7 @@ void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const world
         };
         if (!any) {
             chorus();
+            structures_.decorate(chunk, chunkX, chunkZ);  // (the end cities of this chunk)
             return;
         }
         for (int sy = 0; sy < kSectionCount; ++sy) {
@@ -229,6 +232,7 @@ void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const world
             if (changed) chunk.sections[static_cast<std::size_t>(sy)] = builder.build();
         }
         chorus();
+        structures_.decorate(chunk, chunkX, chunkZ);  // (the end cities of this chunk)
         return;
     }
 
@@ -353,6 +357,7 @@ void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const world
         for (int k = 0; k < h && isAir(c.get(x, y - k, z)); ++k) c.set(x, y - k, z, b_.weepingVines);
     }
     c.write();
+    structures_.decorate(chunk, chunkX, chunkZ);  // (the fortresses of this chunk, after the Nether's own features)
 }
 
 }  // namespace falcon
