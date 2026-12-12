@@ -27,12 +27,30 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   large one.
 - The player hits mobs with the attack cooldown, critical hits and sprint knockback (`GameSession::attackMob`); mobs hurt the player through `GameSession::hurt` (armor counts), knock them back
   and tilt the view. Killing gives the loot table of the species and the experience points (no orbs yet: the points go straight to the bar).
+- **What a mob wears and holds** (`Mob.equipment`, rolled by `rollMobKit` at spawn from the species' `Mob.populateDefaultEquipmentSlots` kit and the difficulty's
+  `DifficultyInstance.getSpecialMultiplier`: nothing on Peaceful, 0.75 on Easy, 1.0 on Normal, 1.5 on Hard). A zombie, husk, drowned or zombie villager has a
+  `0.15 * multiplier` chance of an armour set (leather to diamond, the whole set one material, with the game's three 9.5 % tier upgrades and its side chance to stop at each piece) and a
+  one-in-twenty iron sword; a skeleton, stray or bogged the same armour and a bow; a wither skeleton a stone sword; a piglin a golden sword or a crossbow; a piglin brute a golden axe; a
+  pillager a crossbow; a vindicator an iron axe. The armour points count in `Mobs::hurt` with the player's own arithmetic (`CombatRules.getDamageAfterAbsorb`, toughness and all), so a
+  blow of eight does 6.72 to a mob wearing eight points of armour — and a weapon adds its attack damage to its blow. Every slot drops on death with the game's 8.5 % a piece, except the
+  zombie's iron sword, which the game sets to always drop. `FALCON_TEST_MOB_KIT=hard` forces the roll's difficulty.
+- **Picking things up** (`Mobs::pickUpItems`, Mob.canPickUpLoot and Mob.canReplaceCurrentItem): a zombie, a skeleton or a piglin can take loot (by the same `0.55 * multiplier` roll the
+  game gives the zombie, and always for a piglin); every tick each of them looks at the items within a block of its box, and takes the first one whose own slot (a helmet on the head, a
+  sword in the hand) is empty or holds something worse — armour by its armour and toughness, a weapon by its damage. What it takes is dropped again when it dies. A mob takes no blocks or
+  food.
+- **Evoker fangs** (`kMobFangs`, `Projectile::Kind::Fangs`): an evoker with its target between three and sixteen blocks in sight raises sixteen fangs out of the ground in a line towards
+  them, 1.25 blocks apart and a tick later each; each one bites for six damage eight ticks after it comes up, and the evoker casts again three seconds later. It still swings at anything that
+  comes close.
+- What is **not** done: a mob's weapon is not drawn (the armour is: the model's own `#helmet`/`#chestplate`/`#leggings`/`#boots` layers in the body's pose with the game's armour
+  pictures, but `MobRenderer` has no item-model path for the sword); a server's mobs wear nothing (their equipment is not read from its packets yet).
 - Coming and going: animals appear with a chunk (one in ten chunks has a herd of four on its grass, once, remembered in the save), monsters appear in the dark (24 to 100 blocks from the player,
   light by the game's rule, the sky light less what the night takes away, a cap of 70, packs of the game's size), and fade away beyond 128 blocks or, slowly, beyond 32. `/summon` makes any of them;
   `/kill` removes them. They are saved with the world.
-- Not done: the game's real spawn tables by biome and the caves' special cases, most other mobs (slimes, witches, piglins, hoglins, the wither, the warden ...),
-  mobs picking up blocks, doors, boats and minecarts for mobs, pathfinding to open doors or swim, XP orbs, mob armor and held items, fire on a burning mob, the real dragon phases (landing, perching,
-  breath clouds). Villagers and their trades are in the section below.
+- Not done: the game's real spawn tables by biome and the caves' special cases, most other mobs (the wither, the shulker, the ravager, the vex, the elder guardian, the sniffer ...),
+  mobs picking up blocks, doors, boats and minecarts for mobs, pathfinding to open doors or swim, fire on a burning mob, the real dragon phases (landing, perching,
+  breath clouds). A shulker's bullets, a ravager's bite and the wither's skulls are not here either: Falcon has none of those three mobs, and the evoker is the only spell caster it does have
+  (see its fangs above). Raids and patrols are not started: they hang on a bad omen effect, a village's bed and bell memory and pillager waves, and `world/trading.cpp` has none of that.
+  Villagers and their trades are in the section below.
 
 ## Animals: breeding, taming, wool
 
@@ -59,7 +77,8 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   wool back after a while (Falcon's own 10 to 30 second timer) if it stands on grass, which it eats and turns to dirt (EatBlockGoal). The fleece is drawn with the dye's own colour.
 - An empty bucket still milks a cow (and a mooshroom) through the bucket's own code. Villagers breed by their beds in the game, which is not done here: only the food-based animals above.
 - Saved with the mobs (`Age`, `InLove`, `Tame`, `Sitting`, `CollarColor`, `Color`, `Sheared`, and the inherited speed and health).
-- Test aids: `FALCON_MOB_LOG=1` prints every mob once a second; `FALCON_TEST_MOBS=ender_dragon,ghast` draws a row of models in front of the player;
+- Test aids: `FALCON_MOB_LOG=1` prints every mob once a second, with what it holds and wears; `FALCON_TEST_MOBS=ender_dragon,ghast` draws a row of models in front of the player;
+  `FALCON_TEST_MOB_PACK=zombie,husk,evoker` puts real mobs there instead (their kits are rolled, so a capture shows them), with `FALCON_TEST_MOB_KIT=hard` fixing the roll's difficulty;
   `FALCON_TEST_ANIMALS="cow,cow:baby,sheep:love,wolf:tame"` puts real animals three blocks in front of the player (`:baby`, `:love`, `:sheared`, `:tame`),
   and `/summon cow` puts one down to feed.
 
@@ -77,10 +96,25 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 - `WorldRenderer::enterDimension` empties the loaded chunks and starts making another dimension's; the light engine has a no-sky mode for the Nether. Each dimension keeps its own edits, items,
   containers and mobs, in `falcon_save.dat` (Overworld) and `falcon_save_nether.dat` / `falcon_save_end.dat`; the player's dimension and position are saved.
 - Nether decoration (`world/nether_decoration.*`, Falcon's own, not the game's placed features): glowstone, quartz and gold ore, magma at the lava sea, fire, mushrooms, roots, fungi and vines,
-  huge fungi, basalt columns. Not done: fortresses, bastions, nether fossils, the nether carver, lava falls and the rest of the features.
+  huge fungi, basalt columns. Not done: bastions, nether fossils, lava falls and the rest of the features.
+- The dimensions' structures (`world/structure_nether_end.cpp`, placed by the game's own `structure_set` grids, `world/structures.cpp`):
+  - **The nether fortress** on `nether_complexes` (spacing 27, separation 4, salt 30084232; the fortress takes the 2/5 of a place that its weight in the set gives it and bastions, which are not
+    drawn, none) at y 64: two bridges of nether bricks crossing over the lava sea on arches down to the ground, railings of nether brick fence, rooms at the ends of the bridges, a blaze spawner
+    on a fenced platform in one of them, and chests. **This is this client's own approximation, not the game's layout**: the fortress has no templates (NetherFortressPieces is code) and its
+    bytecode was not at hand when it was written. The spawner is the block alone: the mob it spawns lives in a block entity, which is not written, so nothing spawns from it.
+  - **The end city and its ship** on `end_cities` (spacing 20, separation 11, triangular spread, salt 10387313) on the outer islands (`end_highlands`/`end_midlands`). The pieces are the game's
+    own templates (`structure/end_city/*.nbt`: base_floor, tower_base/piece/floor/top, second_floor_1/2, fat_tower_*, bridge_*, ship, the roofs) applied with the jigsaw port's own rotation
+    rules, so the blocks are the game's; the ASSEMBLY (which tower, how many floors, the bridges out of it and the one ship at the end of a bridge) is this client's reading of EndCityPieces.
+    A city has one ship, as the game's do; its chests are empty because the loot tables are not read.
 - Portals: fire in a frame of obsidian (4x5 up to 21x21) lights a Nether portal (`PortalShape`), a broken frame puts it out; four seconds inside (none in creative) travel with coordinates times
-  or over eight, the portal that is near is used or one is made (a frame, a platform). An eye of ender in an end portal frame opens the End portal when the ring of twelve is filled; there are no
-  strongholds yet, so frames come from the creative inventory or `/give`. The purple screen overlay and the portal sounds are there.
+  or over eight, the portal that is near is used or one is made (a frame, a platform). An eye of ender in an end portal frame opens the End portal when the ring of twelve is filled.
+- **Strongholds** (`world/structure_stronghold.cpp`): 128 per world, on the game's own rings (`ConcentricRingsStructurePlacement`, read from `structure_set/strongholds.json`: count 128,
+  distance 32, spread 3, preferred biomes `#minecraft:stronghold_biased_to`) — three to a ring, the first ring about 1408 to 2688 blocks out and every ring after it about 3072 blocks further.
+  Each one is a spiral staircase up to the surface, a crossing room, corridors north with a long hall, a library or a hall to the east, a prison hall or a fountain to the west, and the
+  **end portal room** at the far end with the game's twelve `end_portal_frame[eye=false,facing=...]` blocks in the ring of twelve round a 3 by 3 hole, each facing into it, so filling them
+  with eyes of ender opens the portal. The rooms are the game's set of rooms in the game's materials, but **the layout is this client's own approximation**, not a port: the stronghold has no
+  templates (StrongholdPieces is code) and its bytecode was not at hand when it was written. The dice are the hash the grids use, not the game's RandomSource, so a seed does not give vanilla's
+  coordinates. `FALCON_STRUCTURE_DENSE` shrinks the rings as well as the grids, so a screenshot run finds one near the spawn.
 - The End: the obsidian platform at 100, 48, 0, the ten pillars (two caged), the dragon and a crystal on each pillar the first time the player arrives, the boss bar, the crystals healing the
   dragon, the exit portal with the egg once it is dead. A crystal that is hit blows up (power 6).
 - Test aids: `FALCON_START_DIMENSION=1` (Nether) or `=2` (End) starts there; `falcon_dim_probe --dim nether|end [--chunk X Z] [--slice Z] [--map N]` prints what a generator makes without the game
@@ -352,35 +386,66 @@ player's seed and the click), `world/item_stack.hpp` (what an item carries) and 
 * **On the item**: `ItemStack::enchantments` (a list of id and level, like the potion of a bottle, and not part of what makes two stacks alike), drawn after the name in the tooltip in the
   game's `tooltip_order`, the curses in red, with the numeral of every level but the first of a one-level enchantment (`Enchantment.getFullname`), and saved with the world as the game's own
   `enchantments` compound of id → level.
-* **What the enchantments do** (read from each enchantment's `effects`, so the numbers are the data's):
+* **What the enchantments do** (read from each enchantment's `effects`, so the numbers are the data's). The data's shape is
+  `{effect: {type: ..., value: ...}, requirements: ...}` throughout; the code reads the effect components by name (a `minecraft:attribute`,
+  a `minecraft:post_attack` side, the `add` effects) rather than by enchantment, so a data pack that changes the numbers changes what they do.
   * **efficiency**: the dig speed. `minecraft:attributes` `mining_efficiency` with `levels_squared` is level² + 1, added to a tool that is faster than bare hands before haste multiplies it
     (`Player.getDigSpeed`, `MiningRules::destroySpeed`).
-  * **sharpness**, **smite** and **bane of arthropods**: `minecraft:damage`, added to a blow after the cooldown and a critical hit have scaled it. Smite and bane only bite the entity type tags
-    their requirements name (`#sensitive_to_smite`, `#sensitive_to_bane_of_arthropods`, read from `data/minecraft/tags/entity_type`).
+  * **sharpness**, **smite**, **bane of arthropods** and **impaling**: `minecraft:damage`, added to a blow after the cooldown and a critical hit have scaled it. Smite, bane
+    and impaling only bite the entity type tags their requirements name (`#sensitive_to_smite`, `#sensitive_to_bane_of_arthropods`, `#sensitive_to_impaling` — the aquatic: guardians,
+    squid, fish), read from `data/minecraft/tags/entity_type`. Impaling bites on any trident blow of the melee kind (there is no thrown trident).
   * **protection**, **fire protection**, **blast protection**, **projectile protection** and **feather falling**: `minecraft:damage_protection` in `GameSession::hurt` after the armor took its
     share, a point taking 4 % off and at most 20 points counted (`CombatRules.getDamageAfterMagicAbsorb`). Which kind of damage a blow is comes from where it comes from: fire and lava, an
-    explosion of `block_physics`, a fall, and the plain kind for a mob's blow. Projectile protection never matches anything (no arrow is a damage source here).
+    explosion of `block_physics`, a fall, a mob's arrow or small fireball (found in the air where the blow came from: projectile, or fire for the blaze's shot), and the plain kind for a
+    mob's melee blow. Nothing answers the void (`DamageKind::OutOfWorld`: the game's `#bypasses_invulnerability`), which is 4 points a tick through any enchantment.
   * **unbreaking**: `minecraft:item_damage` `remove_binomial` skips a point of wear with the chance the data gives (armor and everything else have their own fraction), rolled where a tool wears.
-  * **fortune**: fed to the block loot weights as luck, the one path the loot tables have here — the game's own `apply_bonus`/`table_bonus` formulas are answered at level 0 in
-    `world/loot.cpp`, so an ore gives one item whatever the level (see the note below).
+  * **fortune**: `world/loot.cpp` reads the tool's own level where the tables ask for it: `table_bonus` picks the chance of its level (`chances[min(level, last)]`, leaves' saplings and
+    gravel's flint), and `apply_bonus` runs the data's three formulas — `uniform_bonus_count` (a melon, glowstone), `binomial_with_bonus_count` (crops) and `ore_drops` (an ore's count
+    multiplies by up to 1 + level).
+  * **silk touch**: the block tables' own `minecraft:tool/can_silk_touch` predicate (a `match_tool` over the item's `minecraft:enchantments` component) is now answered, so a block broken
+    with it gives itself instead of its loot table wherever the table says so (`alternatives` with that predicate first: stone, grass block, glass, leaves ...).
   * **mending**: `minecraft:repair_with_xp` takes the experience first, two points of durability a point, the most worn item first (`Player.giveExperiencePoints`).
-* **Inert** (kept on the item and shown, and nothing else): respiration, aqua affinity, depth strider, frost walker, soul speed, swift sneak, thorns, knockback, fire aspect, looting, sweeping
-  edge, silk touch, luck of the sea, lure, loyalty, impaling, riptide, channeling, multishot, quick charge, piercing, density, breach, lunge, wind burst, infinity, power, punch, flame, the
-  curses (nothing here takes a curse's item away or stops it being removed) and every enchantment a data pack adds. Most of them need something Falcon has no model of yet (bows in flight, mob
-  loot, the sea, the mace's smash, drowning by respiration).
+  * **looting**: a mob the player's own blow killed gives up to a level more of each thing its own drop table yields (the game's `uniform_bonus_count`, applied where `Mobs::die` hands each
+    drop to the session). The mob's rare-drop *chances* are rolled inside `world/mob.cpp` before that hook sees them, so a level cannot raise them here.
+  * **luck of the sea** and **lure**: a level of `minecraft:fishing_luck_bonus` is added to the loot's luck (the fishing table's junk/fish/treasure entries have quality -2, -1 and 2, so it
+    moves the draw toward treasure), and a level of `minecraft:fishing_time_reduction` takes that many seconds (×20 ticks) off the wait the bobber rolls, down to none.
+  * **knockback**, **fire aspect** and **sweeping edge**: the `minecraft:knockback` add pushes the victim half a block further a level, the `post_attack` ignite sets it alight for 4 seconds a
+    level, and sweeping edge's `sweeping_damage_ratio` (a `fraction`: 0.5, 2/3, 0.75) adds a sweep to a charged sword blow — every mob in the victim's box grown by a block each way takes
+    1 + ratio × the weapon's damage and a push.
+  * **thorns**: a melee blow taken while wearing it answers the attacker for the data's chance (0.15 + 0.15 a level), 1 to 5 damage, at two points of the piece's own wear.
+  * **respiration**: the `oxygen_bonus` attribute (1 a level) keeps a tick of air with the chance f / (f + 1) — a half, two thirds, three quarters (`LivingEntity.decreaseAirSupply`).
+  * **aqua affinity**: the `submerged_mining_speed` attribute, 0.2 cut to `0.2 × (1 + 4)` = 1: no slower under water at all.
+  * **depth strider**: `water_movement_efficiency` +1/3 a level (on top of dolphin's grace), which is what the swim speed's `efficiency` reads.
+  * **swift sneak**: `sneaking_speed` +0.15 a level on the crouch's 0.3 (0.75 at level III: two and a half times as fast).
+  * **soul speed**: on soul sand and soul soil, `movement_speed` +0.0405 (+0.0105 a level) and `movement_efficiency` 1 — the block's own speed factor no longer slows the walk — at a
+    0.04 × level chance a tick of a point of the boots' wear (and no particles or sound).
+  * **frost walker**: the `replace_disk` of the data (a disc of 3 blocks, one more a level, where the water has air above it) turns the surface water under the moving player into
+    `frosted_ice`. The ice does not melt: `frosted_ice`'s own ageing (which turns it back to water) is not modelled here.
+  * **density**: `smash_damage_per_fallen_block` adds 0.5 a level to the mace's 4 points a block fallen (the three-block cap is unchanged).
+  * **the curses**: Curse of Binding (`prevent_armor_change`) keeps a worn piece on — the right-click that would swap it does nothing (creative still takes it off) — and Curse of
+    Vanishing (`prevent_equipment_drop`) destroys the item at death instead of dropping it.
+* **Inert** (kept on the item and shown, and nothing else), because the thing they act on is not modelled: **power**, **punch**, **flame**, **infinity**, **multishot**, **quick charge**
+  and **piercing** (Falcon has no player's bow or crossbow in flight: `Mobs::shoot` says it is not used yet), **loyalty**, **riptide** and **channeling** (no thrown trident; the trident
+  is a melee weapon here), **lunge** (a spear's `post_piercing_attack`), **wind burst** (a mace smash's explosion) and **breach** (the mace's armour effectiveness, which would have to be
+  carried from the blow into `hurt`), the two curses' second half (a bound piece can still be taken off from the inventory screen, and what the inventory menu refuses to take is
+  `menu.cpp`'s business, not this pass), and every enchantment a data pack adds.
 * **Approximate**: the seed is a `std::mt19937` and the game's is a Xoroshiro128++, so the *same* seed does not give the same three offers as the real game (the shape, the ranges and the rules
-  are the game's; the numbers are not comparable). Fortune reaching the loot tables as luck is not the game's `apply_bonus` (it raises the chance of a rare entry of a pool, it does not
-  multiply an ore's count). The Standard Galactic Alphabet is not drawn: Falcon's font system has no `minecraft:alt` font, so each button shows its cost and the clue is read by hovering it
-  (as the tooltip), where the game draws it in runes on the button. An offer's clue is one random member of the roll, so it names an enchantment that the click will give, but not always all of
-  them. Enchanting is not modelled for a server's table (the server sends the offers, and the window was already drawn from them).
+  are the game's; the numbers are not comparable). Knockback's push is the game's 0.5 a level in a model that has no vertical part. Sweeping edge's damage is the weapon's own attack damage,
+  not the scaled blow. Thorns answers only a melee blow at a mob within four blocks of where it came from, and answers arrows not at all. The Standard Galactic Alphabet is not drawn: Falcon's
+  font system has no `minecraft:alt` font, so each button shows its cost and the clue is read by hovering it (as the tooltip), where the game draws it in runes on the button. An offer's clue
+  is one random member of the roll, so it names an enchantment that the click will give, but not always all of them. Enchanting is not modelled for a server's table (the server sends the
+  offers, and the window was already drawn from them).
 * Checked: the shelf count (the ring, the block above a shelf, the cap of 15), the cost of the three offers for a known seed and that a new seed moves them, what a power buys, the exclusive
-  sets over 200 rolls, the damage bonus against the undead, the protection points per damage kind, unbreaking's fraction and the save round trip in `falcon_logic_tests`. Hidden captures with the
+  sets over 200 rolls, the damage bonus against the undead, the protection points per damage kind (the void answered by nothing), unbreaking's fraction and the save round trip in
+  `falcon_logic_tests`; and the data's own numbers in `falcon_world_tests` — the attribute each of respiration, aqua affinity, depth strider, swift sneak, soul speed and sweeping edge moves,
+  thorns' chance and damage, fire aspect's seconds, knockback, luck of the sea and lure, density, frost walker's ice and reach, the two curse flags, impaling against a guardian, and the
+  loot tables with a tool in hand (silk touch on stone, grass block, leaves and glass; fortune's melon count, gravel's flint and an ore's count). Hidden captures with the
   window open against the same frame without it (101964 pixels of a 427x240 frame differ between the same scene with and without the window, 29216 of them inside the window's rectangle, drawn in the GUI's own #c6c6c6 and #51493a); the three
   offers drawn with their parchment and their green cost numbers after a sword was clicked into the slot (the three button strips keep 1700, 1050 and 1525 parchment pixels and 12, 27 and 31
   green glyph pixels against the window without an item); and a click on the first offer in survival, which the log gives as `enchanting: diamond_sword -> Sharpness I (offer 1, 1 levels and 1
   lapis; level 29, lapis left 63)` from a player at level 30 with 64 lapis. The save of that run holds `enchantmentSeed` and the sword's `enchantments` compound (`minecraft:sharpness` →
   1). Not checked: the window or the tooltip against the real game side by side, the sounds (the runs were muted; the log has `block.enchantment_table.use`), and the effects in a fight,
-  in a dig or in the loot beyond the arithmetic of the logic tests.
+  in a dig or in the loot in a running game — the rules are tested as arithmetic, and nothing of this pass has been run in a world or against a mob yet.
 
 ## The anvil
 
@@ -735,3 +800,64 @@ nothing at all, and nothing is logged per tick about it.
   **Not checked**: nothing of this has been built, run or captured yet — it was written while another change was being made in the same tree. The look of a
   curve, of a ring on screen and of a vortex (the pull with a drag that does not decay) is not verified by eye, and no picture-diff of a hovering particle
   against a falling one has been taken.
+
+## The small things a click does (a sweep against 26.3)
+
+Every player action was compared with the client it is copied from: the packet or effect the game
+sends, and what Falcon did. The ones that differed are fixed; the ones that still do are listed at the
+end with where the change would go.
+
+* **Picking a block or an entity (middle click)** — `Minecraft.pickBlockOrEntity` →
+  `MultiPlayerGameMode.handlePickItemFromBlock` / `handlePickItemFromEntity`:
+  `ServerboundPickItemFromBlockPacket` (36: the packed position and `includeData`) and
+  `ServerboundPickItemFromEntityPacket` (37: the entity number and `includeData`). The *server* brings
+  the item to the hand and answers with `ClientboundSetHeldSlotPacket`, so the client sends and changes
+  nothing. Falcon used to do the pick locally and send nothing, which on a server was undone by the
+  next slot update: a server's middle click did nothing. It now sends the packet, picks the entity
+  first when one is nearer than the block behind it (with the entity reach of what is in the hand: four
+  blocks for a spear), and passes Ctrl through as `includeData`. A world of this computer still does the
+  pick here, by the server's own rule (`pickActionFor` = `ServerGamePacketListenerImpl.tryPickItem`: a
+  hotbar stack is held, one from the rest of the inventory is swapped into the hotbar, and only a
+  creative player gets one they do not carry). A mob is picked as its spawn egg
+  (`Entity.getPickResult`).
+* **Throwing the held item (Q, Ctrl+Q)** — `LocalPlayer.drop`: `Inventory.removeFromSelected`, then
+  `ServerboundPlayerActionPacket` DROP_ITEM (3) or DROP_ALL_ITEMS (4) at position 0, direction down, and
+  a main-hand swing if anything left the hand. The packet goes out whether the hand was empty or not.
+  Falcon used to send the packet only when the hand held something and kept the stack until the
+  server's answer came back; the stack now leaves the hand at once (`syncHeldSlot` and the local
+  prediction are the same as the game's).
+* **The hotbar slot the server thinks is in the hand** —
+  `MultiPlayerGameMode.ensureHasSentCarriedItem` sends `ServerboundSetCarriedItemPacket` just before an
+  action. Falcon sent it at the end of the tick, so a scroll and a click in the same frame could reach
+  the server in the wrong order (an action with the item from before). It is now sent the moment the
+  slot changes (`GameSession::syncHeldSlot`, called by the hotbar keys, the wheel, the pick and a mod's
+  `setSelectedSlot`).
+* **The attack cooldown on a server** — `Player.baseTick` ticks `attackStrengthTicker` every tick.
+  Falcon counted it in `tickMobs`, which a server's world never runs, so on a server the crosshair's
+  attack indicator never filled and the swing always looked uncharged. It is counted in the tick now.
+* **The chat draft** — `ChatComponent.saveAsDraft` / `discardDraft` / `createScreen` with
+  `ChatMethod.isDraftRestorable`: a line typed and not sent is kept when the chat closes and comes back
+  when it is opened again; the Command key brings back only a draft that was a command, the Chat key
+  any; a sent line, or one of nothing but spaces, leaves none. (`saveChatDrafts` is not an option here:
+  it is always on, as the game's default is.)
+* **Checked**: `falcon_items_tests` (`test_items_menus.cpp`: `pickActionFor` — a hotbar stack, one from
+  the rest of the inventory, nothing without infinite materials, a creative add, air never picked) and
+  `falcon_tests` (`test_client_chat.cpp`: the draft of a message and of a command, blank text, discard).
+  **Not checked**: none of this has been built or run (another change was being made in the same tree),
+  and everything that goes to a server needs one to be seen: see the list below.
+* **What still differs, and where the change goes** (not done in this pass):
+  * A use repeats every 5 ticks; the game's `rightClickDelay` is 4 (`kPlaceDelay` is in
+    `game_session_internal.hpp`, and every `placeCooldown_ = kRepeatDelay` in
+    `GameSession::interact` — `game_session_blocks.cpp` — should be `kPlaceDelay`).
+  * A swing at nothing locks attacking for 5 ticks; the game's `missTime` is 10, and it also stops a dig
+    from starting (`Minecraft.startAttack` / `continueAttack`).
+  * A shield is drawn raised on other players but does nothing in the player's own hand: no use state,
+    no block, no axe disable (`LivingEntity.getUseItem` / `Player.isDamageSourceBlocked`).
+  * A bow, a crossbow and a trident do nothing in a world of this computer (no arrow: the server does
+    them). A sweep attack with a sword is not there (`Player.attack`'s sweep).
+  * Adventure mode cannot break a block whose item carries `can_break`, which is what adventure maps
+    use (`Player.blockActionRestricted`).
+  * A spectator's attack sends nothing (`ServerboundSpectatorActionPacket`), and `key.quickActions` (G)
+    and `key.socialInteractions` (P) have no screen.
+  * A creative picker tab throws the carried stack out on an outside click like the survival inventory;
+    in the game the same, but it also tells the server (`handleCreativeModeItemDrop`).

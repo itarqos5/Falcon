@@ -15,6 +15,7 @@ int main() {
     testMobPathRules();
     testMobCreeper();
     testMobChase();
+    testMobEquipment();
     testEndSpikes();
     testLegacyRandom();
     testHangingPlacement();

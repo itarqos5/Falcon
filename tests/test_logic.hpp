@@ -22,6 +22,7 @@ void testMobDespawn();
 void testMobPathRules();
 void testMobCreeper();
 void testMobChase();
+void testMobEquipment();
 void testEndSpikes();
 void testLegacyRandom();
 void testHangingPlacement();

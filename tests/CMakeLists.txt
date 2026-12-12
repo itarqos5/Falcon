@@ -55,6 +55,7 @@ add_test(NAME falcon_advancement_tests COMMAND falcon_advancement_tests)
 # The game's rules that need no data and no graphics card: the clock, and what the mobs and the portals do.
 add_executable(falcon_logic_tests EXCLUDE_FROM_ALL test_logic.cpp test_logic_day.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_mob.cpp)
+target_sources(falcon_logic_tests PRIVATE test_logic_equipment.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_random.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_end.cpp)
 target_sources(falcon_logic_tests PRIVATE test_logic_hanging.cpp)
@@ -136,6 +137,11 @@ target_link_libraries(falcon_bench_chunks PRIVATE falcon::core falcon_warnings)
 # What the Nether's and the End's generators make (a look at the terrain without starting the game): tools/dim_probe.cpp
 add_executable(falcon_dim_probe EXCLUDE_FROM_ALL ../tools/dim_probe.cpp)
 target_link_libraries(falcon_dim_probe PRIVATE falcon::core falcon_warnings)
+
+# What a chunk decorates, step by step (world/features.hpp): tools/feature_probe.cpp. The tool that makes a disagreement with
+# the game's own decoration a diff.
+add_executable(falcon_feature_probe EXCLUDE_FROM_ALL ../tools/feature_probe.cpp)
+target_link_libraries(falcon_feature_probe PRIVATE falcon::core falcon_warnings)
 
 # The resource packs a server sends: the packets that carry them, the SHA-1 a download is checked by, and the pack stack they go on
 # (no network and no graphics card).

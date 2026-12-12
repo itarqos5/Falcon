@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(Falcon
-    VERSION 1.4.4
+    VERSION 1.4.4.1
     DESCRIPTION "Falcon - a C++ reimplementation of the Minecraft Java client"
     LANGUAGES CXX C
 )
@@ -412,7 +412,12 @@ add_library(falcon_core
     src/world/chunk.cpp
     src/world/light.cpp
     src/world/decoration.cpp
+    src/world/features.cpp
+    src/world/feature_tree.cpp
+    src/world/feature_kinds.cpp
     src/world/structures.cpp
+    src/world/structure_stronghold.cpp
+    src/world/structure_nether_end.cpp
     src/world/data_packs.cpp
     src/world/structure_buildings.cpp
     src/world/terrain.cpp
