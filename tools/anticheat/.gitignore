@@ -1,0 +1,6 @@
+# The lab server's own files: the downloaded jars, the world, the logs and everything Paper and the plugins generate.
+/server/
+# One folder per run of run-matrix.ps1 (summary.md, results.csv, per-row text and frames).
+/runs/
+# A client's scratch game folder, when one is put here rather than under %TEMP%.
+/game/
