@@ -2,6 +2,7 @@
 
 #include "falcon/render/world_renderer.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -355,7 +356,10 @@ HandRenderer::HeldModel HandRenderer::buildHeldModel(const ItemStack& stack, con
     // A compass resolves to the picture for the needle's place round its dial. A display entity resolves for its own context, so an item
     // shown in a frame ("fixed") gets what the game puts in a frame rather than what it puts in a hand.
     const ResolvedItemModel& resolved = icons_.resolved(stack.type().itemModel, resolveContext, properties);
-    if (resolved.empty || resolved.parts.empty()) return model;
+    // A shield is drawn by code in the game (ShieldSpecialRenderer and ShieldModel) and its item model carries no geometry at all, so it
+    // is made here rather than resolved: the plate and the handle of ShieldModel, from the shield's own picture.
+    const bool shield = stack.type().name == "shield";
+    if (!shield && (resolved.empty || resolved.parts.empty())) return model;
     const auto push = [&](std::vector<MeshVertex>& out, const std::array<std::array<float, 3>, 4>& pos, const std::array<std::array<float, 2>, 4>& uv,
                           int layer, std::uint32_t rgb, float shade) {
         for (int i = 0; i < 4; ++i) {
@@ -374,6 +378,38 @@ HandRenderer::HeldModel HandRenderer::buildHeldModel(const ItemStack& stack, con
         }
     };
     bool first = true;
+    if (shield) {
+        // ShieldModel.createLayer: a plate of 12 x 22 x 1 pixels at (0, 0) of the 64 x 64 shield picture, and a handle of 2 x 6 x 6 at
+        // (26, 0), both centred on the model's own origin. They go into the 0..1 space a held item model has (16 pixels of the model are a
+        // block, and its middle is the 8, 8 of it), so that the hand's transforms apply to them as they do to any other item; the picture
+        // the plate wears is entity/shield/shield_base, a plain shield having no pattern of its own.
+        const int layer = models_.layerFor("entity/shield/shield_base");
+        // The item lighting of a box face (the same two lamps itemShade uses): a plate seen face-on is at its brightest, the edge of it
+        // and its back are darker.
+        const auto shadeOf = [](const std::array<double, 3>& n) {
+            constexpr double kL0[3] = {0.161696, 0.808479, -0.565936};
+            constexpr double kL1[3] = {-0.161696, 0.808479, 0.565936};
+            const double lit = std::max(0.0, n[0] * kL0[0] + n[1] * kL0[1] + n[2] * kL0[2]) + std::max(0.0, n[0] * kL1[0] + n[1] * kL1[1] + n[2] * kL1[2]);
+            return static_cast<float>(std::min(1.0, lit * 0.6 + 0.4));
+        };
+        const auto addBox = [&](double tu, double tv, double x, double y, double z, double w, double h, double d) {
+            for (const BoxFace& face : boxFaces(tu, tv, x, y, z, w, h, d, 0.0)) {
+                const auto pt = [](const std::array<double, 3>& p) {
+                    return std::array<float, 3>{static_cast<float>((p[0] + 8.0) / 16.0), static_cast<float>((p[1] + 8.0) / 16.0), static_cast<float>((p[2] + 8.0) / 16.0)};
+                };
+                const std::array<std::array<float, 3>, 4> pos = {{pt(face.tl), pt(face.tr), pt(face.bl), pt(face.br)}};
+                const std::array<std::array<float, 2>, 4> uv = {{{static_cast<float>(face.u0 / 64.0), static_cast<float>(face.v0 / 64.0)},
+                                                                 {static_cast<float>(face.u1 / 64.0), static_cast<float>(face.v0 / 64.0)},
+                                                                 {static_cast<float>(face.u0 / 64.0), static_cast<float>(face.v1 / 64.0)},
+                                                                 {static_cast<float>(face.u1 / 64.0), static_cast<float>(face.v1 / 64.0)}}};
+                push(model.vertices, pos, uv, layer, 0xFFFFFFu, shadeOf(face.normal));
+            }
+        };
+        addBox(0.0, 0.0, -6.0, -11.0, -2.0, 12.0, 22.0, 1.0);  // the plate
+        addBox(26.0, 0.0, -1.0, -3.0, -1.0, 2.0, 6.0, 6.0);     // the handle behind it
+        model.empty = model.vertices.empty();
+        return model;
+    }
     for (const IconPart& part : resolved.parts) {
         if (!part.special.empty() && part.special != "trident") continue;  // drawn by code in the game: not held here
         const auto info = models_.itemModelInfo(part.model);
@@ -706,7 +742,11 @@ void HandRenderer::render(WorldRenderer& world, const HandFrame& frame, const It
     // A held item is drawn with its back faces culled, as the game does. A flat item (a pickaxe, a sword) is a front face, a back face and a
     // ring of edge faces; with both sides drawn the back face showed beside the front one, so the tool looked like two sprites on top of each
     // other. (The bare arm is drawn without culling: its faces are not all wound the same way.)
-    if (!stack.isEmpty()) {
+    if (!stack.isEmpty() && stack.type().name == "shield") {
+        // The shield's plate is a box of its own rather than a model with a direction (its picture faces the model's -z side), so it is
+        // drawn from both sides: the game's display transform is what turns it to the player, and this client builds the plate itself.
+        gl::Disable(gl::CULL_FACE);
+    } else if (!stack.isEmpty()) {
         gl::Enable(gl::CULL_FACE);
         gl::CullFace(gl::BACK);
         gl::FrontFace(gl::CCW);
@@ -729,22 +769,46 @@ void HandRenderer::render(WorldRenderer& world, const HandFrame& frame, const It
     const double g1 = std::sin(sq * kPi);
     M4 pose = rotX(swayX * 0.1) * rotY(swayY * 0.1) * translate(s * a, b, c) * translate(s * 0.56, -0.52 + static_cast<double>(equip) * -0.6, -0.72) *
               rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
-    if (frame.useDuration > 0 && other == frame.useOffhand) {
-        // FirstPersonHandsAndItemsRenderer.applyEatTransform, then applyItemArmTransform (no attack swing while something is eaten): the item bobs while it is chewed and is
-        // brought to the middle, turned toward the mouth, as the use runs out.
+    if (frame.useDuration > 0 && other == frame.useOffhand &&
+        (stack.type().consumable || stack.type().name == "bow" || stack.type().name == "shield")) {
+        // FirstPersonHandsAndItemsRenderer's use animations, one branch per UseAnim: a meal is brought to the mouth (applyEatTransform),
+        // a bow is drawn back along its own axis (the BOW case), and a shield is raised (the BLOCK case, which the game leaves to the
+        // item's own display transform). In all three the attack swing is out of the pose, and the arm keeps its own place.
         const double remaining = static_cast<double>(frame.useRemaining);
-        const double fraction = remaining / static_cast<double>(frame.useDuration);
-        M4 eat = translate(0.0, 0.0, 0.0);
-        if (fraction < 0.8) eat = eat * translate(0.0, std::abs(std::cos(remaining / 4.0 * kPi) * 0.1), 0.0);
-        const double power = 1.0 - std::pow(fraction, 27.0);
-        eat = eat * translate(power * 0.6 * s, power * -0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0);
-        pose = rotX(swayX * 0.1) * rotY(swayY * 0.1) * eat * translate(s * 0.56, -0.52 + static_cast<double>(equip) * -0.6, -0.72);
+        const double elapsed = static_cast<double>(frame.useDuration) - remaining + 1.0;  // (the ticks the use has run)
+        const M4 arm = translate(s * 0.56, -0.52 + static_cast<double>(equip) * -0.6, -0.72);
+        if (stack.type().consumable) {
+            // applyEatTransform: the item bobs while it is chewed and is brought to the middle, turned toward the mouth, as the use runs out.
+            const double fraction = remaining / static_cast<double>(frame.useDuration);
+            M4 eat = translate(0.0, 0.0, 0.0);
+            if (fraction < 0.8) eat = eat * translate(0.0, std::abs(std::cos(remaining / 4.0 * kPi) * 0.1), 0.0);
+            const double power = 1.0 - std::pow(fraction, 27.0);
+            eat = eat * translate(power * 0.6 * s, power * -0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0);
+            pose = rotX(swayX * 0.1) * rotY(swayY * 0.1) * eat * arm;
+        } else if (stack.type().name == "bow") {
+            // The BOW case: the bow is pulled back along its axis by the power the draw has reached, with the little wobble the game gives
+            // it while the string is coming back.
+            const float pull = projectiles::bowPower(static_cast<int>(elapsed));
+            M4 drawn = translate(s * -0.2785682, 0.18344387, 0.15731531) * rotX(-13.935) * rotY(s * 35.3) * rotZ(s * -9.785);
+            if (pull > 0.1f) {
+                const double wobble = std::sin((elapsed - 0.1) * 1.3) * (static_cast<double>(pull) - 0.1);
+                drawn = drawn * translate(0.0, wobble * 0.004, 0.0);
+            }
+            drawn = drawn * translate(0.0, 0.0, static_cast<double>(pull) * 0.04) * scaleBy(1.0, 1.0, 1.0 + static_cast<double>(pull) * 0.2) *
+                    rotY(s * -45.0);
+            pose = rotX(swayX * 0.1) * rotY(swayY * 0.1) * arm * drawn;
+        } else {
+            // The BLOCK case: the shield comes up in front of the player, turned face-on towards them.
+            pose = rotX(swayX * 0.1) * rotY(swayY * 0.1) * translate(0.0, -0.28 + static_cast<double>(equip) * -0.6, -0.6) * scaleBy(0.9, 0.9, 0.9);
+        }
     }
     // The arm pose already mirrors the offhand (side = -0.56). Applying ItemTransform's left-hand negation on top of
     // that mirrors it a second time and pushes it into the screen edge, so the offhand uses its own transform unmirrored;
     // the main hand of a left-handed player still takes the game's left-hand negation.
     const bool mirrorItem = leftHand && !other;
-    pose = pose * applyTransform(transform, mirrorItem) * translate(-0.5, -0.5, -0.5);
+    // The shield's plate is the game's own model space, whose picture is on its -z side, so it is turned half round to face the player.
+    const M4 modelTurn = stack.type().name == "shield" ? rotY(180.0) : translate(0.0, 0.0, 0.0);
+    pose = pose * applyTransform(transform, mirrorItem) * modelTurn * translate(-0.5, -0.5, -0.5);
 
     const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
     const Matrix4f mvp = perspective(70.0f, aspect, 0.05f, 128.0f) * frame.bob * pose.toFloat();

@@ -22,6 +22,7 @@ int main() {
     testEffectRules();
     testFishingBobber();
     testBrewingPotions();
+    testProjectileRules();
     testEnchanting();
     testVillagers();
     testAnimals();

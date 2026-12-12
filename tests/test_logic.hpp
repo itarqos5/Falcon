@@ -29,6 +29,7 @@ void testHangingPlacement();
 void testEffectRules();
 void testFishingBobber();
 void testBrewingPotions();
+void testProjectileRules();
 void testEnchanting();
 void testVillagers();
 void testAnimals();

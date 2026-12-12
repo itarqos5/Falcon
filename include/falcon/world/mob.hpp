@@ -209,7 +209,7 @@ struct Mob {
     [[nodiscard]] double eyeY() const { return y + static_cast<double>(height) * 0.85; }
 };
 
-// A shot: an arrow (from a skeleton) or a fireball (blaze: small, ghast: large), or the fangs an evoker raises out of the ground.
+// A shot: an arrow (from a skeleton, from the player's bow, from a dispenser) or a fireball (blaze: small, ghast: large), or the fangs an evoker raises out of the ground.
 struct Projectile {
     enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs };
     Kind kind = Kind::Arrow;
@@ -221,7 +221,15 @@ struct Projectile {
     int stuck = 0;  // arrow: ticks since it hit a block (0: in flight)
     int warmup = 0;  // fangs: ticks before it rises out of the ground (it bites eight ticks after that, and is gone twelve ticks later)
     float damage = 2.0f;
+    // Whose shot it is: a mob's number, 0 for a dispenser's, and projectiles::kPlayerOwner (-1) for the player's own, which is the one
+    // that hits mobs rather than the player.
     int ownerId = 0;
+    // What the bow that shot it was enchanted with (an arrow the player shot; a mob's carries none of this). Power is already read into
+    // `damage` when the arrow leaves; these are what the target feels beyond the damage.
+    float knockback = 0.0f;  // punch: the push it adds to what it hits (0.5 a block a level)
+    int pierce = 0;          // piercing: how many more bodies it goes through
+    bool flame = false;      // flame: what it hits is set alight
+    bool crit = false;       // a full draw: the damage gains a random half again (AbstractArrow's own crit roll)
 };
 
 // What the world gives and takes: the session sets it up once.
@@ -273,6 +281,7 @@ public:
 
     [[nodiscard]] std::vector<Mob>& mobs() { return mobs_; }
     [[nodiscard]] const std::vector<Mob>& mobs() const { return mobs_; }
+    [[nodiscard]] std::vector<Projectile>& projectiles() { return shots_; }
     [[nodiscard]] const std::vector<Projectile>& projectiles() const { return shots_; }
     // The nearest live mob whose box the line meets within `maxDistance`; its id, or -1.
     [[nodiscard]] int pick(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
@@ -287,9 +296,9 @@ public:
     // /kill and /gamemode peaceful: removes the mobs the test selects, returning how many.
     int remove(const std::function<bool(const Mob&)>& which);
     void clear();
-    // A shot from outside (the player's bow, a dispenser): not used yet.
-    void shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId, int warmup = 0);
-    // The loot a mob with canPickUpLoot takes off the ground (Mob.aiStep's item scan): an item the mob's own slot would take and that is better
+    // A shot from outside a mob: the player's arrow (ownerId projectiles::kPlayerOwner, which is what makes it hit mobs), or a
+    // dispenser's. What its weapon was enchanted with is filled into the shot's own fields afterwards (punch, piercing, flame, crit).
+    void shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId, int warmup = 0);    // The loot a mob with canPickUpLoot takes off the ground (Mob.aiStep's item scan): an item the mob's own slot would take and that is better
     // than what it holds goes on, and the item entity gives it up. The items are the session's; this reads and shrinks them.
     void pickUpItems(std::vector<ItemEntity>& items);
 

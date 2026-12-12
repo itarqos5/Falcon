@@ -760,6 +760,9 @@ private:
     struct LocalPotion {
         PotionContents contents;  // what the bottle holds
         Item item = Item::Air;    // "splash_potion" or "lingering_potion": what it is drawn as
+        // What was thrown, for a throwable that is not a bottle (ThrowableItemProjectile): "snowball", "egg", "ender_pearl" or
+        // "wind_charge". A bottle leaves this empty and carries its effects in `contents` instead.
+        std::string throwable;
         double x = 0.0, y = 0.0, z = 0.0;
         double vx = 0.0, vy = 0.0, vz = 0.0;
         double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for the frames between ticks
@@ -769,7 +772,65 @@ private:
     std::vector<LocalPotion> potions_;  // (not saved with the world: a bottle in the air is the moment's, like the bobber)
     void tickPotions();  // one game tick of every bottle in the air: its flight, and what it breaks on
     void splashPotion(const LocalPotion& potion);  // ThrownPotion.splash: what it gives whoever stood within four blocks
+    // ThrowableItemProjectile.onHit for the four things that are not bottles: the snowball and the egg (three points against a blaze or
+    // the ender dragon and nothing else), the ender pearl (it takes the thrower after it) and the wind charge (a burst that pushes
+    // whatever stands near it away).
+    void breakThrowable(const LocalPotion& throwable);
     void renderPotions(const std::array<double, 3>& camPos);
+
+    // ---- the player's own ranged weapons and the shield (game_session_projectiles.cpp) ----
+    // BowItem.releaseUsing: the arrow leaves from the eye at the power the draw had reached (its speed, spread, damage and the
+    // enchantments of the bow). False when nothing was shot — no arrow to shoot, or a draw under a tenth — and the bow is then not worn.
+    bool fireBow(ItemStack& bow, bool offhand);
+    // CrossbowItem: a charged crossbow fires the arrow it holds (multishot sends two more) and is empty again; an uncharged one has just
+    // finished winding up and takes an arrow out of the inventory (CrossbowItem.onUseTick).
+    bool fireCrossbow(ItemStack& crossbow, bool offhand);
+    bool loadCrossbow(ItemStack& crossbow);
+    // TridentItem.releaseUsing: the trident leaves the hand as a ThrownTrident (`useTicks` of wind-up), or, with riptide and the
+    // thrower in water or rain, it launches them instead. False when the use was too short to count.
+    bool releaseTrident(ItemStack& trident, bool offhand, int useTicks);
+    // ThrowableItemProjectile.use: a snowball, an egg, an ender pearl or a wind charge is thrown from the eye, and what it does when it
+    // breaks is in game_session_potions.cpp with the rest of what flies.
+    bool throwThrowable(ItemStack& stack, bool offhand);
+    // What the enchantments of a drawn bow or a wound crossbow give its shot: power, punch, flame, infinity, multishot, piercing and
+    // quick charge. One place for the enchantment side to be filled in; an enchantment the data does not carry adds nothing.
+    struct ArrowHooks {
+        float damageBonus = 0.0f;  // power: added to the arrow's own base damage (minecraft:damage on the arrow)
+        float knockback = 0.0f;    // punch: how far the arrow pushes what it hits (0.5 a block a level)
+        int pierce = 0;            // piercing: how many more bodies the arrow goes through
+        int multishot = 0;         // multishot: extra arrows, two above the first level
+        bool flame = false;        // flame: sets what the arrow hits alight
+        bool infinity = false;     // infinity: the bow shoots without using an arrow up
+        int quickCharge = 0;       // quick charge: ticks off the crossbow's wind-up
+    };
+    [[nodiscard]] ArrowHooks arrowHooks(const ItemStack& weapon);
+    // Player.getProjectile: one arrow out of the inventory, used up unless `freeShot` (creative, or an infinity bow). False when the
+    // inventory holds none.
+    bool takeArrow(bool freeShot);
+    // The shot itself: an arrow from the eye along the look (turned `yawOffsetDegrees` aside for a multishot) at `speed` blocks a tick,
+    // scattered the way Projectile.shoot scatters, owned by the player. It goes into the world's own shots (Mobs::shoot).
+    void shootArrowFromPlayer(double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees = 0.0f);
+    // A thrown trident's flight, its return (loyalty) or where it lies when it has none, and the trident itself drawn in the air.
+    void tickPlayerTridents();
+    // ThrownEnderpearl: the pearl takes the player where it broke, at the price of Player's five points of damage.
+    void teleportToPearl(const LocalPotion& pearl);
+    // LivingEntity.isBlocking: a shield is up (the use state), and no axe has just taken it out. False on a server, whose shield is its own.
+    [[nodiscard]] bool blockingWithShield() const;
+    // Player.disableShield: an axe blow takes the shield out for five seconds: it drops and cannot be raised meanwhile.
+    void disableShield();
+
+    // A trident in the air (ThrownTrident). It is the client's own, like the bobber: a server flies its own tridents.
+    struct LocalTrident {
+        ItemStack stack;  // the trident itself, with what it is enchanted with (loyalty brings it back)
+        double x = 0.0, y = 0.0, z = 0.0;
+        double vx = 0.0, vy = 0.0, vz = 0.0;
+        double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for the frames between ticks
+        int age = 0;
+        int stuck = 0;  // ticks since it stopped in a block (0: in flight)
+        int dimension = 0;
+    };
+    std::vector<LocalTrident> tridents_;
+    void renderPlayerTridents(const std::array<double, 3>& camPos);
 
     // ---- paintings and item frames hung on blocks of a world of this computer (game_session_hanging.cpp) ----
     struct LocalHanging {
@@ -1053,11 +1114,15 @@ private:
     void stopUsingSpyglass();
     int useTicksLeft_ = 0;       // ticks of the use that are left
     int useDuration_ = 0;        // the whole use
+    int shieldDisabled_ = 0;     // ticks until a shield an axe took out (Player.disableShield) can be raised again: five seconds
     int usedSlot_ = -1;          // the hotbar slot of the item that is used (Inventory::kOffhand for the off hand)
     bool usedOffhand_ = false;   // the item being eaten or drunk is in the off hand
     bool useHeld_ = false;       // the use key is down (set every frame)
     [[nodiscard]] bool canConsume(const ItemStack& stack) const;  // Food only when hungry (or always eatable, or in creative); anything else always
     void startUsingItem(bool offhand = false);
+    // LivingEntity.releaseUsingItem (and Item.releaseUsing): the use was let go or cut short — the bow shoots, the trident is thrown,
+    // the riptide launches — and then the use state ends. A meal does its eating in completeUsingItem and does nothing here.
+    void releaseUsingItem();
     void stopUsingItem();
     void tickUsingItem();
     void completeUsingItem();
@@ -1208,6 +1273,7 @@ private:
     bool usingRemote_ = false;                 // an item is being used (eaten, drawn) on a server: the release must be told
     std::array<ItemStack, 41> remoteSlots_{};  // what the server thinks the inventory holds (to tell it only what differs)
     bool lastSprintSent_ = false;
+    bool lastFlyingSent_ = false;  // what the server was last told about the player's flight (ServerboundPlayerAbilitiesPacket)
     bool loadedSent_ = false;
     bool remoteTeleported_ = false;  // the server has put the player somewhere
     std::optional<BoatBody> boat_;   // the boat the player steers, worked out here

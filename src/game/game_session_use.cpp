@@ -2,16 +2,36 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/world/potions.hpp"
+#include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-// GameSession: using an item that takes time (eating and drinking): the use starts with the click and ends when the key is let go, the hotbar slot is changed or the time runs out
-// (starting, updating and finishing the use of an item, with what each item can be used for).
+// GameSession: using an item that takes time: the use starts with the click and ends when the key is let go, the hotbar slot is
+// changed or the time runs out (starting, updating and finishing the use of an item, with what each item can be used for). A meal is
+// eaten by completeUsingItem; a bow, a crossbow, a trident and a shield are the same use state (Item.getUseAnimation), and what they do
+// when the key is let go is releaseUsingItem: the bow shoots (game_session_projectiles.cpp), the trident is thrown or launches its
+// thrower, and the shield simply comes down.
 
 namespace falcon {
 
 using namespace session;
+
+namespace {
+
+// Item.getUseDuration and Item.getUseAnimation, for the items whose use is not a meal. A bow, a crossbow, a trident and a shield are
+// held for as long as the key is (projectiles::kLongUseTicks): what matters is the charge the use has gathered, which the hand pose and
+// the shot read from useTicksLeft_. Everything else that can be used takes its consumable's time (a meal, a potion, milk).
+enum class UseKind : std::uint8_t { None, Consume, Draw };
+
+UseKind useKindOf(const ItemType& type) {
+    if (type.consumable) return UseKind::Consume;
+    const std::string& name = type.name;
+    if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield") return UseKind::Draw;
+    return UseKind::None;
+}
+
+}  // namespace
 
 // Food only when the player is hungry (or the food can always be eaten, or it is creative mode); anything else (a potion, milk) always.
 bool GameSession::canConsume(const ItemStack& stack) const {
@@ -20,17 +40,47 @@ bool GameSession::canConsume(const ItemStack& stack) const {
     return true;
 }
 
+// LivingEntity.startUsingItem for the four kinds of use Falcon has: a meal (a potion, milk), a drawn bow, a wound crossbow, a raised
+// trident and a raised shield. The game's own switch is Item.getUseAnimation on what the hand holds; what a shield or a weapon does
+// with the state is the item's own business (BowItem.releaseUsing and the rest).
 void GameSession::startUsingItem(bool offhand) {
-    const ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
-    if (held.isEmpty() || !held.type().consumable) return;
-    const int ticks = static_cast<int>(held.type().consumeSeconds * 20.0f);
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (held.isEmpty()) return;
+    const ItemType& type = held.type();
+    const UseKind kind = useKindOf(type);
+    if (kind == UseKind::None) return;
+    // Player.disableShield: an axe has taken the shield out for five seconds, and it cannot be raised until they are over.
+    if (type.name == "shield" && shieldDisabled_ > 0) return;
+    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1) : projectiles::kLongUseTicks;
     usedSlot_ = offhand ? Inventory::kOffhand : inventory_.selected;
     usedOffhand_ = offhand;
-    useTicksLeft_ = useDuration_ = std::max(ticks, 1);
+    useTicksLeft_ = useDuration_ = ticks;
     usingItem_ = true;
     swingArm(offhand);
-    // Falcon's own mods: kEventItemUsed, for the item the player started using (the game's own definition of "using" an item: a bow drawn, food being eaten).
-    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->itemUsed(held.type().name);
+    // CrossbowItem.use: the crossbow starts to wind up, which is heard (a bow being drawn and a shield going up are quiet).
+    if (type.name == "crossbow" && !held.charged) playWorldSound("item.crossbow.loading_start", SoundSource::Players, 0.5f, 1.0f);
+    // Falcon's own mods: kEventItemUsed, for the item the player started using (the game's own definition of "using" an item: a bow
+    // drawn, food being eaten).
+    if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->itemUsed(type.name);
+}
+
+// LivingEntity.releaseUsingItem: the use was let go (or a slot changed, or the player died), and the item does what it has gathered. A
+// bow shoots an arrow with the power of its draw (BowItem.releaseUsing), a trident is thrown once ten ticks of wind-up are past
+// (TridentItem.releaseUsing); a shield and a crossbow that has not finished loading do nothing at all.
+void GameSession::releaseUsingItem() {
+    if (!usingItem_) return;
+    const int used = useDuration_ - useTicksLeft_;  // (Item.getUseDuration less the ticks the use has left)
+    ItemStack& held = inventory_.item(usedSlot_);
+    const bool stillThere = !held.isEmpty() && (usedOffhand_ ? usedSlot_ == Inventory::kOffhand : inventory_.selected == usedSlot_);
+    if (stillThere) {
+        const std::string& name = held.type().name;
+        if (name == "bow") {
+            fireBow(held, usedOffhand_);
+        } else if (name == "trident") {
+            releaseTrident(held, usedOffhand_, used);
+        }
+    }
+    stopUsingItem();
 }
 
 void GameSession::stopUsingItem() {
@@ -49,24 +99,43 @@ void GameSession::emitUseEffects(const ItemType& type) {
     playWorldSound(type.consumeSound, SoundSource::Players, volume, pitch);
 }
 
-// LivingEntity.updatingUsingItem for the item that is eaten: a bite is heard every fourth tick once the first third is over; when the time is up it is eaten.
+// LivingEntity.updatingUsingItem for the item that is used: a bite is heard every fourth tick once the first third of a meal is over; when
+// the time is up it is eaten. A drawn bow or trident only counts its charge; a crossbow takes an arrow out of the inventory when its
+// wind-up is over (CrossbowItem.onUseTick), and the use then ends with the bow loaded.
 void GameSession::tickUsingItem() {
     if (!usingItem_) return;
     ItemStack& held = inventory_.item(usedSlot_);
-    if (!useHeld_ || dead_ || info_.gameType == 3 || (!usedOffhand_ && inventory_.selected != usedSlot_) || held.isEmpty() || !held.type().consumable) {
-        stopUsingItem();
+    const bool letGo = !useHeld_ || dead_ || info_.gameType == 3 || (!usedOffhand_ && inventory_.selected != usedSlot_) || held.isEmpty();
+    if (letGo) {
+        releaseUsingItem();  // (a drawn bow shoots where it was: the game lets go of the use the same way)
         return;
     }
     const ItemType& type = held.type();
-    const int consumeTicks = static_cast<int>(type.consumeSeconds * 20.0f);
-    const int elapsed = consumeTicks - useTicksLeft_;
-    if (elapsed > static_cast<int>(static_cast<float>(consumeTicks) * 0.21875f) && useTicksLeft_ % 4 == 0) emitUseEffects(type);
-    if (--useTicksLeft_ > 0) return;
-    if (remote_) {  // (on a server what was eaten is the server's to say)
+    if (useKindOf(type) == UseKind::None) {
         stopUsingItem();
         return;
     }
-    completeUsingItem();
+    if (type.consumable) {
+        const int consumeTicks = static_cast<int>(type.consumeSeconds * 20.0f);
+        const int elapsed = consumeTicks - useTicksLeft_;
+        if (elapsed > static_cast<int>(static_cast<float>(consumeTicks) * 0.21875f) && useTicksLeft_ % 4 == 0) emitUseEffects(type);
+        if (--useTicksLeft_ > 0) return;
+        if (remote_) {  // (on a server what was eaten is the server's to say)
+            stopUsingItem();
+            return;
+        }
+        completeUsingItem();
+        return;
+    }
+    // A draw: the charge is useDuration_ - useTicksLeft_ (the hand pose reads the same number), and a crossbow winds itself up.
+    if (type.name == "crossbow" && !held.charged && !remote_) {
+        const int chargeTicks = projectiles::crossbowChargeTicks(arrowHooks(held).quickCharge);
+        if (useDuration_ - useTicksLeft_ >= chargeTicks && loadCrossbow(held)) {
+            stopUsingItem();  // (CrossbowItem.onUseTick lets go of the use once the bolt is on)
+            return;
+        }
+    }
+    if (--useTicksLeft_ <= 0) releaseUsingItem();  // (a draw lasts 72000 ticks: this is the belt to that brace)
 }
 
 // The last bite, the food (and the sound of it), the burp, and one of the stack is gone (a potion leaves its bottle, a stew its

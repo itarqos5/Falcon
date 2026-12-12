@@ -607,19 +607,21 @@ void GameSession::interact(double dt, bool active) {
         const std::string& heldName = held.isEmpty() ? std::string() : held.type().name;
         // On a server the packet goes for whatever is in the hand, empty or not: the server is what decides whether the item does anything (a plugin's
         // lobby selector, a written book, a menu item, an item that answers a click). Only what Falcon itself *shows* has to be recognised here.
+        const bool chargeable = heldName == "bow" || heldName == "crossbow" || heldName == "shield" || heldName == "trident";
         const bool showsLocally = !held.isEmpty() && (held.type().food.has_value() || heldName == "spyglass" || held.type().consumable ||
-                                                      held.type().armorSlot != EquipSlot::None);  // (armor in the hand goes on by a click)
+                                                      held.type().armorSlot != EquipSlot::None || chargeable);  // (a chargeable item: the pose and the charge are predicted, the arrow is the server's)
         if (use && !usingRemote_ && placeCooldown_ <= 0.0) {
             remote_->sendUseItem(player_.yaw, player_.pitch, useOffHand);
             usingRemote_ = true;
             placeCooldown_ = kPlaceDelay;
             if (heldName == "spyglass") startUsingSpyglass();
-            else if (showsLocally && !usingItem_ && held.type().consumable && canConsume(held)) startUsingItem(useOffHand);  // (the bites are heard and the hand brings it up while the server counts)
+            else if (showsLocally && !usingItem_ && (!held.type().consumable || canConsume(held))) startUsingItem(useOffHand);  // (the bites are heard and the hand brings it up while the server counts)
         }
         if (!use && usingRemote_) {
             remote_->sendAction(5);  // RELEASE_USE_ITEM
             usingRemote_ = false;
             if (usingSpyglass_) stopUsingSpyglass();
+            if (usingItem_) releaseUsingItem();  // (a predicted bow comes down; the arrow is the server's and none is shot here)
         }
     }
     if (usingSpyglass_) {
@@ -685,6 +687,32 @@ void GameSession::interact(double dt, bool active) {
         if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;
+            return;
+        }
+        // BowItem.use / CrossbowItem.use / ShieldItem.use / TridentItem.use: the click takes up the use of what the hand holds — the bow
+        // is drawn, the crossbow winds itself up, the shield goes up, the trident is raised — and what they do when the key is let go is
+        // releaseUsingItem. A crossbow that is already loaded fires there and then instead (CrossbowItem.use on a charged crossbow).
+        const std::string& chargeName = useStack.type().name;
+        if (!usingItem_ && chargeName == "crossbow" && useStack.charged && fireCrossbow(useStack, useOffHand)) {
+            placeCooldown_ = kPlaceDelay;
+            swingArm(useOffHand);
+            return;
+        }
+        if (!usingItem_ && (chargeName == "bow" || chargeName == "crossbow" || chargeName == "shield" || chargeName == "trident")) {
+            // TridentItem.use answers "fail" for a riptide trident outside water and rain: nothing is raised there.
+            const bool riptide = chargeName == "trident" && !useStack.enchantments.empty() && enchantmentLevel(useStack, "minecraft:riptide") > 0;
+            const bool wet = player_.inWater || rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
+            if (!riptide || wet) {
+                startUsingItem(useOffHand);
+                placeCooldown_ = kPlaceDelay;
+                swingArm(useOffHand);
+                return;
+            }
+        }
+        // ThrowableItemProjectile.use: a snowball, an egg, an ender pearl or a wind charge is thrown out of the eye.
+        if (!usingItem_ && throwThrowable(useStack, useOffHand)) {
+            placeCooldown_ = kPlaceDelay;
+            swingArm(useOffHand);
             return;
         }
         // Food, a potion, milk ...: using it starts (a block item, a carrot say, is put down first when there is a place for it).

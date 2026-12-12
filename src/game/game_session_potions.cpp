@@ -4,6 +4,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/potions.hpp"
+#include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -189,7 +190,9 @@ void GameSession::tickPotions() {
                         break;
                     }
                     const Block block = world.block(cx, cy, cz);
-                    if (registry_->isAir(block) || FluidSimulator::waterAt(block).water) continue;  // water is what it falls through
+                    // Water is what a bottle falls through; a thrown snowball, egg, pearl or wind charge breaks on it (ThrowableProjectile
+                    // hits the block, and water is one).
+                    if (registry_->isAir(block) || (p.throwable.empty() && FluidSimulator::waterAt(block).water)) continue;
                     const VoxelShape shape = collisionShapes().shape(block);
                     if (!shape.empty() && shape.intersects(box, cx, cy, cz)) hit = true;
                 }
@@ -210,7 +213,10 @@ void GameSession::tickPotions() {
         p.vz *= drag;
         p.vy = p.vy * drag - kPotionGravity;
         if (hit || p.age > kPotionMaxAge) {
-            if (hit) splashPotion(p);
+            if (hit) {
+                if (p.throwable.empty()) splashPotion(p);
+                else breakThrowable(p);
+            }
             it = potions_.erase(it);
             continue;
         }
@@ -233,8 +239,70 @@ void GameSession::splashPotion(const LocalPotion& potion) {
                       distance);  // (a test aid)
 }
 
+// ThrowableItemProjectile.onHit for the four things that are not a bottle. A snowball and an egg hurt a blaze and the ender dragon for
+// three points and nothing else (Snowball.onHitEntity, ThrownEgg.onHitEntity: any other body is pushed, not hurt); an ender pearl takes
+// its thrower after it (ThrownEnderpearl.hitEntity); and a wind charge bursts, pushing what stands within a block and a half of it away
+// without hurting it (WindCharge's explosion, which breaks no block).
+void GameSession::breakThrowable(const LocalPotion& shot) {
+    const std::array<double, 3> where = {shot.x, shot.y, shot.z};
+    const std::string& kind = shot.throwable;
+    if (kind == "ender_pearl") {
+        teleportToPearl(shot);
+        return;
+    }
+    if (kind == "wind_charge") {
+        playWorldSound("item.wind_charge.wind_burst", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        constexpr double kRadius = 1.5;
+        if (mobSim_ != nullptr) {
+            std::vector<int> near;  // (the ids first: nothing is changed while the list is walked)
+            for (const Mob& m : mobSim_->mobs()) {
+                const double dx = m.x - shot.x, dy = m.y + static_cast<double>(m.height) / 2.0 - shot.y, dz = m.z - shot.z;
+                if (m.dead() || dx * dx + dy * dy + dz * dz > kRadius * kRadius) continue;
+                near.push_back(m.id);
+            }
+            for (const int id : near) {
+                const Mob* m = mobSim_->find(id);
+                if (m == nullptr) continue;
+                mobSim_->push(id, 0.5f, shot.x - m->x, shot.z - m->z);  // (away from the burst)
+            }
+        }
+        const double dx = player_.x - shot.x, dy = player_.y + 0.9 - shot.y, dz = player_.z - shot.z;
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!remote_ && !dead_ && distance < kRadius && distance > 1.0e-4) {
+            const double push = 0.5 * (1.0 - distance / kRadius) + 0.25;
+            player_.vx += dx / distance * push;
+            player_.vy += 0.25 + push * 0.5;
+            player_.vz += dz / distance * push;
+            player_.fallDistance = 0.0;
+        }
+        falcon::log::line("a wind charge burst at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
+        return;
+    }
+    // A snowball or an egg. The game's own rule: three points against a blaze or the ender dragon, nothing against any other body, and
+    // every body it meets is pushed away from it.
+    if (mobSim_ == nullptr) return;
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead()) continue;
+        const Aabb box = m.box();
+        if (shot.x < box.minX - projectiles::kThrowableHalf || shot.x > box.maxX + projectiles::kThrowableHalf || shot.z < box.minZ - projectiles::kThrowableHalf ||
+            shot.z > box.maxZ + projectiles::kThrowableHalf || shot.y < box.minY - projectiles::kThrowableHalf || shot.y > box.maxY + projectiles::kThrowableHalf) {
+            continue;
+        }
+        const std::string species = m.species != nullptr ? m.species->id : std::string();
+        if (species == "blaze" || species == "ender_dragon") {
+            mobSim_->hurt(m.id, projectiles::kThrowableHurt, player_.x, player_.z, 0.5f, true);
+        } else {
+            mobSim_->push(m.id, 0.5f, shot.x - m.x, shot.z - m.z);
+        }
+        falcon::log::line("a %s broke on %s #%d at %.2f %.2f %.2f\n", kind.c_str(), species.c_str(), m.id, shot.x, shot.y, shot.z);  // (a test aid)
+        return;  // (ThrowableProjectile hits one body at most)
+    }
+}
+
 // The bottle in the air, drawn as the item it is (the game draws a ThrownPotion as its own sprite, turning as it flies).
 void GameSession::renderPotions(const std::array<double, 3>& camPos) {
+    // (the thrown tridents are drawn here too: they are the other thing the player has in the air, and renderGroundItems draws both)
+    renderPlayerTridents(camPos);
     if (remote_ || potions_.empty()) return;
     std::vector<ItemEntity> shown;
     for (const LocalPotion& p : potions_) {

@@ -572,6 +572,7 @@ add_library(falcon_core
     src/game/game_session_anvil.cpp
     src/game/game_session_stations.cpp
     src/game/game_session_use.cpp
+    src/game/game_session_projectiles.cpp
     src/game/game_session_effects.cpp
     src/game/game_session_weather.cpp
     src/game/game_session_render.cpp

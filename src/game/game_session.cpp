@@ -658,7 +658,7 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.worldTime = static_cast<int>(((dayTime_ % 24000) + 24000) % 24000);
     frame.worldDay = static_cast<int>(dayTime_ / 24000);
     frame.sunAngle = 6.2831853f * (static_cast<float>(frame.worldTime) / 24000.0f);
-    frame.shadowAngle = frame.sunAngle >= 3.14159265f ? frame.sunAngle - 3.14159265f : frame.sunAngle;
+    frame.shadowAngle = frame.sunAngle;  // (the light that casts the shadows follows the moon through the night: 0.5 sunset, 1 sunrise)
     const double skyTime = static_cast<double>(dayTime_) + (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time") ? 0.0 : partialTick_ * timeRate_);
     daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
     if (dimension_ == 0) weather::applyToSky(skyNow, weather_);  // (a shader pack's fogColor and skyColor follow the storm as the game's do)
@@ -964,6 +964,20 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
             progress_ = smoothedProgress_ = 1.0f;
             if (timedOut && !loaded) falcon::log::line("the spawn area did not finish loading in %.0f s: starting anyway\n", loadElapsed_);
             falcon::log::line("spawn area loaded in %.2f s\n", loadElapsed_);
+        }
+        // On a server the world is already running while this screen is up: the body is ticked from the moment the server put it
+        // somewhere, as the game's client does, so it falls if it was put in the air and the server is told where it is every tick.
+        // Nothing of it is sent before the load is finished, and a player left hanging in the air for the four seconds this screen
+        // can take is kicked for flying (getMaximumFlyingTicks = 80 ticks off the ground).
+        if (remote_) tickPlayer(frameSeconds, false);
+        if (std::getenv("FALCON_NET_LOG") != nullptr) {  // (a lab aid: why the spawn area is not loading, a line a second)
+            static double lastLogged = -1.0;
+            if (loadElapsed_ - lastLogged >= 1.0) {
+                lastLogged = loadElapsed_;
+                const ChunkPos here{chunkOf(static_cast<int>(std::floor(player_.x))), chunkOf(static_cast<int>(std::floor(player_.z)))};
+                falcon::log::line("net: loading %.1f s: progress %.2f, the player's chunk is %d, chunks %zu\n", loadElapsed_, progress_,
+                                  static_cast<int>(renderer_.chunkLoadState(here)), renderer_.level().chunks().size());
+            }
         }
         return;
     }

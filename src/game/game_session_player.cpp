@@ -13,6 +13,7 @@
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/powder_snow.hpp"
+#include "falcon/world/projectile_rules.hpp"
 #include "falcon/world/water_fog.hpp"
 #include "falcon/worldgen/underground.hpp"
 
@@ -74,9 +75,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
     // A menu that does not stop the game (the inventory) takes the keys: no walking, no jumping, but the world goes on.
     const PlayerInput input = steering ? sampleInput() : PlayerInput{};
     if (steering && services_.options.toggleSprint && !input.forward) sprintLatched_ = false;  // stopping ends a toggled sprint
-    // On a server a stall is not caught up in a burst: an anti-cheat (Grim's Timer) reads ten ticks in one frame as a client that runs fast. The late ticks are dropped.
-    const int limit = remote_ ? kMaxRemoteTicksPerFrame : kMaxTicksPerFrame;
-    for (int i = 0; i < std::min(due, limit); ++i) {
+    // The game's own catch-up limit, on a server too: see kMaxTicksPerFrame (the server resets its one-position-a-tick count on
+    // client_tick_end, which goes out after every tick here).
+    for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
         playerAgeTicks_ += 1.0;
         if (sleeping_) {  // the player lies still while the clock and the world go on
             ++sleepTicks_;
@@ -254,6 +255,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickLocalHangings();
         if (ready_ && !remote_) tickFishing();
         if (ready_ && !remote_) tickPotions();
+        if (ready_ && !remote_) tickPlayerTridents();  // (the tridents the player has thrown: their flight and their return)
         if (ready_) tickContainers();
         if (ready_) tickBeacons();  // every 80 ticks a beacon hands its powers to whoever stands in its reach
         // The particles, twenty times a second like the world they are in (ParticleEngine.tick): they fly, fall onto the blocks below them and go out. On a
@@ -352,6 +354,42 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
             kind = shot.kind == Projectile::Kind::Arrow ? DamageKind::Projectile : DamageKind::Fire;
             break;
         }
+    }
+    // Player.isDamageSourceBlocked: a raised shield answers a blow from the half of the world the player looks at (a projectile with
+    // piercing would go through it, and nothing a mob does bypasses a shield). What the shield takes it wears (Player.hurtCurrentlyUsedShield:
+    // a point, and one more for every whole point of a blow of three or more), the attacker is pushed back half a block
+    // (LivingEntity.blockUsingShield), and an axe blow takes the shield out of the fight for five seconds (Player.disableShield).
+    if (blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw)) {
+        playWorldSound("item.shield.block", SoundSource::Players, 1.0f, 0.8f + 0.4f * randomFloat());
+        ItemStack& shield = inventory_.item(usedSlot_);
+        const int wear = projectiles::shieldWear(amount);
+        for (int i = 0; i < wear && shield.isDamageable(); ++i) {
+            if (!wearSkipped(shield)) ++shield.damage;
+        }
+        if (shield.isDamageable() && shield.damage >= shield.maxDamage()) {
+            shield = ItemStack();
+            playWorldSound("item.shield.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
+            stopUsingItem();
+        }
+        bool axe = false;
+        if (mobSim_ != nullptr) {
+            Mob* attacker = nullptr;
+            double nearest = 4.0;  // (a melee blow comes from within reach)
+            for (Mob& m : mobSim_->mobs()) {
+                if (m.dead()) continue;
+                const double distance = std::hypot(m.x - fromX, m.z - fromZ);
+                if (distance > nearest) continue;
+                nearest = distance;
+                attacker = &m;
+            }
+            if (attacker != nullptr) {
+                mobSim_->push(attacker->id, 0.5f, player_.x - attacker->x, player_.z - attacker->z);  // (away from the shield)
+                const std::string& inHand = attacker->equipment[kMobHand].isEmpty() ? std::string() : attacker->equipment[kMobHand].type().name;
+                axe = inHand.size() > 4 && inHand.compare(inHand.size() - 4, 4, "_axe") == 0;
+            }
+        }
+        if (axe) disableShield();
+        return;  // (the blow does not reach the player: no damage, no knockback)
     }
     if (!hurt(amount, false, false, kind)) return;
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->playerHurt(amount);  // (Falcon's own mods: kEventPlayerHurt, in hundredths of a heart)
@@ -743,6 +781,7 @@ void GameSession::causeExhaustion(float amount) {
 void GameSession::tickHealth() {
     if (invulnerableTime_ > 0) --invulnerableTime_;
     if (hurtTime_ > 0) --hurtTime_;
+    if (shieldDisabled_ > 0) --shieldDisabled_;  // (Player.disableShield's five seconds, which run whether or not a shield is held)
     if (!survivalBars() || dead_ || remote_) return;  // (on a server the health is what it says)
     if (exhaustion_ > 4.0f) {
         exhaustion_ -= 4.0f;

@@ -24,8 +24,11 @@ inline constexpr double kPlaceDelay = 0.2;   // 4 ticks
 inline constexpr int kLoadRadius = 4;         // chunks around the spawn that must be ready before play starts
 inline constexpr double kLoadTimeoutSeconds = 30.0;  // the game's client wait timeout (LevelLoadTracker.CLIENT_WAIT_TIMEOUT_MS)
 inline constexpr double kTickSeconds = 0.05;  // the game runs at 20 ticks a second
-inline constexpr int kMaxRemoteTicksPerFrame = 2;  // the same on a server, where a burst of ticks is what an anti-cheat flags as a fast client
-inline constexpr int kMaxTicksPerFrame = 10;  // after a stall the game catches up by at most this many ticks and drops the rest
+// After a stall the game catches up by at most this many ticks and drops the rest (Minecraft's own limit). On a server this used to be 2,
+// so that a stall could never send a burst of movement packets; but the game's own client catches up the same ten, and every one of its
+// ticks ends with client_tick_end, which is what the server resets its "one position a tick" count on. Dropping ticks instead made a slow
+// frame a client that runs slower than the server, which a pearl or a knockback then lands wrong against.
+inline constexpr int kMaxTicksPerFrame = 10;
 
 inline std::string format(const char* pattern, ...) {
     char buffer[512];
