@@ -25,6 +25,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include <GLFW/glfw3.h>
 
@@ -39,9 +40,9 @@ void GameSession::collectDrop(Block broken, int x, int y, int z, const ItemStack
     if (!correctTool) return;
     std::vector<ItemStack> drops;
     if (loot_) {
-        // (the luck effect weighs what the table picks; fortune is fed in the same way: the game's own formulas are
-        // apply_bonus / table_bonus in the tables, which world/loot.cpp answers at level 0, see docs/GAMEPLAY.md)
-        drops = loot_->drops(broken, tool, rng_, lootLuck() + static_cast<float>(toolFortune(tool)));
+        // (the luck effect weighs what the table picks; the tool's own fortune and silk touch are read by the table itself, in
+        // world/loot.cpp: the table_bonus chances, the apply_bonus formulas and the tool/can_silk_touch predicate)
+        drops = loot_->drops(broken, tool, rng_, lootLuck());
     } else if (const Item own = itemRegistry().itemOfBlock(registry_->state(broken).block); own != Item::Air) {
         drops.emplace_back(own, 1);
     }
@@ -79,18 +80,23 @@ GameSession::Blow GameSession::blowDamage() {
     blow.damage = base * (0.2f + blow.strength * blow.strength * 0.8f);
     blow.crit = blow.strength > 0.9f && player_.fallDistance > 0.0 && !player_.onGround && !player_.inWater && !player_.sprinting;
     if (blow.crit) blow.damage *= 1.5f;
-    // MaceItem: a falling smash adds 4 damage a block fallen (three blocks is the base cap) and
-    // uses the fall up. Density would raise the cap; enchantments are not modelled.
+    // MaceItem: a falling smash adds the smash_damage_per_fallen_block attribute a block fallen (4 points, three blocks of fall being
+    // all the game counts) and uses the fall up. Density is that attribute: +0.5 a level from the data.
     if (!held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 0.0 && !player_.onGround) {
+        float perBlock = 4.0f;
+        if (!held.enchantments.empty()) {
+            if (const EnchantmentRegistry* registry = enchantments()) perBlock += enchantmentEffectValue(held, "minecraft:smash_damage_per_fallen_block", *registry);
+        }
         const float fallen = static_cast<float>(std::min(player_.fallDistance, 3.0));
-        blow.damage += 4.0f * fallen;
+        blow.damage += perBlock * fallen;
         player_.fallDistance = 0.0;
         playWorldSound("item.mace.smash_ground", SoundSource::Players, 1.0f, 1.0f);
     }
     return blow;
 }
 
-// The player hits a mob: the blow, a push away that is stronger when sprinting, the sounds, and a weapon that wears a little.
+// The player hits a mob: the blow, a push away that is stronger when sprinting, the weapon's own enchantments (knockback, fire aspect,
+// sweeping edge), the sounds, and a weapon that wears a little.
 void GameSession::attackMob(int id) {
     const ItemStack& held = inventory_.selectedItem();
     const Blow blow = blowDamage();
@@ -99,25 +105,46 @@ void GameSession::attackMob(int id) {
     const bool sprintHit = strong && player_.sprinting;
     std::string species;  // what is being hit: smite bites only the undead, bane of arthropods only arthropods (EnchantmentHelper.modifyDamage)
     bool wasAlive = false;
+    double mobX = player_.x, mobZ = player_.z;  // where the victim stands: what a push is measured away from
+    Aabb victimBox{player_.x - 0.3, player_.y, player_.z - 0.3, player_.x + 0.3, player_.y + 1.8, player_.z + 0.3};
     if (mobSim_) {
         for (const Mob& m : mobSim_->mobs()) {
             if (m.id != id) continue;
             wasAlive = !m.dead();
             if (m.species != nullptr) species = m.species->id;
+            mobX = m.x;
+            mobZ = m.z;
+            victimBox = m.box();
         }
     }
     float damage = blow.damage;
-    if (!held.enchantments.empty()) {  // sharpness, smite and bane of arthropods add to the blow after the cooldown and a crit have scaled it
-        if (const EnchantmentRegistry* registry = enchantments()) damage += enchantmentAttackBonus(held, species, *registry);
+    float knockback = 0.0f, igniteSeconds = 0.0f, sweeping = 0.0f;
+    const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
+    if (registry != nullptr) {
+        // sharpness, smite and bane of arthropods add to the blow after the cooldown and a crit have scaled it; impaling answers the
+        // aquatic (#sensitive_to_impaling) the same way.
+        damage += enchantmentAttackBonus(held, species, *registry);
+        // minecraft:knockback pushes a second time, away from the player (EnchantmentHelper.modifyKnockback, the game's 0.5 a level).
+        knockback = enchantmentEffectValue(held, "minecraft:knockback", *registry) * 0.5f;
+        // fire aspect's minecraft:post_attack ignite: four seconds a level, on the victim (its direct attacker being this player).
+        igniteSeconds = enchantmentIgniteSeconds(held, *registry);
+        // sweeping edge's damage ratio (a fraction of the data: 0.5, 2/3 and 3/4 for levels I to III).
+        sweeping = enchantmentAttribute(held, "sweeping_damage_ratio", 0.0f, *registry);
     }
     const std::string sound = crit ? "entity.player.attack.crit" : strong ? (player_.sprinting ? "entity.player.attack.knockback" : "entity.player.attack.strong") : "entity.player.attack.weak";
     playWorldSound(sound, SoundSource::Players, 1.0f, 1.0f);
     causeExhaustion(0.1f);  //
+    bool hurtLanded = false;
     if (mobSim_) {
         // Two pushes, as the game does (LivingEntity.hurtServer: 0.4 away from the player; Player.attack: another 0.5 along where they look when they sprint): the second keeps only half of the first.
-        if (mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true) && sprintHit) {
+        hurtLanded = mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true);
+        if (hurtLanded && sprintHit) {
             const double yaw = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
             mobSim_->push(id, 0.5f, std::sin(yaw), -std::cos(yaw));
+        }
+        if (hurtLanded && knockback > 0.0f) mobSim_->push(id, knockback, player_.x - mobX, player_.z - mobZ);
+        if (hurtLanded && igniteSeconds > 0.0f) {
+            if (Mob* victim = mobSim_->find(id); victim != nullptr) victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
         }
         stats_["custom/damage_dealt"] += static_cast<std::int64_t>(std::lround(damage * 10.0f));
         if (wasAlive) {
@@ -127,6 +154,19 @@ void GameSession::attackMob(int id) {
                     ++stats_["killed/" + species];
                 }
             }
+        }
+        // Sweeping edge (Player.attack): a charged sword blow also cuts what stands beside the victim — the victim's box grown by a
+        // block each way and a quarter up and down — for 1 + the ratio of the blow's own damage, and pushes it away.
+        if (sweeping > 0.0f && strong && !player_.sprinting) {
+            const Aabb reach{victimBox.minX - 1.0, victimBox.minY - 0.25, victimBox.minZ - 1.0, victimBox.maxX + 1.0, victimBox.maxY + 0.25, victimBox.maxZ + 1.0};
+            const float sweepDamage = 1.0f + sweeping * (held.isEmpty() ? 1.0f : held.type().attackDamage());
+            std::vector<int> beside;  // (the ids first: a blow can take a mob out of the list the loop is walking)
+            for (const Mob& m : mobSim_->mobs()) {
+                if (m.id != id && !m.dead() && m.box().intersects(reach)) beside.push_back(m.id);
+            }
+            bool swept = false;
+            for (const int other : beside) swept = mobSim_->hurt(other, sweepDamage, player_.x, player_.z, 0.4f, true) || swept;
+            if (swept) playWorldSound("entity.player.attack.sweep", SoundSource::Players, 1.0f, 1.0f);
         }
     }
     if (!creative()) damageHeldTool(held.type().maxDamage > 0 && held.type().attackDamageBonus > 0.0f ? 1 : 0);
@@ -253,9 +293,16 @@ void GameSession::digSurvival(double dt, bool fresh) {
     if (!target_ || (digPos_ && (*digPos_ != std::array<int, 3>{target_->x, target_->y, target_->z} || digItem_ != tool.item))) stopDigging();
     if (!target_) return;
     const std::array<int, 3> pos = {target_->x, target_->y, target_->z};
+    // The submerged mining speed attribute (Player.getAttributeValue): a fifth of the dig speed with the eyes under water, and aqua
+    // affinity's add_multiplied_total of 4 takes it back to all of it (the game's 0.2 * (1 + 4)).
+    float submerged = 0.2f;
+    const ItemStack& helmet = inventory_.item(Inventory::kHead);
+    if (!helmet.isEmpty() && !helmet.enchantments.empty()) {
+        if (const EnchantmentRegistry* registry = enchantments()) submerged = enchantmentAttribute(helmet, "submerged_mining_speed", 0.2f, *registry);
+    }
     const auto perTick = [&](Block b) {
         // (haste and mining fatigue, and what the tool's efficiency adds: Player.getDigSpeed)
-        return mining_ ? mining_->progressPerTick(tool, b, player_.onGround, player_.isUnderWater(), digSpeedMultiplier(), toolEfficiencyBonus(tool)) : 1.0f;
+        return mining_ ? mining_->progressPerTick(tool, b, player_.onGround, player_.isUnderWater(), digSpeedMultiplier(), toolEfficiencyBonus(tool), submerged) : 1.0f;
     };
     if (fresh) digClock_ = 0.0;
     digClock_ += dt;
@@ -416,6 +463,9 @@ void GameSession::interact(double dt, bool active) {
             breakCooldown_ = kRepeatDelay;  // one click = one hit, not two
         }
     }
+    // A left click at nothing still swings the arm, and the server is told (ServerboundSwingPacket): a plugin that answers a swing - a lobby selector that
+    // reacts to the air, a "hit it to use it" item - hears it exactly as it does from the game, which swings whether or not something is in reach.
+    if (remote_ && attack && freshPress && !hitEntity && !target_.has_value()) swingArm();
     if (!remote_ && attack && info_.gameType != 3 && (mobSim_ || !localBoats_.empty() || !localMinecarts_.empty() || !localHangings_.empty() || !modEntities().empty())) {  // a mob, boat, cart, painting or mod entity under the crosshair, nearer than what is behind it, is hit (not dug at)
         const double pickReach = std::min(entityReach, target_ ? target_->distance : entityReach);
         double mobDistance = pickReach, boatDistance = pickReach, cartDistance = pickReach, hangingDistance = pickReach, modEntityDistance = pickReach;
@@ -466,7 +516,7 @@ void GameSession::interact(double dt, bool active) {
                 const double px = thing.xo + (thing.x - thing.xo) * partialTick_, py = thing.yo + (thing.y - thing.yo) * partialTick_, pz = thing.zo + (thing.z - thing.zo) * partialTick_;
                 remote_->sendInteract(entity, hx - px, hy - py, hz - pz, player_.sneaking);
                 swingArm();
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 return;  // (the server's answer is the whole of it: no item is used on what is behind)
             }
         }
@@ -480,14 +530,14 @@ void GameSession::interact(double dt, bool active) {
             const int id = mobSim_->pick(eye, look, villagerReach);
             const Mob* hit = id >= 0 ? mobSim_->find(id) : nullptr;
             if (hit != nullptr && hit->species != nullptr && std::string(hit->species->id) == "villager" && interactVillager(id)) {
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
             }
             // Mob.interact on an animal: the food in the hand (Animal.mobInteract's love and a baby's growth), shears or a dye on a sheep, what tames it
             // (TamableAnimal.tame), the empty hand that sits a tamed one down. An animal with nothing to say to the item leaves the click to the block.
             if (id >= 0 && interactAnimal(id, useOffHand)) {
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
             }
@@ -501,7 +551,7 @@ void GameSession::interact(double dt, bool active) {
             const int hangingId = localHangingUnderCrosshair(eye, look, hangingReach);
             if (hangingId >= 0) {
                 interactLocalHanging(hangingId, useOffHand);
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
             }
@@ -511,13 +561,13 @@ void GameSession::interact(double dt, bool active) {
             const int cartId = localMinecartUnderCrosshair(eye, look, boatReach, &cartDistance);
             if (cartId >= 0 && (boatId < 0 || cartDistance < boatDistance)) {
                 boardLocalMinecart(cartId);  // (MinecartItem/Minecart.interact: a right click on a cart sits in it)
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
             }
             if (boatId >= 0) {
                 boardLocalBoat(boatId);
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
             }
@@ -526,19 +576,19 @@ void GameSession::interact(double dt, bool active) {
         const bool boatItem = !useStack.isEmpty() && itemName.size() > 5 &&
                               (itemName.compare(itemName.size() - 5, 5, "_boat") == 0 || itemName.compare(itemName.size() - 5, 5, "_raft") == 0);
         if (boatItem && placeBoat(useStack)) {
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
         // MinecartItem.use: a cart goes down on the rail the click is on.
         const bool minecartItem = !useStack.isEmpty() && (itemName == "minecart" || (itemName.size() > 9 && itemName.compare(itemName.size() - 9, 9, "_minecart") == 0));
         if (minecartItem && placeMinecart(useStack)) {
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
         if (placeHanging(useStack)) {
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
@@ -555,17 +605,16 @@ void GameSession::interact(double dt, bool active) {
     if (remote_) {  // using an item (eating, drawing a bow ...) goes to the server once; letting go tells it that the use stopped
         const ItemStack& held = useStack;
         const std::string& heldName = held.isEmpty() ? std::string() : held.type().name;
-        const bool usable = !held.isEmpty() && (held.type().food.has_value() || heldName == "bow" || heldName == "crossbow" || heldName == "trident" || heldName == "shield" ||
-                                                 heldName == "ender_pearl" || heldName == "snowball" || heldName == "egg" || heldName == "fishing_rod" || heldName == "spyglass" ||
-                                                 heldName == "experience_bottle" || heldName == "firework_rocket" || heldName == "wind_charge" || heldName == "potion" || heldName == "splash_potion" ||
-                                                 heldName == "lingering_potion" || heldName.find("bucket") != std::string::npos ||
-                                                 held.type().armorSlot != EquipSlot::None);  // (armor in the hand goes on by a click)
-        if (use && usable && !usingRemote_ && placeCooldown_ <= 0.0) {
+        // On a server the packet goes for whatever is in the hand, empty or not: the server is what decides whether the item does anything (a plugin's
+        // lobby selector, a written book, a menu item, an item that answers a click). Only what Falcon itself *shows* has to be recognised here.
+        const bool showsLocally = !held.isEmpty() && (held.type().food.has_value() || heldName == "spyglass" || held.type().consumable ||
+                                                      held.type().armorSlot != EquipSlot::None);  // (armor in the hand goes on by a click)
+        if (use && !usingRemote_ && placeCooldown_ <= 0.0) {
             remote_->sendUseItem(player_.yaw, player_.pitch, useOffHand);
             usingRemote_ = true;
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             if (heldName == "spyglass") startUsingSpyglass();
-            else if (!usingItem_ && held.type().consumable && canConsume(held)) startUsingItem(useOffHand);  // (the bites are heard and the hand brings it up while the server counts)
+            else if (showsLocally && !usingItem_ && held.type().consumable && canConsume(held)) startUsingItem(useOffHand);  // (the bites are heard and the hand brings it up while the server counts)
         }
         if (!use && usingRemote_) {
             remote_->sendAction(5);  // RELEASE_USE_ITEM
@@ -595,7 +644,7 @@ void GameSession::interact(double dt, bool active) {
             const bool answers = target_ && !player_.sneaking &&
                                  ((redstone_ && redstone_->use(target_->x, target_->y, target_->z)) || useBlockContainer(target_->x, target_->y, target_->z));
             if (answers || useFishingRod(useStack)) {
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
             }
@@ -607,19 +656,19 @@ void GameSession::interact(double dt, bool active) {
                 attackMob(mob);
                 swingArm(useOffHand);
                 sinceAttack_ = 0;
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 return;
             }
         }
         if (!usingSpyglass_ && useStack.type().name == "spyglass") {
             if (target_ && !player_.sneaking && redstone_ && redstone_->use(target_->x, target_->y, target_->z)) {
                 swingArm(useOffHand);
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 return;
             }
             if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
                 swingArm(useOffHand);
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 return;
             }
             startUsingSpyglass();
@@ -627,7 +676,7 @@ void GameSession::interact(double dt, bool active) {
         }
         // SplashPotionItem.use: a splash (or lingering) potion is thrown, not drunk — a bottle of gunpowder and a potion.
         if ((useStack.type().name == "splash_potion" || useStack.type().name == "lingering_potion") && !usingItem_ && throwPotion(useStack, useOffHand)) {
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
@@ -635,21 +684,30 @@ void GameSession::interact(double dt, bool active) {
         // runs before Item.use, so a potion in the hand opens the stand it is clicked on instead of being drunk at it.
         if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             return;
         }
         // Food, a potion, milk ...: using it starts (a block item, a carrot say, is put down first when there is a place for it).
         if (!usingItem_ && useStack.type().consumable && (!target_ || useStack.type().blockIndex < 0) && canConsume(useStack)) {
             startUsingItem(useOffHand);
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             return;
         }
         // Equippable.swapWithEquipmentSlot: armor used in the hand (aimed at a block or at the air) goes on, and what was worn there comes into the hand.
         const EquipSlot armorSlot = useStack.type().armorSlot;
         if (armorSlot == EquipSlot::Head || armorSlot == EquipSlot::Chest || armorSlot == EquipSlot::Legs || armorSlot == EquipSlot::Feet) {
             const int slot = armorSlot == EquipSlot::Head ? Inventory::kHead : armorSlot == EquipSlot::Chest ? Inventory::kChest : armorSlot == EquipSlot::Legs ? Inventory::kLegs : Inventory::kFeet;
-            std::swap(useStack, inventory_.item(slot));
-            placeCooldown_ = kRepeatDelay * 2.0;
+            ItemStack& worn = inventory_.item(slot);
+            // Curse of Binding (the data's prevent_armor_change): the piece stays on the body, and the click does nothing — outside
+            // creative, which takes anything off (InventoryMenu's ArmorSlot.mayPickup).
+            if (!creative() && !worn.isEmpty() && !worn.enchantments.empty()) {
+                if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && enchantmentKeepsArmorOn(worn, *registry)) {
+                    placeCooldown_ = kPlaceDelay;
+                    return;
+                }
+            }
+            std::swap(useStack, worn);
+            placeCooldown_ = kPlaceDelay;
             playWorldSound("item.armor.equip_generic", SoundSource::Players, 1.0f, 1.0f);
             swingArm(useOffHand);
             return;
@@ -662,7 +720,7 @@ void GameSession::interact(double dt, bool active) {
                 if (useStack.isEmpty()) useStack = ItemStack();
             }
             player_.rocketBoostTicks = 10 + static_cast<int>(randomFloat() * 6.0f) + static_cast<int>(randomFloat() * 7.0f);
-            placeCooldown_ = kRepeatDelay * 2.0;
+            placeCooldown_ = kPlaceDelay;
             playWorldSound("entity.firework_rocket.launch", SoundSource::Ambient, 3.0f, 1.0f);
             swingArm(useOffHand);
             return;
@@ -678,7 +736,7 @@ void GameSession::interact(double dt, bool active) {
         // CompassItem.useOn: a compass used on a lodestone is bound to it and becomes a lodestone compass.
         if (heldName == "compass" && target_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "lodestone")) {
             useCompassOnLodestone(useStack, target_->x, target_->y, target_->z);
-            placeCooldown_ = kRepeatDelay * 2.0;
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
@@ -690,12 +748,12 @@ void GameSession::interact(double dt, bool active) {
         const bool bucketItem = bucketName == "bucket" || bucketName == "water_bucket" || bucketName == "lava_bucket" || bucketName == "powder_snow_bucket" ||
                                 !fishSpeciesOfBucket(bucketName).empty();
         if (bucketItem && useBucket(eye, look, useOffHand)) {
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             return;
         }
         // BottleItem.use: a glass bottle dipped in a water source becomes a bottle of water (what the brewing stand starts from).
         if (bucketName == "glass_bottle" && fillBottle(useStack, useOffHand)) {
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
@@ -708,7 +766,7 @@ void GameSession::interact(double dt, bool active) {
         if (t >= 12542 && t < 23460) {
             beginSleep(target_->x, target_->y, target_->z);
             swingArm(useOffHand);
-            placeCooldown_ = kRepeatDelay;
+            placeCooldown_ = kPlaceDelay;
             return;
         }
     }
@@ -724,7 +782,7 @@ void GameSession::interact(double dt, bool active) {
     }
     if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach);  // (a block that was dug is gone: aim past it)
     if (use && placeCooldown_ <= 0.0 && target_) {
-        placeCooldown_ = kRepeatDelay;
+        placeCooldown_ = kPlaceDelay;
         if (remote_ && !useItemRemote()) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
         // A lever, button, door, trapdoor or fence gate answers to the right click (sneaking with something in the hand puts the item down instead).
         if (redstone_ && !(player_.sneaking && !useStack.isEmpty()) && redstone_->use(target_->x, target_->y, target_->z)) {
@@ -804,7 +862,7 @@ void GameSession::interact(double dt, bool active) {
                     useStack.shrink(1);
                     if (useStack.isEmpty()) useStack = ItemStack();
                 }
-                placeCooldown_ = kRepeatDelay;
+                placeCooldown_ = kPlaceDelay;
                 return;
             }
         }
@@ -915,7 +973,7 @@ void GameSession::interact(double dt, bool active) {
             if (!placeFrom(other, otherOff)) {
                 if (!usingItem_ && other.type().consumable && canConsume(other)) {
                     startUsingItem(otherOff);
-                    placeCooldown_ = kRepeatDelay;
+                    placeCooldown_ = kPlaceDelay;
                 }
             }
         }

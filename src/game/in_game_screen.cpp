@@ -40,13 +40,15 @@ bool InGameScreen::keyPressed(int key, int mods) {
             }
             return true;
         }
-        // The chat opens on its key (empty) or the command key (starting with "/").
+        // The chat opens on its key (with the line that was typed last time, if it was not sent) or the command key (starting with
+        // "/", or with a command that was typed and not sent: ChatComponent.createScreen and ChatMethod.isDraftRestorable).
         if (services_.session->ready() && services_.session->keyIs("key.chat", key)) {
-            navigator_.push(std::make_unique<ChatScreen>(navigator_, services_, ""));
+            navigator_.push(std::make_unique<ChatScreen>(navigator_, services_, services_.session->chat().draft()));
             return true;
         }
         if (services_.session->ready() && services_.session->keyIs("key.command", key)) {
-            navigator_.push(std::make_unique<ChatScreen>(navigator_, services_, "/"));
+            const ChatComponent& chat = services_.session->chat();
+            navigator_.push(std::make_unique<ChatScreen>(navigator_, services_, chat.draftIsCommand() ? chat.draft() : std::string("/")));
             return true;
         }
         // The advancements open on their own key too (L in the game's defaults), not only from the pause menu.

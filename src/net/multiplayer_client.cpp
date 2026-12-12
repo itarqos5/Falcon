@@ -2218,6 +2218,24 @@ void MultiplayerClient::sendAction(int action) {
     connection_.send(41, w.data);
 }
 
+// ServerboundPickItemFromBlockPacket: the block's place and whether its data comes with the item (the Ctrl click).
+void MultiplayerClient::sendPickItemFromBlock(int x, int y, int z, bool includeData) {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.i64(packBlockPos(x, y, z));
+    w.boolean(includeData);
+    connection_.send(36, w.data);
+}
+
+// ServerboundPickItemFromEntityPacket: the entity's number and whether its data comes with the item.
+void MultiplayerClient::sendPickItemFromEntity(int entityId, bool includeData) {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.varint(entityId);
+    w.boolean(includeData);
+    connection_.send(37, w.data);
+}
+
 // HashedStack: whether there is one, then its item, its count and the hashes of the components that differ from the item's own. The hashes are not worked out here (a
 // stack with components is told without them and the server answers with what it really holds).
 static void writeHashedStack(Writer& w, const ItemStack& stack) {

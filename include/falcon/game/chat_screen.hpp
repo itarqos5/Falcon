@@ -52,6 +52,7 @@ private:
     std::size_t highlight_ = 0;  // the other end of what is selected (the caret again: nothing)
     int historyPos_ = -1;   // -1: the live edit; else an index from the end of the sent history
     std::string draft_;     // the live edit, kept while browsing history
+    bool sent_ = false;     // a line went out: closing the screen must not keep it as a draft
 
     // The command being typed.
     CommandSuggestions suggestions_;

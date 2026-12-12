@@ -406,6 +406,31 @@ void ChatComponent::clear() {
     scrollPos_ = 0;
 }
 
+// ---- the line that was typed and not sent ------------------------------------------------------------------------------
+
+// ChatComponent.saveAsDraft: what is in the chat box when its screen closes without sending it. Blank text is no draft at all,
+// which is what discarding it leaves behind.
+void ChatComponent::saveAsDraft(const std::string& text, bool command) {
+    bool blank = true;
+    for (const char c : text) {
+        if (c != ' ' && c != '\t') {
+            blank = false;
+            break;
+        }
+    }
+    if (blank) {
+        discardDraft();
+        return;
+    }
+    draftText_ = text;
+    draftCommand_ = command;
+}
+
+void ChatComponent::discardDraft() {
+    draftText_.clear();
+    draftCommand_ = false;
+}
+
 // ---- reading it back ---------------------------------------------------------------------------------------------------
 
 std::size_t ChatComponent::lineCount() const {

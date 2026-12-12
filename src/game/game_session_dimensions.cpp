@@ -45,7 +45,7 @@ bool GameSession::prepareDimension(int dimension) {
     }
     dim.generator = std::move(generator);
     const worldgen::OverworldGenerator* self = dim.generator.get();
-    auto decoration = std::make_shared<const NetherDecorator>(*self, *registry_, info_.seed, dimension);
+    auto decoration = std::make_shared<const NetherDecorator>(*self, *registry_, info_.seed, dimension, dataRoot_);
     dim.decorate = [decoration](Chunk& chunk, int cx, int cz, const worldgen::ChunkExtras& extras) { decoration->decorate(chunk, cx, cz, extras); };
     dim.edits = std::make_shared<WorldEdits>();
     // What the player left there before.

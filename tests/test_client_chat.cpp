@@ -154,4 +154,18 @@ void test_chat() {
     CHECK(chat.history().size() == 2 && chat.history().back() == "/help");
     for (int i = 0; i < 120; ++i) chat.remember("line " + std::to_string(i));
     CHECK(chat.history().size() == ChatComponent::kMaxSentHistory);
+
+    // The line that was typed and not sent (ChatComponent.saveAsDraft, and the two ChatMethods' isDraftRestorable): a draft of a
+    // message or of a command is kept with the kind it was typed as, and blank text or a discarded draft leaves none.
+    chat.discardDraft();
+    CHECK(chat.draft().empty() && !chat.draftIsCommand());
+    chat.saveAsDraft("hello there", false);
+    CHECK(chat.draft() == "hello there" && !chat.draftIsCommand());
+    chat.saveAsDraft("/tp 0 64 0", true);
+    CHECK(chat.draft() == "/tp 0 64 0" && chat.draftIsCommand());
+    chat.saveAsDraft("   ", false);  // nothing but spaces: no draft, as the game's StringUtils.isBlank check
+    CHECK(chat.draft().empty() && !chat.draftIsCommand());
+    chat.saveAsDraft("/help", true);
+    chat.discardDraft();  // (the line was sent)
+    CHECK(chat.draft().empty() && !chat.draftIsCommand());
 }

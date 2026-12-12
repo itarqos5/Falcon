@@ -41,7 +41,15 @@ ChatScreen::ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std
 }
 
 void ChatScreen::onClose() {
-    if (services_.session != nullptr) services_.session->chat().resetScroll();
+    if (services_.session != nullptr) {
+        ChatComponent& chat = services_.session->chat();
+        chat.resetScroll();
+        // ChatScreen.removed: a line that was typed and not sent is kept for the next time the chat opens (and one that was sent,
+        // or is nothing but spaces, leaves none); the Command key brings back only a command, the Chat key any line.
+        const std::string text = encodeUtf8(input_);
+        if (sent_) chat.discardDraft();
+        else chat.saveAsDraft(text, !text.empty() && text[0] == '/');
+    }
     navigator_.pop();
 }
 
@@ -49,7 +57,10 @@ void ChatScreen::send() {
     std::string text = encodeUtf8(input_);
     // Trim trailing spaces, as the game does.
     while (!text.empty() && text.back() == ' ') text.pop_back();
-    if (services_.session != nullptr && !text.empty()) services_.session->chatInput(text);
+    if (services_.session != nullptr && !text.empty()) {
+        services_.session->chatInput(text);
+        sent_ = true;
+    }
     onClose();
 }
 

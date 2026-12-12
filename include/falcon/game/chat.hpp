@@ -94,6 +94,14 @@ public:
 
     void clear();
 
+    // The line that was typed and not sent, kept when the chat screen closes (ChatScreen.saveAsDraft) so that the next opening of
+    // it has it back. `command` says it was typed with the Command key: the Command key restores only such a draft, the Chat key
+    // restores any (ChatComponent$ChatMethod.isDraftRestorable). Blank text and a sent message leave no draft.
+    void saveAsDraft(const std::string& text, bool command);
+    void discardDraft();
+    [[nodiscard]] const std::string& draft() const { return draftText_; }
+    [[nodiscard]] bool draftIsCommand() const { return draftCommand_; }
+
     // ---- what the tests read back ----
     [[nodiscard]] std::size_t messageCount() const { return messages_.size(); }
     [[nodiscard]] std::size_t lineCount() const;                    // every wrapped line of every message kept
@@ -139,6 +147,8 @@ private:
     std::deque<Message> messages_;       // oldest first, the newest at the back
     std::deque<Recent> recent_;          // the texts of the last minute, for the repeat counter
     std::vector<std::string> sentHistory_;
+    std::string draftText_;              // what was typed and not sent (empty: no draft)
+    bool draftCommand_ = false;
     int clock_ = 0;
     int scrollPos_ = 0;                  // lines scrolled up from the newest
 };

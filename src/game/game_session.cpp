@@ -381,6 +381,26 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             };
             mobHost.dropItem = [this](ItemStack stack, double x, double y, double z) {
                 if (!gameRuleOn("mob_drops")) return;
+                // Looting: what a mob the player's own blow killed leaves behind is counted up by the weapon's level of it — the game's
+                // uniform_bonus_count, 0 to level more of each thing the mob's drop table gave (its rare entries' chances were rolled
+                // inside world/mob.cpp before this hook, so a level cannot raise those here).
+                if (mobSim_ && !stack.isEmpty()) {
+                    const Mob* killed = nullptr;
+                    for (const Mob& m : mobSim_->mobs()) {
+                        if (!m.dead() || m.lastHurt >= 0.0f) continue;  // (lastHurt below zero: the blow that killed it was the player's)
+                        if (std::abs(m.x - x) > 1.5 || std::abs(m.y - y) > 1.5 || std::abs(m.z - z) > 1.5) continue;
+                        killed = &m;
+                        break;
+                    }
+                    if (killed != nullptr) {
+                        const ItemStack& weapon = inventory_.selectedItem();
+                        const int looting = weapon.enchantments.empty() ? 0 : enchantmentLevel(weapon, "minecraft:looting");
+                        if (looting > 0) {
+                            const int extra = static_cast<int>(randomFloat() * static_cast<float>(looting + 1));
+                            if (extra > 0 && stack.isStackable()) stack.count = std::min(stack.count + extra, stack.maxStackSize());
+                        }
+                    }
+                }
                 itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
             };
             // (a death or a birth drops its experience where it happened: the game rule mob_drops is about the items, and the experience
@@ -1078,17 +1098,21 @@ void GameSession::onKey(int key, int mods) {
 // slot selects it.
 void GameSession::actionPress(const KeyId& id, int mods) {
     for (int slot = 0; slot < 9; ++slot) {
-        if (info_.gameType != 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
+        if (info_.gameType != 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {
+            inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
+            syncHeldSlot();
+        }
     }
     if (services_.options.toggleCrouch && keyIs("key.sneak", id)) sneakLatched_ = !sneakLatched_;
     if (services_.options.toggleSprint && keyIs("key.sprint", id)) sprintLatched_ = !sprintLatched_;
-    if (keyIs("key.pickItem", id) && target_) pickBlock(renderer_.level().block(target_->x, target_->y, target_->z));
+    if (keyIs("key.pickItem", id)) pickBlockOrEntity((mods & GLFW_MOD_CONTROL) != 0);
     // Q throws the held item (Ctrl + Q the whole stack) out in front of the player.
     if (keyIs("key.drop", id) && ready_ && info_.gameType != 3 && !dead_ && remote_) {  // on a server it takes the item (DROP_ITEM, DROP_ALL_ITEMS)
-        if (!inventory_.selectedItem().isEmpty()) {
-            remote_->sendAction((mods & GLFW_MOD_CONTROL) != 0 ? 4 : 3);
-            swingArm();
-        }
+        // LocalPlayer.drop: what is in the hand leaves it here at once (the server's answer is what puts it back if it refuses),
+        // and the packet goes out whether the hand held anything or not.
+        const ItemStack thrown = inventory_.removeFromSelected((mods & GLFW_MOD_CONTROL) != 0);
+        remote_->sendAction((mods & GLFW_MOD_CONTROL) != 0 ? 4 : 3);
+        if (!thrown.isEmpty()) swingArm();
     } else if (keyIs("key.drop", id) && ready_ && info_.gameType != 3 && !dead_) {
         const ItemStack thrown = inventory_.removeFromSelected((mods & GLFW_MOD_CONTROL) != 0);
         if (!thrown.isEmpty()) {
@@ -1178,17 +1202,70 @@ void GameSession::pickBlock(Block block) {
     const int blockIndex = registry_->state(block).block;
     const Item item = itemRegistry().itemOfBlock(blockIndex);
     if (item == Item::Air) return;
-    const ItemStack wanted(item, 1);
-    const int slot = inventory_.findSlotMatching(wanted);
-    if (slot != -1) {
-        if (Inventory::isHotbarSlot(slot)) {
-            inventory_.setSelected(slot);
-        } else {
-            inventory_.pickSlot(slot);
-        }
-    } else if (creative()) {
-        inventory_.addAndPick(wanted);
+    const PickAction action = pickActionFor(inventory_, ItemStack(item, 1), creative());
+    switch (action.kind) {
+        case PickAction::Kind::Select: inventory_.setSelected(action.slot); break;
+        case PickAction::Kind::Swap: inventory_.pickSlot(action.slot); break;
+        case PickAction::Kind::Add: inventory_.addAndPick(ItemStack(item, 1)); break;
+        case PickAction::Kind::None: break;
     }
+    syncHeldSlot();
+}
+
+// The item a mob is picked up as (Entity.getPickResult / EntityType.getSpawnItem): its spawn egg. Built once, by the name of the
+// species: a registry of a few hundred items is walked a single time.
+static Item spawnEggOf(const std::string& species) {
+    static const std::map<std::string, Item> eggs = [] {
+        std::map<std::string, Item> found;
+        for (const ItemType& type : itemRegistry().items()) {
+            const std::string spawns = type.spawnEntityOrDerived();
+            if (!spawns.empty()) found.emplace(spawns, itemRegistry().find(type.name).value_or(Item::Air));
+        }
+        return found;
+    }();
+    const auto found = eggs.find(species);
+    return found != eggs.end() ? found->second : Item::Air;
+}
+
+// Minecraft.pickBlockOrEntity: a middle click picks whatever is under the crosshair. A mob or another entity nearer than the block
+// behind it is picked as the item it is (its spawn egg); otherwise the block's own item is. Ctrl copies a block entity's contents
+// into the item, which is the server's work: it is told here. (The game has no spectator check here: a spectator picks too.)
+void GameSession::pickBlockOrEntity(bool includeData) {
+    if (!ready_) return;
+    const auto look = Look{player_.yaw, player_.pitch}.forward();
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    // The entity pick uses the reach of what is in the hand (Player.isWithinEntityInteractionRange: four blocks for a spear).
+    const std::string& heldName = inventory_.selectedItem().type().name;
+    const bool spear = heldName.size() > 6 && heldName.compare(heldName.size() - 6, 6, "_spear") == 0;
+    const double reach = spear ? 4.0 : 3.0;
+    const double distance = target_ ? std::min(reach, target_->distance) : reach;
+    if (remote_) {  // (the server brings the item to the hand, and answers with the slot: nothing is changed here)
+        if (const int entity = entityUnderCrosshair(eye, look, distance); entity >= 0) {
+            remote_->sendPickItemFromEntity(entity, includeData);
+            return;
+        }
+        if (target_.has_value()) remote_->sendPickItemFromBlock(target_->x, target_->y, target_->z, includeData);
+        return;
+    }
+    if (mobSim_ && !mobSim_->mobs().empty()) {
+        const int id = mobSim_->pick(eye, look, distance);
+        const Mob* mob = id >= 0 ? mobSim_->find(id) : nullptr;
+        if (mob != nullptr && mob->species != nullptr) {
+            const Item egg = spawnEggOf(mob->species->id);
+            if (egg != Item::Air) {
+                const ItemStack wanted(egg, 1);
+                const PickAction action = pickActionFor(inventory_, wanted, creative());
+                switch (action.kind) {
+                    case PickAction::Kind::Select: inventory_.setSelected(action.slot); break;
+                    case PickAction::Kind::Swap: inventory_.pickSlot(action.slot); break;
+                    case PickAction::Kind::Add: inventory_.addAndPick(wanted); break;
+                    case PickAction::Kind::None: break;
+                }
+                return;
+            }
+        }
+    }
+    if (target_.has_value()) pickBlock(renderer_.level().block(target_->x, target_->y, target_->z));
 }
 
 void GameSession::onScroll(double dy) {
@@ -1207,6 +1284,7 @@ void GameSession::onScroll(double dy) {
     if (whole == 0) return;
     scrollAccumulator_ -= whole;
     inventory_.setSelected(inventory_.selected - (whole > 0 ? 1 : -1));
+    syncHeldSlot();
 }
 
 void GameSession::addChatMessage(const std::string& text) {

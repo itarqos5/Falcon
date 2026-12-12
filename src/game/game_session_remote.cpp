@@ -838,6 +838,15 @@ void GameSession::pumpRemote() {
     }
 }
 
+// MultiPlayerGameMode.ensureHasSentCarriedItem: the server is told which hotbar slot is in the hand. The game sends it just before
+// whatever the slot is used for; here it goes out the moment the slot changes, which comes to the same thing and cannot leave an
+// action of the same frame (a scroll and a click) using the item from before.
+void GameSession::syncHeldSlot() {
+    if (!remote_ || inventory_.selected == lastHeldSent_) return;
+    remote_->sendHeldSlot(inventory_.selected);
+    lastHeldSent_ = inventory_.selected;
+}
+
 // What the client says to the server each tick: the keys when they changed, the sprint, the position, and that the tick is over.
 void GameSession::sendRemoteTick(const PlayerInput& input, bool riding, const BoatBody* steered) {
     // Nothing is sent until the client has told the server it has the world: no keys, no movement before that.
@@ -851,10 +860,7 @@ void GameSession::sendRemoteTick(const PlayerInput& input, bool riding, const Bo
         remote_->sendSprint(player_.sprinting);
         lastSprintSent_ = player_.sprinting;
     }
-    if (inventory_.selected != lastHeldSent_) {  // (the server is told when the hotbar slot in the hand changes)
-        remote_->sendHeldSlot(inventory_.selected);
-        lastHeldSent_ = inventory_.selected;
-    }
+    syncHeldSlot();  // (the server is told when the hotbar slot in the hand changes)
     if (player_.startedGliding) remote_->sendFallFlying();  // (the tick that opens the wings tells the server)
     syncCreativeSlots();
     if (riding) {  // ClientboundSetPassengers: the rider's position is the vehicle's; the server is told only how it looks round, and the vehicle's place when the rider steers it

@@ -3,6 +3,7 @@
 #include "falcon/world/item_stack.hpp"
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -141,5 +142,15 @@ private:
     int addResource(int slot, ItemStack& stack);
     std::array<ItemStack, kSize> slots_;
 };
+
+// What a pick does with the inventory, worked out the way ServerGamePacketListenerImpl.tryPickItem (and MultiPlayerGameMode's own
+// call to it) does: the stack that is carried moves to the hand, and one that is nowhere is made only for a player with infinite
+// materials. Kept apart from the pick itself so it can be read (and tested) without a world.
+struct PickAction {
+    enum class Kind : std::uint8_t { None, Select, Swap, Add };
+    Kind kind = Kind::None;
+    int slot = -1;  // the inventory slot to select or to swap with the held one
+};
+[[nodiscard]] PickAction pickActionFor(const Inventory& inventory, const ItemStack& wanted, bool infiniteMaterials);
 
 }  // namespace falcon

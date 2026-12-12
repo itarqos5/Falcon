@@ -412,6 +412,13 @@ public:
     // The game's pick block for a block state: the held slot or a free hotbar slot takes its item (creative) or the stack
     // that holds it is brought to the hotbar (survival).
     void pickBlock(Block block);
+    // Minecraft.pickBlockOrEntity: what a middle click picks. A mob under the crosshair and nearer than the block behind it is
+    // picked (its spawn egg), else the block. `includeData` is the Ctrl click: the server copies a block entity's contents into
+    // the item (creative). On a server the pick itself is the server's (MultiPlayerGameMode.handlePickItemFromBlock).
+    void pickBlockOrEntity(bool includeData);
+    // MultiPlayerGameMode.ensureHasSentCarriedItem: the server is told which hotbar slot is in the hand. Sent the moment the slot
+    // changes, so that an action from the same frame (a scroll and a click) cannot reach it with the slot from before.
+    void syncHeldSlot();
     // Changes a block the way the player does: it is redrawn at once, and the water round it starts to flow, or to dry up, as it should.
     bool setBlock(int x, int y, int z, Block block);
 

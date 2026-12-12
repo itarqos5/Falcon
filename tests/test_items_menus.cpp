@@ -77,9 +77,9 @@ void test_inventory_add() {
 
     // A worn tool needs a slot of its own and is never merged.
     Inventory tools;
-    ItemStack pick = S("diamond_pickaxe");
-    pick.damage = 10;
-    CHECK(tools.add(pick) && pick.isEmpty() && tools.item(0).damage == 10);
+    ItemStack wornPick = S("diamond_pickaxe");
+    wornPick.damage = 10;
+    CHECK(tools.add(wornPick) && wornPick.isEmpty() && tools.item(0).damage == 10);
     ItemStack pick2 = S("diamond_pickaxe");
     CHECK(tools.add(pick2) && tools.item(1).type().name == "diamond_pickaxe");
 
@@ -109,6 +109,21 @@ void test_inventory_add() {
     CHECK(one.count == 1 && d.item(0).count == 4);
     ItemStack rest = d.removeFromSelected(true);
     CHECK(rest.count == 4 && d.item(0).isEmpty() && d.removeFromSelected(true).isEmpty());
+
+    // A middle click (ServerGamePacketListenerImpl.tryPickItem, which pickActionFor works out): a hotbar stack is simply held, one
+    // from the rest of the inventory is swapped into the hotbar, a player with infinite materials gets one they do not carry, and
+    // anyone else gets nothing at all.
+    Inventory pick;
+    pick.item(0) = S("stone", 3);
+    pick.item(20) = S("cobblestone", 7);
+    pick.selected = 5;
+    PickAction hotbar = pickActionFor(pick, S("stone"), false);
+    CHECK(hotbar.kind == PickAction::Kind::Select && hotbar.slot == 0);
+    PickAction carried = pickActionFor(pick, S("cobblestone"), false);
+    CHECK(carried.kind == PickAction::Kind::Swap && carried.slot == 20);
+    CHECK(pickActionFor(pick, S("dirt"), false).kind == PickAction::Kind::None);
+    CHECK(pickActionFor(pick, S("dirt"), true).kind == PickAction::Kind::Add);
+    CHECK(pickActionFor(pick, ItemStack(), true).kind == PickAction::Kind::None);  // (air is never picked)
 }
 
 // ---------------------------------------------------------------------------------------------------------------

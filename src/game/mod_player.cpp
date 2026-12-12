@@ -204,6 +204,7 @@ bool ModPlayer::setVelocity(double vx, double vy, double vz) {
 bool ModPlayer::setSelectedSlot(int slot) {
     if (!writable() || slot < 0 || slot >= Inventory::kHotbarSize) return false;
     session_->inventory().setSelected(slot);
+    session_->syncHeldSlot();  // (a server is told which slot a mod put in the hand, the way any other change of it is)
     return true;
 }
 

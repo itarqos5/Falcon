@@ -371,6 +371,11 @@ public:
     void sendContainerClick(int containerId, int slot, int button, int mode, const std::vector<std::pair<int, ItemStack>>& changed, const ItemStack& carried);
     void sendUseItem(float yaw, float pitch, bool offHand = false);  // the item in the hand is used (eaten, drawn, thrown)
     void sendAction(int action);               // ServerboundPlayerActionPacket without a block: 3 drop one, 4 drop all, 5 let go of a used item, 6 swap with the offhand
+    // A middle click on the block at (x, y, z), or on an entity: the server brings that item to the hand and answers with the slot
+    // (MultiPlayerGameMode.handlePickItemFromBlock / handlePickItemFromEntity; `includeData` is the Ctrl click, which copies a
+    // block entity's contents into the item - creative only).
+    void sendPickItemFromBlock(int x, int y, int z, bool includeData);
+    void sendPickItemFromEntity(int entityId, bool includeData);
 
 private:
     void handleLogin(const Packet& p, RemoteHandler& h);

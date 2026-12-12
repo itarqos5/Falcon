@@ -2,6 +2,17 @@
 
 namespace falcon {
 
+// ServerGamePacketListenerImpl.tryPickItem, the rule a middle click follows: the stack the player is already carrying comes to the
+// hand (a hotbar slot is chosen; any other slot is swapped with the chosen one, which brings the other stack back), and only a
+// player with infinite materials gets a stack they do not carry at all.
+PickAction pickActionFor(const Inventory& inventory, const ItemStack& wanted, bool infiniteMaterials) {
+    if (wanted.isEmpty()) return {};
+    const int slot = inventory.findSlotMatching(wanted);
+    if (slot != -1) return {Inventory::isHotbarSlot(slot) ? PickAction::Kind::Select : PickAction::Kind::Swap, slot};
+    if (infiniteMaterials) return {PickAction::Kind::Add, -1};
+    return {};
+}
+
 int Inventory::freeSlot() const {
     for (int i = 0; i < kMainSize; ++i) {
         if (slots_[static_cast<std::size_t>(i)].isEmpty()) return i;
