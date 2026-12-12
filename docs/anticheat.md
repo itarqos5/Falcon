@@ -14,9 +14,14 @@ that is a real server with a real anticheat, and the matrix of actions the two a
   teleport, ender pearl, wind charge, mace, elytra, riptide, boat, minecart, damage, inventory, containers, placing and
   breaking, chat, creative flight). Each says what the vanilla client sends, what Grim checks (its check names), what Falcon
   sends today (from `src/net/multiplayer_client.cpp` and `src/game/game_session_remote.cpp`, not remembered), and what passes.
-  The last section is the list of places the reading found Falcon can differ (no `player_abilities` packet, the client-simulated
-  boat, the unclamped teleport pitch, the unread `ROTATE_DELTA`, the dropped ticks under 15 FPS, the hashed stacks without
-  component hashes, ...).
+  The last sections are what phase 1 changed in the client and why (the body ticked from the login, the play phase's client
+  information, `player_abilities`, the teleport's `calculateAbsolute`, the sprint bit, the vehicle echo, the tick catch-up), and
+  what it deliberately left alone (the hashed stacks without component hashes, the 30 s read timeout, the rotation packet's
+  timing).
 - **One command**: `tools\anticheat\run-matrix.ps1` starts from a clean server, runs the rows (the client hidden, scripted with
   `--key`/`--press`/`--type`, the server steered over RCON), and writes `tools\anticheat\runs\<time>\summary.md` plus one text
-  file per row. It exits non-zero if any row failed, and it stops the server when it is done.
+  file per row: the client's log, the server's lines, every server command the row sent with its answer, and Grim's history. It
+  exits non-zero if any row failed, and it stops the server when it is done.
+- **Reading the client's side**: `FALCON_NET_LOG=1` puts the client's own view in its log (each teleport with its relative mask,
+  the body every ten ticks, every chunk and chunk batch, the loader once a second); `FALCON_PACKET_LOG=1` logs every packet the
+  server sends. A mismatch is a disagreement between two machines, and the server's log only has one half of it.

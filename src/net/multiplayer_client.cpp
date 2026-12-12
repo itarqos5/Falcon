@@ -18,6 +18,13 @@ namespace falcon::net {
 
 namespace {
 
+// FALCON_NET_LOG=1: one line per chunk, per chunk batch and per teleport, for the lab (the server's side of a mismatch is in its
+// own log; this is the client's). Off unless the environment asks for it.
+bool netLogging() {
+    static const bool on = std::getenv("FALCON_NET_LOG") != nullptr;
+    return on;
+}
+
 constexpr int kProtocolVersion = 777;  // Minecraft 26.3
 
 // What the connection ends with when the server required a pack that could not be put on (the game says multiplayer.requiredTexturePrompt.disconnect
@@ -217,6 +224,10 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
     encryptionStarted_ = false;
     lastPacket_ = std::chrono::steady_clock::now();
     loginFinished_ = false;
+    // A new connection measures its own chunk batches (the rate of the one before says nothing about this one).
+    chunkBatchOpen_ = false;
+    batchRate_ = BatchRate{};
+    serverChunkRadius_ = 0;
     joinStarted_ = std::chrono::steady_clock::now();
     cookies_.clear();  // (a cookie belongs to the connection it was stored on)
     falcon::log::line("join: the handshake and the login are sent to %s:%d as %s\n", host.c_str(), port, username.c_str());
@@ -344,6 +355,7 @@ void MultiplayerClient::pump(RemoteHandler& h) {
         }
     }
     if (haveChatKeys_ && !chatSessionSent_ && phase_ == Phase::Play) sendChatSession();
+    checkChunkBatch();  // (a batch whose chunk_batch_finished never came must not stop the stream for good)
     Packet p;
     int budget = 4000;
     while (phase_ != Phase::Closed && budget-- > 0 && connection_.poll(p)) {
@@ -842,6 +854,8 @@ void MultiplayerClient::clearWorld(RemoteHandler& h) {
     passengers_.clear();
     vehicle_ = -1;
     controlledEntity_ = -1;
+    chunkBatchOpen_ = false;  // (a batch of the world that is gone is not answered again)
+    serverChunkRadius_ = 0;
     if (h.newWorld) h.newWorld();
 }
 
@@ -1048,6 +1062,10 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 joinStage_ = JoinStage{};
             }
             clearWorld(h);
+            // ServerboundClientInformationPacket again, now that the player is in the world: the configuration phase's copy is what
+            // a server keeps for the player it is about to create, and this one is what tells it the client's view distance for the
+            // world it is in (it is what the client's own option is; the server sizes the chunks it streams from it).
+            sendClientInformation(14);  // (the play phase's number of ServerboundClientInformationPacket; the configuration phase's is 0)
             break;
         }
         case 84: {  // respawn: into another dimension is another world (the game then makes a new level); in the same one (after a death) it is not
@@ -1113,15 +1131,29 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             sendRotation(y, x, false, false);  // (the handler sends the same move packet back, as the game does)
             break;
         }
-        case 12: chunkBatchOpen_ = true; break;
+        // chunk_batch_start and chunk_batch_finished bracket a batch of level_chunk_with_light packets, and a server that sends them sends no
+        // batch after a finished one until the client answers it (serverbound chunk_batch_received): a client that never answers gets one
+        // batch and then silence, which is one chunk (or none) and a loading screen that never ends. (Paper 26.3 does not batch: its chunk
+        // sender writes chunks straight out, so on that server this handshake is never seen - it is the vanilla one it is for.) The answer
+        // says how many chunks a tick are welcome; the game works that out from the batch it has just taken (ChunkBatchSizeCalculator).
+        case 12: {
+            batchStarted_ = batchWatchdog_ = std::chrono::steady_clock::now();
+            chunkBatchOpen_ = true;
+            break;
+        }
         case 21: answerCookieRequest(r, 21); break;  // cookie_request (the play protocol's 21): answered, or the server waits for it before it goes on
         case 122: storeCookie(r); break;             // store_cookie (the play protocol's 122): kept for a later cookie_request
-        case 11: {  // chunk_batch_finished: say how many chunks a tick are welcome
-            r.varint();
-            Writer w;
-            w.f32(20.0f);
-            connection_.send(11, w.data);
-            chunkBatchOpen_ = false;
+        case 11: {  // chunk_batch_finished: the batch is over, so say how many chunks a tick are welcome
+            const int count = r.varint();
+            if (!r.ok) break;
+            answerChunkBatch(count, true);
+            break;
+        }
+        case 97: {  // set_chunk_cache_radius: how far round the player the chunks this server sends reach (it sizes its own view distance,
+                    // not the client's option), so the loading screen must not wait for the chunks beyond it
+            const int radius = r.varint();
+            if (r.ok && radius >= 0) serverChunkRadius_ = std::min(radius, 128);
+            if (netLogging()) falcon::log::line("net: the server keeps %d chunks round the player\n", serverChunkRadius_);
             break;
         }
         case 46: {  // level_chunk_with_light
@@ -1130,15 +1162,23 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (auto chunk = decodeChunk(r, static_cast<int>(registry_.stateCount()), &biomeIds_, error)) {
                 // What is left is the block entities (not followed yet) and then the light. The light is the server's own - the light of every block it has changed, of
                 // torches and lava and of what the other players have built - so it is not worked out again here.
-                if (skipBlockEntities(r)) {
-                    ChunkLightPatch patch;
-                    if (readLight(r, patch)) {
-                        auto light = std::make_shared<ChunkLight>();
-                        patch.applyTo(*light);
-                        chunk->light = std::move(light);
-                    }
+                const std::size_t afterSections = r.left();
+                const bool noBlockEntities = skipBlockEntities(r);
+                const std::size_t afterBlockEntities = r.left();
+                ChunkLightPatch patch;
+                const bool haveLight = noBlockEntities && readLight(r, patch);
+                if (haveLight) {
+                    auto light = std::make_shared<ChunkLight>();
+                    patch.applyTo(*light);
+                    chunk->light = std::move(light);
                 }
+                const bool lit = chunk->light != nullptr;
                 if (h.chunk) h.chunk({cx, cz}, std::move(chunk));
+                if (!lit) {  // (a packet whose light does not read: the chunk is lit here instead, so the world still shows, and the log says where it went wrong)
+                    falcon::log::line("chunk %d, %d came without the light the server sent, so it is lit here instead (%zu bytes after the sections, %zu after the block entities, "
+                                      "readable %d)\n", cx, cz, afterSections, afterBlockEntities, r.ok ? 1 : 0);
+                }
+                if (netLogging()) falcon::log::line("net: chunk %d, %d arrived\n", cx, cz);
             } else {
                 falcon::log::line("chunk %d, %d: %s\n", cx, cz, error.c_str());
             }
@@ -2036,6 +2076,16 @@ void MultiplayerClient::sendFallFlying() {
     connection_.send(42, w.data);
 }
 
+// ServerboundPlayerAbilitiesPacket: one byte, bit 2 is "flying" (FLAG_FLYING in the class), the rest of the bits are always 0. Without
+// it the server never learns that the player started or stopped flying: it keeps applying gravity to a creative player who is up in
+// the air, corrects them down every tick, and, on a survival player, kicks them ("Flying is not enabled").
+void MultiplayerClient::sendAbilities(bool flying) {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.u8(flying ? 2 : 0);
+    connection_.send(40, w.data);
+}
+
 void MultiplayerClient::sendTickEnd() {
     if (phase_ == Phase::Play) connection_.send(13, {});
 }
@@ -2132,6 +2182,35 @@ void MultiplayerClient::sendRespawn() {
     Writer w;
     w.varint(0);  // perform respawn
     connection_.send(12, w.data);
+}
+
+// ServerboundChunkBatchReceivedPacket: the answer a server waits for after every chunk_batch_finished, with the chunks a tick this client wants.
+// The game measures the batch it has just taken (ChunkBatchSizeCalculator): chunks over seconds, kept as a running average, turned into chunks a
+// tick at the game's twenty ticks a second, and kept inside the bounds the server itself clamps to (ServerGamePacketListenerImpl
+// .handleChunkBatchReceived: 0.01 to 64). Without a measurement of its own (a batch of nothing, or one that came in too fast to time) it asks
+// for what the server starts with, nine.
+void MultiplayerClient::answerChunkBatch(int chunkCount, bool measured) {
+    if (measured && chunkBatchOpen_ && chunkCount > 0) batchRate_.add(chunkCount, std::chrono::duration<double>(std::chrono::steady_clock::now() - batchStarted_).count());
+    chunkBatchOpen_ = false;
+    const float answer = desiredChunksPerTick();
+    Writer w;
+    w.f32(answer);
+    if (phase_ == Phase::Play) connection_.send(11, w.data);  // (11 in the play protocol: ServerboundChunkBatchReceivedPacket)
+    if (netLogging()) {
+        falcon::log::line("net: a batch of %d chunk(s) arrived (%.1f chunks a second measured); asked for %.2f a tick\n", chunkCount, batchRate_.chunksPerSecond,
+                          static_cast<double>(answer));
+    }
+}
+
+// A server that sent chunk_batch_start and then lost (or never made) the chunk_batch_finished that ends the batch would wait for its answer for
+// ever, and with it the whole chunk stream: after five seconds the batch is answered anyway. The answer is harmless while a batch really is in
+// flight (the server only takes back one unacknowledged batch and reads the new rate), and it is what makes the stream un-stuckable here rather
+// than a state a missed packet leaves the client in.
+void MultiplayerClient::checkChunkBatch() {
+    if (!chunkBatchOpen_ || phase_ != Phase::Play) return;
+    if (std::chrono::steady_clock::now() - batchWatchdog_ < std::chrono::seconds(5)) return;
+    falcon::log::line("net: a chunk batch started but never finished; answering it so the server goes on\n");
+    answerChunkBatch(0, false);
 }
 
 void MultiplayerClient::sendHeldSlot(int slot) {
@@ -2294,6 +2373,54 @@ void MultiplayerClient::sendContainerClose(int containerId) {
     Writer w;
     w.varint(containerId);
     connection_.send(19, w.data);
+}
+
+// PositionMoveRotation.calculateAbsolute(packet, current, relatives), which is how the 26.3 server itself reads a teleport it sends
+// (ServerPlayer.teleport): every part of the packet is either the player's new value or something added to it, the pitch is clamped
+// to [-90, 90] either way, and Relative.ROTATE_DELTA (bit 256) turns the motion the player had by the difference between where it was
+// looking and where it looks now, pitch first then yaw (Vec3.xRot, Vec3.yRot).
+// ChunkBatchSizeCalculator.onBatchFinished: how fast a batch came, folded into the average. The first batch is the average; after that a batch
+// pulls it a third of the way (a half for the first ten, so a slow start does not stick). A batch timed as no time at all (a memory connection,
+// a batch of nothing) says nothing and is dropped, which is what the game does too: dividing by it would ask for a million chunks a tick.
+void BatchRate::add(int chunkCount, double seconds) {
+    if (chunkCount <= 0 || seconds <= 1e-6) return;
+    const double rate = static_cast<double>(chunkCount) / seconds;
+    const double weight = samples == 0 ? 1.0 : (samples < 10 ? 0.5 : 0.3);
+    chunksPerSecond = samples == 0 ? rate : chunksPerSecond * (1.0 - weight) + rate * weight;
+    if (samples < 1000) ++samples;
+}
+
+// Twenty ticks a second is the game's tick rate, so chunks a second over twenty is chunks a tick. Nine before any measurement is what the
+// server itself assumes (PlayerChunkSender starts with desiredChunksPerTick = 9), so a first batch is not answered with a guess of ours.
+// The bounds are the server's own clamp; asking outside them would only be clamped there anyway.
+float BatchRate::perTick() const {
+    const double perTickValue = chunksPerSecond > 0.0 ? chunksPerSecond / 20.0 : 9.0;
+    return static_cast<float>(std::clamp(perTickValue, 0.01, 64.0));
+}
+
+PlayerAfterTeleport resolveTeleport(const Teleport& packet, const PlayerAfterTeleport& current) {
+    PlayerAfterTeleport out;
+    out.x = (packet.relative & 1) ? current.x + packet.x : packet.x;
+    out.y = (packet.relative & 2) ? current.y + packet.y : packet.y;
+    out.z = (packet.relative & 4) ? current.z + packet.z : packet.z;
+    out.yaw = (packet.relative & 8) ? current.yaw + packet.yaw : packet.yaw;
+    out.pitch = std::clamp((packet.relative & 16) ? current.pitch + packet.pitch : packet.pitch, -90.0f, 90.0f);
+    double mx = current.vx, my = current.vy, mz = current.vz;  // (the packet's motion is a delta only where a bit says so)
+    if ((packet.relative & 256) != 0) {
+        constexpr double kDegreesToRadians = 0.017453292519943295;
+        const double deltaPitch = static_cast<double>(current.pitch - out.pitch) * kDegreesToRadians;
+        const double deltaYaw = static_cast<double>(current.yaw - out.yaw) * kDegreesToRadians;
+        const double cosPitch = std::cos(deltaPitch), sinPitch = std::sin(deltaPitch);
+        const double px = mx, py = my * cosPitch + mz * sinPitch, pz = mz * cosPitch - my * sinPitch;
+        const double cosYaw = std::cos(deltaYaw), sinYaw = std::sin(deltaYaw);
+        mx = px * cosYaw + pz * sinYaw;
+        my = py;
+        mz = pz * cosYaw - px * sinYaw;
+    }
+    out.vx = (packet.relative & 32) ? mx + packet.dx : packet.dx;
+    out.vy = (packet.relative & 64) ? my + packet.dy : packet.dy;
+    out.vz = (packet.relative & 128) ? mz + packet.dz : packet.dz;
+    return out;
 }
 
 }  // namespace falcon::net

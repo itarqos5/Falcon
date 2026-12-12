@@ -29,6 +29,8 @@
 #include "falcon/world/boat.hpp"
 #include "falcon/world/minecart.hpp"
 #include "falcon/world/block_containers.hpp"
+#include "falcon/world/books.hpp"
+#include "falcon/world/maps.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/anvil.hpp"
 #include "falcon/world/stations.hpp"
@@ -495,6 +497,9 @@ private:
     // facing away, with the item in a slot and a stone button against its back (its rising edge fires it). A test aid, as
     // FALCON_TEST_VILLAGER is: a scripted run cannot open a dispenser and fill it.
     void testDispenser();
+    // FALCON_TEST_STATIONS=lectern,cartography_table,crafter: a row of them in front of the player, filled (a test aid, as
+    // FALCON_TEST_DISPENSER is: a scripted run cannot open a window and put things in it).
+    void testWorkStations();
     // ---- villager trading (game_session_trading.cpp) ----
     // Mob.interact on a villager (Villager.mobInteract): opens its trades, or says "no" when it has none to make. False when the mob is not a villager.
     bool interactVillager(int mobId);
@@ -590,6 +595,60 @@ private:
     void tickBeacons();
     // The beams of the beacons of this world, drawn with the world: a column of light from the top of each powered beacon to the sky.
     void renderBeaconBeams(const std::array<double, 3>& camPos);
+
+public:
+    // ---- the maps (world/maps.hpp): the cartography table, and the picture filling in as the player explores ----
+    // The maps of the dimension the player is in (a map belongs to its dimension, as MapItemSavedData does on a server). The save keeps them
+    // per dimension, and a map's own `dimension` says which level its picture is of.
+    [[nodiscard]] MapStore& maps() { return maps_; }
+    [[nodiscard]] const MapStore& maps() const { return maps_; }
+    // MapItem.update, once a second for every map the player carries (or has open in a window): the picture of what they have explored.
+    void tickMaps();
+    // EmptyMapItem.use: an empty map becomes a filled one (a new map, centred where the player stands, at scale 0). False when the world
+    // already holds as many maps as it may.
+    bool useEmptyMap(ItemStack& stack);
+    // The yellow cursor on a map's picture: where this player is on it, in 128ths of the picture; false when they are off the map or in
+    // another dimension (a marker the game does not draw then).
+    [[nodiscard]] bool mapMarker(const MapData& map, int& px, int& pz) const;
+    // The map's own picture as a texture (world/maps.hpp: mapImage), made the first time it is drawn and made again when the map has
+    // filled in further. Null for a map this world does not have. Needs the graphics card: called from the drawing code only.
+    [[nodiscard]] const Texture2D* mapTexture(int id);
+    // Whether a map is locked (a lock is the map's own data: every copy of it shows it).
+    [[nodiscard]] bool mapLocked(int id) const {
+        const MapData* map = maps_.find(id);
+        return map != nullptr && map->locked;
+    }
+
+private:
+    // CartographyTableBlock.useWithoutItem: the map, what is put with it (an empty map, paper or a glass pane), and what it becomes.
+    bool openCartographyTable(int x, int y, int z);
+    void updateCartography();  // CartographyTableMenu.updateResult
+    void takeCartographyResult();  // the empty map, the paper or the pane is spent
+    // LecternBlock.useWithoutItem: the window of a lectern that has a book (a book is put on it by a right click, LecternBlock.tryPlaceBook).
+    bool openLectern(int x, int y, int z);
+    void showLecternPage();  // the page of the open lectern, worked out again after it turns
+    void turnLecternPage(int delta);  // LecternBlockEntity.pageBack / pageForward, and the block's `powered` and signal follow
+    void takeLecternBook();           // "Take Book": the book goes into the player's inventory
+    // A book in the hand (BookViewScreen for a written one, BookEditScreen for a writable one). `slot` is the inventory slot it is in.
+    bool openBook(int slot);
+    void showBookPage();
+    void turnBookPage(int delta);
+    void editBookPage(const std::string& text);  // the page's text as typed
+    void signBook(const std::string& title);     // BookSignScreen: a written book from a writable one
+    // CrafterBlock.useWithoutItem: its 3 x 3 grid, the switch on each slot, and the preview of what a pulse would make.
+    bool openCrafter(int x, int y, int z);
+    void updateCrafterPreview();  // CrafterMenu's preview: the recipe the grid makes (with the switched-off slots empty)
+    void toggleCrafterSlot(int slot);  // CrafterScreen.slotClicked on an empty slot: its switch flips
+    // CrafterBlock.tick (the four-tick tick of a rising redstone edge): what the grid makes is thrown out in front of the block (into a
+    // container that is there, or as an item entity), one of each ingredient spent (world/block_containers.hpp: craftFromGrid).
+    void craftFrom(int x, int y, int z);
+    // The book lying open on each lectern of this world, drawn with the world (LecternRenderer: the game's own book model, from
+    // textures/entity/enchantment/enchanting_table_book.png, lying on the lectern's top plate).
+    void renderLecternBooks(const std::array<double, 3>& camPos);
+    void tickCrafters();  // the animation the block shows while it crafts (`crafting` for six ticks)
+    // The y of the highest block of a column, for a map's surface (kMinY - 1 for a column of nothing).
+    [[nodiscard]] int mapSurfaceY(int x, int z) const;
+
     void die();
     void drawHotbar(GuiGraphics& graphics, int guiWidth, int guiHeight);
     // Hud.extractPlayerHealth and the experience bar: the hearts above the left of the hotbar, the food above the right, the experience strip between.
@@ -883,6 +942,7 @@ private:
         std::vector<SavedHanging> hangings;
         std::vector<SavedModEntity> modEntities;  // the mod entities of this dimension: the ones that asked to be saved come back with it
         ModWorldData modData;  // what the mods keep in this dimension (the live store while the player is here, stashed when they travel)
+        NbtTag maps;           // the maps of this dimension (MapStore::toNbt): a map belongs to the level it pictures, as MapItemSavedData does
         bool visited = false;
     };
     struct PortalFrame {
@@ -1032,6 +1092,19 @@ private:
     ParticleEmitters emitters_;  // the places that keep putting particles out (render/particle_emitters.hpp), ticked just before the particles
     bool emitterAidStarted_ = false;  // FALCON_EMITTER has been read once this session (a test aid, as FALCON_TEST_ANIMALS is)
     ModWorldStore modData_;          // what the mods keep in the dimension that is open (world/world_save.hpp); the other two keep theirs in dims_
+    // The maps of the dimension that is open (world/maps.hpp), and the book a window has open: the lectern's block, or the slot of the
+    // player's inventory the book was opened from (-1 for none).
+    MapStore maps_;
+    int mapTickTimer_ = 0;           // ticks to the next time the maps the player carries are brought up to date
+    std::optional<std::array<int, 3>> lecternPos_;  // the lectern whose window is open (its page is the block's)
+    int bookSlot_ = -1;              // the inventory slot of the book the window shows, or -1 when the window is a lectern's
+    int cartographyZoomId_ = -1;     // the map the open cartography table made by zooming (dropped again if nobody takes it)
+    // The pictures of the maps that have been drawn, by map id, with how many pixels each had when its texture was made.
+    struct MapPicture {
+        std::unique_ptr<Texture2D> texture;
+        int explored = -1;
+    };
+    std::map<int, MapPicture> mapTextures_;
     Player player_;
 
     Inventory inventory_;
@@ -1265,7 +1338,8 @@ private:
     int beaconTickTimer_ = 0;                       // ticks to the next time every beacon hands its powers out (80, as the game's)
     Texture2D beaconBeamTexture_;                   // textures/entity/beacon/beacon_beam.png, tiled to 16 blocks' length
     bool beaconBeamTried_ = false;
-    bool unsupportedHint_ = false;                          // "cannot show this window yet" was said for this click
+    Texture2D lecternBookTexture_;                  // textures/entity/enchantment/enchanting_table_book.png: the book lying on a lectern
+    bool lecternBookTried_ = false;
     std::vector<std::string> menuTypeNames_;  // the names of the menu types by their number in the server's registry
     bool remoteMenuOpen_ = false, containerOpenRequested_ = false, containerCloseRequested_ = false;
     bool selfOnFire_ = false;                  // the server says the player burns

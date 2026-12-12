@@ -59,6 +59,7 @@ bool GameSession::prepareDimension(int dimension) {
         dim.hangings = std::move(saved.hangings);
         dim.modEntities = std::move(saved.modEntities);
         dim.containers = std::move(saved.containers);
+        dim.maps = std::move(saved.maps);  // (the maps of this dimension: their pixels and where they are)
         dim.mobs = std::move(saved.mobs);
         dim.modData = std::move(saved.modData);  // (what the mods kept in this dimension before)
     }
@@ -76,6 +77,7 @@ void GameSession::stashDimension() {
     dim.hangings = savedHangings();
     dim.modEntities = savedModEntities();  // (the mod entities belong to the level they were summoned in, as the displays do)
     dim.containers = storages_.toNbt();
+    dim.maps = maps_.toNbt();
     if (mobSim_) dim.mobs = mobSim_->toNbt();
     dim.modData = modData_.data();
     dim.visited = true;
@@ -95,6 +97,12 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     itemEntities_.clear();
     storages_.fromNbt(dim.containers);
     if (dim.containers.type != NbtTag::Type::Compound) storages_.clear();
+    maps_.clear();
+    maps_.fromNbt(dim.maps);  // (a map belongs to the level it pictures, as MapItemSavedData does)
+    mapTextures_.clear();     // (the pictures drawn for the dimension that was left: their ids mean other maps here)
+    cartographyZoomId_ = -1;
+    lecternPos_.reset();
+    bookSlot_ = -1;
     for (const ItemEntity& item : dim.items) itemEntities_.items().push_back(item);
     xpOrbs_.setOrbs(dim.orbs);
     displays_.setDisplays(dim.displays);

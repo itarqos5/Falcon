@@ -281,7 +281,57 @@ with GrimAC 2.3.75, `online-mode=false`, a superflat world whose grass is y=0.
   server. This row exists to prove the gap and to check the fix later.
 - **Passes when**: it will fail until the packet is written; the failure text is the finding.
 
-## What the reading found: where Falcon can differ from the vanilla client
+## What phase 1 changed in the client, and which row shows it
+
+Found by running the matrix, not by reading it (the lab's own two mistakes are in `README.md`):
+
+1. **The body was not ticked until the terrain was on screen.** `GameSession::update` returned before `tickPlayer` while the
+   loading screen was up, and `sendRemoteTick` sent nothing until `player_loaded`. A player the server put in the air (a logout
+   in mid-air, a teleport up) was therefore a body hanging still for as long as the load took, and the server kicks that after 80
+   ticks off the ground (`getMaximumFlyingTicks`; "Flying is not enabled"). The body is now ticked and its position sent from the
+   login teleport on, as the game's own client does; the server ignores movement until the load ack, and the fall is done by then.
+   Row: **join** with `allow-flight=false` (a fresh join lands at y = 1 with no kick; a join at y = 9 falls and lands).
+2. **The chunk stream stalls after the one chunk the player stands in** (open). The server sends `level_chunk_with_light` for the
+   player's own chunk and then nothing: no `chunk_batch_start`, no more chunks, for as long as the client is on and whatever the
+   client does, so the client never holds more than one chunk, the loading screen waits out its 30 s
+   (`LevelLoadTracker.CLIENT_WAIT_TIMEOUT_MS`) in every multiplayer row, and `player_loaded` is never sent. Tried and no help:
+   sending the play phase's `ServerboundClientInformationPacket` (id 14, now sent right after the login packet);
+   `view-distance=10` on the server; the same without GrimAC loaded. One scratch build also sent `player_loaded` from the first
+   tick, which does make the server take the client's movement at once (it counts for `hasClientLoaded`) but still sends only one
+   chunk. What that means for the rows: the server takes movement from its own 3-second load timeout, so the movement rows do
+   move the player on the server, but the client's own world is one chunk wide, so its body walks out of it and falls.
+3. **No `ServerboundPlayerAbilitiesPacket`.** Every change of the local flying state now sends one (id 40, one byte, bit 2), and the
+   server's own abilities packet does not bounce back as an echo. Row: **creative_fly** ("the server does not have the player
+   flying" was the failure it proved, `abilities {..., flying:1b, ...}` is the pass).
+4. **The teleport was not `PositionMoveRotation.calculateAbsolute`.** The absolute pitch was not clamped, `Relative.ROTATE_DELTA`
+   (bit 256) was not read, and the motion the packet carries is only a delta where its bit says so. All three now follow the
+   server's own rule (`net::resolveTeleport`, unit-tested in `falcon_net_tests`). Row: **teleport** (the ack and the movement
+   after it), and the maths by test.
+5. **The sprint bit of `player_input` followed the toggle latch, not the sprint.** In toggle-sprint the key can be latched on
+   while the player has stopped, and the two disagree for as long as that lasts (Grim compares the input with the sprint state).
+   The bit is `player_.sprinting` now. Row: **sprint**.
+6. **The server's `move_vehicle` was echoed back.** The client answered the server's own vehicle position with a `move_vehicle` of
+   its own, a second one in the same tick as the one the tick sends. It answers with nothing now. Row: **boat**.
+7. **A stall on a server dropped ticks.** `kMaxRemoteTicksPerFrame` was 2 where the game's own limit is 10, so after a slow frame
+   the client ran slower than the server (a pearl or a knockback then lands wrong and is corrected). It catches up like the game
+   now; every tick still ends with `client_tick_end`, which is what the server's one-position-a-tick count is reset by. Row:
+   **stop** (an idle client is still idle; the catch-up is not a burst of position packets within one server tick).
+
+What was **not** changed, and why:
+
+- **`HashedStack` still carries no component hashes** (`writeHashedStack`): it sends the item, the count, and zero added and zero
+  removed components. That is legal, but a click on a stack with components (damage, an enchantment, a custom name) cannot be
+  validated by the server, which answers with a resync of the slot. Vanilla sends the real hashes, which are a 32-bit hash of each
+  component's encoded form; writing those means carrying the component registry and its hash order. The cost of not doing it is a
+  resync, not a flag. Rows: **inventory**, **container** (both pass without it).
+- **The 30 s read timeout** (`MultiplayerClient::pump`) is the same 30 s the game's own connection uses, and a server's keep-alive
+  is 15 s, so a healthy connection never reaches it. Left alone.
+- **`sendRotation` for the rotation-only packet (74)** still goes out as the packet is read, not at the tick. It carries no
+  position, so the server's one-position-a-tick kick cannot fire from it, and nothing in Grim reads it as a timer.
+- **The rider's seat** is worked out from the vehicle's *server* position plus the passenger attachment point (the game's own
+  `Entity.positionRider`), not from a local table of the server's seat.
+
+
 
 These are from reading `src/net/multiplayer_client.cpp`, `src/game/game_session_remote.cpp`, `src/game/game_session_player.cpp`
 and `src/world/player.cpp` in this phase; none of them has been run against the server yet (the client was owned by another
@@ -336,3 +386,25 @@ What the reading did **not** find a difference in: the movement threshold (`> 4.
 (`onGround` 1, `horizontalCollision` 2), the input byte's bits (1/2/4/8/16/32/64, the game's `Input` flags), the ack's fields
 (id, x, y, z, yRot, xRot), the use/release packet pair, the sprint command's action numbers, and the order of the packets
 inside a tick (input, sprint, held slot, fall flying, movement, then `client_tick_end`).
+
+## Phase 1: the rows as they stand (2026-12-12)
+
+Measured with `run-matrix.ps1` against Paper 26.3 + Grim 2.3.75, a fresh player per row, `allow-flight=false`:
+
+| row | result | what proved it |
+|---|---|---|
+| join | PASS | 0 alerts, no history growth; a join in mid-air falls and lands instead of being kicked for flying |
+| walk, sprint, sneak, stop, jump, step | PASS | 0 alerts, no history growth. **Caveat:** while the loading screen is stuck (finding 2 above) the client takes no keys, so these rows show that nothing is flagged, not that the movement is the game's |
+| fall | PASS | health 19.5 from 8 blocks — and it should be 15: only part of the fall is counted, because the server drops the movement it gets before it counts the client as loaded. Unexplained, open |
+| teleport | PASS | the player ended at x 60.5 after `tp Tester 60 1 60 90 0`: the ack and the position after it are right |
+| pearl | PASS | (weak) the position moved, but with the loading screen stuck the throw itself was never exercised |
+| wind_charge | FAIL | no knockback: `set_entity_motion` arrives, the jump does not happen (0 alerts) |
+| chat, place_break, inventory | PASS | the server's own lines (the chat text, the block change) and no "invalid menu" / no alert |
+| boat | PASS | 0 alerts with `move_vehicle` sent and the echo removed (weak: the row cannot steer while the loading screen is stuck) |
+| damage | FAIL | the zombie killed the player (health 0). The knockback itself produced no alert |
+| container | PASS | 0 alerts, no "interacted with invalid menu" |
+| creative_fly | FAIL | the server's copy still says `flying: 0b`. With the loading screen stuck the double-tap jump never reaches the body, so the abilities packet could not be exercised — this row is the one that will prove it once finding 2 is fixed |
+| mace, elytra, riptide, minecart | not run | they need aiming, a mob and a fall timer that have never been tuned |
+
+What holds all of this back is finding 2: the client's world is one chunk wide for the whole row, so most of the input-driven rows
+cannot do what they are named after. Fix that, then re-run the whole matrix before believing any of the movement rows.

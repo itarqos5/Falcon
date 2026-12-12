@@ -88,6 +88,52 @@ Grim itself, with no plugin of ours, because it has the flags:
 Paper has no flag to log its own `PlayerFailMoveEvent` (the 100-blocks-per-tick correction), and Grim's `Simulation` fires
 before it at 0.001 of a block; an observer plugin was therefore not written.
 
+## Phase 1: the lab, made honest
+
+The first client that joined found two mistakes in the lab's own settings, both in `config/server.properties`:
+
+- `white-list` was **true** with an empty `whitelist.json`, so the server refused every login ("You are not whitelisted on this
+  server!"). Nothing had ever joined in phase 0, so nothing had caught it. It is `false` now;
+- `allow-flight` was **true**, which turns off the server's own "Flying is not enabled" kick and the `clientIsFloating` counter
+  behind it. A real server has it false, and the `creative_fly` and join rows are about exactly that, so it is false now.
+
+`run-matrix.ps1` had three kinds of its own blindness, also fixed:
+
+- every row began where the last one ended (the server saves a player on logout), so a walked distance meant nothing, and a row that
+  killed the player left a **dead** body: a dead player ignores `/tp`, so every row after it measured nothing. The saved player is
+  thrown away before each row now, so each one starts at the world spawn with full health;
+- `data get entity <player>` answers with the whole entity, and RCON cuts the line off part-way, before `Pos` or `Health`: the three
+  rows that looked for them always failed. Each row now asks for the one field it needs;
+- a timeline command that did nothing (a `tp` that was refused, an `item replace` on a player who was not there) left no trace. Every
+  command and its answer is written into the row's file now.
+
+Two aids were added to the client for this, both off unless the environment asks:
+
+- `FALCON_NET_LOG=1`: in the client's own log, every teleport (with its relative mask and what became of it), the body's position
+  and motion every ten ticks, every chunk, every chunk batch, and the loader's progress once a second;
+- `FALCON_PACKET_LOG=1` (already there from an earlier phase): one line per packet the server sends.
+
+## What phase 1 proved (2026-12-12)
+
+- the lab joins, and Grim is silent for a plain join: `join` PASS with no alert and no history entry, and a player the server puts
+  in mid-air falls and lands instead of being kicked for flying (`allow-flight=false` and the body ticked from the login on);
+- a server teleport is answered and lands: `teleport` PASS, ended at x 60.5 after `tp Tester 60 1 60 90 0`;
+- chat, block placing and breaking, and the inventory and container menus all run with no alert and no "invalid menu";
+- the teleport's maths (`calculateAbsolute`: the pitch clamp, `ROTATE_DELTA`, the delta bits) is unit-tested in `falcon_net_tests`.
+
+What it did **not** prove, and what to fix first:
+
+- **the client's chunk stream stalls** (TESTS.md, finding 2): one chunk, no batches, the loading screen waits out its 30 s in every
+  row. With the loading screen up the client takes no keys, so the movement rows only show that nothing is flagged, not that the
+  movement is the game's. Tried without luck: the play phase's client information, `view-distance=10` on the server (the snapshot
+  is back to 4), no GrimAC. This is the next
+  thing to fix; everything else in the matrix is downstream of it;
+- `creative_fly` therefore cannot yet prove the abilities packet, and the `fall` row takes 0.5 damage from 8 blocks where 5 is
+  right (the server drops the movement it gets before it counts the client as loaded);
+- mace, elytra, riptide and minecart were not run: they still need their aiming and timing tuned.
+
+The row results, and the evidence for each, are the table at the end of `TESTS.md`.
+
 ## What was verified, and what was not
 
 Verified by running it (2026-12-12, phase 0):

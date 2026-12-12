@@ -47,62 +47,70 @@ $LogFile = Join-Path $ServerDir 'logs\latest.log'
 $allRows = @(
     @{ Name = 'join'; Title = 'join and stand still'; Seconds = 14; Optional = $false
        Args = @()
-       Timeline = @()
-       After = @('data get entity ' + $Username)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @('join: in the world')
        Note = 'the login, the configuration phase and Grim starting to watch: no alert at all is the pass.' },
 
     @{ Name = 'walk'; Title = 'walk forward, then stop'; Seconds = 20; Optional = $false
        Args = @('--key', '87@9+', '--key', '87@15-')
-       Timeline = @()
-       After = @('data get entity ' + $Username)
+       # (the world spawn is jittered: a movement row starts from a fixed place, or the distance it walked means nothing)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'ServerboundMovePlayerPacket.Pos every tick while moving (threshold 4.0E-8, the 20-tick reminder); Grim Simulation.' },
 
     @{ Name = 'sprint'; Title = 'sprint forward'; Seconds = 22; Optional = $false
        Args = @('--key', '341@9+', '--key', '87@9.2+', '--key', '87@17-', '--key', '341@17.2-')
-       Timeline = @()
-       After = @('data get entity ' + $Username)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'START_SPRINTING/STOP_SPRINTING and the player_input byte; Grim Sprint + Simulation (sprinting speed 0.13).' },
 
     @{ Name = 'sneak'; Title = 'sneak forward'; Seconds = 20; Optional = $false
        Args = @('--key', '340@9+', '--key', '87@9.2+', '--key', '87@15-', '--key', '340@15.2-')
-       Timeline = @()
-       After = @('data get entity ' + $Username)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'the shift bit of player_input; Grim NoSlow (sneaking speed 0.3x) and the pose.' },
 
     @{ Name = 'stop'; Title = 'walk, stop, stand for three seconds'; Seconds = 22; Optional = $false
        Args = @('--key', '87@9+', '--key', '87@13-')
-       Timeline = @()
-       After = @('data get entity ' + $Username)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'after stopping, only the 20-tick position reminder goes; Grim Timer must see an idle client, not a fast one.' },
 
     @{ Name = 'jump'; Title = 'jump while walking'; Seconds = 22; Optional = $false
        Args = @('--key', '87@9+', '--key', '32@9.5', '--key', '32@11.5', '--key', '32@13.5', '--key', '87@17-')
-       Timeline = @()
-       After = @('data get entity ' + $Username)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'onGround flips in the movement flags each landing; Grim Simulation/GroundSpoof read the same flags.' },
 
     @{ Name = 'step'; Title = 'walk over a one-block step'; Seconds = 22; Optional = $false
        Args = @('--key', '87@9+', '--key', '87@15-')
        # The step is put two blocks south of the spawn, where the player walks into it.
-       Timeline = @(@{ At = 8; Retry = $true; Rcon = 'setblock 0 1 2 stone' }, @{ At = 8.2; Retry = $true; Rcon = 'setblock 0 1 3 stone' })
-       After = @('data get entity ' + $Username)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' },
+                    @{ At = 8; Retry = $true; Rcon = 'setblock 0 1 2 stone' }, @{ At = 8.2; Retry = $true; Rcon = 'setblock 0 1 3 stone' })
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = '0.6 step-up: the server sees a y jump that Grim Simulation accepts.' },
 
     @{ Name = 'fall'; Title = 'fall eight blocks and land'; Seconds = 22; Optional = $false
        Args = @()
        Timeline = @(@{ At = 9; Retry = $true; Rcon = 'tp ' + $Username + ' 0 9 0 0 0' })
-       After = @('data get entity ' + $Username)
+       # (one field at a time: a whole player NBT dump is truncated by RCON, and the truncated line has no Health in it)
+       After = @(('data get entity ' + $Username + ' Health'), ('data get entity ' + $Username + ' Pos'))
        Expect = @()
        Check = {
            param($ctx)
-           if ($ctx.AfterText -match 'Health: ([0-9.]+)f' -and [double]$matches[1] -lt 20.0) { return @{ Ok = $true; Why = "health $($matches[1])" } }
+           # A live player that was hurt: 0 is the death the fall was meant to avoid (and a dead player proves nothing).
+           if ($ctx.AfterText -match 'entity data: ([0-9.]+)f') {
+               $health = [double]$matches[1]
+               if ($health -lt 20.0 -and $health -gt 0.0) { return @{ Ok = $true; Why = "health $health" } }
+               if ($health -le 0.0) { return @{ Ok = $false; Why = 'the fall killed the player (health 0): the fall was too long' } }
+           }
            return @{ Ok = $false; Why = 'health did not drop (fall damage not taken?)' }
        }
        Note = 'falling (no packet carries fall distance); Grim Simulation/NoFall compare the y delta with the ground.' },
@@ -110,23 +118,30 @@ $allRows = @(
     @{ Name = 'teleport'; Title = 'the server teleports the player while walking'; Seconds = 24; Optional = $false
        Args = @('--key', '87@9+', '--key', '87@14-')
        Timeline = @(@{ At = 12; Retry = $true; Rcon = 'tp ' + $Username + ' 60 1 60 90 0' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Check = {
            param($ctx)
-           if ($ctx.AfterText -match 'Pos: \[(-?[0-9.]+)d,') { return @{ Ok = $true; Why = "ended at x $($matches[1])" } }
+           # The teleport landed at 60,60 (it was answered: the client walked on from there, so x is 60 or a little past it).
+           if ($ctx.AfterText -match 'entity data: \[(-?[0-9.]+)d,') {
+               $x = [double]$matches[1]
+               if ([math]::Abs($x - 60.0) -lt 8.0) { return @{ Ok = $true; Why = "ended at x $x" } }
+               return @{ Ok = $false; Why = "ended at x ${x}: the teleport did not land" }
+           }
            return @{ Ok = $false; Why = 'no position in the answer' }
        }
        Note = 'player_position + accept_teleportation (id, x, y, z, yaw, pitch), then the movement that follows; Grim reads both.' },
 
     @{ Name = 'pearl'; Title = 'throw an ender pearl'; Seconds = 26; Optional = $false
        Args = @('--press', '320,180,1@13', '--release', '320,180,1@13.4')
-       Timeline = @(@{ At = 6; Retry = $true; Rcon = 'clear ' + $Username }, @{ At = 6.3; Retry = $true; Rcon = 'item replace entity ' + $Username + ' hotbar.0 with ender_pearl 4' },
+       # (the throw is measured from a fixed place: the world spawn is jittered, and a spawn a few blocks out would pass the check by itself)
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' },
+                    @{ At = 6; Retry = $true; Rcon = 'clear ' + $Username }, @{ At = 6.3; Retry = $true; Rcon = 'item replace entity ' + $Username + ' hotbar.0 with ender_pearl 4' },
                     @{ At = 9; Retry = $true; Rcon = 'rotate ' + $Username + ' 0 0' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Pos')
        Check = {
            param($ctx)
-           if ($ctx.AfterText -match 'Pos: \[(-?[0-9.]+)d, -?[0-9.]+d, (-?[0-9.]+)d') {
+           if ($ctx.AfterText -match 'entity data: \[(-?[0-9.]+)d, -?[0-9.]+d, (-?[0-9.]+)d') {
                $x = [double]$matches[1]
                $z = [double]$matches[2]
                if (([math]::Abs($x) -gt 3.0) -or ([math]::Abs($z) -gt 3.0)) { return @{ Ok = $true; Why = "teleported to $x, $z" } }
@@ -138,12 +153,13 @@ $allRows = @(
 
     @{ Name = 'wind_charge'; Title = 'wind charge, aimed down (a wind jump)'; Seconds = 26; Optional = $false
        Args = @('--press', '320,180,1@13', '--release', '320,180,1@13.4')
-       Timeline = @(@{ At = 6; Retry = $true; Rcon = 'clear ' + $Username }, @{ At = 6.3; Retry = $true; Rcon = 'item replace entity ' + $Username + ' hotbar.0 with wind_charge 4' },
+       Timeline = @(@{ At = 4; Retry = $true; Rcon = 'tp ' + $Username + ' 0.5 1 0.5 0 0' },
+                    @{ At = 6; Retry = $true; Rcon = 'clear ' + $Username }, @{ At = 6.3; Retry = $true; Rcon = 'item replace entity ' + $Username + ' hotbar.0 with wind_charge 4' },
                     @{ At = 9; Retry = $true; Rcon = 'rotate ' + $Username + ' 0 90' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Pos')
        Check = {
            param($ctx)
-           if ($ctx.AfterText -match 'Pos: \[-?[0-9.]+d, (-?[0-9.]+)d') {
+           if ($ctx.AfterText -match 'entity data: \[-?[0-9.]+d, (-?[0-9.]+)d') {
                $y = [double]$matches[1]
                if ($y -gt 1.5) { return @{ Ok = $true; Why = "thrown up to y $y" } }
                return @{ Ok = $false; Why = "still at y ${y}: no knockback" }
@@ -180,7 +196,7 @@ $allRows = @(
        Timeline = @(@{ At = 5; Retry = $true; Rcon = 'clear ' + $Username }, @{ At = 5.3; Retry = $true; Rcon = 'item replace entity ' + $Username + ' hotbar.0 with mace 1' },
                     @{ At = 5.6; Retry = $true; Rcon = 'summon zombie 0 1 2 {NoAI:1b,Silent:1b,Invulnerable:0b}' },
                     @{ At = 6; Retry = $true; Rcon = 'tp ' + $Username + ' 0 12 0 0 60' }, @{ At = 8; Retry = $true; Rcon = 'rotate ' + $Username + ' 0 80' })
-       After = @('data get entity ' + $Username)
+       After = @(('data get entity ' + $Username + ' Health'), ('data get entity ' + $Username + ' Pos'))
        Expect = @()
        Note = 'attack while falling: the smash is server-side, the client only swings; Grim KillAura/Reach and the fall are read.' },
 
@@ -188,7 +204,7 @@ $allRows = @(
        Args = @('--key', '32@10', '--key', '32@11', '--key', '87@11.5+', '--key', '87@16-')
        Timeline = @(@{ At = 5; Retry = $true; Rcon = 'item replace entity ' + $Username + ' armor.chest with elytra 1' },
                     @{ At = 6; Retry = $true; Rcon = 'tp ' + $Username + ' 0 40 0 0 20' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'START_FALL_FLYING, then the gliding movement; Grim PredictionEngine has its own elytra check.' },
 
@@ -196,7 +212,7 @@ $allRows = @(
        Args = @('--press', '320,180,1@14', '--release', '320,180,1@16')
        Timeline = @(@{ At = 5; Retry = $true; Rcon = 'clear ' + $Username }, @{ At = 5.3; Retry = $true; Rcon = 'item replace entity ' + $Username + ' hotbar.0 with trident[enchantments={riptide:3}] 1' },
                     @{ At = 6; Retry = $true; Rcon = 'weather rain 9999' }, @{ At = 8; Retry = $true; Rcon = 'rotate ' + $Username + ' 0 20' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'use_item, then the velocity the server gives the riptide; the same set_entity_motion path as a wind charge.' },
 
@@ -204,7 +220,7 @@ $allRows = @(
        Args = @('--press', '320,180,1@12', '--release', '320,180,1@12.3', '--key', '87@14+', '--key', '87@20-')
        Timeline = @(@{ At = 5; Retry = $true; Rcon = 'tp ' + $Username + ' 0 1 0 0 0' }, @{ At = 5.3; Retry = $true; Rcon = 'summon oak_boat 0 1 3' },
                     @{ At = 8; Retry = $true; Rcon = 'rotate ' + $Username + ' 0 40' })
-       After = @('data get entity ' + $Username, 'data get entity @e[type=oak_boat,limit=1]')
+       After = @(('data get entity ' + $Username + ' Pos'), ('data get entity @e[type=oak_boat,limit=1] Pos'))
        Expect = @()
        Note = 'paddle_boat, move_vehicle and the rider''s Rot-only movement; Grim VehicleA-D are the checks to watch.' },
 
@@ -212,7 +228,7 @@ $allRows = @(
        Args = @('--press', '320,180,1@12', '--release', '320,180,1@12.3')
        Timeline = @(@{ At = 5; Retry = $true; Rcon = 'fill -2 1 0 2 1 6 rail' }, @{ At = 5.3; Retry = $true; Rcon = 'summon minecart 0 1 3' },
                     @{ At = 6; Retry = $true; Rcon = 'tp ' + $Username + ' 0 1 0 0 30' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Pos')
        Expect = @()
        Note = 'the rider is a passenger: Rot only, and no position from the client at all.' },
 
@@ -220,11 +236,15 @@ $allRows = @(
        Args = @()
        Timeline = @(@{ At = 5; Retry = $true; Rcon = 'effect give ' + $Username + ' instant_health 1 100 true' },
                     @{ At = 6; Retry = $true; Rcon = 'summon zombie 1 1 1 {PersistenceRequired:1b}' })
-       After = @('data get entity ' + $Username)
+       After = @('data get entity ' + $Username + ' Health')
        Expect = @()
        Check = {
            param($ctx)
-           if ($ctx.AfterText -match 'Health: ([0-9.]+)f' -and [double]$matches[1] -lt 20.0) { return @{ Ok = $true; Why = "health $($matches[1])" } }
+           if ($ctx.AfterText -match 'entity data: ([0-9.]+)f') {
+               $health = [double]$matches[1]
+               if ($health -lt 20.0 -and $health -gt 0.0) { return @{ Ok = $true; Why = "health $health" } }
+               if ($health -le 0.0) { return @{ Ok = $false; Why = 'the zombie killed the player (health 0)' } }
+           }
            return @{ Ok = $false; Why = 'the zombie never landed a hit' }
        }
        Note = 'set_entity_motion for the knockback, then the client''s own physics; Grim Simulation.' },
@@ -240,9 +260,21 @@ $allRows = @(
     @{ Name = 'creative_fly'; Title = 'creative: double-tap jump and fly (known gap)'; Seconds = 26; Optional = $true
        Args = @('--key', '32@10', '--key', '32@10.3', '--key', '32@14+', '--key', '32@17-')
        Timeline = @(@{ At = 4; Retry = $true; Rcon = 'gamemode creative ' + $Username }, @{ At = 5; Retry = $true; Rcon = 'tp ' + $Username + ' 0 6 0 0 0' })
-       After = @('data get entity ' + $Username)
+       After = @(('data get entity ' + $Username + ' abilities'), ('data get entity ' + $Username + ' Pos'))
        Expect = @()
-       Note = 'Falcon has no ServerboundPlayerAbilitiesPacket: the server will not know the player flies. Expected to fail today.' }
+       Check = {
+           param($ctx)
+           # What proves the row: the server's own copy of the player's abilities says it is flying, and the y went up.
+           $flying = $ctx.AfterText -match 'entity data: \{.*flying:1b'
+           if ($ctx.AfterText -match 'entity data: \[-?[0-9.]+d, (-?[0-9.]+)d') {
+               $y = [double]$matches[1]
+               if ($flying -and $y -gt 6.0) { return @{ Ok = $true; Why = "flying on the server, y $y" } }
+               if (-not $flying) { return @{ Ok = $false; Why = "the server does not have the player flying (y ${y}): no player_abilities packet" } }
+               return @{ Ok = $false; Why = "flying on the server but at y ${y}" }
+           }
+           return @{ Ok = $false; Why = 'no position in the answer' }
+       }
+       Note = 'creative: the server must be told the player flies (ServerboundPlayerAbilitiesPacket, bit 2).' }
 )
 
 $rows = $allRows | Where-Object { if ($Only.Count -gt 0) { $Only -contains $_.Name } else { (-not $_.Optional) -or $IncludeOptional } }
@@ -318,6 +350,18 @@ try {
         $rowDir = Join-Path $OutDir $row.Name
         New-Item -ItemType Directory -Force $rowDir | Out-Null
         $startLine = (Get-ServerLogLines).Count
+        # Every row starts from the same player: the saved one is thrown away before the client starts, so it spawns at the world
+        # spawn with full health. Without this each row began where the last one ended (a walked distance then meant nothing) and a
+        # row that killed the player left a dead body that ignores every later /tp.
+        # 26.3 keeps the players in world\players\data (older versions used world\playerdata, and the world is made by whichever the
+        # jar is): both are emptied, or a dead body from a row before was carried into every row after it - a server sends exactly
+        # one empty chunk to a dead player, so every row began on "Loading terrain" with one chunk and no world.
+        foreach ($playerData in @((Join-Path $ServerDir 'world\players\data'), (Join-Path $ServerDir 'world\playerdata'))) {
+            if (-not (Test-Path $playerData)) { continue }
+            foreach ($saved in Get-ChildItem -LiteralPath $playerData -Filter '*.dat*' -ErrorAction SilentlyContinue) {
+                Remove-Item -LiteralPath $saved.FullName -Force -ErrorAction SilentlyContinue
+            }
+        }
 
         # Everything a row needs in the world done once (the player exists by then: the timeline waits for them).
         $stdout = Join-Path $rowDir 'client.out.txt'
@@ -360,6 +404,7 @@ try {
         # three seconds before the client captures, every After command is run once into the row's text.
         $probeText = ''
         $probed = $false
+        $timelineLog = New-Object System.Collections.Generic.List[string]
         while ($true) {
             $elapsed = $watch.Elapsed.TotalSeconds
             if (-not $probed -and $elapsed -ge ($row.Seconds - 3.0)) {
@@ -373,13 +418,15 @@ try {
             }
             foreach ($entry in $pending) {
                 if ($entry.Done -or $elapsed -lt $entry.Next) { continue }
-                if ($elapsed -gt $entry.At + 30.0) { $entry.Done = $true; continue }  # (gave up on it; the row's text says so)
+                if ($elapsed -gt $entry.At + 30.0) { $entry.Done = $true; $timelineLog.Add("$([math]::Round($entry.Next, 1))s > $($entry.Rcon)`n(gave up)"); continue }
                 try {
                     $answer = Invoke-Rcon -Command $entry.Rcon -Port $RconPort -Password $Password -TimeoutMs 4000
+                    # Every command and what it answered goes in the row's file: a timeline step that did nothing is otherwise invisible.
+                    $timelineLog.Add("$([math]::Round($elapsed, 1))s > $($entry.Rcon)`n$($answer.Trim())")
                     if ($entry.Retry -and $answer -match 'No (entity|player) was found|That position is not loaded') { $entry.Next = $elapsed + 1.0 }
                     else { $entry.Done = $true }
                 } catch {
-                    if ($elapsed -gt $entry.At + 15.0) { $entry.Done = $true } else { $entry.Next = $elapsed + 1.0 }
+                    if ($elapsed -gt $entry.At + 15.0) { $entry.Done = $true; $timelineLog.Add("$([math]::Round($elapsed, 1))s > $($entry.Rcon)`n(error: $($_.Exception.Message))") } else { $entry.Next = $elapsed + 1.0 }
                 }
             }
             if ($process.HasExited) { break }
@@ -417,6 +464,7 @@ try {
             '',
             '--- client output ---', $clientText,
             '--- server log since the row started ---', ($serverLines -join "`n"),
+            '--- timeline (the server commands the row sent, and their answers) ---', ($timelineLog -join "`n"),
             '--- server answers (three seconds before the capture, then again after the client left) ---', $afterText,
             '--- grim history ---', $historyText,
             '--- note ---', $row.Note

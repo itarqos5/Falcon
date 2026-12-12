@@ -23,6 +23,7 @@ inline constexpr double kRepeatDelay = 0.25;  // holding break or place repeats 
 inline constexpr double kPlaceDelay = 0.2;   // 4 ticks
 inline constexpr int kLoadRadius = 4;         // chunks around the spawn that must be ready before play starts
 inline constexpr double kLoadTimeoutSeconds = 30.0;  // the game's client wait timeout (LevelLoadTracker.CLIENT_WAIT_TIMEOUT_MS)
+inline constexpr double kRemoteLoadTimeoutSeconds = 10.0;  // a server that sends no chunk for this long is not going to (its loading never waits for a world)
 inline constexpr double kTickSeconds = 0.05;  // the game runs at 20 ticks a second
 // After a stall the game catches up by at most this many ticks and drops the rest (Minecraft's own limit). On a server this used to be 2,
 // so that a stall could never send a burst of movement packets; but the game's own client catches up the same ten, and every one of its

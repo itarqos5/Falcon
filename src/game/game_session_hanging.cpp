@@ -338,13 +338,18 @@ void GameSession::renderLocalHangings(const std::array<double, 3>& camPos) {
         }
         const Texture2D* icon = nullptr;
         if (!hanging.item.isEmpty()) {  // the picture of the item, made the first time it is seen
-            const int key = static_cast<int>(hanging.item.item);
-            auto found = frameIcons_.find(key);
-            if (found == frameIcons_.end()) {
-                const Image picture = itemIcons_.render(hanging.item, 32);
-                found = frameIcons_.emplace(key, picture.empty() ? nullptr : std::make_unique<Texture2D>(picture, FilterMode::Nearest)).first;
+            if (hanging.item.type().name == "filled_map" && hanging.item.mapId >= 0) {
+                // ItemFrameRenderer draws a map as the map itself (the picture the world has filled in), not as the map item's icon.
+                icon = mapTexture(hanging.item.mapId);
+            } else {
+                const int key = static_cast<int>(hanging.item.item);
+                auto found = frameIcons_.find(key);
+                if (found == frameIcons_.end()) {
+                    const Image picture = itemIcons_.render(hanging.item, 32);
+                    found = frameIcons_.emplace(key, picture.empty() ? nullptr : std::make_unique<Texture2D>(picture, FilterMode::Nearest)).first;
+                }
+                icon = found->second.get();
             }
-            icon = found->second.get();
         }
         const std::array<float, 3> itemLight = entityLightColor(15, 15, static_cast<float>(services_.options.gamma));
         mobs_->renderItemFrame(viewProj, camPos, hanging.glow, middle, yaw, icon, hanging.rotation, light, hanging.glow && icon != nullptr ? &itemLight : nullptr);

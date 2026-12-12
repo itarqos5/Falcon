@@ -152,7 +152,7 @@ void GameSession::renderDisplays(const std::array<double, 3>& camPos) {
                                                                              static_cast<int>(std::floor(d.z)));
             if (model.empty) continue;
             // BlockDisplayRenderer: the state's model is centred on the display, so its 0..1 space is moved back half a block each way.
-            renderer_.drawHeld(viewProj * (base * translationMatrix(-0.5, -0.5, -0.5)), lit(model.vertices), fogColor, fogRange, envFog);
+            renderer_.drawHeld(viewProj * (base * translationMatrix(-0.5, -0.5, -0.5)), base * translationMatrix(-0.5, -0.5, -0.5), IrisObject::Entities, lit(model.vertices), fogColor, fogRange, envFog);
         } else if (d.kind == DisplayKind::Item || d.kind == DisplayKind::Mod) {
             const bool mod = d.kind == DisplayKind::Mod;
             const ItemStack& stack = d.stack;
@@ -171,7 +171,7 @@ void GameSession::renderDisplays(const std::array<double, 3>& camPos) {
             // ItemDisplayRenderer: the item's model placed by the display context's transform (ItemTransform), then centred. A mod entity
             // turns its model by its own yaw and scales it, and takes no display context at all.
             const Matrix4f place = mod ? rotationY(d.modelYaw) * scaleMatrix(d.modelScale, d.modelScale, d.modelScale) : itemTransformMatrix(model.transform);
-            renderer_.drawHeld(viewProj * (base * place * translationMatrix(-0.5, -0.5, -0.5)), lit(model.vertices), fogColor, fogRange, envFog);
+            renderer_.drawHeld(viewProj * (base * place * translationMatrix(-0.5, -0.5, -0.5)), base * place * translationMatrix(-0.5, -0.5, -0.5), IrisObject::Entities, lit(model.vertices), fogColor, fogRange, envFog);
         }
     }
 

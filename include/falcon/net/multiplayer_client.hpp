@@ -169,6 +169,37 @@ struct MoveState {
     bool horizontalCollision = false;
 };
 
+// The measurement behind the chunk batch answer (the game's ChunkBatchSizeCalculator): how fast a batch of chunks came, as chunks a second,
+// kept as an average that follows the newest batches (a link or a PC that gets slower lowers the ask instead of sending one bad ask for ever).
+// The client asks the server for `perTick()` chunks a tick, which is the rate divided by the game's twenty ticks; the server itself keeps the
+// ask inside 0.01 to 64 (ServerGamePacketListenerImpl.handleChunkBatchReceived), and so does this. It is a plain struct so the handshake can be
+// tested without a socket and without waiting for real time to pass.
+struct BatchRate {
+    double chunksPerSecond = 0.0;  // 0 until a batch has been measured
+    int samples = 0;
+    void add(int chunkCount, double seconds);
+    [[nodiscard]] float perTick() const;
+};
+
+// One teleport the server asks for (ClientboundPlayerPositionPacket: a position, a motion, two angles, and which parts of those are
+// offsets), and what the player is after it. `relative` has a bit per part (Relative's mask): 1 x, 2 y, 4 z, 8 yaw, 16 pitch, 32 dx,
+// 64 dy, 128 dz, 256 rotate the motion with the turn.
+struct Teleport {
+    double x = 0, y = 0, z = 0;
+    double dx = 0, dy = 0, dz = 0;
+    float yaw = 0, pitch = 0;
+    int relative = 0;
+};
+struct PlayerAfterTeleport {
+    double x = 0, y = 0, z = 0;
+    double vx = 0, vy = 0, vz = 0;
+    float yaw = 0, pitch = 0;
+};
+// PositionMoveRotation.calculateAbsolute from the 26.3 server jar: a part that is relative is added to what the player has, a part
+// that is not is the packet's own value, the pitch is clamped to [-90, 90] whatever the flags, and with Relative.ROTATE_DELTA the
+// motion the player had is turned by where it was looking less where it looks now (Vec3.xRot then Vec3.yRot).
+[[nodiscard]] PlayerAfterTeleport resolveTeleport(const Teleport& packet, const PlayerAfterTeleport& current);
+
 // One operation of a server's boss bar (ClientboundBossEventPacket), which is what feeds BossHealthOverlay: the packet names a bar by its UUID and then says
 // one thing about it -- that it is new (with its name, how far along it is, its colour, its notches and its flags), that it is gone, or that one of those
 // changed. Only the fields of the operation that was sent are set; the numbers are the game's own (BossEvent.BossBarColor and BossBarOverlay by ordinal, so
@@ -295,6 +326,13 @@ public:
     void setBiomeResolver(std::function<std::uint16_t(std::string_view)> resolve) { biomeResolver_ = std::move(resolve); }
     void setParticleKinds(std::unordered_map<int, ParticleData> kinds) { particleKinds_ = std::move(kinds); }  // what each particle type carries (see particleDataOf)
     void setSoundNames(std::vector<std::string> names) { soundNames_ = std::move(names); }  // by the number the game gives each sound event
+    // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
+    // how far the chunks it sends will reach. The loading screen needs it, since the chunks beyond it are never coming.
+    [[nodiscard]] int chunkRadius() const { return serverChunkRadius_; }
+    // The chunks a tick the next chunk_batch_received would ask for: what the batches measured (nine until one has), inside the 0.01 to 64
+    // the server clamps to. Kept here rather than inline in the answer so the handshake can be tested without a socket.
+    [[nodiscard]] float desiredChunksPerTick() const { return batchRate_.perTick(); }
+    [[nodiscard]] bool chunkBatchOpen() const { return chunkBatchOpen_; }
     [[nodiscard]] Phase phase() const { return phase_; }
     [[nodiscard]] bool inPlay() const { return phase_ == Phase::Play; }
     [[nodiscard]] bool closed() const { return phase_ == Phase::Closed; }
@@ -345,6 +383,10 @@ public:
     void sendMovement(const MoveState& s);        // every tick: the packet the game would send (position, rotation, both or neither)
     void sendInput(int flags);                    // forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64: when it changes
     void sendSprint(bool on);
+    // ServerboundPlayerAbilitiesPacket: the packet's only field in 26.3 is a byte with bit 2 set while the player flies (the game's
+    // Abilities.flying), and the server flips its own copy of the ability only for a player that may fly. Nothing is said about the
+    // flying speed: this version's packet does not carry it.
+    void sendAbilities(bool flying);
     void sendFallFlying();                      // the player opens their elytra (ServerboundPlayerCommandPacket START_FALL_FLYING)
     void sendTickEnd();
     void sendPlayerLoaded();
@@ -474,6 +516,15 @@ private:
     std::map<std::string, ObjectiveInfo> objectives_;
     std::string sidebar_;  // the objective in the sidebar slot (DisplaySlot.SIDEBAR is 1)
     bool chunkBatchOpen_ = false;
+    // The chunk batch handshake (ChunkBatchSizeCalculator): a batch of chunks is bracketed by chunk_batch_start and chunk_batch_finished, and the
+    // server sends no batch after it until the client answers chunk_batch_finished with serverbound chunk_batch_received, saying how many chunks
+    // a tick it wants. The answer is what the last batch measured: how fast this PC and this link took a batch, kept as a running average.
+    std::chrono::steady_clock::time_point batchStarted_{};  // when the open batch's chunk_batch_start came
+    std::chrono::steady_clock::time_point batchWatchdog_{};  // when the open batch was started, for the "no chunk_batch_finished" limit below
+    BatchRate batchRate_;                                    // what the batches measured (nine a tick until one has)
+    int serverChunkRadius_ = 0;                              // what set_chunk_cache_radius said (the chunks the server will send reach this far)
+    void answerChunkBatch(int chunkCount, bool measured);    // chunk_batch_received, with the chunks a tick the batches measured
+    void checkChunkBatch();                                  // the limit on a batch that never finishes (see pump)
     // ---- the resource packs of the configuration phase ----
     std::vector<KnownPack> knownPacks_;  // what the server said it knows (ClientboundSelectKnownPacks), kept to answer it
     // A pack the server pushed, whose download is still out: what the answer packets need to name it, and whether it is required.

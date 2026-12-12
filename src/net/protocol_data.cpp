@@ -917,15 +917,18 @@ std::shared_ptr<Chunk> decodeChunk(Reader& r, int stateCount, const std::vector<
 
 namespace {
 
-// A BitSet as the network writes it: the number of longs, then the longs, bit 0 of the first being section 0.
+// A BitSet as 26.3 writes it (ByteBufCodecs.BIT_SET): the number of bytes of BitSet.toByteArray, then those bytes, bit 0 of the first byte
+// being layer 0. A chunk packet of a superflat world says it in 7 bytes for all four masks; the version before this one wrote a long array
+// (a count of longs, then eight bytes each), which is what this read: every server chunk then failed to read its light and was lit here
+// instead, so the light the server sent (of torches, lava and anything another player built) was thrown away on every join.
 bool readLightMask(Reader& r, std::vector<bool>& bits, int layers) {
-    const int longs = r.varint();
-    if (!r.ok || longs < 0 || longs > (layers + 63) / 64 || static_cast<std::size_t>(longs) * 8 > r.left()) return false;
+    const int bytes = r.varint();
+    if (!r.ok || bytes < 0 || bytes > (layers + 7) / 8 || static_cast<std::size_t>(bytes) > r.left()) return false;
     bits.assign(static_cast<std::size_t>(layers), false);
-    for (int i = 0; i < longs; ++i) {
-        const std::uint64_t v = static_cast<std::uint64_t>(r.i64());
-        for (int b = 0; b < 64; ++b) {
-            const int layer = i * 64 + b;
+    for (int i = 0; i < bytes; ++i) {
+        const int v = r.u8();
+        for (int b = 0; b < 8; ++b) {
+            const int layer = i * 8 + b;
             if (layer >= layers) break;
             if (((v >> b) & 1) != 0) bits[static_cast<std::size_t>(layer)] = true;
         }
@@ -933,14 +936,53 @@ bool readLightMask(Reader& r, std::vector<bool>& bits, int layers) {
     return r.ok;
 }
 
-// One layer of a section's light: 2048 bytes of two nibbles a byte, the same order as the blocks of a section.
+// One layer of a section's light: a length (ByteBufCodecs.byteArray, a varint) and then 2048 bytes of two nibbles a byte, the same order as
+// the blocks of a section. A layer of another size cannot be one of a chunk's, so the rest is stepped over and the light is not used.
 bool readLightLayer(Reader& r, NibbleArray& out) {
-    if (r.left() < out.data.size()) {
+    const int size = r.varint();
+    if (!r.ok || size < 0) return false;
+    const auto length = static_cast<std::size_t>(size);
+    if (length != out.data.size()) {
+        r.skip(std::min(length, r.left()));
         r.ok = false;
         return false;
     }
     std::copy(r.here(), r.here() + out.data.size(), out.data.begin());
     r.skip(out.data.size());
+    return r.ok;
+}
+
+}  // namespace
+
+namespace {
+
+// One side of the light: the arrays a packet carries for the layers its "sent" mask sets. ClientboundLightUpdatePacketData writes them with
+// ByteBufCodecs.list over DATA_LAYER_STREAM_CODEC, so a varint count comes first and then that many 2048-byte layers, in the order of the set
+// bits from the bottom of the world up. Reading the arrays straight off the sent bits (which is what this did before) left the count byte in
+// front of the first layer, and from there every nibble was one byte out and the last layer ran off the end: every chunk came without its
+// light, and the client lit the whole server world itself.
+bool readLightSide(Reader& r, const std::vector<bool>& sent, const std::vector<bool>& empty, std::array<std::shared_ptr<const NibbleArray>, kSectionCount>& into,
+                   std::array<std::uint8_t, kSectionCount>& state, int layers) {
+    const int count = r.varint();
+    if (!r.ok || count < 0 || count > layers) return false;
+    int layer = 0;
+    for (int i = 0; i < count; ++i) {
+        auto bytes = std::make_shared<NibbleArray>();
+        if (!readLightLayer(r, *bytes)) return false;
+        while (layer < layers && !sent[static_cast<std::size_t>(layer)]) ++layer;  // (the first array belongs to the first bit that is set)
+        if (layer < layers) {
+            const bool inWorld = layer >= 1 && layer <= kSectionCount;  // (layer 0 is below the world, the last one above it)
+            if (inWorld) {
+                into[static_cast<std::size_t>(layer - 1)] = std::move(bytes);
+                state[static_cast<std::size_t>(layer - 1)] = ChunkLightPatch::kSent;
+            }
+            ++layer;
+        }
+    }
+    for (int l = 0; l < layers; ++l) {  // a section the packet says nothing about keeps its light
+        const bool inWorld = l >= 1 && l <= kSectionCount;
+        if (!sent[static_cast<std::size_t>(l)] && empty[static_cast<std::size_t>(l)] && inWorld) state[static_cast<std::size_t>(l - 1)] = ChunkLightPatch::kDark;
+    }
     return r.ok;
 }
 
@@ -954,25 +996,8 @@ bool readLight(Reader& r, ChunkLightPatch& out) {
         return false;
     }
     // The arrays are in the order of the bits from the bottom layer up; the sky's all come before the block light's.
-    const auto readSide = [&](const std::vector<bool>& sent, const std::vector<bool>& empty, std::array<std::shared_ptr<const NibbleArray>, kSectionCount>& into,
-                              std::array<std::uint8_t, kSectionCount>& state) {
-        for (int layer = 0; layer < kLayers; ++layer) {
-            const bool inWorld = layer >= 1 && layer <= kSectionCount;  // (layer 0 is below the world, the last one above it)
-            if (sent[static_cast<std::size_t>(layer)]) {
-                auto bytes = std::make_shared<NibbleArray>();
-                if (!readLightLayer(r, *bytes)) return false;
-                if (inWorld) {
-                    into[static_cast<std::size_t>(layer - 1)] = std::move(bytes);
-                    state[static_cast<std::size_t>(layer - 1)] = ChunkLightPatch::kSent;
-                }
-            } else if (empty[static_cast<std::size_t>(layer)] && inWorld) {
-                state[static_cast<std::size_t>(layer - 1)] = ChunkLightPatch::kDark;  // (a section the packet says nothing about keeps its light)
-            }
-        }
-        return r.ok;
-    };
-    if (!readSide(skySent, skyEmpty, out.sky, out.skyState)) return false;
-    return readSide(blockSent, blockEmpty, out.block, out.blockState);
+    if (!readLightSide(r, skySent, skyEmpty, out.sky, out.skyState, kLayers)) return false;
+    return readLightSide(r, blockSent, blockEmpty, out.block, out.blockState, kLayers);
 }
 
 }  // namespace falcon::net

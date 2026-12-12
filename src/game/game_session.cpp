@@ -321,6 +321,21 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     if (physics_) physics_->primeTnt(x, y, z);
                 };
                 redstone.dispense = [this](int x, int y, int z) { dispenseFrom(x, y, z); };
+                // CrafterBlock.tick (the four-tick tick a pulse schedules): the grid is crafted and what it makes is thrown out in front.
+                redstone.craft = [this](int x, int y, int z) { craftFrom(x, y, z); };
+                // LecternBlockEntity.getRedstoneSignal: what a comparator behind the lectern reads (the page the book is open at), and
+                // nothing else: a wire or a repeater beside it is not powered, as in the game.
+                redstone.analogSignal = [this](int x, int y, int z) {
+                    const Block block = renderer_.level().block(x, y, z);
+                    if (registry_->type(block).name != "lectern") return 0;
+                    const BlockStorage* storage = storages_.find({x, y, z});
+                    if (storage == nullptr || storage->kind != StorageKind::Lectern) return 0;
+                    // (the items of a storage are only reachable through SimpleContainer's non-const item(): nothing is written here)
+                    SimpleContainer& shelf = const_cast<SimpleContainer&>(storage->items);
+                    const ItemStack& book = shelf.item(0);
+                    if (book.isEmpty()) return 0;
+                    return lecternSignal(storage->lectern.page, lecternPageCount(book.book));
+                };
                 redstone.entityInside = [this](const Aabb& box, bool items) {
                     if (info_.gameType != 3 && player_.boundingBox().intersects(box)) return true;
                     if (items) {
@@ -514,6 +529,7 @@ void GameSession::loadSave() {
     loadHangings(saved.hangings);
     loadModEntities(saved.modEntities);  // (the mod entities that asked to be kept, in the dimension the world was left in)
     storages_.fromNbt(saved.containers);
+    maps_.fromNbt(saved.maps);  // (the maps of the Overworld: this file is its own)
     for (const auto& [slot, stack] : saved.enderChest) enderChest_.item(slot) = stack;
     for (const auto& [rule, value] : saved.gameRules) {  // /gamerule settings come back and take effect again
         gameRules_[rule] = value;
@@ -579,6 +595,7 @@ void GameSession::save() {
     out.hangings = dims_[0].hangings;
     out.modEntities = dims_[0].modEntities;
     out.containers = dims_[0].containers;
+    out.maps = dims_[0].maps;
     for (int slot = 0; slot < enderChest_.size(); ++slot) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
     }
@@ -609,6 +626,7 @@ void GameSession::save() {
         other.hangings = dim.hangings;
         other.modEntities = dim.modEntities;
         other.containers = dim.containers;
+        other.maps = dim.maps;
         other.mobs = dim.mobs;
         other.modData = dim.modData;
         const std::string otherError = writeWorldSave(dimensionSavePath(d), other, *dim.edits, *registry_);
@@ -884,6 +902,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     openTestVillager();
     openTestAnimals();
     testDispenser();
+    testWorkStations();
     wearTestItem();
     spawnTestDisplays();
     spawnTestModEntities();
@@ -940,15 +959,23 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         // The game's LevelLoadTracker: wait for the chunks around the spawn, then for the section the player is in to be on the GPU
         // (nobody should open their eyes in empty space), and give up waiting after 30 seconds so this can never stay for good.
         loadElapsed_ += dt;
-        const float chunks = renderer_.loadProgress(std::min(distance, kLoadRadius));
+        // What "around the spawn" means is not the same on a server: a world made here fills a circle of kLoadRadius chunks, but a server
+        // sends only as far as its own view distance goes (it says how far with set_chunk_cache_radius) and its first chunk is the one the
+        // player stands in. Waiting for a circle it will never fill held the screen - and every key with it - for the whole 30 seconds on
+        // every join, so there it is the player's own chunk and the eight round it, and never past the radius the server promised.
+        const int promised = remote_ ? std::clamp(remote_->chunkRadius(), 0, kLoadRadius) : kLoadRadius;
+        const int gateRadius = remote_ ? std::min(promised, 1) : std::min(distance, kLoadRadius);
+        const float chunks = renderer_.loadProgress(gateRadius);
         const auto eye = player_.eye();
         const bool playerSection =
             player_.spectator || renderer_.sectionReady(static_cast<int>(std::floor(eye[0])), static_cast<int>(std::floor(eye[1])), static_cast<int>(std::floor(eye[2])));
         progress_ = chunks >= 1.0f ? (playerSection ? 1.0f : 0.97f) : chunks * 0.97f;
         // The bar eases towards the real progress: 0.2 of the gap each game tick (LevelLoadingScreen.tick).
         smoothedProgress_ += (progress_ - smoothedProgress_) * static_cast<float>(1.0 - std::pow(0.8, dt / kTickSeconds));
-        const bool loaded = chunks >= 1.0f && playerSection && loadElapsed_ >= minLoadSeconds_;
-        const bool timedOut = loadElapsed_ >= kLoadTimeoutSeconds;
+        // A dead player on a server waits for nothing: the server keeps no chunks for a body (it sends one empty chunk), so the wait can
+        // never end; the death screen and its Respawn are what the player needs, and both are behind this screen.
+        const bool loaded = (chunks >= 1.0f && playerSection && loadElapsed_ >= minLoadSeconds_) || (dead_ && remote_);
+        const bool timedOut = loadElapsed_ >= (remote_ ? kRemoteLoadTimeoutSeconds : kLoadTimeoutSeconds);
         if (loaded || timedOut) {
             ready_ = true;
             if (services_.mods && !remote_) {  // the mods are told a world was joined (ClientPlayConnectionEvents.JOIN)

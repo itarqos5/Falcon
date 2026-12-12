@@ -258,6 +258,8 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickPlayerTridents();  // (the tridents the player has thrown: their flight and their return)
         if (ready_) tickContainers();
         if (ready_) tickBeacons();  // every 80 ticks a beacon hands its powers to whoever stands in its reach
+        if (ready_ && !remote_) tickCrafters();  // the six ticks a crafter shows while it crafts (its pulse is redstone's)
+        if (ready_) tickMaps();  // once a second, the maps the player carries fill in from what they have explored
         // The particles, twenty times a second like the world they are in (ParticleEngine.tick): they fly, fall onto the blocks below them and go out. On a
         // server too: what bursts there are the server's to ask for, but the particles themselves are the client's own. The emitters put this tick's particles
         // in first, so that everything in the pool has moved the same number of times.

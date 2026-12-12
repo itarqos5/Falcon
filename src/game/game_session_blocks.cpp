@@ -9,6 +9,7 @@
 #include "falcon/game/item_render.hpp"
 #include "falcon/game/menu_background.hpp"
 #include "falcon/platform/memory.hpp"
+#include "falcon/util/log.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/water_fog.hpp"
@@ -597,11 +598,8 @@ void GameSession::interact(double dt, bool active) {
         breakCooldown_ = 0.0;
         stopDigging();
     }
-    if (!use) {
-        // The game's right-click delay is not cleared by letting go: clicking again at once must not
-        // place a second block (it put gravity blocks inside the one that had just started to fall).
-        unsupportedHint_ = false;
-    }
+    // (the game's right-click delay is not cleared by letting go: clicking again at once must not place a second block, and it put gravity
+    // blocks inside the one that had only just started to fall when it was)
     if (remote_) {  // using an item (eating, drawing a bow ...) goes to the server once; letting go tells it that the use stopped
         const ItemStack& held = useStack;
         const std::string& heldName = held.isEmpty() ? std::string() : held.type().name;
@@ -685,6 +683,40 @@ void GameSession::interact(double dt, bool active) {
         // A block that answers the click (a chest, a furnace, a brewing stand) takes it before the item does: the game's useItemOn
         // runs before Item.use, so a potion in the hand opens the stand it is clicked on instead of being drunk at it.
         if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
+            swingArm(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
+        // LecternBlock.tryPlaceBook: a book put on a lectern that has none. (LecternBlock.use on a lectern that already has one opens it,
+        // which useBlockContainer above has just done.)
+        if (target_ && !player_.sneaking && (useStack.type().name == "written_book" || useStack.type().name == "writable_book")) {
+            const Block clicked = renderer_.level().block(target_->x, target_->y, target_->z);
+            if (registry_->type(clicked).name == "lectern") {
+                BlockStorage& storage = storages_.ensure({target_->x, target_->y, target_->z}, StorageKind::Lectern);
+                if (storage.items.item(0).isEmpty()) {
+                    storage.items.item(0) = useStack.copyWithCount(1);
+                    storage.lectern.page = 0;
+                    if (!creative()) {
+                        useStack.shrink(1);
+                        if (useStack.isEmpty()) useStack = ItemStack();
+                    }
+                    const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
+                    playWorldSound("item.book.put", SoundSource::Blocks, 1.0f, 1.0f, &where);
+                    swingArm(useOffHand);
+                    placeCooldown_ = kPlaceDelay;
+                    falcon::log::line("put a book on the lectern at %d %d %d\n", target_->x, target_->y, target_->z);
+                    return;
+                }
+            }
+        }
+        // EmptyMapItem.use: an empty map becomes a map of where the player stands. WrittenBookItem.use / WritableBookItem.use: the book
+        // opens on the page it was left at (the same window a lectern shows, with the Sign button for a writable one).
+        if (useStack.type().name == "map" && useEmptyMap(useStack)) {
+            swingArm(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
+        if ((useStack.type().name == "written_book" || useStack.type().name == "writable_book") && openBook(useOffHand ? Inventory::kOffhand : inventory_.selected)) {
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;

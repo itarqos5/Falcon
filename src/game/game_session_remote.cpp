@@ -19,6 +19,14 @@ namespace falcon {
 
 namespace {
 
+// FALCON_NET_LOG=1: what the client believes the body is doing, every ten ticks, and every teleport it is sent. A mismatch with
+// a server is a disagreement between two machines, and the server's log only has its own half; without this the client's half
+// could only be guessed at (a screenshot of F3, or nothing).
+bool netLogging() {
+    static const bool on = std::getenv("FALCON_NET_LOG") != nullptr;
+    return on;
+}
+
 // A server's boss bars are kept under an id of this client's own ("server:" and the bar's UUID as the game writes it) rather than the bare UUID: a bar a mod
 // adds can then never be the same bar as one a server sends, and every bar a connection put up can be taken down together when it drops without touching
 // anything else on screen.
@@ -336,18 +344,42 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     h.forget = [this](ChunkPos pos) { renderer_.forgetChunk(pos); };
     h.block = [this](int x, int y, int z, Block b) { renderer_.setBlock(x, y, z, b); };
     h.teleport = [this](double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative) {
-        // PositionMoveRotation.calculateAbsolute: a part that is relative is added to what the player has now.
-        const double nx = (relative & 1) ? player_.x + x : x, ny = (relative & 2) ? player_.y + y : y, nz = (relative & 4) ? player_.z + z : z;
-        player_.setPosition(nx, ny, nz);
-        player_.xo = nx;
-        player_.yo = ny;
-        player_.zo = nz;
-        if (!(relative & 8)) player_.yaw = player_.yawO = yaw; else player_.yaw += yaw;
-        if (!(relative & 16)) player_.pitch = player_.pitchO = pitch; else player_.pitch = std::clamp(player_.pitch + pitch, -90.0f, 90.0f);
-        player_.vx = (relative & 32) ? player_.vx + dx : dx;
-        player_.vy = (relative & 64) ? player_.vy + dy : dy;
-        player_.vz = (relative & 128) ? player_.vz + dz : dz;
+        // PositionMoveRotation.calculateAbsolute, the rule the server itself uses (net::resolveTeleport): what is relative is added,
+        // what is not is the packet's own value, the pitch is clamped, and with ROTATE_DELTA the motion turns with the body.
+        net::Teleport requested;
+        requested.x = x;
+        requested.y = y;
+        requested.z = z;
+        requested.dx = dx;
+        requested.dy = dy;
+        requested.dz = dz;
+        requested.yaw = yaw;
+        requested.pitch = pitch;
+        requested.relative = relative;
+        net::PlayerAfterTeleport current;
+        current.x = player_.x;
+        current.y = player_.y;
+        current.z = player_.z;
+        current.vx = player_.vx;
+        current.vy = player_.vy;
+        current.vz = player_.vz;
+        current.yaw = player_.yaw;
+        current.pitch = player_.pitch;
+        const net::PlayerAfterTeleport after = net::resolveTeleport(requested, current);
+        player_.setPosition(after.x, after.y, after.z);
+        player_.xo = after.x;
+        player_.yo = after.y;
+        player_.zo = after.z;
+        player_.yaw = player_.yawO = after.yaw;
+        player_.pitch = player_.pitchO = after.pitch;
+        player_.vx = after.vx;
+        player_.vy = after.vy;
+        player_.vz = after.vz;
         remoteTeleported_ = true;
+        if (netLogging()) {
+            log::line("net: teleport relative %d -> %.5f %.5f %.5f, looking %.2f/%.2f, motion %.4f %.4f %.4f\n", relative, after.x, after.y, after.z, after.yaw, after.pitch,
+                      after.vx, after.vy, after.vz);
+        }
     };
     h.velocity = [this](double vx, double vy, double vz) {  // set_entity_motion of the player's own entity (a knockback, a piston)
         if (pinnedPose_) return;
@@ -375,7 +407,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
                 e->yaw = e->yawO = yaw;
             }
         }
-        remote_->sendMoveVehicle(boat_->x, boat_->y, boat_->z, boat_->yaw, 0.0f, boat_->onGround);  // (and either way, where it is is told back)
+        // Nothing is told back here: the game's client answers a moved vehicle with nothing, and the tick that follows sends its own
+        // move_vehicle anyway (LocalPlayer, while it drives). Answering this one as well put two of them in one tick.
     };
     h.newWorld = [this]() {  // the server moved the player to another world: the chunks of the old one go, and the player has to be put somewhere and say it is loaded again
         renderer_.forgetAllChunks();
@@ -415,6 +448,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         (void)invulnerable;
         player_.canFly = mayFly;
         player_.flying = flying && mayFly;
+        // The server's word is not told back to it: what it says is what it already has, and an echo would be a packet per login.
+        lastFlyingSent_ = player_.flying;
     };
     h.inventorySlot = [this](int slot, const ItemStack& stack) {
         if (slot < 0 || slot >= 41) return;
@@ -849,9 +884,24 @@ void GameSession::syncHeldSlot() {
 
 // What the client says to the server each tick: the keys when they changed, the sprint, the position, and that the tick is over.
 void GameSession::sendRemoteTick(const PlayerInput& input, bool riding, const BoatBody* steered) {
-    // Nothing is sent until the client has told the server it has the world: no keys, no movement before that.
-    if (!remote_ || !remote_->inPlay() || !remoteTeleported_ || !loadedSent_) return;
-    const int flags = (input.forward ? 1 : 0) | (input.backward ? 2 : 0) | (input.left ? 4 : 0) | (input.right ? 8 : 0) | (input.jump ? 16 : 0) | (input.shift ? 32 : 0) | (input.sprint ? 64 : 0);
+    if (netLogging()) {
+        static int logged = 0;
+        if (++logged % 10 == 0) {
+            log::line("net: tick %.3f %.3f %.3f, motion %.4f %.4f %.4f, onGround %d collision %d flying %d riding %d ready %d loaded %d\n", player_.x, player_.y, player_.z,
+                      player_.vx, player_.vy, player_.vz, player_.onGround ? 1 : 0, player_.horizontalCollision ? 1 : 0, player_.flying ? 1 : 0, riding ? 1 : 0, ready_ ? 1 : 0,
+                      loadedSent_ ? 1 : 0);
+        }
+    }
+    // Nothing is sent before the server has put the player somewhere (its first teleport, which the client has answered): before
+    // that there is no body to speak for. What is *not* waited for is the terrain: the game's client ticks the player and sends its
+    // position from the first tick after that teleport, and the server counts the ticks it spends off the ground from then on (80 of
+    // them is "Flying is not enabled" on a survival player). Waiting for the chunks to be meshed here left the server with a body in
+    // the air and no packet for four seconds, which is exactly that kick.
+    if (!remote_ || !remote_->inPlay() || !remoteTeleported_) return;
+    // The sprint bit is the player's *sprinting*, not the key: what a server (and Grim's sprint checks) compares with its own copy of
+    // the sprint state. In toggle-sprint mode the key stays down while the player stops, and the two would disagree for as long.
+    const int flags = (input.forward ? 1 : 0) | (input.backward ? 2 : 0) | (input.left ? 4 : 0) | (input.right ? 8 : 0) | (input.jump ? 16 : 0) | (input.shift ? 32 : 0) |
+                      (player_.sprinting ? 64 : 0);
     if (flags != lastInputFlags_) {
         remote_->sendInput(flags);
         lastInputFlags_ = flags;
@@ -859,6 +909,12 @@ void GameSession::sendRemoteTick(const PlayerInput& input, bool riding, const Bo
     if (player_.sprinting != lastSprintSent_) {
         remote_->sendSprint(player_.sprinting);
         lastSprintSent_ = player_.sprinting;
+    }
+    // Player.toggleFlying and LocalPlayer's own: the flight is the server's to allow, and it only knows what it is told. The order the
+    // game sends in: the keys and the sprint, then the abilities that go with them, then the movement that uses them.
+    if (player_.flying != lastFlyingSent_) {
+        remote_->sendAbilities(player_.flying);
+        lastFlyingSent_ = player_.flying;
     }
     syncHeldSlot();  // (the server is told when the hotbar slot in the hand changes)
     if (player_.startedGliding) remote_->sendFallFlying();  // (the tick that opens the wings tells the server)

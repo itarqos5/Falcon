@@ -13,6 +13,7 @@
 #include "falcon/net/protocol_data.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -789,22 +790,35 @@ void test_chunk_biomes() {
     }
 }
 
-// The light a server sends with a chunk: four masks and then a layer of 2048 bytes for each bit that is set, the sky's layers all before the block light's.
+// A BitSet as 26.3 writes one (ByteBufCodecs.BIT_SET): the bytes of BitSet.toByteArray, the count first, bit 0 of the first byte being layer 0.
+void write_bitset(Writer& w, std::initializer_list<int> layers) {
+    int bytes = 0;
+    for (const int layer : layers) bytes = std::max(bytes, layer / 8 + 1);
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(bytes), 0);
+    for (const int layer : layers) data[static_cast<std::size_t>(layer / 8)] |= static_cast<std::uint8_t>(1u << (layer % 8));
+    w.varint(bytes);
+    for (const std::uint8_t value : data) w.u8(value);
+}
+
+// A layer of a section's light: its length and then 2048 bytes.
+void write_light_layer(Writer& w, int value) {
+    w.varint(2048);
+    for (int i = 0; i < 2048; ++i) w.u8(value);
+}
+
+// The light a server sends with a chunk: four byte-array masks, then a list per side (a count, then that many layers of 2048 bytes each with their
+// length in front), the sky's layers all before the block light's.
 void test_chunk_light() {
     Writer w;
     // the sky: the layer below the world (index 0, skipped), the first two sections of the world and the last one. The block light: nothing sent, the first and the last
     // section called empty.
-    const std::uint64_t skySent = (1ull << 0) | (1ull << 1) | (1ull << 2) | (1ull << kSectionCount);
-    w.varint(1);
-    w.i64(static_cast<std::int64_t>(skySent));
-    w.varint(0);  // no block light sent
-    w.varint(0);  // no empty sky layers
-    const std::uint64_t blockEmpty = (1ull << 1) | (1ull << kSectionCount);
-    w.varint(1);
-    w.i64(static_cast<std::int64_t>(blockEmpty));
-    for (const int v : {0x00, 0xFF, 0x5A, 0x11}) {  // (in the order of the bits: below the world, section 0, section 1, the last)
-        for (int i = 0; i < 2048; ++i) w.u8(v);
-    }
+    write_bitset(w, {0, 1, 2, kSectionCount});  // sky sent
+    write_bitset(w, {});                        // no block light sent
+    write_bitset(w, {});                        // no empty sky layers
+    write_bitset(w, {1, kSectionCount});        // block light called empty
+    w.varint(4);                                // four sky layers follow, one for each bit that is set
+    for (const int v : {0x00, 0xFF, 0x5A, 0x11}) write_light_layer(w, v);  // (in the order of the bits: below the world, section 0, section 1, the last)
+    w.varint(0);                                                          // no block light layers
     Reader r(w.data);
     ChunkLightPatch patch;
     CHECK(readLight(r, patch));
@@ -824,12 +838,13 @@ void test_chunk_light() {
     CHECK(light.blockFill[0] == 0);  // an empty layer is dark
     {   // a later update that names one section touches only that one: the sky the chunk had stays
         Writer u;
-        u.varint(0);  // no sky layers in it
-        u.varint(1);
-        u.i64(static_cast<std::int64_t>(1ull << 1));  // the block light of the first section
-        u.varint(0);
-        u.varint(0);
-        for (int i = 0; i < 2048; ++i) u.u8(0x77);
+        write_bitset(u, {});        // no sky layers in it
+        write_bitset(u, {1});       // the block light of the first section
+        write_bitset(u, {});
+        write_bitset(u, {});
+        u.varint(0);                // no sky layers
+        u.varint(1);                // one block light layer
+        write_light_layer(u, 0x77);
         Reader ur(u.data);
         ChunkLightPatch update;
         CHECK(readLight(ur, update));
@@ -837,6 +852,22 @@ void test_chunk_light() {
         update.applyTo(light);
         CHECK(light.sky[0] && light.sky[0]->get(0) == 15);  // (the sky is what it was)
         CHECK(light.block[0] && light.block[0]->get(0) == 7);
+    }
+    {   // the header of a real 26.3 superflat chunk packet: the masks in seven bytes, two sky layers, no block light (the bytes were taken off the wire
+        // from a Paper 26.3 server, and they are what the reader had to be rewritten for)
+        const Bytes header = {0x01, 0x60, 0x00, 0x01, 0x1f, 0x01, 0x7f, 0x02};  // (the four masks, then the sky list's count: two layers)
+        Writer h;
+        for (const std::uint8_t b : header) h.u8(b);
+        write_light_layer(h, 0xFF);
+        write_light_layer(h, 0xFF);
+        h.u8(0x00);
+        Reader hr(h.data);
+        ChunkLightPatch real;
+        CHECK(readLight(hr, real));
+        CHECK(hr.left() == 0);
+        CHECK(real.skyState[4] == ChunkLightPatch::kSent && real.skyState[5] == ChunkLightPatch::kSent);  // (layers 5 and 6: the two bits of the sky mask)
+        CHECK(real.skyState[0] == ChunkLightPatch::kDark && real.skyState[3] == ChunkLightPatch::kDark);    // (the empty mask says so)
+        CHECK(real.blockState[0] == ChunkLightPatch::kDark);
     }
     {   // cut short: a layer that is not all there
         const Bytes body(w.data.begin(), w.data.end() - 100);
@@ -1015,6 +1046,152 @@ void test_boss_bars() {
     CHECK(plainText(overlays.actionBar().text) == "The dragon is here");
 }
 
+// A server's teleport as 26.3 spells it out (PositionMoveRotation.calculateAbsolute): what is relative is added, what is not is the
+// packet's, the pitch is clamped whatever the flags, and Relative.ROTATE_DELTA turns the motion the player had.
+// ---- the chunk batch handshake (chunk_batch_start 12, chunk_batch_finished 11, serverbound chunk_batch_received 11) ------------------------------
+// A server sends its chunks in batches and sends no batch after one until the client answers it with how many chunks a tick are welcome, so a
+// client that never answers joins a world of one chunk. What is checked here: the measurement behind the answer (inside the bounds the server
+// itself clamps to), and the state machine -- a batch closes on a finished packet whether or not its start was seen, and a cut-short packet
+// does not leave it open.
+void test_chunk_batch() {
+    {  // the measurement: chunks a second, a twentieth of that a tick, the server's 0.01 to 64, and nine before anything has been measured
+        BatchRate rate;
+        CHECK(rate.samples == 0);
+        CHECK(std::fabs(rate.perTick() - 9.0f) < 1.0e-4f);
+        rate.add(10, 0.01);  // ten chunks in ten milliseconds: a thousand a second, fifty a tick
+        CHECK(rate.samples == 1);
+        CHECK(std::fabs(rate.perTick() - 50.0f) < 1.0e-3f);
+        const double fast = rate.chunksPerSecond;
+        rate.add(1, 1.0);  // one chunk in a second: the average comes down, it does not jump to it
+        CHECK(rate.samples == 2);
+        CHECK(rate.chunksPerSecond < fast && rate.chunksPerSecond > 1.0);
+        rate.add(0, 1.0);  // a batch of nothing says nothing about the link
+        rate.add(5, 0.0);  // and neither does one timed as no time at all (a memory connection)
+        CHECK(rate.samples == 2);
+        BatchRate slow;
+        slow.add(1, 100.0);  // one chunk in a hundred seconds: under the bottom of the server's bounds
+        CHECK(slow.perTick() >= 0.01f);
+        BatchRate quick;
+        quick.add(100000, 0.001);  // far over the top of them
+        CHECK(quick.perTick() <= 64.0f);
+    }
+    {  // the state machine, through the packet handler the play phase uses
+        MultiplayerClient client(blockRegistry());
+        RemoteHandler h;
+        CHECK(!client.chunkBatchOpen());
+        const Bytes empty;
+        client.injectPlayPacket(12, empty, h);  // chunk_batch_start carries nothing
+        CHECK(client.chunkBatchOpen());
+        Writer finished;
+        finished.varint(7);
+        client.injectPlayPacket(11, finished.data, h);  // chunk_batch_finished: a batch of seven chunks (the answer has no socket to go out on)
+        CHECK(!client.chunkBatchOpen());
+        const float asked = client.desiredChunksPerTick();
+        CHECK(asked >= 0.01f && asked <= 64.0f);
+        Writer late;  // a finished whose start was never seen (the batch began before the client was in this world) is still answered
+        late.varint(3);
+        client.injectPlayPacket(11, late.data, h);
+        CHECK(!client.chunkBatchOpen());
+        Writer cut;  // a count that never ends is not read as a batch of nothing
+        cut.u8(0x80);
+        client.injectPlayPacket(11, cut.data, h);
+        CHECK(!client.chunkBatchOpen());
+        Writer start;
+        client.injectPlayPacket(12, start.data, h);
+        CHECK(client.chunkBatchOpen());  // (a new batch: the next finished packet closes it)
+        client.injectPlayPacket(11, finished.data, h);
+        CHECK(!client.chunkBatchOpen());
+    }
+}
+
+void test_teleport_resolution() {
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1.0E-4; };
+    PlayerAfterTeleport current;
+    current.x = 1.0;
+    current.y = 2.0;
+    current.z = 3.0;
+    current.yaw = 10.0f;
+    current.pitch = 20.0f;
+
+    {   // nothing relative: everything the packet's own, and the motion it carries replaces what the player was doing
+        Teleport t;
+        t.x = 5.0;
+        t.y = 6.0;
+        t.z = 7.0;
+        t.dx = 0.1;
+        t.dy = 0.2;
+        t.dz = 0.3;
+        t.yaw = 30.0f;
+        t.pitch = 40.0f;
+        current.vx = 9.0;
+        current.vy = 9.0;
+        current.vz = 9.0;
+        const PlayerAfterTeleport a = resolveTeleport(t, current);
+        CHECK(close(a.x, 5.0) && close(a.y, 6.0) && close(a.z, 7.0));
+        CHECK(close(a.vx, 0.1) && close(a.vy, 0.2) && close(a.vz, 0.3));
+        CHECK(close(a.yaw, 30.0) && close(a.pitch, 40.0));
+    }
+    {   // a pitch past straight up is clamped even when it is absolute (calculateAbsolute clamps both ways)
+        Teleport t;
+        t.pitch = 120.0f;
+        CHECK(close(resolveTeleport(t, current).pitch, 90.0));
+        t.pitch = -120.0f;
+        CHECK(close(resolveTeleport(t, current).pitch, -90.0));
+        t.relative = 16;  // and added to the player's own first, then clamped
+        current.pitch = 80.0f;
+        t.pitch = 30.0f;
+        CHECK(close(resolveTeleport(t, current).pitch, 90.0));
+    }
+    {   // the position bits add to where the player is
+        Teleport t;
+        t.x = 1.0;
+        t.y = 1.0;
+        t.z = 1.0;
+        t.relative = 1 | 2 | 4;
+        const PlayerAfterTeleport a = resolveTeleport(t, current);
+        CHECK(close(a.x, 2.0) && close(a.y, 3.0) && close(a.z, 4.0));
+    }
+    {   // the motion bits add to the motion the player has
+        Teleport t;
+        t.dx = 0.0;
+        t.dy = 0.5;
+        t.dz = 0.0;
+        t.relative = 32 | 64 | 128;
+        current.vx = 1.0;
+        current.vy = 2.0;
+        current.vz = 3.0;
+        const PlayerAfterTeleport a = resolveTeleport(t, current);
+        CHECK(close(a.vx, 1.0) && close(a.vy, 2.5) && close(a.vz, 3.0));
+    }
+    {   // ROTATE_DELTA: a teleport that turns the player by 90 degrees takes the motion it had round with it. (The motion bits
+        // go with it: without a delta bit the packet's own motion replaces the player's, and there is nothing to turn.)
+        Teleport t;
+        t.yaw = 90.0f;
+        t.relative = 256 | 32 | 64 | 128;
+        current.yaw = 0.0f;
+        current.pitch = 0.0f;
+        current.vx = 1.0;
+        current.vy = 0.0;
+        current.vz = 0.0;
+        const PlayerAfterTeleport a = resolveTeleport(t, current);
+        CHECK(close(a.yaw, 90.0));
+        CHECK(close(a.vx, 0.0) && close(a.vy, 0.0) && close(a.vz, 1.0));
+    }
+    {   // ... and a pitch the clamp had to cut short turns it by the part that was cut (10 degrees of a straight-down look)
+        Teleport t;
+        t.pitch = 180.0f;
+        t.relative = 256 | 32 | 64 | 128;
+        current.yaw = 0.0f;
+        current.pitch = 80.0f;
+        current.vx = 0.0;
+        current.vy = 0.0;
+        current.vz = -1.0;
+        const PlayerAfterTeleport a = resolveTeleport(t, current);
+        CHECK(close(a.pitch, 90.0));
+        CHECK(close(a.vy, 0.1736) && close(a.vz, -0.9848));
+    }
+}
+
 int main() {
     test_varints();
     test_reader_runs_out();
@@ -1034,7 +1211,9 @@ int main() {
     test_item_components();
     test_chunk_biomes();
     test_chunk_light();
+    test_chunk_batch();
     test_boss_bars();
+    test_teleport_resolution();
 #ifdef _WIN32
     test_encrypted_connection();
 #endif
