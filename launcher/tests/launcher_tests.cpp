@@ -8,6 +8,7 @@
 #include "secure_store.hpp"
 #include "setup.hpp"
 #include "sha1.hpp"
+#include "update.hpp"
 #include "util.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1473,6 +1474,114 @@ void test_mods_blocker() {
     _putenv_s("FALCON_LAUNCHER_MOCK_SPEED", "1");
 }
 
+// ---- the launcher's own updates (src/update.cpp) -------------------------------------------------------------------------
+
+void test_launcher_update() {
+    // Which version is newer. The tag GitHub names a release with says the same as the version the build carries.
+    CHECK(compareVersions("1.4.4", "1.4.4") == 0);
+    CHECK(compareVersions("v1.4.4", "1.4.4") == 0);
+    CHECK(compareVersions("1.4.5", "1.4.4") > 0);
+    CHECK(compareVersions("1.4.4", "1.4.5") < 0);
+    CHECK(compareVersions("1.4.4.1", "1.4.4") > 0);  // (a hotfix published on a fourth number)
+    CHECK(compareVersions("1.4.4", "1.4.4.1") < 0);
+    CHECK(compareVersions("1.4", "1.4.0") == 0);
+    CHECK(compareVersions("1.4.10", "1.4.9") > 0);  // (numbers, not text)
+    CHECK(compareVersions("1.4.4-beta", "1.4.4") == 0);
+    CHECK(compareVersions("", "1.4.4") < 0);
+    CHECK(compareVersions(" 1.4.4 ", "v1.4.4") == 0);
+    CHECK(versionParts("v1.4.4").size() == 3 && versionParts("1.4.4.1")[3] == 1);
+    CHECK(versionParts("falcon").empty() && versionParts("1.x").empty());
+    CHECK(releaseIsNewer("v1.4.5", "1.4.4") && !releaseIsNewer("v1.4.4", "1.4.4") && !releaseIsNewer("v1.4.3", "1.4.4"));
+    CHECK(!launcherIsDevelopmentBuild());  // (the tests are built with the project's version)
+
+    // The answer of the GitHub API, as it is published today: the tag, the Windows launcher, and the SHA-256 GitHub keeps for it.
+    const std::string answer = R"({"tag_name":"v1.4.5","name":"Falcon 1.4.5","assets":[
+        {"name":"FalconLauncher-linux-x86_64","browser_download_url":"https://example.invalid/linux","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111"},
+        {"name":"FalconLauncher.exe","browser_download_url":"https://example.invalid/win","digest":"sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"},
+        {"name":"FalconLauncher.exe.sha256","browser_download_url":"https://example.invalid/win.sha256","digest":null}]})";
+    const auto release = parseLatestRelease(answer);
+    CHECK(release.ok());
+    CHECK(release->tag == "v1.4.5" && release->launcher.name == "FalconLauncher.exe" && release->launcher.url == "https://example.invalid/win");
+    CHECK(release->launcher.sha256 == "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");  // (folded, as it compares)
+    CHECK(release->launcher.sha256Url == "https://example.invalid/win.sha256");
+    CHECK(releaseIsNewer(release->tag, "1.4.4"));
+
+    // A release with nothing for Windows, and one that cannot be read at all.
+    const auto bare = parseLatestRelease(R"({"tag_name":"v1.4.5","assets":[{"name":"FalconLauncher-linux-x86_64","browser_download_url":"https://example.invalid/linux"}]})");
+    CHECK(bare.ok() && bare->launcher.url.empty());
+    CHECK(!parseLatestRelease("not json").ok());
+    CHECK(!parseLatestRelease(R"({"assets":[]})").ok());  // (no tag)
+    const auto noDigest = parseLatestRelease(R"({"tag_name":"v1.4.5","assets":[{"name":"FalconLauncher.exe","browser_download_url":"https://example.invalid/win"}]})");
+    CHECK(noDigest.ok() && noDigest->launcher.sha256.empty() && noDigest->launcher.sha256Url.empty());
+
+    // The checksum a release publishes as a file of its own, and the refusal when it publishes none.
+    {
+        FakeHttp http;
+        const ReleaseAsset sibling{"FalconLauncher.exe.sha256", "", "", "https://example.invalid/win.sha256"};
+        http.on("GET", "https://example.invalid/win.sha256", {FakeHttp::reply(200, std::string(64, 'a') + "  FalconLauncher.exe\n")});
+        const auto hash = assetSha256(http, sibling);
+        CHECK(hash.ok() && *hash == std::string(64, 'a'));
+        const auto refused = assetSha256(http, ReleaseAsset{"FalconLauncher.exe", "https://example.invalid/win", "", ""});
+        CHECK(!refused.ok() && refused.error.code == "unverified");
+    }
+
+    // The download, the checksum, and a download that is not the file the release names.
+    {
+        FakeHttp http;
+        const std::string body = "a new launcher, of course not really";
+        http.on("GET", "https://example.invalid/win", {FakeHttp::reply(200, body)});
+        const ReleaseAsset asset{"FalconLauncher.exe", "https://example.invalid/win", "", ""};
+        const fs::path dir = freshFolder("update-download");
+        const std::string good = sha256Hex(body);
+        const auto file = downloadVerifiedLauncher(http, asset, good, dir);
+        CHECK(file.ok() && fs::is_regular_file(*file) && sha256FileHex(*file) == good && file->parent_path() == dir);
+        const auto tampered = downloadVerifiedLauncher(http, asset, std::string(64, 'b'), dir);
+        CHECK(!tampered.ok() && tampered.error.code == "corrupt");
+        int left = 0;
+        for (const auto& entry : fs::directory_iterator(dir)) left += entry.is_regular_file() ? 1 : 0;
+        CHECK(left == 1);  // (only the verified one: a download that does not match is deleted)
+    }
+
+    // The swap: the new file takes the place, the old one is kept as .old until the copy that starts next removes it.
+    {
+        const fs::path dir = freshFolder("update-swap");
+        writeFileAtomic(dir / "FalconLauncher.exe", "old launcher");
+        writeFileAtomic(dir / "new.exe", "new launcher");
+        const auto swapped = replaceLauncherFile(dir / "new.exe", dir / "FalconLauncher.exe");
+        std::string text;
+        CHECK(swapped.ok() && !fs::exists(dir / "new.exe"));
+        CHECK(readFile(dir / "FalconLauncher.exe", text) && text == "new launcher");
+        CHECK(readFile(dir / "FalconLauncher.exe.old", text) && text == "old launcher");
+        // a swap whose download is gone changes nothing
+        const auto missing = replaceLauncherFile(dir / "nothing.exe", dir / "FalconLauncher.exe");
+        CHECK(!missing.ok() && readFile(dir / "FalconLauncher.exe", text) && text == "new launcher");
+        // ... and a second swap reuses the .old name rather than failing on it
+        writeFileAtomic(dir / "again.exe", "third launcher");
+        CHECK(replaceLauncherFile(dir / "again.exe", dir / "FalconLauncher.exe").ok());
+        CHECK(readFile(dir / "FalconLauncher.exe.old", text) && text == "new launcher");
+    }
+
+    // Which "Falcon Launcher" shortcut is stale: every one that does not point at the installed copy, and nothing else.
+    {
+        const fs::path installed = fs::path("/home/player/.local/share/Falcon") / "FalconLauncher.exe";
+        const fs::path desktop = fs::path("/home/player/Desktop") / "Falcon Launcher.lnk";
+        const fs::path startMenu = fs::path("/home/player/.local/share/applications") / "Falcon Launcher.lnk";
+        const std::vector<LauncherShortcut> found = {
+            {desktop, fs::path("/home/player/Downloads") / "FalconLauncher.exe"},  // (the copy that was started from Downloads)
+            {startMenu, installed},                                                // (the one entry: kept)
+            {fs::path("/home/player/Desktop") / "Falcon.lnk", installed},           // (another program's shortcut: not ours)
+        };
+        const std::vector<fs::path> stale = staleLauncherShortcuts(found, installed);
+        CHECK(stale.size() == 1 && stale[0] == desktop);
+        // A shortcut left behind by a copy that is gone points at nothing: also stale.
+        const std::vector<LauncherShortcut> gone = {{desktop, {}}};
+        CHECK(staleLauncherShortcuts(gone, installed).size() == 1);
+        // A shortcut that points at another copy of the launcher is stale, wherever the copy is and however the path was written.
+        const std::vector<LauncherShortcut> otherCopy = {{startMenu, fs::path("/home/player/Downloads") / "FalconLauncher.exe"}};
+        CHECK(staleLauncherShortcuts(otherCopy, installed).size() == 1);
+    }
+}
+
 int main() {
     _putenv_s("FALCON_LAUNCHER_NO_BROWSER", "1");
     std::printf("launcher tests\n");
@@ -1498,6 +1607,7 @@ int main() {
     test_mods_network();
     test_mods_messages();
     test_mods_blocker();
+    test_launcher_update();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

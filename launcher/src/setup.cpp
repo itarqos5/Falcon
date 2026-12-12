@@ -1,6 +1,7 @@
 #include "setup.hpp"
 
 #include "sha1.hpp"
+#include "update.hpp"
 #include "util.hpp"
 
 #ifdef _WIN32
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <vector>
 
 namespace launcher {
 
@@ -135,21 +137,59 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
 
 #ifdef _WIN32
 
-bool createStartMenuShortcut() {
-    wchar_t self[MAX_PATH * 2];
-    if (GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self))) == 0) return false;
-    PWSTR programs = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &programs))) return false;
-    const fs::path link = fs::path(programs) / L"Falcon Launcher.lnk";
-    CoTaskMemFree(programs);
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+namespace {
+
+// Where a "Falcon Launcher" shortcut can be: the two Start menus (and a folder of its own in them, as some installers
+// make), the user's desktop and the public one. Nothing else is looked at.
+std::vector<fs::path> shortcutFolders() {
+    std::vector<fs::path> folders;
+    for (const KNOWNFOLDERID* id : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
+        PWSTR path = nullptr;
+        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &path))) continue;
+        const fs::path menu(path);
+        CoTaskMemFree(path);
+        folders.push_back(menu);
+        std::error_code ec;
+        for (fs::directory_iterator it(menu, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec)) folders.push_back(it->path());
+        }
+    }
+    for (const KNOWNFOLDERID* id : {&FOLDERID_Desktop, &FOLDERID_PublicDesktop}) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &path))) {
+            folders.emplace_back(path);
+            CoTaskMemFree(path);
+        }
+    }
+    return folders;
+}
+
+// Where a shortcut points, as it was written (no resolving through the environment: this launcher writes plain paths).
+fs::path shortcutTarget(const fs::path& link) {
+    fs::path target;
+    IShellLinkW* shell = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&shell)))) return target;
+    IPersistFile* file = nullptr;
+    if (SUCCEEDED(shell->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
+        if (SUCCEEDED(file->Load(link.c_str(), STGM_READ))) {
+            wchar_t buffer[MAX_PATH * 2] = {};
+            WIN32_FIND_DATAW data{};
+            if (SUCCEEDED(shell->GetPath(buffer, static_cast<int>(std::size(buffer)), &data, SLGP_RAWPATH)) && buffer[0] != L'\0') target = buffer;
+        }
+        file->Release();
+    }
+    shell->Release();
+    return target;
+}
+
+bool writeShortcut(const fs::path& link, const fs::path& exe) {
     bool ok = false;
     IShellLinkW* shell = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&shell)))) {
-        shell->SetPath(self);
+        shell->SetPath(exe.c_str());
         shell->SetDescription(L"Falcon Launcher");
-        shell->SetIconLocation(self, 0);
-        shell->SetWorkingDirectory(fs::path(self).parent_path().c_str());
+        shell->SetIconLocation(exe.c_str(), 0);
+        shell->SetWorkingDirectory(exe.parent_path().c_str());
         IPersistFile* file = nullptr;
         if (SUCCEEDED(shell->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
             ok = SUCCEEDED(file->Save(link.c_str(), TRUE));
@@ -157,9 +197,41 @@ bool createStartMenuShortcut() {
         }
         shell->Release();
     }
-    if (SUCCEEDED(init)) CoUninitialize();
     return ok;
 }
+
+}  // namespace
+
+bool ensureStartMenuShortcut(const fs::path& exe) {
+    std::error_code ec;
+    if (exe.empty() || !fs::is_regular_file(exe, ec)) return false;  // (nothing to point at)
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    // Every shortcut of that name on this machine: one of them is the launcher's, the rest are copies of copies.
+    std::vector<LauncherShortcut> found;
+    for (const fs::path& folder : shortcutFolders()) {
+        const fs::path link = folder / L"Falcon Launcher.lnk";
+        if (fs::is_regular_file(link, ec)) found.push_back({link, shortcutTarget(link)});
+    }
+    for (const fs::path& link : staleLauncherShortcuts(found, exe)) {
+        std::error_code removeError;
+        if (fs::remove(link, removeError)) logLine("removed the shortcut " + narrow(link.wstring()) + ": it points at another copy of the launcher");
+        else logLine("could not remove the shortcut " + narrow(link.wstring()) + ": " + removeError.message());
+    }
+    bool ok = true;
+    PWSTR programs = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &programs))) {
+        ok = false;
+    } else {
+        const fs::path link = fs::path(programs) / L"Falcon Launcher.lnk";
+        CoTaskMemFree(programs);
+        // (only written when it is missing or points elsewhere: a start does not rewrite the Start menu for nothing)
+        if (!fs::is_regular_file(link, ec) || !sameLauncherPath(shortcutTarget(link), exe)) ok = writeShortcut(link, exe);
+    }
+    if (SUCCEEDED(initialized)) CoUninitialize();
+    return ok;
+}
+
+bool createStartMenuShortcut() { return ensureStartMenuShortcut(canonicalLauncherPath()); }
 
 bool webView2RuntimeInstalled() {
     // Where the Evergreen runtime registers its version (per machine, 32-bit view, and per user).
@@ -297,6 +369,9 @@ Result<bool> installWebView2Runtime(HttpClient& http) {
 // the program (NSApp.applicationIconImage) is the icon. Nothing to install.
 bool createStartMenuShortcut() { return true; }
 
+// One bundle, one entry (Finder finds it): there is never a second shortcut to clean up.
+bool ensureStartMenuShortcut(const fs::path&) { return true; }
+
 // A Mac build has no Authenticode signature to check: the report says Unsigned and the callers treat that as "nothing to verify here". (A real Mac
 // release is signed and notarised as a whole .app; the launcher's own bundle check is what protects it there.)
 FileSignature verifyFileSignature(const fs::path&, std::string_view) { return FileSignature{FileSignature::State::Unsigned, {}, {}}; }
@@ -309,8 +384,7 @@ Result<bool> installWebView2Runtime(HttpClient&) { return Result<bool>::fail("un
 #else
 
 // An entry in the application menu (a .desktop file in the user's own folder, with the icon next to it): "Falcon Launcher", for the program that is running.
-bool createStartMenuShortcut() {
-    char self[PATH_MAX] = {};
+bool createStartMenuShortcut() {    char self[PATH_MAX] = {};
     const ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (length <= 0) return false;
     const fs::path data = dataRoot().parent_path();  // (~/.local/share, where dataRoot() is ~/.local/share/Falcon)
@@ -333,6 +407,9 @@ bool createStartMenuShortcut() {
         "StartupWMClass=falcon-launcher\n";
     return writeFileAtomic(data / "applications" / "falcon-launcher.desktop", entry);
 }
+
+// One entry, made by createStartMenuShortcut(): a Linux launcher is not copied anywhere by itself, so there is no second one to remove.
+bool ensureStartMenuShortcut(const fs::path&) { return createStartMenuShortcut(); }
 
 // A Linux program has no Authenticode signature to check: the report says Unsigned and the callers treat that as "nothing to verify here".
 FileSignature verifyFileSignature(const fs::path&, std::string_view) { return FileSignature{FileSignature::State::Unsigned, {}, {}}; }

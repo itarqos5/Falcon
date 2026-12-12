@@ -7,6 +7,7 @@
 //                                  --selftest-tables <dir>   download Falcon's data tables into <dir>/26.3 like the installation does (real network), check them, write <dir>/selftest-tables.txt, exit code 0 when they are good
 //                                  --selftest-install <dir>  download the game's files and Falcon's data tables into <dir>/26.3 like the installation does (real network, a few hundred MB), write <dir>/selftest-install.txt, exit code 0 when it worked
 //                                  --selftest-mods <dir>     search Modrinth for mods of 26.3, fetch their icons and install the first one that has a .jar into <dir>/mods (real network), write <dir>/selftest-mods.txt, exit code 0 when it worked
+//                                  --selftest-update <dir>   ask GitHub for the latest release, download its launcher into <dir> and check its SHA-256: nothing is installed and nothing running is touched (real network), write <dir>/selftest-update.txt, exit code 0 when the download verified
 //                                  --devtools             F12 and the page's context menu
 //                                  --verify-signature <file>  make the check the launch path makes of the client (verifyFileSignature, with the publisher this launcher was built naming): the answer goes to the log, exit 0 signed and accepted, 2 unsigned, 1 refused
 //
@@ -15,6 +16,7 @@
 #include "http.hpp"
 #include "mods.hpp"
 #include "setup.hpp"
+#include "update.hpp"
 #include "util.hpp"
 
 #ifdef _WIN32
@@ -60,6 +62,7 @@ struct Args {
     std::wstring selfTestTables;   // --selftest-tables <dir>
     std::wstring selfTestInstall;  // --selftest-install <dir>
     std::wstring selfTestMods;     // --selftest-mods <dir>
+    std::wstring selfTestUpdate;   // --selftest-update <dir>
     std::string page;  // --page settings|logs: open the page there (for screenshots)
 };
 
@@ -85,6 +88,8 @@ Args parseArgs(int, char**) {
             args.selfTestInstall = argv[++i];
         } else if (a == L"--selftest-mods" && i + 1 < argc) {
             args.selfTestMods = argv[++i];
+        } else if (a == L"--selftest-update" && i + 1 < argc) {
+            args.selfTestUpdate = argv[++i];
         } else if (a == L"--selftest-signin") {
             args.selfTestSignIn = true;
         } else if (a == L"--verify-signature" && i + 1 < argc) {
@@ -116,6 +121,8 @@ Args parseArgs(int argc, char** argv) {
             args.selfTestInstall = widen(argv[++i]);
         } else if (a == "--selftest-mods" && i + 1 < argc) {
             args.selfTestMods = widen(argv[++i]);
+        } else if (a == "--selftest-update" && i + 1 < argc) {
+            args.selfTestUpdate = widen(argv[++i]);
         } else if (a == "--selftest-signin") {
             args.selfTestSignIn = true;
         } else if (a == "--verify-signature" && i + 1 < argc) {
@@ -235,6 +242,33 @@ int selfTestInstall(const std::wstring& dir) {
     return good ? 0 : 1;
 }
 
+// --selftest-update: the launcher's own update, as far as it can be checked without touching the copy that is running: the latest
+// release from GitHub, the version comparison against this build, and the download with the release's SHA-256 checked. The file
+// goes to <dir> and is left there; nothing is installed, moved, started or put in the Start menu.
+int selfTestUpdate(const std::wstring& dir) {
+    const std::unique_ptr<HttpClient> http = makeSystemHttpClient(std::string("FalconLauncher/") + FALCON_LAUNCHER_VERSION);
+    const std::filesystem::path out = std::filesystem::path(dir);
+    const auto finish = [&](bool good, const std::string& text) {
+        writeFileAtomic(out / "selftest-update.txt", (good ? "ok: " : "failed: ") + text);
+        logLine(std::string("update self-test: ") + (good ? "ok: " : "failed: ") + text);
+        return good ? 0 : 1;
+    };
+    const auto release = fetchLatestRelease(*http);
+    if (!release) return finish(false, "the update check: " + release.error.message);
+    std::string said = "latest release " + release->tag + " (this launcher is " + FALCON_LAUNCHER_VERSION + ")";
+    if (release->launcher.url.empty()) return finish(false, said + ", which carries no FalconLauncher.exe");
+    said += ", " + release->launcher.name;
+    said += releaseIsNewer(release->tag, FALCON_LAUNCHER_VERSION) ? ", newer" : ", not newer";
+    const auto sha256 = assetSha256(*http, release->launcher);
+    if (!sha256) return finish(false, said + "; " + sha256.error.message);
+    said += ", sha256 " + *sha256;
+    const auto file = downloadVerifiedLauncher(*http, release->launcher, *sha256, out);
+    if (!file) return finish(false, said + "; " + file.error.message);
+    std::error_code ec;
+    said += ", downloaded " + std::to_string(std::filesystem::file_size(*file, ec)) + " bytes to " + narrow(file->wstring()) + ", verified";
+    return finish(true, said);
+}
+
 // --verify-signature: the check the launch path makes of the client, once, without a window and without starting anything. The answer goes to the
 // launcher's log (it may be a read-only file that is being asked about) and to the exit code: 0 signed and accepted, 2 unsigned, 1 refused.
 int verifySignature(const std::wstring& file) {
@@ -266,6 +300,7 @@ int launcherMain(Instance instance, const Args& args) {
     if (!args.selfTestTables.empty()) return selfTestTables(args.selfTestTables);
     if (!args.selfTestInstall.empty()) return selfTestInstall(args.selfTestInstall);
     if (!args.selfTestMods.empty()) return selfTestMods(args.selfTestMods);
+    if (!args.selfTestUpdate.empty()) return selfTestUpdate(args.selfTestUpdate);
 
     // One launcher at a time: a second start just brings the first to the front (Windows) or leaves it be (Linux, where a program cannot raise another's window).
 #ifdef _WIN32
@@ -291,6 +326,29 @@ int launcherMain(Instance instance, const Args& args) {
 #endif
 
     std::unique_ptr<HttpClient> http = makeSystemHttpClient(std::string("FalconLauncher/") + FALCON_LAUNCHER_VERSION);
+
+#ifdef _WIN32
+    // The launcher looks after its own copy before it opens a window: one installation at %LOCALAPPDATA%\Falcon\FalconLauncher.exe,
+    // one Start menu entry, and the latest release from GitHub (see update.hpp). A test or a development build stays exactly where
+    // it was started from, updates nothing and adds no shortcut: those runs pass --mock or a --selftest-*, draw a screenshot, or
+    // were built without a version. So does any run that was given a data folder of its own (FALCON_LAUNCHER_HOME).
+    const bool looksAfterItself = !testRun && std::getenv("FALCON_LAUNCHER_HOME") == nullptr && !launcherIsDevelopmentBuild();
+    if (looksAfterItself) {
+        // (the copy that starts next makes its own single-instance mutex, so this one lets go of it first)
+        const SelfAction action = maintainSelf(*http, [&single] {
+            if (single != nullptr) {
+                CloseHandle(single);
+                single = nullptr;
+            }
+        });
+        if (action == SelfAction::HandedOver) {
+            logLine("Falcon Launcher closed");
+            return 0;
+        }
+    } else {
+        logLine("this run leaves the launcher's own copy alone (a test, a data folder of its own, or a build without a version)");
+    }
+#endif
 
 #ifdef _WIN32
     // The web view needs the WebView2 runtime. Nearly every PC has it; if this one does not, the player is asked and it is installed first.

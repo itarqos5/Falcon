@@ -4,6 +4,7 @@ A small native launcher for Falcon (Windows, Linux and macOS), written in C++20 
 
 - **No browser is bundled.** The interface is a React + TypeScript page, built into one HTML file, embedded in the exe and shown by the **WebView2 runtime that Windows already has** (it ships with Windows 11 and with Microsoft Edge on Windows 10). If it is missing, the first-run setup offers to install it.
 - **Falcon is bundled.** `FalconLauncher.exe` carries `Falcon.exe` inside it and puts it in `%LOCALAPPDATA%\Falcon\client\` during setup. Nothing else to download for the client.
+- **One installation, kept up to date.** Started from anywhere (Downloads, the desktop), the launcher puts its one copy at `%LOCALAPPDATA%\Falcon\FalconLauncher.exe`, starts it and removes the copy it was started from; there is one "Falcon Launcher" entry in the Start menu, pointing there, and older ones are removed. At every start that copy asks GitHub for the latest release and, when it is newer, downloads its `FalconLauncher.exe`, checks the SHA-256 the release publishes, swaps itself for it and restarts. A check that fails (no network, no checksum, a download that does not match) is written to `logs\launcher.log` and the launch carries on with the version that is there. Development and tests are left alone: a launcher started with `FALCON_LAUNCHER_HOME`, with `--mock`, with a `--selftest-*` or with `--screenshot`, or one built without a version, never updates, moves or adds a shortcut.
 - **The client only plays for an account that owns Minecraft: Java Edition.** The client inside the launcher is built with the ownership check (`falcon_client_licensed`): when the launcher starts it, it hands over the signed-in account's Minecraft access token (in the environment of that one process, and removed from the launcher again at once), and the client asks Mojang's servers itself whether that account owns the game and is the profile it was started for. Started by hand, or with a token that is not a real one, it refuses and says why. The check is Mojang's answer, so it cannot be passed with a made-up one. It is a licence check, not copy protection: the source is open, and anyone who builds Falcon themselves (`cmake --build --preset release`, the `Falcon.exe` in `dist/`) gets a client without it, for development and tests.
 - **Its own title bar.** The window has no system frame: a custom title bar drags the window, with minimise and close buttons, and Windows still draws the shadow and rounded corners.
 - **Sign-in is Microsoft's own page**, opened in a window of the launcher with the Minecraft launcher's public client id (see below). No code to type, no Azure registration. Your password never goes through Falcon.
@@ -62,6 +63,8 @@ The **Mods** tab of the Falcon page searches **Modrinth** (its public API, <http
 
 | Path | What |
 | --- | --- |
+| `FalconLauncher.exe` | the launcher itself: started from anywhere else it puts its one copy here (and a newer one it downloaded in `update\`) |
+| `update\` | what an update of the launcher is doing: the download being checked, and the copies of earlier starts that are still to be removed |
 | `client\<id>\Falcon.exe` | the bundled client, written during setup |
 | `game\<version>\assets`, `data` | the game's files from Mojang |
 | `game\<version>\*.json`, `*.nbt`, `biome-parameters\` | Falcon's data tables, from the zip on Falcon's GitHub release (`tables.json` holds the hash they came from) |
@@ -82,6 +85,7 @@ The **Mods** tab of the Falcon page searches **Modrinth** (its public API, <http
 | `--page settings\|logs` | Open the Settings page, or the Logs tab, first (for screenshots) |
 | `--selftest-signin` | The invisible sign-in window check described above |
 | `--selftest-mods <dir>` | The Mods tab's whole way with the real network: a search for mods of 26.3, their icons, and the install of the first one that has a .jar into `<dir>\mods`. Exit code 0 when it worked |
+| `--selftest-update <dir>` | The launcher's own update with the real network, without installing anything: the latest release from GitHub, the version comparison, and the download with its SHA-256 checked, into `<dir>`. Exit code 0 when the download verified |
 | `--devtools` | Enable the browser's developer tools (F12) |
 
 Developing the page alone: `cd launcher/ui && npm install && npm run dev`. In a normal browser a fake host plays the launcher's part; put a state after the URL (`#home`, `#signin`, `#waiting`, `#installing`, `#error`, …), or `#settings` / `#logs` for those pages.

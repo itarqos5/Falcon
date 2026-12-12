@@ -44,6 +44,7 @@ add_library(falcon_launcher_core STATIC EXCLUDE_FROM_ALL
     src/auth.cpp
     src/game_files.cpp
     src/setup.cpp
+    src/update.cpp
     src/app.cpp
     src/avatar.cpp
     src/mods.cpp
@@ -61,8 +62,9 @@ target_link_libraries(falcon_launcher_core PUBLIC nlohmann_json::nlohmann_json f
 if(WIN32)
     target_sources(falcon_launcher_core PRIVATE src/http.cpp)  # WinHTTP
     target_compile_definitions(falcon_launcher_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
-    # (wintrust: the Authenticode check of the extracted client and of the WebView2 installer, src/setup.cpp)
-    target_link_libraries(falcon_launcher_core PUBLIC winhttp bcrypt crypt32 ole32 shell32 shlwapi uuid advapi32 wintrust)
+    # (wintrust: the Authenticode check of the extracted client and of the WebView2 installer, src/setup.cpp; version: the version of a
+    #  launcher file, src/update.cpp)
+    target_link_libraries(falcon_launcher_core PUBLIC winhttp bcrypt crypt32 ole32 shell32 shlwapi uuid advapi32 wintrust version)
 else()
     # HTTP/1.1 over OpenSSL (the part the game shares: src/platform/tls_http.cpp), SHA-1 and SHA-256 on OpenSSL, the folders by system.
     find_package(Threads REQUIRED)

@@ -40,6 +40,11 @@ struct FileSignature {
 // A "Falcon Launcher" shortcut in the Start menu (to the exe that is running).
 bool createStartMenuShortcut();
 
+// The one entry the launcher has: a "Falcon Launcher" shortcut in the Start menu that points at `exe`, and the removal of
+// every other shortcut of that name that points at another copy (the one an earlier start from Downloads made, say), so
+// Windows shows the launcher once. Windows only in practice: elsewhere it is createStartMenuShortcut().
+bool ensureStartMenuShortcut(const std::filesystem::path& exe);
+
 // The Microsoft Edge WebView2 runtime: what shows the UI. Windows 11 and recent Windows 10 have it; for a PC without it, setup
 // downloads Microsoft's small installer and runs it.
 [[nodiscard]] bool webView2RuntimeInstalled();
