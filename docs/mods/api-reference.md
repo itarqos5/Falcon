@@ -25,6 +25,22 @@ call still works exactly as it did - the same names, the same arguments, the sam
 ones (`kEventEntityTick` is 18, after version 1's last event) and the records above. A version 2 mod is refused by a version 1 client, because a definition registered
 through a record would silently lose the fields a version 1 client's `register_block` never carried.
 
+**What version 2 added**, group by group (each behind a permission, listed in [sandbox.md](sandbox.md)):
+
+- **Definitions**: a mod's items and blocks carry a real definition now - durability, tool rules (what it mines and how fast), attack and armour values, food and the
+  effects it applies, the block it places, what repairs it, what it burns into; and for a block what mines it (tool class and tier), what it drops, whether it is
+  flammable, replaceable, able to hold something up, whether it conducts redstone, which random tick it takes, whether it ticks every tick, and whether it holds items.
+- **Recipes**: shaped and shapeless crafting, cooking (smelting, blasting, smoking, campfire) and brewing, against the mod's own items and the game's.
+- **The world**: a block write, a box fill (five modes, capped), a break, an explosion, spawning a mob or an item, a sound; and the queries - a block state with its
+  properties, light, biome, whether a chunk is loaded, the highest solid block, a raycast with its face, a block's facts, the player's eye and look, the dimension.
+- **The player**: health, absorption, food, experience, gametype, position, velocity and flags; a `/tp`-style teleport; and the inventory, which answers with what
+  could not be placed.
+- **Data**: a small key/value store per mod that is saved inside the world's own save file, per dimension, and cut down to its caps when it is read.
+- **Entities**: a mod entity with a hitbox, health, gravity, collision, an optional save, and a model that is none, an item, a block, or a list of boxes with their own
+  pictures and tints.
+- **Particles**: emitters with a shape, a motion, a rate, speed and lifetime ranges, a colour ramp and an anchor, plus a batched spawn.
+- **Events**: entity tick, hurt, attacked and death, and explosions - and a hurt handler can change the blow it is told about.
+
 ## Status codes
 
 | Value | Name | What happened |
