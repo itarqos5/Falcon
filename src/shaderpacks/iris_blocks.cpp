@@ -15,6 +15,13 @@ std::uint16_t IrisBlockIds::of(Block block) const {
     return index < byBlock.size() ? byBlock[index] : 0;
 }
 
+int IrisBlockIds::entityOf(const std::string& type) const {
+    for (const auto& [name, id] : entities) {
+        if (name == type) return id;
+    }
+    return -1;
+}
+
 namespace {
 
 std::shared_ptr<const IrisBlockIds> g_ids;
@@ -86,15 +93,26 @@ std::shared_ptr<const IrisBlockIds> readIrisBlockIds(const ShaderPacks& packs, c
         if (const std::size_t comment = line.find('#'); comment != std::string_view::npos) line = line.substr(0, comment);
         line = trim(line);
         if (line.empty()) continue;
-        // Every entry is "block.<id>=<name> <name> ..."; the pack may also give entity and item ids,
-        // which the chunks are not drawn with.
-        constexpr std::string_view kBlock = "block.";
-        if (line.rfind(kBlock, 0) != 0) continue;
+        // Every entry is "block.<id>=<name> <name> ..."; the chunks are drawn with the block ids,
+        // and the entity ids are kept for the entity programs (entityId).
         const std::size_t equals = line.find('=');
         if (equals == std::string_view::npos) continue;
-        const std::string idText(trim(line.substr(kBlock.size(), equals - kBlock.size())));
+        constexpr std::string_view kBlock = "block.";
+        constexpr std::string_view kEntity = "entity.";
+        const bool entity = line.rfind(kEntity, 0) == 0;
+        if (!entity && line.rfind(kBlock, 0) != 0) continue;
+        const std::size_t prefix = entity ? kEntity.size() : kBlock.size();
+        const std::string idText(trim(line.substr(prefix, equals - prefix)));
         const int id = std::atoi(idText.c_str());
         if (id <= 0 || id > 0xFFFF) continue;  // (0 is "no id", which is what a block has by default)
+        if (entity) {
+            std::string_view names = line.substr(equals + 1);
+            while (!names.empty() && (names.front() == ' ' || names.front() == '\t')) names.remove_prefix(1);
+            std::size_t stop = 0;
+            while (stop < names.size() && names[stop] != ' ' && names[stop] != '\t' && names[stop] != ',') ++stop;
+            if (stop > 0) ids.entities.emplace_back(blockName(names.substr(0, stop)), id);
+            continue;
+        }
 
         std::string_view names = line.substr(equals + 1);
         std::size_t at = 0;

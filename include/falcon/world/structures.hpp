@@ -147,7 +147,6 @@ private:
     void trailRuins(Placer& at) const;
     void abandonedCamp(Placer& at) const;
     void mineshaft(Placer& at) const;
-    void monsterRoom(Placer& at) const;
     void monument(Placer& at) const;
     void shipwreck(Placer& at, bool beached) const;
     void oceanRuin(Placer& at, bool warm) const;

@@ -22,8 +22,14 @@ struct IrisBlockIds {
     // Index: a block index of the registry. The id of the block in that slot, 0 for none.
     std::vector<std::uint16_t> byBlock;
     bool resolved = false;  // (byBlock is filled: the names have been looked up in the registry)
+    // The pack's `entity.<id>=minecraft:zombie` lines: the number an entity program reads as
+    // entityId. Entities are named, not indexed, so this needs no lookup in the game's registry.
+    std::vector<std::pair<std::string, int>> entities;
 
     [[nodiscard]] std::uint16_t of(Block block) const;
+    // The pack's id for an entity type ("zombie"), or -1 when it names none (which is what a
+    // program is given then: Iris's own -1 for "no id").
+    [[nodiscard]] int entityOf(const std::string& type) const;
 };
 
 // Reads the pack's shaders/block.properties (a pack without one gives an empty table, so every

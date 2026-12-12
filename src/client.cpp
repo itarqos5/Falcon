@@ -537,6 +537,8 @@ int Client::run() {
         if (pack->iris) {
             std::string error;
             if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack), pack->name, error)) {
+                // (after load(): the pack's switches, const values and buffer sizes belong to that pack)
+                shaderPipeline.setIrisProperties(readIrisProperties(shaderPacks, *pack));
                 shaderPipeline.setIrisTextures(readIrisTextures(shaderPacks, *pack));
                 shaderPipeline.setIrisComputedValues(readIrisComputedValues(shaderPacks, *pack));
                 installIrisBlockIds(readIrisBlockIds(shaderPacks, *pack));

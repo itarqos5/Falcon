@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/texture.hpp"
 #include "falcon/render/camera.hpp"
@@ -33,6 +34,8 @@ struct MobPose {
     int standFlags = 0;
     std::array<std::array<float, 3>, 6> standPose{{{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-10, 0, 10}, {-1, 0, -1}, {1, 0, 1}}};
     std::array<float, 3> light{1.0f, 1.0f, 1.0f};  // the light colour where the mob stands
+    int skyLight = 15;                            // the sky and block light there (0..15): what a pack's
+    int blockLight = 0;                           // gbuffers_entities program reads as the light map
     float hurt = 0.0f;   // 0..1: how red the mob is from a blow (it fades in half a second)
     float death = 0.0f;  // ticks since it died (0: alive): it falls over on its side
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
@@ -105,6 +108,10 @@ public:
     void renderExperienceOrbs(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::vector<XpOrb>& orbs, double partialTick,
                               const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
 
+    // The pack whose gbuffers_entities program draws a mob's model instead of this renderer's own
+    // shader (nullptr: the game's shader). Set when a pack is loaded, cleared when it is turned off.
+    void setPack(IrisPipeline* pipeline) { pack_ = pipeline; }
+
 private:
     MobRenderer() = default;
     struct Loaded {
@@ -129,6 +136,7 @@ private:
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;
+    IrisPipeline* pack_ = nullptr;
     std::map<std::string, Loaded> loaded_;
     struct FrameFace {
         std::array<std::array<float, 5>, 4> v;  // x, y, z (in sixteenths, 0..16 across the block the frame is in) and u, v (0..1)

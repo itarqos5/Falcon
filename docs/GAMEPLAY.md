@@ -91,12 +91,13 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   named noises and the surface rules' random factories come from it by the name's hash, the old blended noise draws from `LegacyRandomSource(seed)`, and the Nether's temperature and
   vegetation noises are made the old way (`LegacyFbmInitializer`: one Perlin per octave from the same source, 262 values skipped for an unused octave) from `LegacyRandomSource(seed)` and
   `(seed + 1)`. So the terrain, the surface and the biomes of both are meant to be the game's own for a seed. **That is not checked against the real game**: the Overworld's is (the chunk
-  tests), the Nether's and End's has no reference data yet, and the placed features are not ported, so a real Nether chunk has ores that Falcon's does not. The Nether's caves are ported (`worldgen/nether_carver.*`: the 26.3 cave carver with
+  tests), the Nether's and End's has no reference data yet. The Nether's ores are the game's (its own placed features, `world/features.cpp`); the rest of its decoration is this file's own, so a
+  real Nether chunk has plants and fungi that Falcon's does not. The Nether's caves are ported (`worldgen/nether_carver.*`: the 26.3 cave carver with
   `nether_cave.json`: one chance in five per chunk of up to nine tunnels, five times as high as wide, lava below y 32), with the game's random numbers but not yet checked against its blocks.
 - `WorldRenderer::enterDimension` empties the loaded chunks and starts making another dimension's; the light engine has a no-sky mode for the Nether. Each dimension keeps its own edits, items,
   containers and mobs, in `falcon_save.dat` (Overworld) and `falcon_save_nether.dat` / `falcon_save_end.dat`; the player's dimension and position are saved.
-- Nether decoration (`world/nether_decoration.*`, Falcon's own, not the game's placed features): glowstone, quartz and gold ore, magma at the lava sea, fire, mushrooms, roots, fungi and vines,
-  huge fungi, basalt columns. Not done: bastions, nether fossils, lava falls and the rest of the features.
+- Nether decoration (`world/nether_decoration.*`, Falcon's own, not the game's placed features): glowstone, magma at the lava sea, fire, mushrooms, roots, fungi and vines,
+  huge fungi, basalt columns. The ores are the game's (`minecraft:ore` / `minecraft:scattered_ore` through `Features::decorateOnly`). Not done: bastions, nether fossils, lava falls and the rest of the features.
 - The dimensions' structures (`world/structure_nether_end.cpp`, placed by the game's own `structure_set` grids, `world/structures.cpp`):
   - **The nether fortress** on `nether_complexes` (spacing 27, separation 4, salt 30084232; the fortress takes the 2/5 of a place that its weight in the set gives it and bastions, which are not
     drawn, none) at y 64: two bridges of nether bricks crossing over the lava sea on arches down to the ground, railings of nether brick fence, rooms at the ends of the bridges, a blaze spawner
@@ -115,12 +116,48 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   with eyes of ender opens the portal. The rooms are the game's set of rooms in the game's materials, but **the layout is this client's own approximation**, not a port: the stronghold has no
   templates (StrongholdPieces is code) and its bytecode was not at hand when it was written. The dice are the hash the grids use, not the game's RandomSource, so a seed does not give vanilla's
   coordinates. `FALCON_STRUCTURE_DENSE` shrinks the rings as well as the grids, so a screenshot run finds one near the spawn.
-- The End: the obsidian platform at 100, 48, 0, the ten pillars (two caged), the dragon and a crystal on each pillar the first time the player arrives, the boss bar, the crystals healing the
-  dragon, the exit portal with the egg once it is dead. A crystal that is hit blows up (power 6).
+- The End: the obsidian platform at 100, 48, 0, the ten pillars (two caged) and the chorus plants are the game's placed features now (`end_platform`, `end_spike`, `end_gateway_return`,
+  `chorus_plant` over the End's own island terrain, through `world/features.cpp`); the dragon and a crystal on each pillar the first time the player arrives, the boss bar, the crystals healing the
+  dragon, the exit portal with the egg once it is dead. A crystal that is hit blows up (power 6). A gateway's exit position (the block entity) is not written, and `end_island` (the small outer
+  islands) and `end_podium`/`dragon_egg` are not ported.
 - Test aids: `FALCON_START_DIMENSION=1` (Nether) or `=2` (End) starts there; `falcon_dim_probe --dim nether|end [--chunk X Z] [--slice Z] [--map N]` prints what a generator makes without the game
   (`cmake --build build --target falcon_dim_probe`).
 - Checked: hidden screenshots of the Nether (soul sand valley, wastes with fungi), the portal (made by commands, entered by `/tp`), the End (pillars, boss bar, models), the logic tests, and
   all test suites. Not checked: the dragon's fight from start to end by hand, saving and loading in the Nether and the End, the End portal by eyes, returning from the End.
+
+## World generation: what is the game's and what is not
+
+The features a chunk grows are the game's placed features (`world/features.cpp`): the data of `worldgen/feature` and `worldgen/placed_feature` read at run time, the game's decoration
+random per chunk and per feature, the game's `FeatureSorter` order, and the placement modifiers. `tools/feature_probe.cpp` is how one proves a block landed where the game puts it
+(`falcon_feature_probe --seed 12345 --chunk 0 0 --find dripstone --find sculk --find moss`, `--steps`, `--map N`, `--ores`).
+
+**The game's now (this pass):**
+
+* **Dripstone** (`minecraft:speleothem_cluster`, `minecraft:speleothem`, `SpeleothemUtils` + `Column` + the pointed block's states): the discs of `dripstone_cluster`, each column with its
+  own chance of a stalactite/stalagmite, the wet pool at the floor, the meeting tip (`tip_merge`), the base/tip thickness ladder, `waterlogged`, and the single `pointed_dripstone` with its
+  base patch and spread. `large_dripstone` (the huge pointed stalactites) is **not** ported. The normal-number draws the cluster uses are the game's (`LegacyRandomSource.nextGaussian`), and
+  `clamped_normal` int/float providers were added for them.
+* **`vegetation_patch` / `waterlogged_vegetation_patch`**: the disc, the surface scan, the `depth` ground pass, the edge-column chance, the bottom-block chance and the vegetation pass over
+  the positions in the order a Java `HashSet<BlockPos>` would visit them. Used by moss patches, pale moss and the clay pools of lush caves.
+* **`monster_room`** as the *feature* (ten tries a chunk as the data's `count` says): the room's wall, floor and ceiling cut into the rock it fits, the opening count (one to five) that keeps
+  it, the cobblestone/mossy mix, one or two chests against a single wall facing away from it, the spawner. It is no longer the client's own grid structure; the room is only the blocks
+  (a chest has no loot and the spawner does not spawn — no block entities are written).
+* **`lake`** (lava lakes: the surface and underground placed features): the ellipsoid mask, the fluid below the middle and air above, the barrier wall, the cold-biome ice (for a water lake).
+* **`geode`** (`amethyst_geode`): the density field of the distribution points plus the parity noise made from the world seed, the layer thresholds and crack, the buds.
+* **The End**: `end_platform`, `end_spike` (the ten pillars with the game's own seed-derived places and the two cages), `end_gateway_return` and `chorus_plant` are placed through
+  `Features` over the End's own island terrain. The pillars' places come from `EndSpikeFeature.SpikeCacheLoader` (a 48-bit LCG on the seed masked to 16 bits) instead of the client's own
+  shuffle, so their positions for a seed are the game's.
+
+**Still not the game's:**
+
+* **`iceberg`** (blue, packed, and the cold-ocean variants): a port needs `IcebergFeature`'s shape scan and its `Mth.smoothstep`-like ellipsoid rules; it has not been written. A cold ocean
+  has no iceberg here.
+* **`large_dripstone`**: not written (its columns, bluntness and wind are their own feature class).
+* **`sculk_patch`**: the sculk of the deep dark (`SculkSpreader`'s cursors and growth) is not ported. `sculk_vein` is placed as a single block by `multiface_growth` without its spread.
+* **The End's outer islands** (`end_island`, the small islands of `small_end_islands`) and the exit portal's `end_podium` / dragon egg: not placed by `Features`.
+* **Nether, cave and other features** of the data this port does not read: `huge_fungus`, `netherrack_replace_blobs`, `delta_feature`, `fallen_tree`, `fossil`, `vines`, `spike`,
+  `underwater_magma`, `random_neighbor_spread`, `blue_ice`, `end_island`, `end_podium`, `bonus_chest`, `void_start_platform`, `overlay`. A placed feature whose configured feature has one of
+  those types is not placed (the probe prints it under "not drawn yet").
 
 ## Buckets, lava and /tp
 
@@ -542,12 +579,55 @@ state, saved with the world). Every recipe and pattern is the game's own file; n
   over its rows ("Primary Power", "Secondary Power") are left out — a real 26.3 screen may put the buttons elsewhere (the payment slot and the two
   other buttons are the picture's own). **Not done**: a beacon's effects for anyone but this player (a world of this computer has one), the
   `block.beacon.ambient` hum and the beam's scroll animation.
-* **Not opened at all yet, and why**: **the cartography table** needs a map's own data — the item only names a `map_id`, the picture is the world's,
-  which Falcon does not keep — so it cannot copy, zoom or lock a map; **the lectern** needs a book's pages, which are the `written_book_content`
-  component's and are not read here; **the crafter** needs a tick of the block itself for its redstone-driven crafting, and `world/redstone.cpp` has no
-  crafter in it. A right click on one of those three says what is missing instead of showing a window that could do nothing. A server's cartography table,
-  loom, stonecutter, grindstone, smithing table and beacon do open (`remoteMenuKindOf`), with the slots where the game puts them and the server working
-  the results out; a server's beacon shows its payment slot alone, since the powers are the server's.
+* **The cartography table** (`CartographyTableMenu`, `CartographyTableScreen`): the map (15, 15), what is put with it (15, 52) and what it becomes
+  (145, 39), with the map's own picture drawn in the 66 x 66 box at (67, 13). Falcon keeps a map's data now: `world/maps.hpp` + `world/maps.cpp` is
+  `MapItemSavedData` — 128 x 128 pixels, an id, a dimension, a scale (0..4), a centre, a locked flag, and a palette of the shaded colours the pixels
+  index (a pixel is one byte, 0 for "never seen", as the game's is). The pixels are kept **per dimension, in that dimension's save** (`maps` in
+  `falcon_save_<dimension>.dat`, save format 7; at most 256 maps a dimension, so a world's save cannot grow without end), and an item carries only the
+  map's number, `ItemStack::mapId` (the game's `minecraft:map_id`). The picture fills in as the player explores it, by `MapItem.update`'s rule:
+  `GameSession::tickMaps`, once a second for every map the player carries or has open, takes the 128 x 128 area round the map's centre at its scale,
+  one pixel a block, the colour of the surface block there (`BlockState.getMapColor`, the `map_color` of the game's exported state table: water is
+  already its own dark blue 0x4040FF) and shades it by how high the column stands against its neighbours (the game's 180 / 220 / 255 / 135 percent
+  table), and a column in a chunk that is not made leaves its pixel alone. The three rules are `CartographyTableMenu`'s: a map and an **empty map**
+  clone it (the result is the same map id: both copies show, and grow, one picture); a map and **paper** zoom it one scale out (a **new** map whose
+  picture is the old one in the middle 64 x 64 of the new one at half the resolution (the north-west pixel of each 2 x 2: a palette index cannot
+  be averaged), the ring around it left to explore; a locked map cannot be zoomed, and nothing is made at scale 4); a
+  map and a **glass pane** lock it (the map's own data is locked when the result is taken). Taking the result spends one of what was put with the map
+  and plays `ui.cartography_table.take_result`. A zoomed map nobody takes is dropped again when the window shuts rather than left in the save.
+  `world/maps.cpp` is tried on its own in `falcon_logic_tests` (the fill rule, the shades, the zoom, the clone and the lock, the save round trip).
+  **Not drawn**: the map's decorations (banners, the item-frame markers), the player cursor on the picture and the map's own little arrow are not
+  there — the picture is the terrain and nothing on it; and the **held** map is the flat parchment the game's item data gives (`filled_map` is a
+  generated flat model in 26.3, not a `special` one), so the pixels are drawn in an item frame and in this window, which is where the game draws them.
+* **The lectern** (`LecternMenu`, `LecternBlockEntity`, `LecternScreen`): a book is put on an empty lectern with a right click
+  (`LecternBlock.tryPlaceBook`; the slot takes `#minecraft:lectern_books`, a written or a writable book) and a right click on a lectern that has one
+  opens it on the page it was left at. The window is the game's `textures/gui/book.png` (192 x 192), the page's own text wrapped into it with the
+  colours its parts were written in, the page number under it (`book.pageIndicator`), the two arrows (`widget/page_backward`, `page_forward`; the left
+  and right arrow keys and the wheel turn it too), and "Take Book" and "Done". The page belongs to the block (`LecternState::page`, saved with the
+  world), and `LecternBlockEntity.getRedstoneSignal` is what a **comparator** behind the lectern reads: 1 on the first page up to 15 on the last (0 with
+  no book). Only the comparator reads it — a wire or a repeater beside a lectern is not powered, as in the game — through `Redstone::Host::analogSignal`;
+  the lectern's own `powered` property does not exist in 26.3's block states, so it is not set. A book lying on a lectern is **drawn in the world**
+  (`renderLecternBooks`: the open spread of `textures/entity/enchantment/enchanting_table_book.png` on the lectern's top plate, turned with its facing;
+  the page turned to is not drawn on the paper, only in the window). The page-turn sound is `item.book.page_turn`.
+* **Books** (`world/books.hpp` + `world/books.cpp`): a stack's `ItemStack::book` is the `written_book_content` component — pages as styled text (the
+  colours and styles the game's JSON components carry), the title, the author and which copy it is (`book.generation.0`..`3`) — and it is saved in the
+  item's own compound. A book from a server is read out of the item's `components` text (its pages' text and colours come through
+  `parseChatComponentJson`), and a book signed here writes the same component shape back. A **writable book** opens on the same window with an editable
+  page (one line in a box, wrapped when it is drawn — the game's editor wraps as it types) and a **Sign** button that asks for a title
+  (`book.editTitle`, `book.finalizeWarning`) and turns it into a written book by the player, first generation. A written book opens read-only with its
+  pages and a Done button. Page limits are the game's: 100 pages, 1024 characters a page, a 32 character title.
+* **The crafter** (`CrafterMenu`, `CrafterBlock`, `CrafterBlockEntity`): the 3 x 3 grid (26, 17), a switch on each slot (a **right click** on an empty
+  slot flips it — the game's own screen answers a click on the little switch it draws in the slot's corner, which this draws too but accepts the
+  whole empty slot for; a left click still puts an item in. A switched-off slot takes no part in the recipe and is not spent), the arrow, and the preview of what
+  the grid makes. The redstone side is `CrafterBlock`'s: a rising edge on any side sets the block's `triggered` and schedules its four-tick tick
+  (`world/redstone.cpp`, kind `kCrafter`, the same edge rule a dispenser has), and that tick crafts — `CrafterBlockEntity.tryCraft`'s rule, one of each
+  ingredient spent, the result thrown out of the block's **front** face (the first half of its `orientation` property), into a container that is in front
+  of it or onto the ground; `block.crafter.craft` and, when nothing can be made, `block.crafter.fail` play, and the block shows `crafting` for six
+  ticks. A crafter put down faces the player as a dispenser does (`orientation` = `<the player's own facing>_up`); the game's twelve front/up pairs
+  from the face that was clicked are not reproduced. The switches are saved with the block (`CrafterState`).
+* **Not opened at all yet, and why**: nothing of the eight work stations is declined any more. A server's cartography table, loom, stonecutter,
+  grindstone, smithing table, beacon, lectern and crafter do open (`remoteMenuKindOf`), with the slots where the game puts them and the server working
+  the results out; a server's beacon shows its payment slot alone, since the powers are the server's, and a server's lectern and book show what the
+  server sends for them.
 
 ## Villager trading
 

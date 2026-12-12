@@ -41,6 +41,8 @@ struct HandFrame {
     int sky = 15;             // light at the player's eyes, 0..15
     int block = 0;
     float brightness = 0.5f;  // the Brightness option
+    // The eyes are under water: a pack draws the hand with its gbuffers_hand_water program then.
+    bool underwater = false;
     Matrix4f bob = Matrix4f::identity();  // view bobbing (identity when off)
     // The fog of the medium the eyes are in (water): colour, render-distance range, and environment range. Zero start/end means no fog.
     std::array<float, 3> fogColor = {0.0f, 0.0f, 0.0f};
@@ -133,7 +135,7 @@ private:
     const HeldModel& modelFor(const ItemStack& stack, const ItemModelProperties& properties = {});
     HeldModel buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties, const std::string& resolveContext = "firstperson_righthand");
     const std::vector<ModelQuad>& blockQuads(Block state);
-    void drawArm(const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeve);
+    void drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeve);
 
     BlockModels& models_;
     ItemIcons& icons_;

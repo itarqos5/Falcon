@@ -442,6 +442,8 @@ add_library(falcon_core
     src/world/random_ticks.cpp
     src/world/nether_decoration.cpp
     src/world/world_save.cpp
+    src/world/maps.cpp
+    src/world/books.cpp
     src/world/block_containers.cpp
     src/world/collision_shapes.cpp
     src/world/block_outlines.cpp

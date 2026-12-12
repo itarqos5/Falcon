@@ -2,6 +2,7 @@
 
 #include "falcon/assets/image.hpp"
 #include "falcon/assets/resource_manager.hpp"
+#include "falcon/shaderpacks/iris_blocks.hpp"
 
 #include "entity_draw.hpp"
 
@@ -391,18 +392,47 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
     gl::Enable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
     gl::Disable(gl::BLEND);
-    shader_.use();
-    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
-    gl::Uniform3f(uLight_, pose.light[0], pose.light[1], pose.light[2]);
-    gl::Uniform1i(uSkin_, 0);
-    gl::Uniform1f(uHurt_, pose.hurt);
-    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor_[0], fogColor_[1], fogColor_[2]);
-    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange_[0], fogRange_[1]);
-    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog_[0], envFog_[1]);
-    gl::BindVertexArray(vao_);
-    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    // A pack with gbuffers_entities draws the body itself, the way it draws a mob.
+    const auto drawPack = [&](const std::vector<Vertex>& list, const Texture2D& texture, float r, float g, float b) {
+        if (pack_ == nullptr || !pack_->objectActive(IrisObject::Entities) || list.empty()) return false;
+        std::vector<IrisCloudVertex> stream;
+        stream.reserve(list.size());
+        for (const Vertex& v : list) {
+            IrisCloudVertex point{};
+            point.position[0] = v.x;
+            point.position[1] = v.y;
+            point.position[2] = v.z;
+            point.uv[0] = v.u;
+            point.uv[1] = v.v;
+            point.normal[1] = 1.0f;
+            point.color[0] = r * v.shade;
+            point.color[1] = g * v.shade;
+            point.color[2] = b * v.shade;
+            point.color[3] = 1.0f;
+            point.light[0] = static_cast<float>(std::clamp(pose.blockLight, 0, 15)) * (1.0f / 15.0f);
+            point.light[1] = static_cast<float>(std::clamp(pose.skyLight, 0, 15)) * (1.0f / 15.0f);
+            stream.push_back(point);
+        }
+        int id = -1;
+        if (const auto ids = currentIrisBlockIds(); ids != nullptr) id = ids->entityOf("player");
+        return pack_->drawObjects(IrisObject::Entities, texture.id(), stream.data(), stream.size(), id);
+    };
+    const auto bindShader = [&] {
+        shader_.use();
+        gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+        gl::Uniform3f(uLight_, pose.light[0], pose.light[1], pose.light[2]);
+        gl::Uniform1i(uSkin_, 0);
+        gl::Uniform1f(uHurt_, pose.hurt);
+        if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor_[0], fogColor_[1], fogColor_[2]);
+        if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange_[0], fogRange_[1]);
+        if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog_[0], envFog_[1]);
+        gl::BindVertexArray(vao_);
+        gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    };
     const auto draw = [&](const std::vector<Vertex>& list, const Texture2D& texture, float r, float g, float b) {
         if (list.empty()) return;
+        if (drawPack(list, texture, r, g, b)) return;
+        bindShader();
         texture.bind(0);
         gl::Uniform3f(uTint_, r, g, b);
         gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);

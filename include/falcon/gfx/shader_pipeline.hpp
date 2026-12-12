@@ -33,6 +33,9 @@ public:
     // the pack could be built. A program that fails is left out and named in `error`.
     bool setIrisPrograms(const std::vector<IrisProgram>& programs, const std::string& name, std::string& error);
     void setIrisTextures(const std::vector<IrisTexture>& textures) { iris_.setCustomTextures(textures); }
+    // The pack's shaders.properties as readIrisProperties reads it: its geometry switches (sun,
+    // clouds, ...), the const values its programs read, and the sizes it asks its buffers to be.
+    void setIrisProperties(const IrisProperties& properties) { iris_.setProperties(properties); }
     // The pack's own computed uniforms (shaders.properties' variable./uniform. lines).
     void setIrisComputedValues(const std::vector<IrisComputedValue>& values) { iris_.setComputedValues(values); }
     // The camera and the time the pack's uniforms are given for the frame being drawn.

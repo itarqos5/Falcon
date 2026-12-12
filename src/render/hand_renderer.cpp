@@ -643,7 +643,23 @@ static ItemModelProperties compassProperties(const ItemStack& stack, const HandF
 // ---------------------------------------------------------------------------------------------------------------
 // Drawing
 
-void HandRenderer::drawArm(const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeveVisible) {
+// The hand's own view, as a pack's gbuffers_hand program reads it: Iris gives the first-person hand
+// the hand's projection (a 70-degree lens of its own), not the world's, and the hand's vertices are
+// already placed in that view.
+namespace {
+void setHandView(WorldRenderer& world, const HandFrame& frame) {
+    if (world.iris() == nullptr) return;
+    const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
+    world.iris()->setObjectView(frame.bob, perspective(70.0f, aspect, 0.05f, 128.0f));
+}
+falcon::IrisObject handKind(WorldRenderer& world, const HandFrame& frame) {
+    // (a pack without gbuffers_hand_water draws the hand under water with gbuffers_hand, as Iris does)
+    if (frame.underwater && world.packDraws(falcon::IrisObject::HandWater)) return falcon::IrisObject::HandWater;
+    return falcon::IrisObject::Hand;
+}
+}  // namespace
+
+void HandRenderer::drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeveVisible) {
     const double f = side;
     const double g = std::sqrt(static_cast<double>(swing));
     const double h = -0.3 * std::sin(g * kPi);
@@ -698,6 +714,30 @@ void HandRenderer::drawArm(const HandFrame& frame, float side, float swing, floa
 
     const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
     const Matrix4f proj = perspective(70.0f, aspect, 0.05f, 128.0f) * frame.bob;
+    // A pack with gbuffers_hand draws the arm itself: the skin as its `texture`, the arm's own shade
+    // as the vertex colour, and the light where the player stands.
+    if (world.packDraws(handKind(world, frame))) {
+        setHandView(world, frame);
+        std::vector<IrisCloudVertex> stream;
+        stream.reserve(out.size());
+        for (const ArmVertex& v : out) {
+            IrisCloudVertex point{};
+            point.position[0] = v.x;
+            point.position[1] = v.y;
+            point.position[2] = v.z;
+            point.uv[0] = v.u;
+            point.uv[1] = v.v;
+            point.normal[0] = 0.0f;
+            point.normal[1] = 0.0f;
+            point.normal[2] = 1.0f;
+            point.color[0] = point.color[1] = point.color[2] = v.shade;
+            point.color[3] = 1.0f;
+            point.light[0] = static_cast<float>(frame.block) * (1.0f / 15.0f);
+            point.light[1] = static_cast<float>(frame.sky) * (1.0f / 15.0f);
+            stream.push_back(point);
+        }
+        if (world.drawPackObjects(handKind(world, frame), skin_.id(), stream.data(), stream.size())) return;
+    }
     armShader_.use();
     gl::UniformMatrix4fv(uProj_, 1, 0, proj.m.data());
     const auto color = lightMapColor(frame.sky, frame.block, frame.brightness);
@@ -756,7 +796,7 @@ void HandRenderer::render(WorldRenderer& world, const HandFrame& frame, const It
     gl::Disable(gl::BLEND);
 
     if (stack.isEmpty()) {
-        drawArm(frame, side, swing, equip, swayX, swayY, other ? frame.sleeveOff : frame.sleeve);
+        drawArm(world, frame, side, swing, equip, swayX, swayY, other ? frame.sleeveOff : frame.sleeve);
         if (frame.preserveDepth) gl::DepthRange(0.0, 1.0);
         return;
     }
@@ -811,13 +851,14 @@ void HandRenderer::render(WorldRenderer& world, const HandFrame& frame, const It
     pose = pose * applyTransform(transform, mirrorItem) * modelTurn * translate(-0.5, -0.5, -0.5);
 
     const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
+    if (world.packDraws(handKind(world, frame))) setHandView(world, frame);
     const Matrix4f mvp = perspective(70.0f, aspect, 0.05f, 128.0f) * frame.bob * pose.toFloat();
     std::vector<MeshVertex> vertices = model.vertices;
     for (MeshVertex& v : vertices) {
         v.sky = static_cast<std::uint8_t>(frame.sky * 17);
         v.block = static_cast<std::uint8_t>(frame.block * 17);
     }
-    world.drawHeld(mvp, vertices);
+    world.drawHeld(mvp, pose.toFloat(), handKind(world, frame), vertices);
     if (frame.preserveDepth) gl::DepthRange(0.0, 1.0);
 }
 
@@ -874,7 +915,7 @@ void HandRenderer::renderGroundItems(WorldRenderer& world, const Matrix4f& viewP
             const double oy = i == 0 ? 0.0 : (static_cast<double>(hashUnit(e.id, i * 3 + 1)) * 2.0 - 1.0) * 0.05;
             const double oz = i == 0 ? 0.0 : (static_cast<double>(hashUnit(e.id, i * 3 + 2)) * 2.0 - 1.0) * 0.15;
             const M4 pose = base * translate(ox, oy, oz) * applyTransform(ground, false) * translate(-0.5, -0.5, -0.5);
-            world.drawHeld(viewProj * pose.toFloat(), vertices, fogColor_, fogRange_, envFog_);
+            world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Entities, vertices, fogColor_, fogRange_, envFog_);
         }
     }
 }
@@ -904,7 +945,7 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
         v.sky = static_cast<std::uint8_t>(sky * 17);
         v.block = static_cast<std::uint8_t>(block * 17);
     }
-    world.drawHeld(viewProj * pose.toFloat(), vertices, fogColor_, fogRange_, envFog_);
+    world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Entities, vertices, fogColor_, fogRange_, envFog_);
     gl::FrontFace(gl::CCW);
 }
 
@@ -938,7 +979,7 @@ void HandRenderer::renderBlockEntities(WorldRenderer& world, const Matrix4f& vie
         const HeldModel& model = modelFor(ItemStack(item, 1));
         if (model.empty) continue;
         const M4 pose = translate(px - 0.5 - cam[0], py - cam[1], pz - 0.5 - cam[2]);
-        world.drawHeld(viewProj * pose.toFloat(), lit(model.vertices, px, py, pz), fogColor_, fogRange_, envFog_);
+        world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Block, lit(model.vertices, px, py, pz), fogColor_, fogRange_, envFog_);
     }
     static const auto tntItem = itemRegistry().find("tnt");
     if (!tnt.empty() && tntItem) {
@@ -970,7 +1011,7 @@ void HandRenderer::renderBlockEntities(WorldRenderer& world, const Matrix4f& vie
                 }
             }
             const M4 pose = translate(px - cam[0], py + 0.5 - cam[1], pz - cam[2]) * scaleBy(scale, scale, scale) * translate(-0.5, -0.5, -0.5);
-            world.drawHeld(viewProj * pose.toFloat(), vertices, fogColor_, fogRange_, envFog_);
+            world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Block, vertices, fogColor_, fogRange_, envFog_);
         }
     }
 }

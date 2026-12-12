@@ -2,6 +2,7 @@
 
 #include "falcon/assets/image.hpp"
 #include "falcon/assets/resource_manager.hpp"
+#include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/util/log.hpp"
 
 #include "entity_draw.hpp"
@@ -190,6 +191,41 @@ void setEuler(EntityPart& part, const Mat3& m) {
     part.rotation[0] = static_cast<float>(std::asin(std::clamp(-m[6], -1.0, 1.0)));  // (x first, then y, then z: Quaternionf.rotationZYX)
     part.rotation[1] = static_cast<float>(std::atan2(m[7], m[8]));
     part.rotation[2] = static_cast<float>(std::atan2(m[3], m[0]));
+}
+
+// A run of a model's triangles through the pack's gbuffers_entities program: the standard Iris stream
+// (camera-relative position, uv, colour, light map) instead of this renderer's own shader. True when
+// the pack drew it, false when it has no such program (the caller then draws with shader_).
+bool drawThroughPack(IrisPipeline* pack, const std::vector<Vertex>& list, const Texture2D& texture, float r, float g, float b, float alpha,
+                     int sky, int block, const char* entityType) {
+    if (pack == nullptr || !pack->objectActive(IrisObject::Entities) || list.empty()) return false;
+    std::vector<IrisCloudVertex> stream;
+    stream.reserve(list.size());
+    for (const Vertex& v : list) {
+        IrisCloudVertex point{};
+        point.position[0] = v.x;
+        point.position[1] = v.y;
+        point.position[2] = v.z;
+        point.uv[0] = v.u;
+        point.uv[1] = v.v;
+        // (the model's own face directions are not kept: a pack's entity program lights by the model's
+        // colour and the light map, which is what the game's own entity shader does)
+        point.normal[0] = 0.0f;
+        point.normal[1] = 1.0f;
+        point.normal[2] = 0.0f;
+        point.color[0] = r * v.shade;
+        point.color[1] = g * v.shade;
+        point.color[2] = b * v.shade;
+        point.color[3] = alpha;
+        point.light[0] = static_cast<float>(std::clamp(block, 0, 15)) * (1.0f / 15.0f);
+        point.light[1] = static_cast<float>(std::clamp(sky, 0, 15)) * (1.0f / 15.0f);
+        stream.push_back(point);
+    }
+    // The id the pack gives this entity in shaders/block.properties ("entity.10001=minecraft:zombie"),
+    // or -1 for one it does not name.
+    int id = -1;
+    if (const auto ids = currentIrisBlockIds(); ids != nullptr) id = ids->entityOf(entityType);
+    return pack->drawObjects(IrisObject::Entities, texture.id(), stream.data(), stream.size(), id);
 }
 
 }  // namespace
@@ -471,24 +507,30 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     gl::Enable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
     gl::Disable(gl::BLEND);
-    shader_.use();
-    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
-    gl::Uniform3f(uLight_, pose.light[0], pose.light[1], pose.light[2]);
-    gl::Uniform1i(uSkin_, 0);
-    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
-    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
-    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
-    gl::BindVertexArray(vao_);
-    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    // The game's own shader is set up inside the draw: a run the pack drew leaves this one unbound.
+    const auto bindShader = [&] {
+        shader_.use();
+        gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+        gl::Uniform3f(uLight_, pose.light[0], pose.light[1], pose.light[2]);
+        gl::Uniform1i(uSkin_, 0);
+        if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
+        if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
+        if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
+        // The game's red over a mob that was hit (OverlayTexture: 30% red, as long as its hurt time runs, and while it dies).
+        gl::Uniform1f(uHurt_, pose.hurt > 0.0f ? 1.0f : 0.0f);
+        gl::BindVertexArray(vao_);
+        gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    };
     const auto draw = [&](const std::vector<Vertex>& list, const Texture2D& texture, float r, float g, float b) {
         if (list.empty()) return;
+        // A pack with gbuffers_entities draws the mob itself (and its armour and fleece).
+        if (drawThroughPack(pack_, list, texture, r, g, b, 1.0f, pose.skyLight, pose.blockLight, type.c_str())) return;
+        bindShader();
         texture.bind(0);
         gl::Uniform3f(uTint_, r, g, b);
         gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
-    // The game's red over a mob that was hit (OverlayTexture: 30% red, as long as its hurt time runs, and while it dies): the shader mixes it into what is lit.
-    gl::Uniform1f(uHurt_, pose.hurt > 0.0f ? 1.0f : 0.0f);
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
     const Texture2D& skin = pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
@@ -546,6 +588,8 @@ void MobRenderer::renderModPart(const Matrix4f& viewProj, const std::array<doubl
     gl::Enable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
     gl::Disable(gl::BLEND);
+    // A mod's own model box goes into the pack's gbuffer like a mob's (it is an entity all the same).
+    if (drawThroughPack(pack_, vertices, texture, tint[0], tint[1], tint[2], 1.0f, 15, 0, "")) return;
     shader_.use();
     gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
     gl::Uniform3f(uLight_, light[0], light[1], light[2]);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/texture.hpp"
 #include "falcon/render/camera.hpp"
@@ -44,6 +45,8 @@ struct BodyPose {
     bool customSlim = false;
     double ageTicks = 0.0;             // the arms sway a little as they do in the game
     std::array<float, 3> light{1.0f, 1.0f, 1.0f};  // the light colour where the player stands
+    int skyLight = 15;                            // the sky and block light there (0..15): what a pack's
+    int blockLight = 0;                           // gbuffers_entities program reads as the light map
     // Cape, Jacket, Left Sleeve, Right Sleeve, Left Pant Leg, Right Pant Leg, Hat: the Skin Customization options.
     std::array<bool, 7> parts = {true, true, true, true, true, true, true};
     // Swimming (Player.getSwimAmount: 0 to 1 and back at 0.09 a tick): the body lies down and the arms crawl.
@@ -99,6 +102,8 @@ public:
     }
     // Draws the body into the frame that was just drawn; `viewProj` is that frame's view and projection, `cam` where its camera is.
     void render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const BodyPose& pose, BodyHands* hands = nullptr);
+    // The pack whose gbuffers_entities program draws the body (nullptr: this renderer's own shader).
+    void setPack(IrisPipeline* pipeline) { pack_ = pipeline; }
 
 private:
     PlayerBodyRenderer() = default;
@@ -121,6 +126,7 @@ private:
     std::array<bool, 4> haveArmorModel_{};
     std::map<std::string, std::unique_ptr<Texture2D>> armorTextures_;  // by "humanoid/iron"; null for one that cannot be read
     const ResourceManager* resources_ = nullptr;
+    IrisPipeline* pack_ = nullptr;  // (a pack's gbuffers_entities program draws the body instead of shader_)
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
     Texture2D skin_;
     ShaderProgram shader_;

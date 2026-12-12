@@ -609,6 +609,15 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::makeMinimal(const BlockRegistr
     add("netherite_ingot", "item.minecraft.netherite_ingot");
     add("diamond", "item.minecraft.diamond");
     add("emerald", "item.minecraft.emerald");
+    // The books and the maps (world/books.hpp, world/maps.hpp): a written book, the writable one it is signed from, a map and the two
+    // things a cartography table is given with one (an empty map to copy it, paper to zoom it, a pane to lock it).
+    add("written_book", "item.minecraft.written_book", 16);
+    add("writable_book", "item.minecraft.writable_book", 1);
+    add("book", "item.minecraft.book");
+    add("map", "item.minecraft.map");
+    add("filled_map", "item.minecraft.filled_map");
+    add("paper", "item.minecraft.paper");
+    add("glass_pane", "block.minecraft.glass_pane");
     return reg;
 }
 
