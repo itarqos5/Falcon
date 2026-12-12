@@ -51,8 +51,10 @@ std::string withNamespace(std::string_view id) {
     return "minecraft:" + out;
 }
 
-// An anchor of a height provider ("absolute", "above_bottom", "below_top") to a block y.
-bool anchorY(const nlohmann::json& anchor, int& out) {
+// An anchor of a height provider ("absolute", "above_bottom", "below_top") to a block y. The anchors count from the
+// dimension's own bottom and height (NoiseSettings.minY / height), not from this world's -64..320: the Nether's
+// "below_top" is 128 - n.
+bool anchorY(const nlohmann::json& anchor, int& out, const HeightBounds& bounds) {
     if (anchor.is_number()) {
         out = anchor.get<int>();
         return true;
@@ -66,12 +68,12 @@ bool anchorY(const nlohmann::json& anchor, int& out) {
     }
     if (anchor.contains("above_bottom")) {
         value = anchor["above_bottom"].get<int>();
-        out = kMinY + value;
+        out = bounds.minY + value;
         return true;
     }
     if (anchor.contains("below_top")) {
         value = anchor["below_top"].get<int>();
-        out = kMaxY - value;
+        out = bounds.minY + bounds.height - value;
         return true;
     }
     return false;
@@ -129,10 +131,15 @@ IntProvider parseIntProvider(const nlohmann::json& j) {
         out.min = intOf(j, "min_inclusive", 0);
         out.max = intOf(j, "max_inclusive", out.min);
         const auto source = j.find("source");
-        // A clamped provider's own distribution is remembered as `weighted` (a nested provider is rare in this data).
+        // A clamped provider's own distribution is remembered as a single-entry weighted list (the value clamped to the
+        // range; a nested provider is rare in this data).
         if (source != j.end() && source->is_object()) {
             const IntProvider inner = parseIntProvider(*source);
-            if (inner.kind == IntProvider::Kind::Constant) out.weighted.emplace_back(std::clamp(inner.min, out.min, out.max), 1);
+            if (inner.kind == IntProvider::Kind::Constant) {
+                IntProvider constant;
+                constant.min = constant.max = std::clamp(inner.min, out.min, out.max);
+                out.weighted.emplace_back(std::make_shared<const IntProvider>(constant), 1);
+            }
         }
     } else if (type == "minecraft:weighted_list") {
         out.kind = IntProvider::Kind::Weighted;
@@ -140,16 +147,17 @@ IntProvider parseIntProvider(const nlohmann::json& j) {
         if (distribution != j.end() && distribution->is_array()) {
             for (const auto& entry : *distribution) {
                 if (!entry.is_object()) continue;
-                const int value = entry.value("data", 0);
-                const int weight = std::max(1, entry.value("weight", 1));
-                out.weighted.emplace_back(value, weight);
+                const auto data = entry.find("data");
+                if (data == entry.end()) continue;
+                // (WeightedListInt: the data is a provider; a bare number in the JSON is a constant one)
+                out.weighted.emplace_back(std::make_shared<const IntProvider>(parseIntProvider(*data)), std::max(1, entry.value("weight", 1)));
             }
         }
     }
     return out;
 }
 
-HeightProvider parseHeightProvider(const nlohmann::json& j) {
+HeightProvider parseHeightProvider(const nlohmann::json& j, const HeightBounds& bounds) {
     HeightProvider out;
     if (j.is_number()) {
         out.kind = HeightProvider::Kind::Constant;
@@ -158,17 +166,17 @@ HeightProvider parseHeightProvider(const nlohmann::json& j) {
     }
     if (!j.is_object()) return out;
     const std::string type = j.value("type", std::string("minecraft:uniform"));
-    auto readRange = [&out, &j]() {
+    auto readRange = [&out, &j, &bounds]() {
         const auto lo = j.find("min_inclusive"), hi = j.find("max_inclusive");
         if (lo != j.end() && hi != j.end()) {
             int a = 0, b = 0;
-            if (anchorY(*lo, a) && anchorY(*hi, b)) {
+            if (anchorY(*lo, a, bounds) && anchorY(*hi, b, bounds)) {
                 out.min = a;
                 out.max = b;
             }
         } else if (lo != j.end()) {
             int a = 0;
-            if (anchorY(*lo, a)) out.min = out.max = a;
+            if (anchorY(*lo, a, bounds)) out.min = out.max = a;
         }
     };
     if (type == "minecraft:constant") {
@@ -177,7 +185,7 @@ HeightProvider parseHeightProvider(const nlohmann::json& j) {
         const auto value = j.find("value");
         if (value != j.end()) {
             int a = 0;
-            if (anchorY(*value, a)) out.min = out.max = a;
+            if (anchorY(*value, a, bounds)) out.min = out.max = a;
         }
     } else if (type == "minecraft:uniform") {
         out.kind = HeightProvider::Kind::Uniform;
@@ -254,7 +262,10 @@ Block stateFromJson(const nlohmann::json& entry, const BlockRegistry& registry, 
 BlockPredicate parsePredicate(const nlohmann::json& j) {
     BlockPredicate out;
     if (!j.is_object()) return out;
-    const std::string type = j.value("type", std::string());
+    // A block predicate (a placement's predicate) names its type "type"; the rule test of an ore feature's target names
+    // it "predicate_type". 26.3 writes both.
+    std::string type = j.value("type", std::string());
+    if (type.empty()) type = j.value("predicate_type", std::string());
     auto readOffset = [&out, &j]() {
         const auto offset = j.find("offset");
         if (offset == j.end() || !offset->is_array() || offset->size() != 3) return;
@@ -267,7 +278,9 @@ BlockPredicate parsePredicate(const nlohmann::json& j) {
         out.kind = BlockPredicate::Kind::WouldSurvive;
         // (the state is read when the predicate is built, see Features::load: the registry is not here)
         out.tag = j.value("state", std::string());
-    } else if (type == "minecraft:matching_block_tag") {
+    } else if (type == "minecraft:matching_block_tag" || type == "minecraft:tag_match") {
+        // (matching_block_tag is a block predicate; tag_match is the same test written as a rule test, which is what an
+        // ore feature's target is made of)
         out.kind = BlockPredicate::Kind::MatchingBlockTag;
         out.tag = j.value("tag", std::string());
     } else if (type == "minecraft:matching_blocks") {
@@ -277,24 +290,44 @@ BlockPredicate parsePredicate(const nlohmann::json& j) {
             if (blocks->is_string()) out.blocks.push_back(Block::Air);  // (replaced by the loader: a name)
             out.tag = blocks->is_string() ? blocks->get<std::string>() : std::string();
         }
-    } else if (type == "minecraft:matching_fluids") {
+    } else if (type == "minecraft:block_match" || type == "minecraft:blockstate_match") {
+        // A rule test's block match. blockstate_match also names properties; they are not read (the block is), which is
+        // the same answer for every target this data writes.
+        out.kind = BlockPredicate::Kind::MatchingBlocks;
+        out.tag = j.value("block", std::string());
+    } else if (type == "minecraft:always_true") {
+        out.kind = BlockPredicate::Kind::AlwaysTrue;
+    } else if (type == "minecraft:matching_fluids" || type == "minecraft:fluid_match") {
         out.kind = BlockPredicate::Kind::MatchingFluids;
     } else if (type == "minecraft:all_of" || type == "minecraft:any_of") {
         out.kind = type == "minecraft:all_of" ? BlockPredicate::Kind::AllOf : BlockPredicate::Kind::AnyOf;
-        const auto list = j.find("predicates");
-        if (list != j.end() && list->is_array()) {
+        // (a block predicate names its children "predicates"; a rule test names them "rules")
+        const nlohmann::json* list = nullptr;
+        if (const auto predicates = j.find("predicates"); predicates != j.end()) list = &*predicates;
+        else if (const auto rules = j.find("rules"); rules != j.end()) list = &*rules;
+        if (list != nullptr && list->is_array()) {
             for (const auto& p : *list) out.children.push_back(parsePredicate(p));
         }
     } else if (type == "minecraft:not") {
         out.kind = BlockPredicate::Kind::Not;
-        const auto inner = j.find("predicate");
+        // ("predicate" for a block predicate, "rule" for a rule test)
+        const auto inner = j.contains("predicate") ? j.find("predicate") : j.find("rule");
         if (inner != j.end()) out.children.push_back(parsePredicate(*inner));
     } else if (type == "minecraft:solid") {
         out.kind = BlockPredicate::Kind::Solid;
+    } else if (type == "minecraft:replaceable") {
+        out.kind = BlockPredicate::Kind::Replaceable;
     } else if (type == "minecraft:has_sturdy_face") {
         out.kind = BlockPredicate::Kind::HasSturdyFace;
         const std::string dir = j.value("direction", std::string("up"));
         out.direction = dir == "down" ? 1 : 0;
+    } else if (type == "minecraft:height_match") {
+        // The height a vein may replace rock at (0..2031 for stone, -2032..8 for deepslate): the rule test of an ore.
+        out.kind = BlockPredicate::Kind::HeightMatch;
+        if (j.contains("min_inclusive") && j["min_inclusive"].is_number()) out.heightMin = j["min_inclusive"].get<int>();
+        if (j.contains("max_inclusive") && j["max_inclusive"].is_number()) out.heightMax = j["max_inclusive"].get<int>();
+    } else if (type == "minecraft:inside_world_bounds") {
+        out.kind = BlockPredicate::Kind::InsideWorldBounds;
     } else {
         out.kind = BlockPredicate::Kind::Unsupported;
     }
@@ -339,6 +372,14 @@ bool testPredicate(const BlockPredicate& p, Context& context, int x, int y, int 
             return p.children.empty() ? false : !testPredicate(p.children[0], context, x, y, z);
         case BlockPredicate::Kind::Solid:
             return info.has(kStateFullCollision);
+        case BlockPredicate::Kind::Replaceable:
+            return info.has(kStateAir) || info.has(kStateReplaceable) || info.has(kStateLiquid);
+        case BlockPredicate::Kind::AlwaysTrue:
+            return true;
+        case BlockPredicate::Kind::HeightMatch:
+            return py >= p.heightMin && py <= p.heightMax;
+        case BlockPredicate::Kind::InsideWorldBounds:
+            return py >= context.bounds.minY && py < context.bounds.minY + context.bounds.height;
         case BlockPredicate::Kind::HasSturdyFace: {
             if (p.direction == 0) return info.has(kStateFullCollision);  // (the face below the block, which is full for a full block)
             return info.has(kStateFullCollision);
@@ -348,7 +389,7 @@ bool testPredicate(const BlockPredicate& p, Context& context, int x, int y, int 
     }
 }
 
-Modifier parseModifier(const nlohmann::json& j) {
+Modifier parseModifier(const nlohmann::json& j, const HeightBounds& bounds) {
     Modifier out;
     if (!j.is_object()) return out;
     const std::string type = j.value("type", std::string());
@@ -371,7 +412,7 @@ Modifier parseModifier(const nlohmann::json& j) {
     } else if (type == "minecraft:height_range") {
         out.kind = Modifier::Kind::HeightRange;
         const auto height = j.find("height");
-        if (height != j.end()) out.height = parseHeightProvider(*height);
+        if (height != j.end()) out.height = parseHeightProvider(*height, bounds);
     } else if (type == "minecraft:offset") {
         out.kind = Modifier::Kind::Offset;
         if (j.contains("x")) out.offX = parseIntProvider(j["x"]);
@@ -410,9 +451,15 @@ Modifier parseModifier(const nlohmann::json& j) {
         const auto count = j.find("count");
         if (count != j.end()) out.count = parseIntProvider(*count);
     } else if (type == "minecraft:environment_scan") {
-        // (the cave features that use it — glow lichen, cave vines, dripstone — are not decorated by this port yet; the
-        // placement is refused so a probe names them instead of putting them in the wrong place)
-        out.kind = Modifier::Kind::Unsupported;
+        // EnvironmentScanPlacement: from the position, look along one vertical direction through air for a place that
+        // matches the target condition (a cave's ceiling for a cave vine, the floor under a lava lake).
+        out.kind = Modifier::Kind::EnvironmentScan;
+        out.direction = j.value("direction_of_search", std::string("down")) == "up" ? 0 : 1;
+        out.maxSteps = std::max(1, intOf(j, "max_steps", 1));
+        const auto target = j.find("target_condition");
+        if (target != j.end()) out.predicate = parsePredicate(*target);
+        const auto allowed = j.find("allowed_search_condition");
+        if (allowed != j.end()) out.allowed = parsePredicate(*allowed);
     } else if (type == "minecraft:random_chance") {
         out.kind = Modifier::Kind::RandomChance;
         out.chanceFraction = floatOf(j, "chance", 0.0f);
@@ -420,7 +467,7 @@ Modifier parseModifier(const nlohmann::json& j) {
         out.kind = Modifier::Kind::RandomlySelected;
         const auto list = j.find("placements");
         if (list != j.end() && list->is_array()) {
-            for (const auto& m : *list) out.selected.push_back(parseModifier(m));
+            for (const auto& m : *list) out.selected.push_back(parseModifier(m, bounds));
         }
     } else if (type == "minecraft:fixed_placement") {
         out.kind = Modifier::Kind::FixedPlacement;
@@ -491,21 +538,18 @@ int IntProvider::sample(DecorationRandom& random) const {
             }
         case Kind::Clamped: {
             if (weighted.empty()) return min;
-            return std::clamp(weighted[0].first, min, max);
+            return std::clamp(weighted[0].first->sample(random), min, max);
         }
         case Kind::Weighted: {
             if (weighted.empty()) return 0;
             int total = 0;
-            for (const auto& [value, weight] : weighted) {
-                (void)value;
-                total += weight;
-            }
+            for (const auto& entry : weighted) total += entry.second;
             int pick = random.nextInt(total);
-            for (const auto& [value, weight] : weighted) {
-                pick -= weight;
-                if (pick < 0) return value;
+            for (const auto& entry : weighted) {
+                pick -= entry.second;
+                if (pick < 0) return entry.first->sample(random);
             }
-            return weighted.back().first;
+            return weighted.back().first->sample(random);
         }
     }
     return 0;
@@ -523,13 +567,13 @@ double IntProvider::mean() const {
         case Kind::Trapezoid: return 0.5 * static_cast<double>(min + max);
         case Kind::Clamped: {
             if (weighted.empty()) return static_cast<double>(min);
-            return static_cast<double>(std::clamp(weighted[0].first, min, max));
+            return std::clamp(weighted[0].first->mean(), static_cast<double>(min), static_cast<double>(max));
         }
         case Kind::Weighted: {
             double total = 0.0, sum = 0.0;
-            for (const auto& [value, weight] : weighted) {
-                total += static_cast<double>(weight);
-                sum += static_cast<double>(value) * static_cast<double>(weight);
+            for (const auto& entry : weighted) {
+                total += static_cast<double>(entry.second);
+                sum += entry.first->mean() * static_cast<double>(entry.second);
             }
             return total > 0.0 ? sum / total : 0.0;
         }
@@ -794,7 +838,29 @@ void emit(Context& context, const Modifier& modifier, Pos pos, std::vector<Pos>&
         case Modifier::Kind::RandomChance:
             if (context.random.nextFloat() < modifier.chanceFraction) out.push_back(pos);
             break;
-        case Modifier::Kind::EnvironmentScan:
+        case Modifier::Kind::EnvironmentScan: {
+            // EnvironmentScanPlacement.modify (26.3): walk one block at a time while the allowed condition holds, and
+            // emit the first position that matches the target (a cave ceiling above a cave-vine seed, the floor under a
+            // lava lake). The search stops at the world's edge, and the last position is tested once more at the end.
+            const int step = modifier.direction == 0 ? 1 : -1;
+            const auto allows = [&modifier](Context& ctx, int sx, int sy, int sz) {
+                return modifier.allowed.kind == BlockPredicate::Kind::Unsupported || testPredicate(modifier.allowed, ctx, sx, sy, sz);
+            };
+            if (!allows(context, pos.x, pos.y, pos.z)) break;
+            bool found = false;
+            for (int i = 0; i < modifier.maxSteps; ++i) {
+                if (testPredicate(modifier.predicate, context, pos.x, pos.y, pos.z)) {
+                    found = true;
+                    break;
+                }
+                pos.y += step;
+                if (pos.y < context.bounds.minY || pos.y >= context.bounds.minY + context.bounds.height) break;
+                if (!allows(context, pos.x, pos.y, pos.z)) break;
+            }
+            if (!found && testPredicate(modifier.predicate, context, pos.x, pos.y, pos.z)) found = true;
+            if (found) out.push_back(pos);
+            break;
+        }
         case Modifier::Kind::FixedPlacement:
         case Modifier::Kind::Unsupported:
             break;
@@ -907,7 +973,8 @@ bool configuredTypeSupported(const std::string& type) {
         "minecraft:tree", "minecraft:random_selector", "minecraft:weighted_random_selector", "minecraft:simple_random_selector",
         "minecraft:random_boolean_selector", "minecraft:sequence", "minecraft:simple_block", "minecraft:block_column", "minecraft:block_pile",
         "minecraft:block_blob", "minecraft:disk", "minecraft:freeze_top_layer", "minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom",
-        "minecraft:bamboo", "minecraft:spring_feature", "minecraft:root_system", "minecraft:no_op"};
+        "minecraft:bamboo", "minecraft:spring_feature", "minecraft:root_system", "minecraft:no_op", "minecraft:ore", "minecraft:scattered_ore",
+        "minecraft:multiface_growth"};
     return kDone.count(type) != 0;
 }
 
@@ -1029,6 +1096,10 @@ std::shared_ptr<const Features> Features::load(const worldgen::OverworldGenerato
         return nullptr;
     }
     impl->tags = std::make_shared<const BlockTags>(root / "data" / "minecraft" / "tags" / "block", registry);
+    // The dimension's vertical extent (the Nether and the End are 0..128): every "above_bottom" / "below_top" anchor and
+    // every height_match of this table counts from it.
+    impl->bounds.minY = generator.router().settings().minY;
+    impl->bounds.height = generator.router().settings().height;
 
     // Configured features.
     std::unordered_map<std::string, int> configuredByName;
@@ -1060,10 +1131,14 @@ std::shared_ptr<const Features> Features::load(const worldgen::OverworldGenerato
         const auto placement = doc->find("placement");
         if (placement != doc->end() && placement->is_array()) {
             for (const auto& m : *placement) {
-                features::Modifier modifier = features::parseModifier(m);
+                features::Modifier modifier = features::parseModifier(m, impl->bounds);
                 if (modifier.kind == features::Modifier::Kind::Unsupported) placed.supported = false;
                 features::resolvePredicateStates(modifier.predicate, registry);
-                for (auto& inner : modifier.selected) features::resolvePredicateStates(inner.predicate, registry);
+                features::resolvePredicateStates(modifier.allowed, registry);
+                for (auto& inner : modifier.selected) {
+                    features::resolvePredicateStates(inner.predicate, registry);
+                    features::resolvePredicateStates(inner.allowed, registry);
+                }
                 placed.placement.push_back(modifier);
             }
         }
@@ -1136,6 +1211,16 @@ const std::vector<std::string>& Features::placedFeatureNames() const { return im
 const std::vector<std::string>& Features::unsupportedFeatureNames() const { return impl_->unsupportedNames; }
 
 void Features::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report) const {
+    decorateFiltered(chunk, chunkX, chunkZ, extras, report, nullptr);
+}
+
+void Features::decorateOnly(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::string_view configuredType) const {
+    const std::string filter(configuredType);
+    decorateFiltered(chunk, chunkX, chunkZ, extras, nullptr, &filter);
+}
+
+void Features::decorateFiltered(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report,
+                                const std::string* configuredType) const {
     const Impl& impl = *impl_;
     features::FeatureWorld world(chunk, chunkX, chunkZ, extras, *impl.generator, *impl.registry);
     // (the neighbour pass is what keeps a tree of the next chunk from being cut off at the border; it can be turned off
@@ -1149,6 +1234,7 @@ void Features::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::Ch
             const bool own = dx == 0 && dz == 0;
             features::DecorationRandom random(0);  // (the initial seed is overwritten by setDecorationSeed below)
             features::Context context{world, random, *impl.generator, *impl.registry, *impl.support, *impl.tags, impl};
+            context.bounds = impl.bounds;
             context.nearOnly = !own;
             context.targetX = chunkX * 16;
             context.targetZ = chunkZ * 16;
@@ -1187,15 +1273,25 @@ void Features::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::Ch
                 for (const std::int32_t sortedPosition : sortedPositions) {
                     const std::int32_t placedIndex = impl.stepFeatures[static_cast<std::size_t>(step)][static_cast<std::size_t>(sortedPosition)];
                     if (static_cast<std::size_t>(placedIndex) >= impl.placed.size() || !impl.placed[static_cast<std::size_t>(placedIndex)].supported) continue;
+                    if (configuredType != nullptr && impl.configuredOf(impl.placed[static_cast<std::size_t>(placedIndex)]).type != *configuredType) continue;
                     random.setFeatureSeed(decorationSeed, sortedPosition, step);
-                    const bool placed = impl.place(placedIndex, context, chunkX * 16, kMinY, chunkZ * 16);
+                    // The feature is placed from the corner of the chunk it belongs to (the pass's), not from this
+                    // chunk's: a neighbour's tree stands where the neighbour puts it, and only the part of it that reaches
+                    // into this chunk is kept (FeatureWorld::set drops the rest). Running it from this chunk's corner
+                    // instead would grow a second, third ... copy of every feature here.
+                    // (the origin's y is the dimension's own bottom: every feature of this data sets its y through a
+                    // heightmap or a height range, so only a feature without one would read it)
+                    const int changedBefore = world.changes();
+                    const bool placed = impl.place(placedIndex, context, cx * 16, impl.bounds.minY, cz * 16);
+                    const int placedBlocks = world.changes() - changedBefore;
                     if (report != nullptr && own) report->back().placed += placed ? 1 : 0;
-                    // FALCON_FEATURE_TRACE=1: every placed feature of the chunk that is being decorated, and whether it
-                    // wrote anything. The line a disagreement with the game's decoration is read from first.
+                    // FALCON_FEATURE_TRACE=1: every placed feature of the chunk that is being decorated, whether it wrote
+                    // anything, and how many blocks it wrote. The line a disagreement with the game's decoration is read
+                    // from first.
                     static const bool trace = std::getenv("FALCON_FEATURE_TRACE") != nullptr;
                     if (trace && own) {
-                        std::fprintf(stderr, "[features] chunk %d,%d step %2d index %3d %-42s %s\n", chunkX, chunkZ, step, sortedPosition,
-                                     impl.placed[static_cast<std::size_t>(placedIndex)].id.c_str(), placed ? "placed" : "-");
+                        std::fprintf(stderr, "[features] chunk %d,%d step %2d index %3d %-42s %s (%d blocks)\n", chunkX, chunkZ, step, sortedPosition,
+                                     impl.placed[static_cast<std::size_t>(placedIndex)].id.c_str(), placed ? "placed" : "-", placedBlocks);
                     }
                 }
             }

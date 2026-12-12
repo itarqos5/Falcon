@@ -2,12 +2,14 @@
 // game's own decoration without starting the game: the same chunk here and in a world the game made (--compare-vanilla)
 // is a diff, not an argument.
 //
-//   falcon_feature_probe [--seed S] [--chunk X Z] [--steps] [--logs] [--above Y] [--map N]
+//   falcon_feature_probe [--seed S] [--chunk X Z] [--steps] [--logs] [--above Y] [--map N] [--find NAME] [--ores]
 //
 //   --steps   what every GenerationStep.Decoration step tried and placed (and the features this port does not draw yet)
 //   --logs    every log column of the chunk: the trunk's place and its height (a tree that moved shows here first)
 //   --above Y blocks at or above Y, counted by name (what the chunk grows; Y defaults to the chunk's own surface)
 //   --map N   a top-down map of N x N chunks round this one, one character per block, the plants drawn over the ground
+//   --find N  every block whose name contains N that the decoration wrote, with its position (an ore, a glow lichen, ...)
+//   --ores    the same for every block ending in "_ore": where this seed's veins are, which is what an ore pass has to match
 #include "falcon/assets/asset_locator.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
@@ -31,6 +33,8 @@ int main(int argc, char** argv) {
     bool steps = false, logs = false, map = false;
     int mapSize = 0;
     int aboveY = 1 << 30;
+    std::string findName;
+    bool ores = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--seed" && i + 1 < argc) seed = std::strtoll(argv[++i], nullptr, 10);
@@ -40,11 +44,13 @@ int main(int argc, char** argv) {
         } else if (a == "--steps") steps = true;
         else if (a == "--logs") logs = true;
         else if (a == "--above" && i + 1 < argc) aboveY = std::atoi(argv[++i]);
+        else if (a == "--find" && i + 1 < argc) findName = argv[++i];
+        else if (a == "--ores") ores = true;
         else if (a == "--map" && i + 1 < argc) {
             map = true;
             mapSize = std::atoi(argv[++i]);
         } else {
-            std::fputs("usage: falcon_feature_probe [--seed S] [--chunk X Z] [--steps] [--logs] [--above Y] [--map N]\n", stderr);
+            std::fputs("usage: falcon_feature_probe [--seed S] [--chunk X Z] [--steps] [--logs] [--above Y] [--map N] [--find NAME] [--ores]\n", stderr);
             return 2;
         }
     }
@@ -99,6 +105,10 @@ int main(int argc, char** argv) {
                         const std::string& name = registry->type(block).name;
                         if (plain->at(x, y, z) == block) continue;  // (only what the decoration wrote)
                         ++above[name];
+                        const bool oreBlock = name.size() > 4 && name.compare(name.size() - 4, 4, "_ore") == 0;
+                        if ((!findName.empty() && name.find(findName) != std::string::npos) || (ores && oreBlock)) {
+                            std::printf("  %-26s at %d,%d,%d\n", name.c_str(), chunkX * 16 + x, y, chunkZ * 16 + z);
+                        }
                         if (logs && name.size() > 4 && name.compare(name.size() - 4, 4, "_log") == 0) {
                             char line[160];
                             std::snprintf(line, sizeof(line), "  %s at %d,%d,%d (chunk %d,%d)", name.c_str(), chunkX * 16 + x, y, chunkZ * 16 + z, chunkX, chunkZ);

@@ -1,5 +1,7 @@
 #include "falcon/world/nether_decoration.hpp"
 
+#include "falcon/util/log.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -90,7 +92,7 @@ std::array<EndSpike, 10> endSpikes(std::int64_t seed) {
 NetherDecorator::NetherDecorator(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension,
                                  std::filesystem::path dataRoot)
     : generator_(generator), registry_(registry), seed_(seed), dimension_(dimension),
-      structures_(std::move(dataRoot), generator, registry, seed, dimension == 2 ? 2 : 1) {
+      structures_(dataRoot, generator, registry, seed, dimension == 2 ? 2 : 1) {  // (dataRoot is read again below: not moved)
     const auto find = [&](const char* name) {
         const auto b = registry.find(name);
         return b ? *b : Block::Air;
@@ -98,9 +100,6 @@ NetherDecorator::NetherDecorator(const worldgen::OverworldGenerator& generator, 
     b_.air = Block::Air;
     b_.netherrack = find("netherrack");
     b_.glowstone = find("glowstone");
-    b_.quartzOre = find("nether_quartz_ore");
-    b_.goldOre = find("nether_gold_ore");
-    b_.magma = find("magma_block");
     b_.fire = find("fire");
     b_.soulFire = find("soul_fire");
     b_.brownMushroom = find("brown_mushroom");
@@ -130,6 +129,13 @@ NetherDecorator::NetherDecorator(const worldgen::OverworldGenerator& generator, 
     b_.chorusPlant = find("chorus_plant");
     b_.chorusFlower = find("chorus_flower");
     spikes_ = endSpikes(seed);
+    if (dimension_ == 1) {
+        // The Nether's ores are the game's: its own placed features over its own biomes, with the game's decoration seeds
+        // (world/features.hpp). A dimension without them keeps this file's approximation for everything else.
+        std::string error;
+        features_ = Features::load(generator_, registry_, dataRoot, error);
+        if (!features_) log::line("the Nether's ores cannot be read (%s): its rock has the ores this file places by hand\n", error.c_str());
+    }
 }
 
 void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras) const {
@@ -243,13 +249,6 @@ void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const world
     const auto biomeAt = [&](int x, int y, int z) -> const std::string& {
         return generator_.biomes().name(extras.biomes.at(x >> 2, y >> 2, z >> 2));
     };
-    // A blob of `ore` of about `size` blocks in the rock round (x, y, z).
-    const auto vein = [&](Block ore, int x, int y, int z, int size) {
-        for (int i = 0; i < size; ++i) {
-            const int px = x + r.between(-2, 2), py = y + r.between(-1, 1), pz = z + r.between(-2, 2);
-            if (c.get(px, py, pz) == b_.netherrack) c.set(px, py, pz, ore);
-        }
-    };
     // The floor of an open place: from a random height, down to the first block that is not air. `floorY` is the block under the air.
     const auto findFloor = [&](int x, int z, int fromY, int& floorY) {
         int y = fromY;
@@ -258,11 +257,6 @@ void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const world
         floorY = y;
         return isAir(c.get(x, y + 1, z)) && isAir(c.get(x, y + 2, z));
     };
-
-    // Ore: quartz and gold in the netherrack, magma at the shore of the lava sea.
-    for (int i = 0; i < 16; ++i) vein(b_.quartzOre, r.between(1, 14), r.between(10, 117), r.between(1, 14), 14);
-    for (int i = 0; i < 10; ++i) vein(b_.goldOre, r.between(1, 14), r.between(10, 117), r.between(1, 14), 10);
-    for (int i = 0; i < 4; ++i) vein(b_.magma, r.between(1, 14), r.between(27, 36), r.between(1, 14), 24);
 
     // Glowstone: blobs that hang from the ceiling.
     for (int i = 0; i < 10; ++i) {
@@ -357,6 +351,12 @@ void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const world
         for (int k = 0; k < h && isAir(c.get(x, y - k, z)); ++k) c.set(x, y - k, z, b_.weepingVines);
     }
     c.write();
+    // The ores, the game's way and last: its placed features of the nether biomes, with its own decoration seeds (the
+    // netherrack is in place by now, which is what a vein replaces).
+    if (features_) {
+        features_->decorateOnly(chunk, chunkX, chunkZ, extras, "minecraft:ore");
+        features_->decorateOnly(chunk, chunkX, chunkZ, extras, "minecraft:scattered_ore");
+    }
     structures_.decorate(chunk, chunkX, chunkZ);  // (the fortresses of this chunk, after the Nether's own features)
 }
 

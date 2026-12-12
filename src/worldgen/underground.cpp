@@ -48,26 +48,7 @@ float wobble(RandomSource& r, float scale) {
     return (a - b) * c * scale;
 }
 
-// A small generator for the ore veins: each vein has its own, so any chunk can work out any vein it needs without playing the others first.
-struct VeinRandom {
-    std::uint64_t s;
-    explicit VeinRandom(std::uint64_t seed) : s(seed) {}
-    std::uint64_t next() {
-        s += 0x9E3779B97F4A7C15ULL;
-        std::uint64_t z = s;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    int nextInt(int bound) { return static_cast<int>(next() % static_cast<std::uint64_t>(bound)); }
-    float nextFloat() { return static_cast<float>(next() >> 40) * 5.9604645E-8f; }
-    double nextDouble() { return static_cast<double>(next() >> 11) * 1.1102230246251565E-16; }
-};
-std::uint64_t mix(std::uint64_t a, std::uint64_t b) {
-    a ^= b + 0x9E3779B97F4A7C15ULL + (a << 6) + (a >> 2);
-    a = (a ^ (a >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    return a ^ (a >> 27);
-}
+// (the vein generator this file used to carry is gone: the ores are the game's own placed features now, world/features.cpp)
 
 }  // namespace
 
@@ -379,14 +360,6 @@ Underground::Underground(const BlockRegistry& registry, std::int64_t seed) : reg
     b_.grass = named("grass_block");
     b_.mycelium = named("mycelium");
     b_.dirt = named("dirt");
-    b_.stone = named("stone");
-    b_.deepslate = named("deepslate");
-    b_.granite = named("granite");
-    b_.diorite = named("diorite");
-    b_.andesite = named("andesite");
-    b_.tuff = named("tuff");
-    b_.dirtBlob = b_.dirt;
-    b_.gravel = named("gravel");
 
     // The blocks the carvers cut (#minecraft:overworld_carver_replaceables): the stones, dirt, sand, terracotta, the ores, and a few more. By block (not state).
     carvable_.assign(registry.blocks().size(), 0);
@@ -400,131 +373,10 @@ Underground::Underground(const BlockRegistry& registry, std::int64_t seed) : reg
         carvable_[i] = yes ? 1 : 0;
         surfaceKind_[i] = n == "grass_block" ? 1 : n == "mycelium" ? 2 : 0;
     }
-
-    using K = Ore::Kind;
-    using W = Ore::Where;
-    // name, attempts, rarity, size, minY, maxY, triangle, discard, kind, where   (the game's placed features of the same names; see underground.hpp)
-    ores_ = {
-        {"coal", 30, 0, 17, 136, 320, false, 0.0f, K::Ore, W::Everywhere},      {"coal", 20, 0, 17, 0, 192, true, 0.5f, K::Ore, W::Everywhere},
-        {"iron", 90, 0, 9, 80, 384, true, 0.0f, K::Ore, W::Everywhere},         {"iron", 10, 0, 9, -24, 56, true, 0.0f, K::Ore, W::Everywhere},
-        {"iron", 10, 0, 4, -64, 72, false, 0.0f, K::Ore, W::Everywhere},        {"copper", 16, 0, 10, -16, 112, true, 0.0f, K::Ore, W::Everywhere},
-        {"gold", 4, 0, 9, -64, 32, true, 0.5f, K::Ore, W::Everywhere},          {"gold", 1, 2, 9, -64, -48, false, 0.5f, K::Ore, W::Everywhere},
-        {"gold", 50, 0, 9, 32, 256, false, 0.0f, K::Ore, W::Badlands},          {"redstone", 4, 0, 8, -64, 15, false, 0.0f, K::Ore, W::Everywhere},
-        {"redstone", 8, 0, 8, -96, -32, true, 0.0f, K::Ore, W::Everywhere},     {"lapis", 2, 0, 7, -32, 32, true, 0.0f, K::Ore, W::Everywhere},
-        {"lapis", 4, 0, 7, -64, 64, false, 1.0f, K::Ore, W::Everywhere},        {"diamond", 7, 0, 4, -144, 16, true, 0.5f, K::Ore, W::Everywhere},
-        {"diamond", 1, 9, 12, -144, 16, true, 0.7f, K::Ore, W::Everywhere},     {"diamond", 4, 0, 8, -144, 16, true, 1.0f, K::Ore, W::Everywhere},
-        {"emerald", 100, 0, 3, -16, 480, true, 0.0f, K::Ore, W::Windswept},     {"dirt", 7, 0, 33, 0, 160, false, 0.0f, K::Dirt, W::Everywhere},
-        {"gravel", 14, 0, 33, -64, 320, false, 0.0f, K::Gravel, W::Everywhere}, {"granite", 1, 6, 64, 64, 128, false, 0.0f, K::Granite, W::Everywhere},
-        {"granite", 2, 0, 64, 0, 60, false, 0.0f, K::Granite, W::Everywhere},   {"diorite", 1, 6, 64, 64, 128, false, 0.0f, K::Diorite, W::Everywhere},
-        {"diorite", 2, 0, 64, 0, 60, false, 0.0f, K::Diorite, W::Everywhere},   {"andesite", 1, 6, 64, 64, 128, false, 0.0f, K::Andesite, W::Everywhere},
-        {"andesite", 2, 0, 64, 0, 60, false, 0.0f, K::Andesite, W::Everywhere}, {"tuff", 2, 0, 64, -64, 0, false, 0.0f, K::Tuff, W::Everywhere},
-    };
-    // sin(pi * i / size) of every step of every vein, worked out once: the same expression as the loop used to evaluate (std::sin on a float goes through the slow long double
-    // sine on this compiler's runtime, and it was a few percent of making a chunk).
-    oreSines_.resize(ores_.size());
-    for (std::size_t i = 0; i < ores_.size(); ++i) {
-        for (int step = 0; step < ores_[i].size; ++step) {
-            const float t = static_cast<float>(step) / static_cast<float>(ores_[i].size);
-            oreSines_[i].push_back(static_cast<double>(std::sin(kPi * t)));
-        }
-    }
-    oreBlocks_.resize(ores_.size());
-    for (std::size_t i = 0; i < ores_.size(); ++i) {
-        if (ores_[i].kind != Ore::Kind::Ore) continue;
-        const std::string stem = ores_[i].name;
-        oreBlocks_[i].stone = named((stem + "_ore").c_str());
-        oreBlocks_[i].deepslate = named(("deepslate_" + stem + "_ore").c_str());
-        if (registry.isAir(oreBlocks_[i].deepslate)) oreBlocks_[i].deepslate = oreBlocks_[i].stone;
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Ores and blobs
-
-void Underground::placeOres(Context& c, int sourceX, int sourceZ, const OverworldGenerator& generator) const {
-    const std::string_view biome = generator.biomeNameAt(sourceX * 16 + 8, 64, sourceZ * 16 + 8);
-    const bool badlands = biome.find("badlands") != std::string_view::npos;
-    const bool windswept = biome.find("windswept") != std::string_view::npos;
-    for (std::size_t o = 0; o < ores_.size(); ++o) {
-        const Ore& ore = ores_[o];
-        if ((ore.where == Ore::Where::Badlands && !badlands) || (ore.where == Ore::Where::Windswept && !windswept)) continue;
-        VeinRandom chance(mix(mix(static_cast<std::uint64_t>(seed_), static_cast<std::uint64_t>(static_cast<std::int64_t>(sourceX)) * 0x9E3779B1ULL ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(sourceZ)) * 0x85EBCA6BULL), o + 1));
-        const int attempts = ore.rarity > 0 ? (chance.nextInt(ore.rarity) == 0 ? ore.count : 0) : ore.count;
-        for (int attempt = 0; attempt < attempts; ++attempt) {
-            VeinRandom r(mix(chance.next(), static_cast<std::uint64_t>(attempt)));
-            const int ox = sourceX * 16 + r.nextInt(16);
-            const int oz = sourceZ * 16 + r.nextInt(16);
-            // Nearly every vein of a chunk beside this one is nowhere near this chunk, and the first two draws say where it starts: the line of a vein reaches at most size / 8
-            // from there, and a blob at most size / 16 + 0.5 from the line. Those are far fewer draws and no trigonometry for the veins that are not wanted (the draws that
-            // follow are this vein's own, so leaving them out changes nothing else).
-            const double near = ore.size / 8.0 + ore.size / 16.0 + 0.51;
-            if (ox + near < c.minX || ox - near >= c.minX + 16 || oz + near < c.minZ || oz - near >= c.minZ + 16) continue;
-            int oy;
-            if (ore.triangle) {
-                const int span = ore.maxY - ore.minY;
-                const int j = span / 2;
-                oy = ore.minY + r.nextInt(span - j + 1) + r.nextInt(j + 1);
-            } else {
-                oy = ore.minY + r.nextInt(ore.maxY - ore.minY + 1);
-            }
-            // OreFeature.doPlace: a line through the origin, with a blob at every step along it.
-            const float angle = r.nextFloat() * kPi;
-            const float f = static_cast<float>(ore.size) / 8.0f;
-            const double x1 = ox + std::sin(angle) * f, x2 = ox - std::sin(angle) * f;
-            const double z1 = oz + std::cos(angle) * f, z2 = oz - std::cos(angle) * f;
-            const double y1 = oy + r.nextInt(3) - 2, y2 = oy + r.nextInt(3) - 2;
-            // Most veins of the chunks beside this one do not reach it. No blob is further from the line than the largest radius, (2 * size / 16 + 1) / 2, so a vein whose line
-            // (with that much round it) misses the chunk changes nothing here: skip its blobs. (Its random numbers are its own, so nothing else is affected.)
-            const double reach = ore.size / 16.0 + 0.51;
-            if (std::max(x1, x2) + reach < c.minX || std::min(x1, x2) - reach >= c.minX + 16 || std::max(z1, z2) + reach < c.minZ || std::min(z1, z2) - reach >= c.minZ + 16) continue;
-            for (int i = 0; i < ore.size; ++i) {
-                const float t = static_cast<float>(i) / static_cast<float>(ore.size);
-                const double bx = x1 + (x2 - x1) * t, by = y1 + (y2 - y1) * t, bz = z1 + (z2 - z1) * t;
-                const double radius = ((oreSines_[o][static_cast<std::size_t>(i)] + 1.0) * (r.nextDouble() * ore.size / 16.0) + 1.0) / 2.0;
-                const int lx0 = std::max(javaFloor(bx - radius) - c.minX, 0), lx1 = std::min(javaFloor(bx + radius) - c.minX, 15);
-                const int lz0 = std::max(javaFloor(bz - radius) - c.minZ, 0), lz1 = std::min(javaFloor(bz + radius) - c.minZ, 15);
-                const int y0 = std::max(javaFloor(by - radius), kMinY), y1c = std::min(javaFloor(by + radius), kMaxY);
-                for (int lx = lx0; lx <= lx1; ++lx) {
-                    const double dx = (c.minX + lx + 0.5 - bx) / radius;
-                    for (int lz = lz0; lz <= lz1; ++lz) {
-                        const double dz = (c.minZ + lz + 0.5 - bz) / radius;
-                        for (int wy = y0; wy <= y1c; ++wy) {
-                            const double dy = (wy + 0.5 - by) / radius;
-                            if (dx * dx + dy * dy + dz * dz >= 1.0) continue;
-                            Block& cell = c.blocks[Context::index(lx, wy, lz)];
-                            Block put = Block::Air;
-                            const bool inStone = cell == b_.stone || cell == b_.granite || cell == b_.diorite || cell == b_.andesite;
-                            const bool inDeepslate = cell == b_.deepslate;
-                            switch (ore.kind) {
-                                case Ore::Kind::Ore: put = inStone ? oreBlocks_[o].stone : inDeepslate ? oreBlocks_[o].deepslate : Block::Air; break;
-                                case Ore::Kind::Granite: put = inStone ? b_.granite : Block::Air; break;
-                                case Ore::Kind::Diorite: put = inStone ? b_.diorite : Block::Air; break;
-                                case Ore::Kind::Andesite: put = inStone ? b_.andesite : Block::Air; break;
-                                case Ore::Kind::Tuff: put = (inStone || inDeepslate) ? b_.tuff : Block::Air; break;
-                                case Ore::Kind::Dirt: put = (inStone || inDeepslate || cell == b_.tuff) ? b_.dirtBlob : Block::Air; break;
-                                case Ore::Kind::Gravel: put = (inStone || inDeepslate || cell == b_.tuff) ? b_.gravel : Block::Air; break;
-                            }
-                            if (registry_.isAir(put)) continue;
-                            if (ore.discard > 0.0f && r.nextFloat() < ore.discard) {  // next to air: left out (OreFeature.canPlaceOre)
-                                bool touchesAir = false;
-                                static constexpr int kNeighbours[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-                                for (const auto& n : kNeighbours) {
-                                    const int nx = lx + n[0], ny = wy + n[1], nz = lz + n[2];
-                                    if (nx < 0 || nx > 15 || nz < 0 || nz > 15 || ny < kMinY || ny > kMaxY) continue;
-                                    if (registry_.isAir(c.blocks[Context::index(nx, ny, nz)])) touchesAir = true;
-                                }
-                                if (touchesAir) continue;
-                            }
-                            cell = put;
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 void Underground::apply(std::vector<Block>& blocks, int chunkX, int chunkZ, const OverworldGenerator& generator) const {
+    (void)generator;  // (the ores that used to read the biome here are the game's placed features now)
     Context c{blocks, chunkX * 16, chunkZ * 16, {}};
     for (int lx = 0; lx < 16; ++lx) {
         for (int lz = 0; lz < 16; ++lz) {
@@ -538,9 +390,6 @@ void Underground::apply(std::vector<Block>& blocks, int chunkX, int chunkZ, cons
     }
     for (int dz = -8; dz <= 8; ++dz) {  // the carvers of every chunk within eight, as the game replays them
         for (int dx = -8; dx <= 8; ++dx) carve(c, chunkX + dx, chunkZ + dz);
-    }
-    for (int dz = -1; dz <= 1; ++dz) {  // the veins of the chunks beside this one reach into it
-        for (int dx = -1; dx <= 1; ++dx) placeOres(c, chunkX + dx, chunkZ + dz, generator);
     }
 }
 

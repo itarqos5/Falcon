@@ -27,9 +27,17 @@ class BlockRegistry;
 //   * the placement modifiers: count, in_square, heightmap, height_range, offset, rarity_filter, block_predicate_filter,
 //     biome, surface_water_depth_filter, surface_relative_threshold_filter, noise_based_count, noise_threshold_count,
 //     count_on_every_layer, environment_scan, random_chance, randomly_selected;
-//   * the features: trees (every trunk placer and foliage placer the data uses), simple blocks (flowers, grass, saplings),
-//     the selectors, block columns (cactus, sugar cane), block piles (pumpkins, melons), disks (sand, clay, gravel), springs,
-//     bamboo, the huge mushrooms, freeze_top_layer and mangrove root systems.
+//   * the features: trees (the straight, fancy (big oak), dark oak, giant, mega jungle, forking (acacia), bending, cherry,
+//     upwards branching (mangrove) trunk placers and every foliage placer the data uses), simple blocks (flowers, grass,
+//     saplings), the selectors, block columns (cactus, sugar cane, cave vines), block piles (pumpkins, melons), disks (sand,
+//     clay, gravel), springs, bamboo, the huge mushrooms, ores (minecraft:ore and minecraft:scattered_ore, with their
+//     targets, sizes and discard chance), glow lichen (multiface_growth), freeze_top_layer and mangrove root systems.
+//   * the tree decorators: trunk and leave vines, place_on_ground, alter_ground, beehive and cocoa.
+//
+// The ores used to be a pass of this client's own (worldgen/underground.cpp) with a random of its own; they are the game's
+// now, so a seed's ore is the game's ore in the game's places. A dimension whose other features are still this port's own
+// (the Nether's vegetation, world/nether_decoration.cpp) decorates with decorateOnly("minecraft:ore"), which runs the same
+// features with the same seeds.
 //
 // The steps are the game's GenerationStep.Decoration ones; a chunk is decorated with the features of the biomes of the
 // 3 x 3 chunks round it (the game decorates a chunk from the biome set of its neighbourhood and filters each position by
@@ -68,6 +76,11 @@ public:
     // Decorates a freshly generated chunk (before it is shared with other threads). `report` may be null.
     void decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report = nullptr) const;
 
+    // Decorates only the placed features whose configured feature is of `configuredType` ("minecraft:ore"), with the
+    // game's steps, seeds and order: what a dimension whose other features are still this port's own keeps from the
+    // game's data (the Nether's and the End's ores, world/nether_decoration.cpp).
+    void decorateOnly(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::string_view configuredType) const;
+
     // What a biome grows, for the levels of detail (worldgen/lod_trees.hpp): the commonest tree kind (0 none, 1 oak,
     // 2 birch, 3 spruce, 4 acacia, 5 jungle, 6 cherry, 7 dark oak), the kinds in the order the data picks one, and how
     // many trees a chunk. False when the biome grows none (or the data has no tree feature for it).
@@ -84,6 +97,8 @@ public:
 
 private:
     explicit Features(std::unique_ptr<Impl> impl);
+    void decorateFiltered(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report,
+                          const std::string* configuredType) const;
     std::unique_ptr<Impl> impl_;
 };
 

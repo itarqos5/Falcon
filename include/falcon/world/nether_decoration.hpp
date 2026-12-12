@@ -1,21 +1,27 @@
 #pragma once
 
-// What the Nether and the End have on top of their generated terrain: Falcon's own approximation of the game's features for the two dimensions (like world/decoration.hpp is for the
-// Overworld; the game's placed features are not ported). The Nether: glowstone hanging from the ceiling, quartz and gold ore in the rock, magma at the shore of the lava sea, fire and
-// mushrooms on the floor, roots, fungi and vines in the two forests, and columns of basalt in the deltas. The End: the ten obsidian pillars round the main island, two of them in iron
-// cages. Everything is decided from the seed and the chunk, so a chunk looks the same whenever it is made, and each chunk only writes inside itself.
+// What the Nether and the End have on top of their generated terrain. The Nether's ores are the game's own placed features
+// (world/features.hpp: only the minecraft:ore / minecraft:scattered_ore features of the nether biomes, with the game's
+// seeds, so quartz, gold, magma, blackstone, soul sand, gravel and ancient debris are where a seed puts them); the rest is
+// Falcon's own approximation of the game's features for the two dimensions (like world/decoration.hpp is for the Overworld).
+// The Nether: glowstone hanging from the ceiling, fire and mushrooms on the floor, roots, fungi and vines in the two forests,
+// and columns of basalt in the deltas. The End: the ten obsidian pillars round the main island, two of them in iron cages.
+// Everything is decided from the seed and the chunk, so a chunk looks the same whenever it is made, and each chunk only
+// writes inside itself.
 //
 // The dimensions' structures go on last, as the Overworld's do (world/structures.hpp): the nether fortress on its grid in the Nether, the
 // end city and its ship in the End, each one placed by the game's own structure_set and biomes.
 
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
+#include "falcon/world/features.hpp"
 #include "falcon/world/structures.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace falcon {
@@ -36,7 +42,7 @@ public:
 
 private:
     struct Blocks {
-        Block air, netherrack, glowstone, quartzOre, goldOre, magma, fire, soulFire, brownMushroom, redMushroom, crimsonRoots, warpedRoots, crimsonFungus, warpedFungus, sprouts, crimsonStem,
+        Block air, netherrack, glowstone, fire, soulFire, brownMushroom, redMushroom, crimsonRoots, warpedRoots, crimsonFungus, warpedFungus, sprouts, crimsonStem,
             warpedStem, wartBlock, warpedWartBlock, shroomlight, weepingVines, twistingVines, basalt, crimsonNylium, warpedNylium, soulSand, soulSoil, lava, obsidian, bedrock, ironBars, endStone,
             chorusPlant, chorusFlower;
     };
@@ -46,6 +52,7 @@ private:
     int dimension_;
     Blocks b_{};
     std::array<EndSpike, 10> spikes_{};
+    std::shared_ptr<const Features> features_;  // the Nether's own placed features (its ores), read from the game's data
     Structures structures_;  // the dimension's own buildings (the fortress, the end city), placed after its features
 };
 

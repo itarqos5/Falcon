@@ -8,6 +8,7 @@
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/features.hpp"
 #include "falcon/worldgen/random.hpp"
+#include "falcon/worldgen/java_math.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -52,13 +53,25 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------------------------
+// The vertical extent of a dimension's generator (NoiseSettings.minY / height): the Overworld's -64..320, the
+// Nether's and the End's 0..128. A height provider's anchors ("above_bottom", "below_top") and the height_match rule
+// test are resolved against it when the data is read, so the same JSON gives the game's numbers in every dimension.
+struct HeightBounds {
+    int minY = kMinY;
+    int height = kWorldHeight;
+};
+inline constexpr HeightBounds kOverworldBounds{};
+
+// ---------------------------------------------------------------------------------------------------------------
 // A number provider (IntProvider) and a height provider (HeightProvider). Anchors ("above_bottom", "below_top") are
-// resolved to block heights when the data is read: the world is always -64..319 here.
+// resolved to block heights when the data is read.
 struct IntProvider {
     enum class Kind : std::uint8_t { Constant, Uniform, Weighted, Clamped, BiasedToBottom, Trapezoid };
+    // A weighted list's entries are providers (WeightedListInt holds IntProviders): the data writes a plain number for a
+    // constant one and a whole provider for the cave vines' heights.
     Kind kind = Kind::Constant;
     int min = 0, max = 0, plateau = 0;
-    std::vector<std::pair<int, int>> weighted;  // (value, weight)
+    std::vector<std::pair<std::shared_ptr<const IntProvider>, int>> weighted;  // (provider, weight)
     [[nodiscard]] int sample(DecorationRandom& random) const;
     // The average, for the LODs (a feature's "how many a chunk").
     [[nodiscard]] double mean() const;
@@ -75,11 +88,14 @@ struct HeightProvider {
 // A block predicate (BlockPredicate) and a placement modifier (PlacementModifier), as the data names them.
 struct BlockPredicate {
     enum class Kind : std::uint8_t {
-        WouldSurvive, MatchingBlockTag, MatchingBlocks, MatchingFluids, AllOf, AnyOf, Not, Solid, HasSturdyFace, Unsupported
+        WouldSurvive, MatchingBlockTag, MatchingBlocks, MatchingFluids, AllOf, AnyOf, Not, Solid, HasSturdyFace, HeightMatch, Replaceable,
+        InsideWorldBounds, AlwaysTrue, Unsupported
     };
     Kind kind = Kind::Unsupported;
     int dx = 0, dy = 0, dz = 0;
     int direction = 0;           // has_sturdy_face: 0 up, 1 down
+    int heightMin = -1000000;    // height_match: the block's y (absolute)
+    int heightMax = 1000000;
     Block state = Block::Air;    // would_survive
     std::string tag;             // matching_block_tag
     std::vector<Block> blocks;   // matching_blocks
@@ -102,6 +118,7 @@ struct Modifier {
     double noiseLevel = 0.0, noiseFactor = 0.0, noiseOffset = 0.0;
     int belowNoise = 0, aboveNoise = 0, noiseToCountRatio = 0;
     BlockPredicate predicate;
+    BlockPredicate allowed;             // environment_scan: the allowed_search_condition (always true when the data omits it)
     int direction = 0;                 // environment_scan: 0 up, 1 down
     int maxSteps = 0;
     std::vector<Modifier> selected;    // randomly_selected
@@ -197,6 +214,7 @@ struct Features::Impl {
     std::shared_ptr<const BlockSupport> support;
     std::shared_ptr<const BlockTags> tags;
     std::filesystem::path dataRoot;
+    features::HeightBounds bounds{};   // the dimension's min y and height (NoiseSettings)
 
     [[nodiscard]] const features::ConfiguredFeature& configuredOf(const features::PlacedFeature& feature) const {
         return configured[static_cast<std::size_t>(feature.configured)];
@@ -229,6 +247,9 @@ struct Context {
     const BlockSupport& support;     // BlockBehaviour.canSurvive (the would_survive predicate)
     const BlockTags& tags;
     const Features::Impl& features;
+    // The vertical extent of the dimension being decorated ("above_bottom" anchors and height_match were resolved with
+    // the same bounds when the table was read; the scan and the feature itself read it for the world's edge).
+    HeightBounds bounds{};
     // The placed feature being placed (the biome filter asks whether the biome there grows it).
     const PlacedFeature* placed = nullptr;
     std::int32_t placedIndex = -1;
@@ -256,7 +277,7 @@ struct Context {
 [[nodiscard]] BlockPredicate parsePredicate(const nlohmann::json& j);
 void resolvePredicateStates(BlockPredicate& predicate, const BlockRegistry& registry);
 [[nodiscard]] bool testPredicate(const BlockPredicate& predicate, Context& context, int x, int y, int z);
-[[nodiscard]] Modifier parseModifier(const nlohmann::json& j);
+[[nodiscard]] Modifier parseModifier(const nlohmann::json& j, const HeightBounds& bounds = kOverworldBounds);
 // `entry` is a placed-feature form (an id, or {feature, placement}) seen inside a selector, placed from (x, y, z).
 [[nodiscard]] bool placeInline(Context& context, const nlohmann::json& entry, int x, int y, int z);
 // A configured feature as JSON (an id, or the feature itself).

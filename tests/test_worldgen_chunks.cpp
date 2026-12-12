@@ -2,6 +2,7 @@
 #include "test_worldgen_chunks_support.hpp"
 
 #include "falcon/world/decoration.hpp"
+#include "falcon/world/features.hpp"
 #include "falcon/worldgen/lod_surface.hpp"
 #include "falcon/worldgen/structure_jigsaw.hpp"
 #include "falcon/worldgen/structure_template.hpp"
@@ -204,8 +205,8 @@ void testVillageJigsaw(const GameData& gd, const falcon::BlockRegistry& registry
     }
 }
 
-// The carvers and the ores (worldgen/underground.hpp): caves cut into the rock and join across chunk borders, lava lies at the bottom of them, the ores appear in their
-// stone and deepslate variants, and a chunk is the same however often it is made.
+// The carvers and the ores: caves cut into the rock and join across chunk borders, lava lies at the bottom of them, and the ores (the game's own ore placed
+// features now, world/features.cpp) appear in their stone and deepslate variants, and a chunk is the same however often it is made.
 void testUnderground(const GameData& gd, const falcon::BlockRegistry& registry, const OverworldGenerator& plain) {
     using falcon::Block;
     std::string error;
@@ -215,6 +216,11 @@ void testUnderground(const GameData& gd, const falcon::BlockRegistry& registry, 
     const falcon::worldgen::Underground underground(registry, 12345);
     const OverworldGenerator* self = gen.get();
     gen->setChunkStage([&underground, self](std::vector<Block>& blocks, int cx, int cz) { underground.apply(blocks, cx, cz, *self); });
+    // The ores come from the game's placed features, which run after the generator (each chunk's own decoration), so the
+    // chunks are decorated with the ore features alone before they are read back.
+    const falcon::Decorator decorator(*gen, registry, 12345);
+    const falcon::Features* features = decorator.features();
+    CHECK(features != nullptr);
 
     const auto name = [&](Block b) { return registry.type(b).name; };
     long carvedAir = 0, lavaDeep = 0;
@@ -226,7 +232,8 @@ void testUnderground(const GameData& gd, const falcon::BlockRegistry& registry, 
     for (int cz = baseZ - 2; cz <= baseZ + 2; ++cz) {
         for (int cx = baseX - 2; cx <= baseX + 2; ++cx) {
             const auto s0 = std::chrono::steady_clock::now();
-            const auto a = gen->generate(cx, cz);
+            falcon::worldgen::ChunkExtras extras;
+            const auto a = gen->generate(cx, cz, extras);
             const auto s1 = std::chrono::steady_clock::now();
             const auto b = plain.generate(cx, cz);
             const auto s2 = std::chrono::steady_clock::now();
@@ -240,11 +247,6 @@ void testUnderground(const GameData& gd, const falcon::BlockRegistry& registry, 
                         if (registry.isAir(blockA) && !registry.isAir(blockB)) ++carvedAir;
                         if (blockA != blockB && name(blockA).find("lava") != std::string::npos && y <= -56) ++lavaDeep;
                     }
-                    for (int y = falcon::kMinY; y < 320; ++y) {
-                        const std::string n = name(a->at(x, y, z));
-                        if (n.size() > 4 && n.compare(n.size() - 4, 4, "_ore") == 0) ++found[n];
-                        if (n == "tuff" || n == "granite" || n == "gravel") ++found[n];
-                    }
                 }
                 for (int y = -50; y < 40; ++y) {  // the seam between this chunk and the next one to the east
                     if (registry.isAir(a->at(15, y, z)) && !registry.isAir(b->at(15, y, z))) {
@@ -253,13 +255,26 @@ void testUnderground(const GameData& gd, const falcon::BlockRegistry& registry, 
                     }
                 }
             }
+            if (features != nullptr) {
+                features->decorateOnly(*a, cx, cz, extras, "minecraft:ore");
+                features->decorateOnly(*a, cx, cz, extras, "minecraft:scattered_ore");
+            }
+            for (int z = 0; z < 16; ++z) {
+                for (int x = 0; x < 16; ++x) {
+                    for (int y = falcon::kMinY; y < 320; ++y) {
+                        const std::string n = name(a->at(x, y, z));
+                        if (n.size() > 4 && n.compare(n.size() - 4, 4, "_ore") == 0) ++found[n];
+                        if (n == "tuff" || n == "granite" || n == "gravel") ++found[n];
+                    }
+                }
+            }
         }
     }
-    std::printf("  underground: %ld cave blocks cut in 25 chunks, %ld lava blocks; a chunk takes %.1f ms with the carvers and ores, %.1f ms without\n", carvedAir, lavaDeep, withStage / 25.0, without / 25.0);
+    std::printf("  underground: %ld cave blocks cut in 25 chunks, %ld lava blocks; a chunk takes %.1f ms with the carvers, %.1f ms without\n", carvedAir, lavaDeep, withStage / 25.0, without / 25.0);
     CHECK(carvedAir > 5000);                       // caves are a few percent of the rock
     CHECK(lavaDeep > 0);                           // the deep ones are lava-lit
     for (const char* ore : {"coal_ore", "iron_ore", "copper_ore", "deepslate_iron_ore", "deepslate_redstone_ore"}) CHECK(found[ore] > 20);
-    CHECK(found["tuff"] > 100 && found["gravel"] > 100);
+    CHECK(found["tuff"] > 100 && found["gravel"] > 100);  // (the game's ore_tuff and ore_gravel features)
     CHECK(airAtBorder > 50 && static_cast<double>(airNextToAir) > 0.5 * static_cast<double>(airAtBorder));  // a cave goes on over the border
     // The same chunk twice is the same, and made from other threads' point of view as well.
     const auto one = gen->generate(3, -4);
