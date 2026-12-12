@@ -131,16 +131,15 @@ IntProvider parseIntProvider(const nlohmann::json& j) {
         out.min = intOf(j, "min_inclusive", 0);
         out.max = intOf(j, "max_inclusive", out.min);
         const auto source = j.find("source");
-        // A clamped provider's own distribution is remembered as a single-entry weighted list (the value clamped to the
-        // range; a nested provider is rare in this data).
-        if (source != j.end() && source->is_object()) {
-            const IntProvider inner = parseIntProvider(*source);
-            if (inner.kind == IntProvider::Kind::Constant) {
-                IntProvider constant;
-                constant.min = constant.max = std::clamp(inner.min, out.min, out.max);
-                out.weighted.emplace_back(std::make_shared<const IntProvider>(constant), 1);
-            }
-        }
+        // The provider it clamps keeps its own distribution: large_dripstone's column_radius is a uniform 3..19 clamped
+        // to 3..16, and clamping each draw is not the same as clamping the range.
+        out.source = source == j.end() ? nullptr : std::make_shared<const IntProvider>(parseIntProvider(*source));
+    } else if (type == "minecraft:clamped_normal") {
+        out.kind = IntProvider::Kind::ClampedNormal;
+        out.min = intOf(j, "min_inclusive", 0);
+        out.max = intOf(j, "max_inclusive", out.min);
+        out.normalMean = floatOf(j, "mean", 0.0f);
+        out.normalDeviation = floatOf(j, "deviation", 1.0f);
     } else if (type == "minecraft:weighted_list") {
         out.kind = IntProvider::Kind::Weighted;
         const auto distribution = j.find("distribution");
@@ -295,7 +294,7 @@ BlockPredicate parsePredicate(const nlohmann::json& j) {
         // the same answer for every target this data writes.
         out.kind = BlockPredicate::Kind::MatchingBlocks;
         out.tag = j.value("block", std::string());
-    } else if (type == "minecraft:always_true") {
+    } else if (type == "minecraft:always_true" || type == "minecraft:true") {
         out.kind = BlockPredicate::Kind::AlwaysTrue;
     } else if (type == "minecraft:matching_fluids" || type == "minecraft:fluid_match") {
         out.kind = BlockPredicate::Kind::MatchingFluids;
@@ -471,6 +470,14 @@ Modifier parseModifier(const nlohmann::json& j, const HeightBounds& bounds) {
         }
     } else if (type == "minecraft:fixed_placement") {
         out.kind = Modifier::Kind::FixedPlacement;
+        // FixedPlacement: absolute positions the feature is placed at (the data puts this modifier first; the modifiers
+        // after it run from each of them, which is how the_end's end_platform lands at 100,49,0).
+        const auto positions = j.find("positions");
+        if (positions != j.end() && positions->is_array()) {
+            for (const auto& entry : *positions) {
+                if (entry.is_array() && entry.size() == 3) out.positions.push_back({entry[0].get<int>(), entry[1].get<int>(), entry[2].get<int>()});
+            }
+        }
     } else {
         out.kind = Modifier::Kind::Unsupported;
     }
@@ -506,6 +513,27 @@ double DecorationRandom::nextDouble() {
     return static_cast<double>((static_cast<std::uint64_t>(a) << 27) + static_cast<std::uint64_t>(b)) * 1.1102230246251565E-16;
 }
 
+// MarsagliaPolarGaussian.nextGaussian: a spare number is kept, and the polar loop redraws while the point is outside
+// the unit circle (or exactly the origin).
+double DecorationRandom::nextGaussian() {
+    if (haveNextGaussian_) {
+        haveNextGaussian_ = false;
+        return nextNextGaussian_;
+    }
+    double x;
+    double y;
+    double r;
+    do {
+        x = 2.0 * nextDouble() - 1.0;
+        y = 2.0 * nextDouble() - 1.0;
+        r = x * x + y * y;
+    } while (r >= 1.0 || r == 0.0);
+    const double f = std::sqrt(-2.0 * std::log(r) / r);
+    nextNextGaussian_ = y * f;
+    haveNextGaussian_ = true;
+    return x * f;
+}
+
 std::int64_t DecorationRandom::setDecorationSeed(std::int64_t levelSeed, int minBlockX, int minBlockZ) {
     setSeed(levelSeed);
     const std::int64_t i = nextLong() | 1L;
@@ -537,8 +565,13 @@ int IntProvider::sample(DecorationRandom& random) const {
                 return min + betweenInclusive(random, 0, high) + betweenInclusive(random, 0, low);
             }
         case Kind::Clamped: {
-            if (weighted.empty()) return min;
-            return std::clamp(weighted[0].first->sample(random), min, max);
+            if (!source) return min;
+            return std::clamp(source->sample(random), min, max);
+        }
+        case Kind::ClampedNormal: {
+            // ClampedNormalInt.sample: Mth.clamp(Mth.normal(random, mean, deviation), min, max), then cast to int.
+            const float n = normalMean + static_cast<float>(random.nextGaussian()) * normalDeviation;
+            return static_cast<int>(std::clamp(n, static_cast<float>(min), static_cast<float>(max)));
         }
         case Kind::Weighted: {
             if (weighted.empty()) return 0;
@@ -566,9 +599,10 @@ double IntProvider::mean() const {
         }
         case Kind::Trapezoid: return 0.5 * static_cast<double>(min + max);
         case Kind::Clamped: {
-            if (weighted.empty()) return static_cast<double>(min);
-            return std::clamp(weighted[0].first->mean(), static_cast<double>(min), static_cast<double>(max));
+            if (!source) return static_cast<double>(min);
+            return std::clamp(source->mean(), static_cast<double>(min), static_cast<double>(max));
         }
+        case Kind::ClampedNormal: return std::clamp(static_cast<double>(normalMean), static_cast<double>(min), static_cast<double>(max));
         case Kind::Weighted: {
             double total = 0.0, sum = 0.0;
             for (const auto& entry : weighted) {
@@ -594,6 +628,58 @@ int HeightProvider::sample(DecorationRandom& random) const {
         }
     }
     return 0;
+}
+
+// FloatProviders (26.3): a constant, a uniform [min, max) drawn as Mth.randomBetween, a clamped normal
+// (ClampedNormalFloat: Mth.clamp(Mth.normal(random, mean, deviation), min, max)), and a trapezoid.
+FloatProvider parseFloatProvider(const nlohmann::json& j) {
+    FloatProvider out;
+    if (j.is_number()) {
+        out.kind = FloatProvider::Kind::Constant;
+        out.value = j.get<float>();
+        return out;
+    }
+    if (!j.is_object()) return out;
+    const std::string type = j.value("type", std::string());
+    if (type == "minecraft:uniform") {
+        out.kind = FloatProvider::Kind::Uniform;
+        out.min = floatOf(j, "min_inclusive", 0.0f);
+        out.max = floatOf(j, "max_exclusive", floatOf(j, "max_inclusive", out.min));
+    } else if (type == "minecraft:clamped_normal") {
+        out.kind = FloatProvider::Kind::ClampedNormal;
+        out.min = floatOf(j, "min", 0.0f);
+        out.max = floatOf(j, "max", 1.0f);
+        out.mean = floatOf(j, "mean", 0.0f);
+        out.deviation = floatOf(j, "deviation", 1.0f);
+    } else if (type == "minecraft:trapezoid") {
+        out.kind = FloatProvider::Kind::Trapezoid;
+        out.min = floatOf(j, "min", 0.0f);
+        out.max = floatOf(j, "max", 1.0f);
+        out.plateau = floatOf(j, "plateau", 0.0f);
+    } else if (type == "minecraft:constant" || type.empty()) {
+        out.kind = FloatProvider::Kind::Constant;
+        out.value = floatOf(j, "value", 0.0f);
+    }
+    return out;
+}
+
+float FloatProvider::sample(DecorationRandom& random) const {
+    switch (kind) {
+        case Kind::Constant: return value;
+        case Kind::Uniform: return random.nextFloat() * (max - min) + min;  // Mth.randomBetween
+        case Kind::ClampedNormal: {
+            const float n = mean + static_cast<float>(random.nextGaussian()) * deviation;  // Mth.normal
+            return std::clamp(n, min, max);
+        }
+        case Kind::Trapezoid: {
+            // TrapezoidFloat.sample
+            const float span = max - min;
+            const float middle = (span - plateau) / 2.0f;
+            const float side = span - middle;
+            return min + random.nextFloat() * side + random.nextFloat() * middle;
+        }
+    }
+    return 0.0f;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -862,6 +948,9 @@ void emit(Context& context, const Modifier& modifier, Pos pos, std::vector<Pos>&
             break;
         }
         case Modifier::Kind::FixedPlacement:
+            // FixedPlacement.getPositions: the configuration's positions replace the one the pass started from.
+            for (const auto& p : modifier.positions) out.push_back({p[0], p[1], p[2]});
+            break;
         case Modifier::Kind::Unsupported:
             break;
         case Modifier::Kind::RandomlySelected:
@@ -974,7 +1063,9 @@ bool configuredTypeSupported(const std::string& type) {
         "minecraft:random_boolean_selector", "minecraft:sequence", "minecraft:simple_block", "minecraft:block_column", "minecraft:block_pile",
         "minecraft:block_blob", "minecraft:disk", "minecraft:freeze_top_layer", "minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom",
         "minecraft:bamboo", "minecraft:spring_feature", "minecraft:root_system", "minecraft:no_op", "minecraft:ore", "minecraft:scattered_ore",
-        "minecraft:multiface_growth"};
+        "minecraft:multiface_growth", "minecraft:speleothem_cluster", "minecraft:speleothem", "minecraft:vegetation_patch",
+        "minecraft:waterlogged_vegetation_patch", "minecraft:chorus_plant", "minecraft:end_platform", "minecraft:end_gateway",
+        "minecraft:end_spike", "minecraft:monster_room", "minecraft:lake", "minecraft:geode"};
     return kDone.count(type) != 0;
 }
 

@@ -102,7 +102,8 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         {"jungle_pyramid", "jungle_temples", kSurface, 9},
         {"trail_ruins", "trail_ruins", kSurface, 12},
         {"mineshaft", "mineshafts", kUnderground, 10},
-        {"monster_room", "monster_room", kUnderground, 6},
+        // (a monster room is not a structure in 26.3: it is the monster_room feature, placed ten times a chunk; it lives in
+        // world/feature_kinds.cpp now, so there is no grid here for it)
         {"shipwreck", "shipwrecks", kSeaFloor, 12},
         {"shipwreck_beached", "shipwrecks", kBeach, 12},
         {"monument", "ocean_monuments", kSeaFloor, 30},
@@ -139,7 +140,6 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             if (name == "trail_ruins") return self.trailRuins(at);
             if (name.rfind("abandoned_camp", 0) == 0) return self.abandonedCamp(at);
             if (name == "mineshaft") return self.mineshaft(at);
-            if (name == "monster_room") return self.monsterRoom(at);
             if (name == "monument") return self.monument(at);
             if (name.rfind("shipwreck", 0) == 0) return self.shipwreck(at, name == "shipwreck_beached");
             if (name.rfind("ocean_ruin", 0) == 0) return self.oceanRuin(at, name == "ocean_ruin_warm");
@@ -175,9 +175,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         kind.allowed.assign(generator_.biomes().size(), false);
         // Where it may stand: the game's own structure file names the biomes (or, more often, a tag of biomes).
         const std::filesystem::path biomeTags = root_ / "data" / "minecraft" / "tags" / "worldgen" / "biome";
-        if (std::string(name) == "monster_room") {
-            kind.allowed.assign(generator_.biomes().size(), true);  // (a dungeon is a feature of nearly every biome, and has no file of its own here)
-        } else if (std::string(name) == "desert_well") {
+        if (std::string(name) == "desert_well") {
             // A well is a feature of the deserts in 26.3, not a structure, so there is no file to name its biomes and the list of
             // the game's own desert biomes is spelled out here (the badlands tag holds the rest of them).
             kind.biomes.push_back("minecraft:desert");
@@ -189,7 +187,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             const auto id = generator_.biomes().find(biome);
             if (id != worldgen::kNoBiome) kind.allowed[id] = true;
         }
-        if (kind.biomes.empty() && std::string(name) != "monster_room") {
+        if (kind.biomes.empty()) {
             falcon::log::line("the biomes of %s cannot be read; it will not be placed\n", name);
             return;
         }
@@ -203,14 +201,13 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         for (const char* camp : kCamps) add(camp, "abandoned_camp", kSurface, 8);
     }
 
-    // Each set's grid. Two of the things drawn here are features of the game rather than structures, so they have no file to read:
-    // a dungeon (ten tries a chunk in the game, of which the feature itself takes a share) and a desert well (which the game used
-    // to place as a structure on a 32-block grid in the deserts, and is placed that way here). Their rates are this client's own.
+    // Each set's grid. A desert well is a feature of the game rather than a structure, so it has no file to read: the game used
+    // to place it as a structure on a 32-block grid in the deserts, and it is placed that way here. Its rate is this client's own.
     for (auto it = groups_.begin(); it != groups_.end();) {
-        if (it->set == "monster_room" || it->set == "desert_wells") {
-            it->spacing = it->set == "monster_room" ? 1 : 32;
-            it->separation = it->set == "monster_room" ? 0 : 8;
-            it->frequency = it->set == "monster_room" ? 0.012f : 1.0f;
+        if (it->set == "desert_wells") {
+            it->spacing = 32;
+            it->separation = 8;
+            it->frequency = 1.0f;
             ++it;
             continue;
         }

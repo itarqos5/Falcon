@@ -657,43 +657,6 @@ void Structures::mineshaft(Placer& at) const {
     }
 }
 
-// A monster room (the game's dungeon: a room of cobblestone and mossy cobblestone cut out of the stone, a spawner in the middle and
-// a chest or two in the corners). The spawner here is the block and nothing more: it does not spawn anything yet.
-void Structures::monsterRoom(Placer& at) const {
-    const Block cobble = named(registry_, "cobblestone");
-    const Block mossy = named(registry_, "mossy_cobblestone");
-    const Block spawner = named(registry_, "spawner");
-    const Block chest = named(registry_, "chest");
-    const Block cobweb = named(registry_, "cobweb");
-    if (registry_.isAir(cobble)) return;
-    const int y = at.oy;
-    const int half = 2 + at.nextInt(2);  // (a room of 5 to 7 blocks across, as the game's dungeons vary)
-    for (int z = -half; z <= half; ++z) {
-        for (int x = -half; x <= half; ++x) {
-            const bool edge = std::abs(x) == half || std::abs(z) == half;
-            const Block wall = at.chance(0.35f) && !registry_.isAir(mossy) ? mossy : cobble;
-            if (edge) {
-                for (int dy = 0; dy <= 3; ++dy) {
-                    if (at.chance(0.08f)) continue;  // (a way in, where the stone fell)
-                    at.put(x, y + dy, z, wall);
-                }
-            } else {
-                at.put(x, y, z, wall);
-                at.put(x, y + 3, z, wall);
-                at.hollow(x, y + 1, z, x, y + 2, z);
-            }
-        }
-    }
-    if (!registry_.isAir(spawner)) at.put(0, y + 1, 0, spawner);
-    if (!registry_.isAir(chest)) {
-        at.put(half - 1, y + 1, half - 1, chest);
-        if (at.chance(0.5f)) at.put(-half + 1, y + 1, -half + 1, chest);
-    }
-    if (!registry_.isAir(cobweb)) {
-        for (int i = 0; i < 3; ++i) at.put(-half + 1 + at.nextInt(2 * half - 2), y + 2, -half + 1 + at.nextInt(2 * half - 2), cobweb);
-    }
-}
-
 // An ocean monument (the game's is a hall of prismarine fifty-eight blocks square with three tiers of wings and a room of gold in
 // the middle): a prismarine keep with sea lanterns in its walls and a room of gold at its heart. Guardians are not in yet.
 void Structures::monument(Placer& at) const {

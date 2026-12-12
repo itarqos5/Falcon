@@ -1,6 +1,7 @@
 #include "falcon/world/nether_decoration.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/worldgen/random.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -70,11 +71,18 @@ struct Canvas {
 }  // namespace
 
 std::array<EndSpike, 10> endSpikes(std::int64_t seed) {
-    // EndSpikeFeature.SpikeCacheLoader: ten pillars on a circle of 42 blocks, taller and wider in turn, in an order that the seed shuffles.
+    // EndSpikeFeature.getSpikesForLevel: RandomSource.createThreadLocalInstance(seed).nextLong() & 65535 is the cache key,
+    // and SpikeCacheLoader.load builds the ten pillars from a LegacyRandomSource with that key: Util.toShuffledList of
+    // 0..9 (a Fisher-Yates from the end), then ten centres on a circle of 42 blocks, taller and wider in turn.
+    worldgen::LegacyRandomSource keySource(seed);
+    const std::int64_t key = keySource.nextLong() & 65535;
+    worldgen::LegacyRandomSource random(key);
     std::array<int, 10> order{};
     std::iota(order.begin(), order.end(), 0);
-    Rng rng{static_cast<std::uint64_t>(seed) ^ 0xE4D5F0A1ULL};
-    for (int i = 9; i > 0; --i) std::swap(order[static_cast<std::size_t>(i)], order[static_cast<std::size_t>(rng.below(i + 1))]);
+    for (int i = 10; i > 1; --i) {
+        const int j = random.nextInt(i);
+        std::swap(order[static_cast<std::size_t>(i - 1)], order[static_cast<std::size_t>(j)]);
+    }
     std::array<EndSpike, 10> spikes{};
     for (int i = 0; i < 10; ++i) {
         const double angle = 2.0 * (-3.14159265358979323846 + 3.14159265358979323846 / 10.0 * i);
@@ -129,19 +137,29 @@ NetherDecorator::NetherDecorator(const worldgen::OverworldGenerator& generator, 
     b_.chorusPlant = find("chorus_plant");
     b_.chorusFlower = find("chorus_flower");
     spikes_ = endSpikes(seed);
-    if (dimension_ == 1) {
-        // The Nether's ores are the game's: its own placed features over its own biomes, with the game's decoration seeds
-        // (world/features.hpp). A dimension without them keeps this file's approximation for everything else.
+    // The game's placed features for the dimensions whose terrain is the game's: the Nether's ores, and the End's pillars,
+    // exit platform, gateways and chorus plants (world/features.hpp). A dimension without them keeps this file's own
+    // decoration for everything else.
+    {
         std::string error;
         features_ = Features::load(generator_, registry_, dataRoot, error);
-        if (!features_) log::line("the Nether's ores cannot be read (%s): its rock has the ores this file places by hand\n", error.c_str());
+        if (!features_) {
+            log::line("the %s's placed features cannot be read (%s): its decoration is this file's own\n", dimension_ == 2 ? "End" : "Nether", error.c_str());
+        }
     }
 }
 
 void NetherDecorator::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras) const {
     if (dimension_ == 2) {
-        (void)extras;
-        // ---- the End: the pillars that reach into this chunk ----
+        // ---- the End: the game's placed features over the game's own island terrain ----
+        // the_end lists end_spike and end_platform, end_highlands end_gateway_return and chorus_plant. The terrain under
+        // them is the game's (the End's noise settings), so there is nothing left to build by hand here.
+        if (features_) {
+            features_->decorate(chunk, chunkX, chunkZ, extras);
+            structures_.decorate(chunk, chunkX, chunkZ);  // (the end cities of this chunk)
+            return;
+        }
+        // (no feature data: the pillars and a stand-in chorus, as this file drew them before)
         const int x0 = chunkX * 16, z0 = chunkZ * 16;
         bool any = false;
         for (const EndSpike& s : spikes_) {

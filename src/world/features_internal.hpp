@@ -35,13 +35,20 @@ namespace features {
 class DecorationRandom {
 public:
     explicit DecorationRandom(std::int64_t uniqueSeed) : source_(uniqueSeed) {}
-    void setSeed(std::int64_t seed) { source_.setSeed(seed); }
+    // (a new seed also drops a spare gaussian: LegacyRandomSource.setSeed resets its MarsagliaPolarGaussian)
+    void setSeed(std::int64_t seed) {
+        source_.setSeed(seed);
+        haveNextGaussian_ = false;
+    }
     [[nodiscard]] std::int32_t nextInt();
     [[nodiscard]] std::int32_t nextInt(std::int32_t bound);
     [[nodiscard]] std::int64_t nextLong() { return source_.nextLong(); }
     [[nodiscard]] bool nextBoolean();
     [[nodiscard]] float nextFloat();
     [[nodiscard]] double nextDouble();
+    // LegacyRandomSource.nextGaussian (its MarsagliaPolarGaussian, over this source's nextDouble): the one feature that
+    // draws a normal number, the dripstone cluster's wetness/density and offset providers, goes through it.
+    [[nodiscard]] double nextGaussian();
     // The chunk's seed (WorldgenRandom.setDecorationSeed).
     [[nodiscard]] std::int64_t setDecorationSeed(std::int64_t levelSeed, int minBlockX, int minBlockZ);
     // One placed feature's seed (WorldgenRandom.setFeatureSeed: decorationSeed + index + 10000 * step).
@@ -50,6 +57,8 @@ public:
 private:
     [[nodiscard]] std::int32_t next(int bits);
     worldgen::XoroshiroRandomSource source_;
+    double nextNextGaussian_ = 0.0;
+    bool haveNextGaussian_ = false;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -66,16 +75,31 @@ inline constexpr HeightBounds kOverworldBounds{};
 // A number provider (IntProvider) and a height provider (HeightProvider). Anchors ("above_bottom", "below_top") are
 // resolved to block heights when the data is read.
 struct IntProvider {
-    enum class Kind : std::uint8_t { Constant, Uniform, Weighted, Clamped, BiasedToBottom, Trapezoid };
+    enum class Kind : std::uint8_t { Constant, Uniform, Weighted, Clamped, BiasedToBottom, Trapezoid, ClampedNormal };
     // A weighted list's entries are providers (WeightedListInt holds IntProviders): the data writes a plain number for a
     // constant one and a whole provider for the cave vines' heights.
     Kind kind = Kind::Constant;
     int min = 0, max = 0, plateau = 0;
+    float normalMean = 0.0f, normalDeviation = 1.0f;  // clamped_normal
+    // A clamped provider keeps its own distribution: the dripstone's large column radius is a uniform 3..19 clamped to
+    // 3..16, so the clamp cannot be folded into a constant.
+    std::shared_ptr<const IntProvider> source;
     std::vector<std::pair<std::shared_ptr<const IntProvider>, int>> weighted;  // (provider, weight)
     [[nodiscard]] int sample(DecorationRandom& random) const;
     // The average, for the LODs (a feature's "how many a chunk").
     [[nodiscard]] double mean() const;
 };
+
+// A float provider (FloatProvider): the dripstone cluster's density and wetness, and the large dripstone's height
+// scale and wind speed.
+struct FloatProvider {
+    enum class Kind : std::uint8_t { Constant, Uniform, ClampedNormal, Trapezoid };
+    Kind kind = Kind::Constant;
+    float value = 0.0f;
+    float min = 0.0f, max = 0.0f, mean = 0.0f, deviation = 1.0f, plateau = 0.0f;
+    [[nodiscard]] float sample(DecorationRandom& random) const;
+};
+[[nodiscard]] FloatProvider parseFloatProvider(const nlohmann::json& j);
 
 struct HeightProvider {
     enum class Kind : std::uint8_t { Constant, Uniform, Trapezoid, VeryBiasedToBottom };
@@ -121,6 +145,7 @@ struct Modifier {
     BlockPredicate allowed;             // environment_scan: the allowed_search_condition (always true when the data omits it)
     int direction = 0;                 // environment_scan: 0 up, 1 down
     int maxSteps = 0;
+    std::vector<std::array<int, 3>> positions;  // fixed_placement: the positions it emits (the End's platform)
     std::vector<Modifier> selected;    // randomly_selected
 };
 
