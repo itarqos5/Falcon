@@ -153,6 +153,65 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 tickUsingItem();
                 player_.usingItem = usingItem_;
                 player_.gliderEquipped = gliderUsable();
+                // What the worn armour adds to the body this tick. The data files are only opened when something worn is enchanted; the
+                // attributes are put back to what they were without one every tick, so taking a piece off takes its effect away.
+                ItemStack& feet = inventory_.item(Inventory::kFeet);
+                ItemStack& legs = inventory_.item(Inventory::kLegs);
+                const bool wornEnchanted = !feet.enchantments.empty() || !legs.enchantments.empty() ||
+                                           !inventory_.item(Inventory::kChest).enchantments.empty() || !inventory_.item(Inventory::kHead).enchantments.empty();
+                const EnchantmentRegistry* wornRegistry = wornEnchanted ? enchantments() : nullptr;
+                const auto wornAttribute = [wornRegistry](const ItemStack& piece, const char* name, float base) {
+                    return wornRegistry == nullptr ? base : enchantmentAttribute(piece, name, base, *wornRegistry);
+                };
+                {
+                    // Player.getAttributeValue: the block the feet stand on (Entity.getBlockSpeedFactor asks the same one).
+                    const int footX = static_cast<int>(std::floor(player_.x)), footZ = static_cast<int>(std::floor(player_.z));
+                    const int footY = static_cast<int>(std::floor(player_.y - 0.1));
+                    const std::string& under = registry_->type(renderer_.level().block(footX, footY, footZ)).name;
+                    // Soul speed answers #minecraft:soul_speed_blocks (soul sand and soul soil in 26.3).
+                    const bool onSoul = !player_.inWater && !player_.flying && (under == "soul_sand" || under == "soul_soil");
+                    // The movement_speed attribute: the base, then the enchantment's own value on it (ADD_VALUE), then speed and slowness
+                    // (applyEffectAttributes' modifiers, in the same order).
+                    double movement = baseMovementSpeed_ + (onSoul ? static_cast<double>(wornAttribute(feet, "movement_speed", 0.0f)) : 0.0);
+                    if (const int speed = effectAmplifier("speed"); speed >= 0) movement *= 1.0 + 0.2 * (speed + 1);
+                    if (const int slow = effectAmplifier("slowness"); slow >= 0) movement *= 1.0 - 0.15 * (slow + 1);
+                    player_.attributes.movementSpeed = movement;
+                    // Soul speed's movement_efficiency of 1 takes soul sand's own speed factor away (Player::blockSpeedFactor).
+                    player_.attributes.movementEfficiency = onSoul ? static_cast<double>(wornAttribute(feet, "movement_efficiency", 0.0f)) : 0.0;
+                    // Swift sneak (sneaking_speed, its base 0.3) and depth strider (water_movement_efficiency, on top of dolphin's grace).
+                    player_.attributes.sneakingSpeed = static_cast<double>(wornAttribute(legs, "sneaking_speed", 0.3f));
+                    const double grace = hasEffect("dolphins_grace") ? 1.0 : 0.0;  // (applyEffectAttributes sets the same 1)
+                    // (the attribute's own range is 0..1: depth strider I to III is a third, two thirds, all of it)
+                    player_.attributes.waterMovementEfficiency = std::min(1.0, grace + static_cast<double>(wornAttribute(feet, "water_movement_efficiency", 0.0f)));
+                    if (wornRegistry != nullptr) {  // (nothing enchanted is worn: no wear and no ice)
+                        // Soul speed wears the boots a point now and then while it carries the player (a chance of 0.04 a level a tick).
+                        const int soulSpeed = enchantmentLevel(feet, "minecraft:soul_speed");
+                        if (onSoul && soulSpeed > 0 && player_.onGround && feet.isDamageable() && (player_.vx * player_.vx + player_.vz * player_.vz) > 1.0e-4 &&
+                            randomFloat() < 0.04f * static_cast<float>(soulSpeed)) {
+                            if (!wearSkipped(feet)) ++feet.damage;
+                            if (feet.damage >= feet.maxDamage()) feet = ItemStack();
+                        }
+                        // Frost walker (minecraft:location_changed's replace_disk): the surface water around the feet turns to frosted ice,
+                        // in a disc of the data's radius, where the cell above the water is air. It acts as the player moves, not standing.
+                        if (player_.onGround && !player_.spectator && (player_.x != player_.xo || player_.z != player_.zo)) {
+                            if (const std::optional<FrostWalker> frost = enchantmentFrostWalker(feet, *wornRegistry); frost.has_value()) {
+                                if (const auto ice = registry_->find(frost->block.empty() ? "frosted_ice" : frost->block)) {
+                                    const int radius = std::clamp(static_cast<int>(std::lround(frost->radius)), 0, 16);
+                                    const int by = static_cast<int>(std::floor(player_.y)) - 1;  // (the block the offset [0,-1,0] names)
+                                    for (int dz = -radius; dz <= radius; ++dz) {
+                                        for (int dx = -radius; dx <= radius; ++dx) {
+                                            if (dx * dx + dz * dz > radius * radius) continue;  // (a disc, not the square)
+                                            const int x = footX + dx, z = footZ + dz;
+                                            if (registry_->type(renderer_.level().block(x, by, z)).name != "water") continue;
+                                            if (!registry_->isAir(renderer_.level().block(x, by + 1, z))) continue;
+                                            renderer_.setBlock(x, by, z, *ice);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 const bool wasOnGround = player_.onGround;
                 player_.tick(input, renderer_.level());
                 jumpedThisTick = input.jump && wasOnGround && !player_.onGround && player_.vy > 0.0;
@@ -172,6 +231,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             }
         }
         tickHealth();
+        // Player.baseTick: the attack cooldown ticks up every tick, whatever the player is doing and whoever is around. Falcon used to
+        // count it in tickMobs, which a server's world never runs, so on a server the attack indicator never filled.
+        ++sinceAttack_;
         tickAir();
         tickBurning();
         tickFreezing();
@@ -211,7 +273,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
     // starts again at the spawn.
     if (!pinnedPose_ && player_.y < static_cast<double>(kMinY) - 64.0) {
         if (survivalBars()) {
-            hurt(4.0f, true);
+            hurt(4.0f, true, false, DamageKind::OutOfWorld);  // (minecraft:out_of_world: no protection answers it)
         } else {
             player_.setPosition(spawn_[0], spawn_[1], spawn_[2]);
             player_.vx = player_.vy = player_.vz = 0.0;
@@ -236,7 +298,6 @@ void GameSession::tickFluids() {
 }
 
 void GameSession::tickMobs() {
-    ++sinceAttack_;
     if (!mobSim_) return;
     MobTick in;
     in.level = &renderer_.level();
@@ -260,20 +321,39 @@ void GameSession::tickMobs() {
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };
     in.isChunkRendered = [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); };
     mobSim_->tick(in);
+    mobSim_->pickUpItems(itemEntities_.items());  // (what a mob that may pick loot up takes off the ground: Mob.aiStep's item scan)
     static const bool log = std::getenv("FALCON_MOB_LOG") != nullptr;  // (a test aid: what every mob does, once a second)
     if (log && gameTime_ % 20 == 0) {
         for (const Mob& m : mobSim_->mobs()) {
             std::printf("[mob] t=%lld %s #%d at %.1f %.1f %.1f hp %.1f %s%s%s path=%zu/%zu speed=%.2f fuse=%d age=%d love=%d%s%s\n", gameTime_, m.species->id, m.id, m.x, m.y, m.z,
                         static_cast<double>(m.health), m.onGround ? "ground " : "air ", m.target != 0 ? "TARGET " : "", m.dead() ? "DEAD " : "", m.pathIndex, m.path.size(),
                         static_cast<double>(m.moveSpeed), m.fuse, m.growingAge, m.love, m.baby() ? "BABY " : "", m.tamed ? "TAMED " : "");
+            // What it wears and holds, and the armour that kit adds up to (the number hurt() takes the blow down by).
+            const MobArmor armor = mobArmorOf(m.equipment);
+            if (!m.equipment[kMobHand].isEmpty() || armor.points > 0.0f) {
+                std::printf("[mob]   holds %s, wears %s %s %s %s: %d armour, %.1f toughness, %s\n", m.equipment[kMobHand].isEmpty() ? "-" : m.equipment[kMobHand].type().name.c_str(),
+                            m.equipment[kMobHead].isEmpty() ? "-" : m.equipment[kMobHead].type().name.c_str(), m.equipment[kMobChest].isEmpty() ? "-" : m.equipment[kMobChest].type().name.c_str(),
+                            m.equipment[kMobLegs].isEmpty() ? "-" : m.equipment[kMobLegs].type().name.c_str(), m.equipment[kMobFeet].isEmpty() ? "-" : m.equipment[kMobFeet].type().name.c_str(),
+                            static_cast<int>(armor.points), static_cast<double>(armor.toughness), m.canPickUpLoot ? "picks loot up" : "takes nothing up");
+            }
         }
         std::printf("[mob] player %.1f %.1f %.1f health %.1f\n", player_.x, player_.y, player_.z, static_cast<double>(vitals_.health));
     }
 }
 
 // A mob's blow lands on the player: the damage, the knock back from where it came, and the tilt of the view towards it (LivingEntity.hurt, knockback and hurtDir).
+// What did the damage decides which protection answers it: a shot the mobs have in the air right where the blow came from is a projectile (its
+// arrow, or a blaze's small fireball: fire), anything else is the plain kind. Thorns then answers a melee blow in kind.
 void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float knockback) {
-    if (!hurt(amount)) return;
+    DamageKind kind = DamageKind::Generic;
+    if (mobSim_) {
+        for (const Projectile& shot : mobSim_->projectiles()) {
+            if (std::abs(shot.x - fromX) > 2.0 || std::abs(shot.z - fromZ) > 2.0) continue;
+            kind = shot.kind == Projectile::Kind::Arrow ? DamageKind::Projectile : DamageKind::Fire;
+            break;
+        }
+    }
+    if (!hurt(amount, false, false, kind)) return;
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->playerHurt(amount);  // (Falcon's own mods: kEventPlayerHurt, in hundredths of a heart)
     const double dx = fromX - player_.x, dz = fromZ - player_.z;
     const double length = std::sqrt(dx * dx + dz * dz);
@@ -282,6 +362,41 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
         player_.vz = player_.vz / 2.0 - dz / length * static_cast<double>(knockback);
         if (player_.onGround) player_.vy = std::min(0.4, player_.vy / 2.0 + static_cast<double>(knockback));
         hurtDirection_ = static_cast<float>(std::atan2(dz, dx) * 180.0 / 3.14159265358979 - static_cast<double>(player_.yaw));
+    }
+    // Thorns (minecraft:post_attack, `enchanted: victim`, `affected: attacker`): a piece of armour worn gives the blow back, for the
+    // data's chance (0.15 + 0.15 a level), the data's damage and the price of its own wear. The attacker is the mob nearest where the blow
+    // came from; an arrow's shooter is not there, so a shot is not answered (the arrow itself, which the game hurts, is not a mob here).
+    if (kind != DamageKind::Generic || !mobSim_ || dead_) return;
+    int attackerId = -1;
+    double nearest = 4.0;  // (a melee blow comes from within reach)
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead()) continue;
+        const double distance = std::hypot(m.x - fromX, m.z - fromZ);
+        if (distance > nearest) continue;
+        nearest = distance;
+        attackerId = m.id;
+    }
+    if (attackerId < 0) return;
+    // (nothing enchanted is worn: the data files are not read for nothing)
+    const EnchantmentRegistry* registry = nullptr;
+    for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+        if (!inventory_.item(slot).enchantments.empty()) {
+            registry = enchantments();
+            break;
+        }
+    }
+    if (registry == nullptr) return;
+    for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+        ItemStack& piece = inventory_.item(slot);
+        if (piece.isEmpty() || piece.enchantments.empty()) continue;
+        const std::optional<ThornsReply> thorns = enchantmentThorns(piece, *registry);
+        if (!thorns || randomFloat() >= thorns->chance) continue;
+        const float damage = thorns->minDamage + randomFloat() * (thorns->maxDamage - thorns->minDamage);
+        mobSim_->hurt(attackerId, damage, player_.x, player_.z, 0.0f, false);  // (not the player's own blow: no kill credit)
+        for (int i = 0; i < thorns->itemDamage && piece.isDamageable(); ++i) {
+            if (!wearSkipped(piece)) ++piece.damage;  // (unbreaking still saves what it saves)
+        }
+        if (piece.isDamageable() && piece.damage >= piece.maxDamage()) piece = ItemStack();
     }
 }
 
@@ -551,6 +666,13 @@ void GameSession::die() {
     for (int slot = 0; slot < Inventory::kSize && !gameRuleOn("keep_inventory"); ++slot) {
         ItemStack& stack = inventory_.item(slot);
         if (stack.isEmpty()) continue;
+        // Curse of Vanishing (the data's prevent_equipment_drop): the item goes with the player instead of being scattered.
+        if (!stack.enchantments.empty()) {
+            if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && enchantmentDestroysOnDeath(stack, *registry)) {
+                stack = ItemStack();
+                continue;
+            }
+        }
         dropFromPlayer(stack, true);
         stack = ItemStack();
     }
@@ -586,13 +708,22 @@ void GameSession::respawn() {
 }
 
 // With the eyes under water a player who can drown loses a point of air a tick; at -20 the air is reset to 0 and the player takes 2 damage (through armor), and again
-// every second after that. Out of the water the air comes back, 4 a tick, up to 300.
+// every second after that. Out of the water the air comes back, 4 a tick, up to 300. Respiration is the game's oxygen_bonus attribute: a level of it
+// keeps a tick of air with the chance f / (f + 1), one half, two thirds and three quarters for levels I to III (LivingEntity.decreaseAirSupply).
 void GameSession::tickAir() {
     constexpr int kMaxAir = 300;
     if (remote_ || dead_) return;
     // WaterBreathingMobEffect (and a conduit's power) keeps the breath from running out; the air still comes back out of the water.
     if (player_.isUnderWater() && survivalBars() && !hasEffect("water_breathing") && !hasEffect("conduit_power")) {
-        if (--airSupply_ <= -20) {
+        bool loseAir = true;
+        const ItemStack& helmet = inventory_.item(Inventory::kHead);
+        if (!helmet.isEmpty() && !helmet.enchantments.empty()) {
+            if (const EnchantmentRegistry* registry = enchantments()) {
+                const float oxygen = enchantmentAttribute(helmet, "oxygen_bonus", 0.0f, *registry);
+                loseAir = oxygen <= 0.0f || randomFloat() >= oxygen / (oxygen + 1.0f);
+            }
+        }
+        if (loseAir && --airSupply_ <= -20) {
             airSupply_ = 0;
             hurt(2.0f, false, true);  // (drowning ignores armor)
         }

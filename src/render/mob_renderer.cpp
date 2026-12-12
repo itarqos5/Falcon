@@ -127,6 +127,8 @@ constexpr MobSpec kMobs[] = {
     {"end_crystal", "end_crystal", "end_crystal/end_crystal", 'C', 1.0f, 2.0f, 2.0f},
     {"arrow", "arrow", "projectiles/arrow", 'A', 1.0f, 0.5f, 0.5f},
     {"spectral_arrow", "arrow", "projectiles/arrow_spectral", 'A', 1.0f, 0.5f, 0.5f},
+    // An evoker's fang, raised out of the ground: no pose of its own (the game lifts it as it comes up, which the shot's own countdown is for here).
+    {"evoker_fangs", "evoker_fangs", "illager/evoker_fangs", 's', 1.0f, 0.5f, 0.8f},
 };
 
 const MobSpec* specOf(const std::string& type) {
@@ -145,6 +147,16 @@ void copyPose(EntityPart& dst, EntityPart& whole) {
             part.scale = src->scale;
         }
     }
+}
+
+// The armour picture of an item's material: the name it is made of, as the game's own files call the folder of pictures
+// ("golden_helmet" is gold, a turtle shell's is the scute, "leather" also gets the plain overlay drawn on top of the dyed colour).
+std::string armorMaterial(const std::string& item) {
+    const std::size_t cut = item.rfind('_');
+    std::string material = cut == std::string::npos ? item : item.substr(0, cut);
+    if (material == "golden") material = "gold";
+    if (material == "turtle") material = "turtle_scute";
+    return material;
 }
 
 // A 3 x 3 rotation, row by row. EndCrystalModel turns its glass with quaternions (Axis.rotationDegrees and Quaternionf.rotateAxis), which are not the
@@ -233,6 +245,40 @@ std::unique_ptr<MobRenderer> MobRenderer::create(const ResourceManager& resource
 MobRenderer::~MobRenderer() {
     if (vao_ != 0) gl::DeleteVertexArrays(1, &vao_);
     if (vbo_ != 0) gl::DeleteBuffers(1, &vbo_);
+}
+
+// One armour layer of a mob's model, read the first time a mob of that type wears that piece: the game's "minecraft:<model>#helmet" (or #chestplate,
+// #leggings, #boots), a model of its own whose parts are posed like the body's. Null for a type the game's file has no layer for, and for every kind
+// of model that is not a person-shaped one (a sheep wears no helmet).
+const EntityPart* MobRenderer::armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem) {
+    if (piece >= 4 || armorItem.empty()) return nullptr;
+    if (!loaded.armorTried[piece]) {
+        static const char* const kLayerNames[4] = {"helmet", "chestplate", "leggings", "boots"};
+        loaded.armorTried[piece] = true;
+        const MobSpec* spec = specOf(type);
+        if (spec != nullptr && (loaded.kind == 'a' || loaded.kind == 'b')) {
+            std::string error;
+            const std::string key = std::string("minecraft:") + spec->model + "#" + kLayerNames[piece];
+            if (auto model = loadEntityModel(dataDir_, key, error)) loaded.armorLayers[piece] = std::move(*model);
+        }
+    }
+    return loaded.armorLayers[piece] ? &*loaded.armorLayers[piece] : nullptr;
+}
+
+// The picture of an armour layer ("humanoid" or "humanoid_leggings") for a material ("iron"), read the first time it is worn. The same pictures the
+// player's own armour is drawn with (src/render/player_body.cpp) — a zombie in an iron chestplate wears the player's iron.
+const Texture2D* MobRenderer::armorTexture(const std::string& layer, const std::string& material) {
+    const std::string key = layer + "/" + material;
+    auto it = armorTextures_.find(key);
+    if (it == armorTextures_.end()) {
+        std::unique_ptr<Texture2D> texture;
+        if (resources_ != nullptr) {
+            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/equipment/" + key + ".png"));
+            if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+        }
+        it = armorTextures_.emplace(key, std::move(texture)).first;
+    }
+    return it->second.get();
 }
 
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
@@ -446,6 +492,27 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
     const Texture2D& skin = pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
+    // What it wears (HumanoidArmorLayer): each piece is the model's own armour layer in the body's pose, drawn with the picture of its material —
+    // leather in the game's undyed brown with a plain overlay on top, as the player's is. A type whose model has no such layer simply wears nothing.
+    for (std::size_t piece = 0; piece < 4; ++piece) {
+        const std::string& armorItem = pose.armor[piece];
+        if (armorItem.empty()) continue;
+        const EntityPart* layer = armorLayer(loaded, type, piece, armorItem);
+        if (layer == nullptr) continue;
+        const std::string material = armorMaterial(armorItem);
+        const std::string picture = piece == 2 ? "humanoid_leggings" : "humanoid";  // (the leggings have a sheet of their own)
+        const Texture2D* texture = armorTexture(picture, material);
+        if (texture == nullptr) continue;
+        EntityPart worn = *layer;
+        copyPose(worn, model);
+        std::vector<Vertex> list;
+        collect(worn, Xf{}, entity, all, list);
+        const bool leather = material == "leather";
+        draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: undyed leather)
+        if (leather) {
+            if (const Texture2D* overlay = armorTexture(picture, "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+        }
+    }
     if (loaded.wool && loaded.woolTexture && !pose.sheared) {  // (a shorn sheep has nothing on its back to draw)
         EntityPart fleece = *loaded.wool;
         copyPose(fleece, model);

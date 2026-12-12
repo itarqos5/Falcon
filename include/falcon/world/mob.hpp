@@ -11,6 +11,7 @@
 #include "falcon/world/breeding.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/collision_shapes.hpp"
+#include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/trading.hpp"
 
@@ -48,6 +49,7 @@ enum MobTrait : std::uint32_t {
     kMobSlowFall = 1u << 15,          // chicken: flaps its wings
     kMobDragon = 1u << 16,            // the Ender Dragon: circles the island, charges and spits fire, is healed by the crystals
     kMobCrystal = 1u << 17,           // an end crystal: does not move, goes off when it is hurt
+    kMobFangs = 1u << 18,             // evoker: raises a line of fangs towards its target (Evoker's attack spell)
 };
 
 struct MobDrop {
@@ -70,6 +72,41 @@ struct MobSpecies {
 
 [[nodiscard]] const MobSpecies* mobSpecies(const std::string& id);
 [[nodiscard]] const std::vector<MobSpecies>& allMobSpecies();
+
+// ---- what a mob wears and holds (the game's entity equipment) ----
+// The five places it can be (the game's EquipmentSlot): what the main hand holds, and the four armour slots.
+enum MobSlot : std::uint8_t { kMobHand = 0, kMobHead, kMobChest, kMobLegs, kMobFeet, kMobSlotCount };
+
+// The armour a mob's kit adds up to, the way GameSession::armorPoints adds up the player's: the pieces worn in the four armour slots.
+struct MobArmor {
+    float points = 0.0f;
+    float toughness = 0.0f;
+};
+[[nodiscard]] MobArmor mobArmorOf(const std::array<ItemStack, kMobSlotCount>& items);
+// CombatRules.getDamageAfterAbsorb: what a blow of `amount` does through this armour. Armour takes up to four fifths of a hit (more of a small
+// one, through the 20 % floor) and no more than twenty points ever count; toughness makes armour tell against a big blow. Without armour the blow
+// is unchanged, and it is what the player's own armour does to a player, so a mob and a player take a blow alike.
+[[nodiscard]] float mobDamageThroughArmor(float amount, const MobArmor& armor);
+
+// What a mob of a species comes with at spawn, by item name: the four armour slots (nullptr for an empty one), the hand, and whether it may pick
+// loot up (Mob.populateDefaultEquipmentSlots overridden per mob, and DifficultyInstance.getSpecialMultiplier: 0.75 on Easy, 1.0 on Normal, 1.5 on
+// Hard). `random` is the caller's source, so that the roll can be tried without a world (world/mob.cpp has the game's numbers and the reason for
+// each one). A species that carries no kit comes back empty.
+struct MobKit {
+    std::array<const char*, 4> armor{{nullptr, nullptr, nullptr, nullptr}};  // head, chest, legs, feet
+    const char* hand = nullptr;
+    float handDropChance = 0.085f;  // Mob's DEFAULT_EQUIPMENT_DROP_CHANCE for most weapons; a zombie's iron sword is the game's 2.0 (always drops)
+    bool canPickUpLoot = false;
+};
+[[nodiscard]] MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random);
+
+// Where an item goes on a mob (its own equippable slot: a helmet on the head, a sword in the hand) — kMobSlotCount for an item a mob never wants
+// (a block, food, a tool it cannot use). Mob.canHoldItem, which asks the item's Equipable.
+[[nodiscard]] MobSlot mobSlotFor(const ItemStack& stack);
+// Mob.canReplaceCurrentItem: whether a mob that can pick loot up should swap what it has in `slot` for this item. An empty slot always takes it;
+// otherwise a better item wins — armour by the armour and toughness of the piece, the hand by the damage the weapon adds. A kind of item it is
+// already holding, or an item it cannot wear, is never swapped.
+[[nodiscard]] bool mobWantsItem(const std::array<ItemStack, kMobSlotCount>& items, const ItemStack& stack, MobSlot* slot = nullptr);
 
 // The bucket item a fish is carried in (MobBucketItem: a cod in a cod_bucket), and the other way round — the species a bucket holds, "" for a
 // bucket that holds no fish (a water bucket, an axolotl's). The game's own pairs: cod, salmon, pufferfish and tropical_fish. An axolotl's and a
@@ -110,6 +147,11 @@ struct Mob {
     float limbSpeed = 0.0f, limbPos = 0.0f, limbSpeedO = 0.0f, limbPosO = 0.0f;  // The walk animation
     bool persistent = false;  // never despawns (a /summoned mob, a mob that was named)
     std::optional<VillagerTrader> trader;  // a villager's job and offers; nothing for every other species
+    // What it wears and holds, rolled at spawn from its species' kit (see rollMobKit) and changed as it takes better things off the ground. The
+    // armour counts in hurt() exactly as the player's does, the weapon adds to its blow, and what it has is dropped when it dies.
+    std::array<ItemStack, kMobSlotCount> equipment;
+    std::array<float, kMobSlotCount> equipmentDropChance{{0.085f, 0.085f, 0.085f, 0.085f, 0.085f}};  // per slot, the game's 8.5 %
+    bool canPickUpLoot = false;
 
     // goals
     std::vector<std::array<int, 3>> path;
@@ -167,9 +209,9 @@ struct Mob {
     [[nodiscard]] double eyeY() const { return y + static_cast<double>(height) * 0.85; }
 };
 
-// A shot: an arrow (from a skeleton) or a fireball (blaze: small, ghast: large).
+// A shot: an arrow (from a skeleton) or a fireball (blaze: small, ghast: large), or the fangs an evoker raises out of the ground.
 struct Projectile {
-    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball };
+    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs };
     Kind kind = Kind::Arrow;
     int id = 0;
     double x = 0.0, y = 0.0, z = 0.0;
@@ -177,6 +219,7 @@ struct Projectile {
     double xo = 0.0, yo = 0.0, zo = 0.0;
     int age = 0;
     int stuck = 0;  // arrow: ticks since it hit a block (0: in flight)
+    int warmup = 0;  // fangs: ticks before it rises out of the ground (it bites eight ticks after that, and is gone twelve ticks later)
     float damage = 2.0f;
     int ownerId = 0;
 };
@@ -234,7 +277,9 @@ public:
     // The nearest live mob whose box the line meets within `maxDistance`; its id, or -1.
     [[nodiscard]] int pick(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
     // The player hits a mob (or an explosion or a fall does): damage after armor, the knockback's strength, and where it came from. True when it counted.
-    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer);
+    // `bypassArmor` is what the game's damage type tags say (`#minecraft:bypasses_armor`: fire, lava, falling, the void): those blows go through
+    // a kit untouched, as they go through the player's armour.
+    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false);
     // LivingEntity.knockback on its own: a push of this strength away from the direction (towardX, towardZ) (the blow of a sprinting player pushes a second time, along where they look).
     void push(int id, float strength, double towardX, double towardZ);
     [[nodiscard]] Mob* find(int id);
@@ -243,7 +288,10 @@ public:
     int remove(const std::function<bool(const Mob&)>& which);
     void clear();
     // A shot from outside (the player's bow, a dispenser): not used yet.
-    void shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId);
+    void shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId, int warmup = 0);
+    // The loot a mob with canPickUpLoot takes off the ground (Mob.aiStep's item scan): an item the mob's own slot would take and that is better
+    // than what it holds goes on, and the item entity gives it up. The items are the session's; this reads and shrinks them.
+    void pickUpItems(std::vector<ItemEntity>& items);
 
     // ---- the animals (world/breeding.hpp) ----
     // What feeding an animal did (Animal.mobInteract's two branches): it fell in love, its baby grew a little, or it took nothing (a parent in its
@@ -272,6 +320,10 @@ private:
     [[nodiscard]] int randomInt(int bound) { return bound <= 0 ? 0 : static_cast<int>(random() * static_cast<float>(bound)) % bound; }
 
     void tickMob(Mob& m, const MobTick& in);
+    // The kit a species comes with, put on a mob that has just been spawned (Mob.finalizeSpawn, which rolls it once, at spawn).
+    void rollEquipment(Mob& m);
+    // A test aid: FALCON_TEST_MOB_PACK puts a row of real mobs in front of the player (world/mob.cpp says how they are placed).
+    void openTestPack(const MobTick& in);
     // The job of a villager (Villager.customServerAiStep and the brain's "acquire job" behaviour): claim a free workstation within sixteen blocks
     // when it has none, give the job up when the block is gone, restock twice a day.
     void tickVillager(Mob& m, const MobTick& in);
@@ -300,10 +352,15 @@ private:
     std::vector<std::array<int, 2>> births_;  // the ids of the pairs whose baby is still to be made this tick
     std::set<std::pair<int, int>> populated_;  // chunks whose animals have been placed
     std::mt19937_64 rng_;
+    // The kit a spawned mob is rolled with, on a source of its own: a mob's equipment must not shift the numbers its walking, its aims or its fuse are
+    // drawn from (a world saved before mobs wore anything still moves its zombies the same way).
+    std::mt19937_64 equipRng_;
+    std::uniform_real_distribution<float> equipUniform_{0.0f, 1.0f};
     std::mt19937 tradeRng_;  // the offers a villager draws (world/trading.hpp wants a 32-bit source)
     std::uniform_real_distribution<float> uniform_{0.0f, 1.0f};
     int nextId_ = 1;
     int pathBudget_ = 0;  // paths that may still be found this tick
+    int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
 };
 

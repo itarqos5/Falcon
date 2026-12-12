@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
+#include <string_view>
 
 namespace falcon {
 namespace {
@@ -44,7 +46,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"wandering_trader", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 1, {{}}},
         {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
         {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
-        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 35.0f, 0, 10, {{{"emerald", 0, 1, 1.0f}}}},
+        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 35.0f, kMobFangs, 10, {{{"emerald", 0, 1, 1.0f}}}},
         {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 35.0f, 0, 5, {{}}},
         {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 35.0f, 0, 5, {{{"glowstone_dust", 0, 1, 0.5f}, {"redstone", 0, 1, 0.5f}}}},
         {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f}, {"leather", 0, 2, 1.0f}}}},
@@ -187,8 +189,194 @@ std::string fishSpeciesOfBucket(const std::string& itemName) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// What a mob wears and holds
 
-Mobs::Mobs(MobsHost host, std::uint64_t seed) : host_(std::move(host)), rng_(seed ^ 0x6d6f62734d6f6273ull), tradeRng_(static_cast<std::mt19937::result_type>(seed ^ 0x7472616465526e67ull)) {}
+namespace {
+
+// Mob.populateDefaultEquipmentSlots, which every mob that comes with a kit overrides. `hand` is what it always carries, or carries with
+// `handChance`; `hand2` is the other half of a 50/50 choice (a piglin's golden sword or its crossbow); `armor` is the difficulty-scaled roll the
+// zombie, the skeleton and their kin share; `pickUp` is Mob.canPickUpLoot brought with it: 1 always, 0 never, -1 by the difficulty.
+struct KitRule {
+    const char* type;
+    const char* hand = nullptr;
+    const char* hand2 = nullptr;
+    float handChance = 1.0f;
+    float handDrop = 0.085f;  // Mob.setDropChance for the hand; the game's DEFAULT_EQUIPMENT_DROP_CHANCE unless the mob sets its own
+    bool armor = false;
+    int pickUp = 0;
+};
+
+// The four tiers a mob's armour set comes in, [material][head, chest, legs, feet], in the game's own order (a zombie's getArmorItemForSlot: leather,
+// chainmail, iron, diamond). The whole set is one material: a mob wears a matching set, never a mix.
+constexpr const char* kArmorSets[4][4] = {
+    {"leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"},
+    {"chainmail_helmet", "chainmail_chestplate", "chainmail_leggings", "chainmail_boots"},
+    {"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"},
+    {"diamond_helmet", "diamond_chestplate", "diamond_leggings", "diamond_boots"},
+};
+
+// The kits of the species Falcon has. The armour roll and the 0.55 pick-up roll are the zombie's and the skeleton's (the game gives both the same
+// numbers); a zombie's iron sword is set to a drop chance of 2.0, which the game reads as "always drops", and that is where its iron comes from.
+const KitRule kKits[] = {
+    {"zombie", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
+    {"husk", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
+    {"drowned", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
+    {"zombie_villager", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
+    {"skeleton", "bow", nullptr, 1.0f, 0.085f, true, -1},  // (an archer carries its bow: it shoots through the archer brain, not this)
+    {"stray", "bow", nullptr, 1.0f, 0.085f, true, -1},
+    {"bogged", "bow", nullptr, 1.0f, 0.085f, true, -1},
+    {"wither_skeleton", "stone_sword", nullptr, 1.0f, 0.085f, false, 0},
+    {"piglin", "golden_sword", "crossbow", 1.0f, 0.085f, false, 1},
+    {"piglin_brute", "golden_axe", nullptr, 1.0f, 0.085f, false, 1},
+    {"pillager", "crossbow", nullptr, 1.0f, 0.085f, false, 0},
+    {"vindicator", "iron_axe", nullptr, 1.0f, 0.085f, false, 0},
+};
+
+const KitRule* kitRuleOf(const std::string& type) {
+    for (const KitRule& rule : kKits) {
+        if (type == rule.type) return &rule;
+    }
+    return nullptr;
+}
+
+bool mobLogEnabled() {
+    static const bool on = std::getenv("FALCON_MOB_LOG") != nullptr;  // (the same aid game_session_player.cpp prints under)
+    return on;
+}
+
+// FALCON_TEST_MOB_KIT=peaceful|easy|normal|hard: the difficulty a mob spawned is equipped at, whatever the world's says (a test aid: a scripted
+// capture cannot wait in a hard world for a roll that comes up as a full set, and a picture of a zombie in leather at Normal says little). -1: none.
+int kitDifficultyOverride() {
+    static const int value = [] {
+        const char* const text = std::getenv("FALCON_TEST_MOB_KIT");
+        if (text == nullptr) return -1;
+        const std::string_view name(text);
+        if (name == "peaceful") return 0;
+        if (name == "easy") return 1;
+        if (name == "normal") return 2;
+        return 3;
+    }();
+    return value;
+}
+
+}  // namespace
+
+MobSlot mobSlotFor(const ItemStack& stack) {
+    if (stack.isEmpty()) return kMobSlotCount;
+    const ItemType& type = stack.type();
+    const EquipSlot wear = type.equipSlot != EquipSlot::None ? type.equipSlot : type.armorSlot;
+    switch (wear) {
+        case EquipSlot::Head: return kMobHead;
+        case EquipSlot::Chest: return kMobChest;
+        case EquipSlot::Legs: return kMobLegs;
+        case EquipSlot::Feet: return kMobFeet;
+        default: break;
+    }
+    // Anything else it could swing: a sword, an axe, a bow. A mob does not take blocks, food or a tool it has no use for (Mob.canHoldItem), and it
+    // has no off hand here.
+    if (type.attackDamageBonus > 0.0f || type.isTool) return kMobHand;
+    return kMobSlotCount;
+}
+
+bool mobWantsItem(const std::array<ItemStack, kMobSlotCount>& items, const ItemStack& stack, MobSlot* slot) {
+    const MobSlot where = mobSlotFor(stack);
+    if (where == kMobSlotCount) return false;
+    const ItemStack& held = items[static_cast<std::size_t>(where)];
+    bool better = held.isEmpty();
+    if (!better && !isSameItem(held, stack)) {  // (a mob never swaps one of a kind for another of the same kind)
+        const ItemType& fresh = stack.type();
+        const ItemType& worn = held.type();
+        // Mob.canReplaceCurrentItem: a weapon by the damage it adds, an armour piece by what it is worth worn (its armour and its toughness).
+        better = where == kMobHand ? fresh.attackDamageBonus > worn.attackDamageBonus : fresh.armor + fresh.armorToughness > worn.armor + worn.armorToughness;
+    }
+    if (better && slot != nullptr) *slot = where;
+    return better;
+}
+
+MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random) {
+    MobKit kit;
+    const KitRule* rule = kitRuleOf(type);
+    if (rule == nullptr || !random) return kit;
+    // DifficultyInstance.getSpecialMultiplier: nothing on Peaceful, 0.75 on Easy, 1.0 on Normal, 1.5 on Hard. (The game's own adds to it with the
+    // time a chunk has been inhabited and the phase of the moon; Falcon keeps neither, so the difficulty is the whole of it here.)
+    const float special = difficulty <= 0 ? 0.0f : difficulty == 1 ? 0.75f : difficulty == 2 ? 1.0f : 1.5f;
+    if (rule->pickUp != 0) kit.canPickUpLoot = rule->pickUp > 0 || random() < 0.55f * special;
+    if (rule->hand2 != nullptr) {
+        kit.hand = random() < 0.5f ? rule->hand : rule->hand2;
+    } else if (rule->hand != nullptr && (rule->handChance >= 1.0f || random() < rule->handChance * special)) {
+        kit.hand = rule->hand;
+    }
+    if (kit.hand != nullptr) kit.handDropChance = rule->handDrop;
+    if (!rule->armor || special <= 0.0f || random() >= 0.15f * special) return kit;
+    // The armour itself: a tier to start in (leather or chainmail), three rolls of 9.5 % that move the set up a tier each, and then the pieces
+    // from the head down, a side chance (a quarter of the set on Easy and Normal, a tenth on Hard) of stopping at each one.
+    int tier = random() < 0.5f ? 0 : 1;
+    if (random() < 0.095f) ++tier;
+    if (random() < 0.095f) ++tier;
+    if (random() < 0.095f) ++tier;
+    tier = std::min(tier, 3);
+    const float stop = difficulty >= 3 ? 0.1f : 0.25f;
+    for (int piece = 0; piece < 4; ++piece) {
+        if (piece > 0 && random() < stop) break;
+        kit.armor[static_cast<std::size_t>(piece)] = kArmorSets[tier][piece];
+    }
+    return kit;
+}
+
+MobArmor mobArmorOf(const std::array<ItemStack, kMobSlotCount>& items) {
+    MobArmor armor;
+    for (std::size_t slot = static_cast<std::size_t>(kMobHead); slot <= static_cast<std::size_t>(kMobFeet); ++slot) {
+        const ItemStack& stack = items[slot];
+        if (stack.isEmpty()) continue;
+        armor.points += stack.type().armor;
+        armor.toughness += stack.type().armorToughness;
+    }
+    return armor;
+}
+
+// CombatRules.getDamageAfterAbsorb, the same arithmetic GameSession::hurt does with the player's own kit.
+float mobDamageThroughArmor(float amount, const MobArmor& armor) {
+    if (amount <= 0.0f || armor.points <= 0.0f) return amount;
+    const float f = 2.0f + armor.toughness / 4.0f;
+    const float g = std::clamp(armor.points - amount / f, armor.points * 0.2f, 20.0f);
+    return amount * (1.0f - g / 25.0f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+Mobs::Mobs(MobsHost host, std::uint64_t seed)
+    : host_(std::move(host)), rng_(seed ^ 0x6d6f62734d6f6273ull), equipRng_(seed ^ 0x65717569706b6974ull),
+      tradeRng_(static_cast<std::mt19937::result_type>(seed ^ 0x7472616465526e67ull)) {
+    if (const int override = kitDifficultyOverride(); override >= 0) kitDifficulty_ = override;  // (a test aid: see kitDifficultyOverride)
+}
+
+// Mob.finalizeSpawn's equipment half: the kit the species comes with, put on a mob that has just been made. The game rolls it once, when a mob is
+// spawned (by the world, by /summon or by a spawn egg); so does this, from the difficulty of the world it is spawned into.
+void Mobs::rollEquipment(Mob& m) {
+    if (m.species == nullptr || m.baby()) return;  // (a baby carries nothing: the game's babies come without equipment)
+    const MobKit kit = rollMobKit(m.species->id, kitDifficulty_, [this] { return equipUniform_(equipRng_); });
+    m.canPickUpLoot = kit.canPickUpLoot;
+    for (std::size_t piece = 0; piece < 4; ++piece) {
+        if (kit.armor[piece] == nullptr) continue;
+        const auto item = itemRegistry().find(kit.armor[piece]);
+        if (!item || *item == Item::Air) continue;
+        m.equipment[static_cast<std::size_t>(kMobHead) + piece] = ItemStack(*item, 1);
+    }
+    if (kit.hand != nullptr) {
+        if (const auto item = itemRegistry().find(kit.hand); item && *item != Item::Air) {
+            m.equipment[kMobHand] = ItemStack(*item, 1);
+            m.equipmentDropChance[kMobHand] = kit.handDropChance;
+        }
+    }
+    if (mobLogEnabled()) {
+        const MobArmor armor = mobArmorOf(m.equipment);
+        falcon::log::line("mob: %s #%d equipped: hand %s (drop %.3f), armour %s %s %s %s (%d points of armour, %.1f of toughness), %s\n", m.species->id, m.id,
+                          m.equipment[kMobHand].isEmpty() ? "-" : m.equipment[kMobHand].type().name.c_str(), static_cast<double>(m.equipmentDropChance[kMobHand]),
+                          m.equipment[kMobHead].isEmpty() ? "-" : m.equipment[kMobHead].type().name.c_str(), m.equipment[kMobChest].isEmpty() ? "-" : m.equipment[kMobChest].type().name.c_str(),
+                          m.equipment[kMobLegs].isEmpty() ? "-" : m.equipment[kMobLegs].type().name.c_str(), m.equipment[kMobFeet].isEmpty() ? "-" : m.equipment[kMobFeet].type().name.c_str(),
+                          static_cast<int>(armor.points), static_cast<double>(armor.toughness), m.canPickUpLoot ? "picks loot up" : "takes nothing off the ground");
+    }
+}
 
 Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool persistent) {
     const MobSpecies* species = mobSpecies(type);
@@ -211,6 +399,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
+    rollEquipment(m);
     mobs_.push_back(std::move(m));
     return &mobs_.back();
 }
@@ -286,16 +475,20 @@ void Mobs::push(int id, float strength, double towardX, double towardZ) {
     if (m->onGround) m->vy = std::min(0.4, m->vy / 2.0 + static_cast<double>(strength));
 }
 
-bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer) {
+bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
-    float applied = amount;
+    // What it wears takes its share first (CombatRules.getDamageAfterAbsorb, in LivingEntity.actuallyHurt before the half second of invulnerability
+    // is looked at), so a blow of the same strength does the same to an armoured mob as to an armoured player.
+    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, mobArmorOf(m->equipment));
+    if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
-        if (amount <= m->lastHurt) return false;
-        applied = amount - m->lastHurt;
-        m->lastHurt = amount;
+        if (applied <= m->lastHurt) return false;
+        const float difference = applied - m->lastHurt;
+        m->lastHurt = applied;
+        applied = difference;
     } else {
-        m->lastHurt = amount;
+        m->lastHurt = applied;
         m->invulnerable = 20;
         m->hurtTime = 10;
     }
@@ -342,6 +535,16 @@ void Mobs::die(Mob& m) {
     // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
     if (m.baby()) return;
     if (host_.dropItem) {
+        // What it wore and held (Mob.dropCustomDeathLoot): every slot with something in it is rolled for, the game's DEFAULT_EQUIPMENT_DROP_CHANCE
+        // of 8.5 % a piece, and a slot the mob set to 1 or more always drops (a zombie's iron sword is set to 2.0). What is taken up off the ground
+        // is dropped the same way, so a mob's kit is a thing to go and collect.
+        for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
+            if (m.equipment[slot].isEmpty()) continue;
+            const float chance = m.equipmentDropChance[slot];
+            if (chance < 1.0f && random() >= chance) continue;
+            host_.dropItem(m.equipment[slot], m.x, m.y + 0.3, m.z);
+            if (mobLogEnabled()) falcon::log::line("mob: %s #%d dropped its %s (chance %.3f)\n", m.species->id, m.id, m.equipment[slot].type().name.c_str(), static_cast<double>(chance));
+        }
         for (const MobDrop& drop : m.species->drops) {
             if (drop.item == nullptr) break;
             if (random() >= drop.chance) continue;
@@ -354,6 +557,38 @@ void Mobs::die(Mob& m) {
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
     // ExperienceOrb.award); it is not added to the bar from here.
     if (byPlayer && host_.addExperience) host_.addExperience(m.species->xp > 1 ? m.species->xp : 1 + randomInt(3), m.x, m.y + 0.5, m.z);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// What a mob takes off the ground
+
+// Mob.aiStep's item scan, and Mob.canPickUpLoot: a mob that may pick loot up looks at the items inside its box grown by a block each way and half a
+// block up and down, and takes the first one its own slot would take and that is better than what it has (see mobWantsItem). One item entity a tick,
+// as the game's own scan does, and it is the one thing of it that goes on — a mob wears one helmet.
+void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
+    if (items.empty()) return;
+    for (Mob& m : mobs_) {
+        if (!m.canPickUpLoot || m.dead()) continue;
+        const Aabb box = m.box();
+        const Aabb reach{box.minX - 1.0, box.minY - 0.5, box.minZ - 1.0, box.maxX + 1.0, box.maxY + 0.5, box.maxZ + 1.0};
+        for (ItemEntity& item : items) {
+            if (item.pickupDelay > 0 || item.stack.isEmpty()) continue;
+            if (!item.box().intersects(reach)) continue;
+            MobSlot slot = kMobSlotCount;
+            if (!mobWantsItem(m.equipment, item.stack, &slot)) continue;
+            if (mobLogEnabled()) {
+                const std::string held = m.equipment[static_cast<std::size_t>(slot)].isEmpty()
+                                             ? std::string("an empty slot")
+                                             : "better than its " + m.equipment[static_cast<std::size_t>(slot)].type().name;
+                falcon::log::line("mob: %s #%d took a %s off the ground for slot %d (%s)\n", m.species->id, m.id, item.stack.type().name.c_str(), static_cast<int>(slot), held.c_str());
+            }
+            m.equipment[static_cast<std::size_t>(slot)] = item.stack.copyWithCount(1);
+            item.stack.shrink(1);
+            if (item.stack.isEmpty()) item.stack = ItemStack();
+            if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
+            break;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -788,13 +1023,17 @@ struct MobBrain {
         if (has(kMobCreeper)) return creeper(dist);
         if (has(kMobArcher)) return archer(dist);
         if (has(kMobFireballs)) return;  // (the flying brains steer themselves)
-        // Melee: along a path to the player, and a blow when it is near enough (MeleeAttackGoal).
+        if (has(kMobFangs)) caster(dist);
+        // Melee: along a path to the player, and a blow when it is near enough (MeleeAttackGoal). What it holds adds to the blow: the weapon's own
+        // attack damage, as the game's ATTACK_DAMAGE attribute adds the item's modifier to the mob's base.
         walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
         if (m.attackCooldown > 0) --m.attackCooldown;
         const double reach = static_cast<double>(m.width) * 2.0;
         if (distSq <= reach * reach + static_cast<double>(in.playerWidth) && std::abs(dy) < 1.6 && m.attackCooldown <= 0) {
             m.attackCooldown = 20;
-            if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack, in.difficulty), m.x, m.z, 0.4f);
+            const ItemStack& held = m.equipment[kMobHand];
+            const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
+            if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, 0.4f);
         }
         if (has(kMobLeaps) && m.onGround && dist > 2.0 && dist < 4.0 && std::abs(dy) < 1.5 && mobs.randomInt(10) == 0) {  // LeapAtTargetGoal
             m.vx += dx / dist * 0.4 + m.vx * 0.2;
@@ -871,6 +1110,32 @@ struct MobBrain {
                        (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
             if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
         }
+    }
+
+    // Evoker's attack spell (Evoker.EvokerAttackSpellGoal and Evoker.createSpellEntity): a line of sixteen fangs raised out of the ground from its
+    // feet towards its target, 1.25 blocks apart, each one a tick later than the last, and each biting for six when it has come up. The spell takes
+    // a moment and leaves it open, so it only casts with the player three blocks off or more, and it still swings at anything that comes closer.
+    void caster(double dist) {
+        if (m.shootCooldown > 0) --m.shootCooldown;
+        if (m.shootCooldown > 0 || dist < 3.0 || dist > 16.0 || !canSeePlayer()) return;
+        m.shootCooldown = 100;  // (three seconds between spells; SpellcasterIllager's own timer)
+        const double angle = std::atan2(dz, dx);
+        const double ca = std::cos(angle), sa = std::sin(angle);
+        for (int i = 0; i < 16; ++i) {
+            const double reach = 1.25 * static_cast<double>(i + 1);
+            const double fx = m.x + ca * reach, fz = m.z + sa * reach;
+            const double along = dist > 1.0e-3 ? std::clamp(reach / dist, 0.0, 1.0) : 0.0;
+            double fy = m.y + (in.player[1] - m.y) * along;
+            // It comes up out of the ground, so it is put on the floor of its own column (a fang that floats would bite nothing).
+            const int bx = fl(fx), bz = fl(fz);
+            if (level.isLoaded(bx, bz)) {
+                int by = fl(fy);
+                for (int step = 0; step < 4 && by > kMinY && !mobBlocks(level.block(bx, by - 1, bz)); ++step) --by;
+                fy = static_cast<double>(by);
+            }
+            mobs.shoot(Projectile::Kind::Fangs, fx, fy, fz, 0.0, 0.0, 0.0, 6.0f, m.id, i + 1);
+        }
+        if (mobs.host_.sound) mobs.host_.sound("entity.evoker.cast_spell", m.x, m.y, m.z, 1.0f, 1.0f, true);
     }
 
     void enderman(double dist) {
@@ -1147,9 +1412,11 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 }
             }
         }
+        // (Every blow the world itself deals goes through the armour: `#minecraft:bypasses_armor` holds in_fire, on_fire, lava, fall and the void, and
+        // an enderman's water is the game's magic, which armour does not stop either. Only what a player, a mob or an explosion does is absorbed.)
         const bool fireImmune = (sp.traits & kMobFireImmune) != 0;
         if (m.inLava && !fireImmune) {
-            if (m.age % 10 == 0) hurt(m.id, 4.0f, m.x, m.z, 0.0f, false);
+            if (m.age % 10 == 0) hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             m.burn = 300;
         }
         if (m.burn > 0) {
@@ -1157,7 +1424,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (m.inWater) m.burn = 0;
             if (m.burn % 20 == 0 && !fireImmune) {
                 m.invulnerable = 0;
-                hurt(m.id, 1.0f, m.x, m.z, 0.0f, false);
+                hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             }
         }
         if ((sp.traits & kMobBurnsInDaylight) != 0 && in.daylightBurns && isDay(in.dayTime) && !m.inWater && host_.light) {
@@ -1166,13 +1433,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (sky >= 15) m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
         }
         if ((sp.traits & kMobHurtByWater) != 0 && m.inWater && m.age % 10 == 0) {
-            hurt(m.id, 1.0f, m.x, m.z, 0.0f, false);
+            hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             MobBrain brain(*this, m, in);
             (void)brain.teleportRandom();
         }
         if (m.y < static_cast<double>(kMinY) - 64.0) {
             m.invulnerable = 0;
-            hurt(m.id, 4.0f, m.x, m.z, 0.0f, false);
+            hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
         }
         // Ambient sounds: LivingEntity ambient timer (one in a thousand a tick, once the counter is up).
         if (randomInt(1000) < m.ambientTimer++) {
@@ -1239,7 +1506,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 const double fall = m.fallDistance;
                 if (fall > 3.0 && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
                     m.invulnerable = 0;
-                    hurt(m.id, static_cast<float>(std::ceil(fall - 3.0)), m.x, m.z, 0.0f, false);
+                    hurt(m.id, static_cast<float>(std::ceil(fall - 3.0)), m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
                 }
             }
             if (m.onGround) m.fallDistance = 0.0;
@@ -1367,7 +1634,7 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
 // ---------------------------------------------------------------------------------------------------------------
 // Shots
 
-void Mobs::shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId) {
+void Mobs::shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId, int warmup) {
     Projectile p;
     p.kind = kind;
     p.id = nextId_++;
@@ -1379,6 +1646,7 @@ void Mobs::shoot(Projectile::Kind kind, double x, double y, double z, double vx,
     p.vz = vz;
     p.damage = damage;
     p.ownerId = ownerId;
+    p.warmup = warmup;
     shots_.push_back(p);
 }
 
@@ -1395,6 +1663,21 @@ void Mobs::tickShots(const MobTick& in) {
         p.yo = p.y;
         p.zo = p.z;
         ++p.age;
+        if (p.kind == Projectile::Kind::Fangs) {
+            // EvokerFangs.tick: it stands where it was raised, bites eight ticks after coming up, and is gone twelve ticks after that. The bite is a
+            // box of its own against the player's, six damage scaled by the difficulty (EvokerFangs.damage), and a shout.
+            if (p.age == p.warmup + 8) {
+                if (mobLogEnabled()) falcon::log::line("mob: a fang bites at %.2f %.2f %.2f\n", p.x, p.y, p.z);
+                const double half = 0.5 + static_cast<double>(in.playerWidth) / 2.0;
+                if (in.playerTargetable && std::abs(p.x - in.player[0]) < half && std::abs(p.z - in.player[2]) < half && in.player[1] < p.y + 1.5 &&
+                    in.player[1] + static_cast<double>(in.playerHeight) > p.y) {
+                    if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x, p.z, 0.5f);
+                    if (host_.sound) host_.sound("entity.evoker_fangs.attack", p.x, p.y + 0.2, p.z, 1.0f, 1.0f, true);
+                }
+            }
+            if (p.age > p.warmup + 20) p.age = 100000;
+            continue;
+        }
         if (p.kind == Projectile::Kind::Arrow && p.stuck > 0) {
             ++p.stuck;
             continue;
@@ -1462,8 +1745,10 @@ void Mobs::tickShots(const MobTick& in) {
 
 void Mobs::tick(const MobTick& in) {
     if (in.level == nullptr) return;
+    if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
     ++tickCount_;
     pathBudget_ = 3;
+    openTestPack(in);
     for (Mob& m : mobs_) {
         const int mcx = chunkOf(fl(m.x));
         const int mcz = chunkOf(fl(m.z));
@@ -1483,6 +1768,39 @@ void Mobs::tick(const MobTick& in) {
     }
     naturalSpawning(in);
     populateChunks(in);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A test aid
+
+// FALCON_TEST_MOB_PACK="zombie,husk,evoker": a row of real mobs three blocks in front of the player, a little apart, put down on the first tick
+// (a scripted capture cannot type /summon, and what a mob is rolled to wear is what a picture of it is for; FALCON_TEST_MOB_KIT below says at what
+// difficulty that roll happens). Nothing is done for a species the table does not have.
+void Mobs::openTestPack(const MobTick& in) {
+    static const char* const list = std::getenv("FALCON_TEST_MOB_PACK");
+    static bool done = false;
+    if (list == nullptr || done) return;
+    done = true;
+    const double yaw = static_cast<double>(in.playerYaw) / static_cast<double>(kDegrees);
+    const double fx = -std::sin(yaw), fz = std::cos(yaw);  // where the player looks
+    const double sx = fz, sz = -fx;                        // and the row's own direction, across it
+    std::string rest(list);
+    int index = 0;
+    while (!rest.empty()) {
+        const std::size_t comma = rest.find(',');
+        const std::string name = rest.substr(0, comma);
+        rest = comma == std::string::npos ? std::string() : rest.substr(comma + 1);
+        if (name.empty()) continue;
+        const double across = static_cast<double>(index) * 1.2;
+        const double x = in.player[0] + fx * 3.0 + sx * across, z = in.player[2] + fz * 3.0 + sz * across;
+        ++index;
+        if (Mob* mob = spawn(name, x, in.player[1] + 0.1, z, /*persistent=*/true); mob != nullptr) {
+            mob->yaw = mob->yawo = in.playerYaw + 180.0f;  // (it looks at the player)
+            falcon::log::line("FALCON_TEST_MOB_PACK: %s #%d at %.1f %.1f %.1f\n", mob->species->id, mob->id, mob->x, mob->y, mob->z);
+        } else {
+            falcon::log::line("FALCON_TEST_MOB_PACK: no mob called '%s'\n", name.c_str());
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1524,6 +1842,16 @@ NbtTag Mobs::toNbt() const {
         t.put("Sheared", NbtTag::ofBool(m.sheared));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
         if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
+        {  // what it wears and holds (Mob's own tags: HandItems and ArmorItems, CanPickUpLoot, and the drop chance of every slot the game keeps)
+            NbtTag kit = NbtTag::compound();
+            for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
+                if (m.equipment[slot].isEmpty()) continue;
+                kit.put("slot" + std::to_string(slot), stackToNbt(m.equipment[slot]));
+                kit.put("drop" + std::to_string(slot), flt(static_cast<double>(m.equipmentDropChance[slot])));
+            }
+            if (m.canPickUpLoot) kit.put("canPickUpLoot", NbtTag::ofBool(true));
+            if (!kit.fields.empty()) t.put("equipment", std::move(kit));
+        }
         if (m.trader) {  // a villager's job, its experience, its job site and its offers (Villager's own NBT: Profession, Xp, Offers)
             const VillagerTrader& trader = *m.trader;
             NbtTag job = NbtTag::compound();
@@ -1584,6 +1912,19 @@ void Mobs::fromNbt(const NbtTag& tag) {
             if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
             m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
             m->baseHealth = static_cast<float>(t.getDouble("HealthAttr"));
+            // What it wears and holds, as it was saved: the kit a loaded mob has is the saved one (the roll at spawn is overwritten, as the game's
+            // own NBT overwrites the equipment of a mob it reads), so a zombie in an iron helmet does not come back in leather.
+            m->equipment = {};
+            m->equipmentDropChance = {{0.085f, 0.085f, 0.085f, 0.085f, 0.085f}};
+            m->canPickUpLoot = false;
+            if (const NbtTag* kit = t.get("equipment"); kit != nullptr && kit->type == NbtTag::Type::Compound) {
+                for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
+                    const std::string name = "slot" + std::to_string(slot);
+                    if (const NbtTag* stack = kit->get(name); stack != nullptr) m->equipment[slot] = stackFromNbt(*stack);
+                    m->equipmentDropChance[slot] = static_cast<float>(kit->getDouble("drop" + std::to_string(slot), 0.085));
+                }
+                m->canPickUpLoot = kit->getBool("canPickUpLoot");
+            }
             m->health = std::min(static_cast<float>(t.getDouble("health", static_cast<double>(m->health))), m->healthValue());
             applyAgeSize(*m);  // (a baby's box is half its species' again)
             const NbtTag* job = t.get("trader");

@@ -555,6 +555,19 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::makeMinimal(const BlockRegistr
     reg->items_[static_cast<std::size_t>(helmet)].armor = 2.0f;
     reg->items_[static_cast<std::size_t>(helmet)].armorSlot = EquipSlot::Head;
     reg->items_[static_cast<std::size_t>(helmet)].equipSlot = EquipSlot::Head;
+    // The two the mob equipment tests are made of (a better piece for the same slot, and a weapon for the hand).
+    const int diamondChest = add("diamond_chestplate", "item.minecraft.diamond_chestplate", 1, 528);
+    ItemType& dc = reg->items_[static_cast<std::size_t>(diamondChest)];
+    dc.armor = 8.0f;
+    dc.armorToughness = 2.0f;
+    dc.armorSlot = EquipSlot::Chest;
+    dc.equipSlot = EquipSlot::Chest;
+    const int sword = add("iron_sword", "item.minecraft.iron_sword", 1, 250);
+    ItemType& sw = reg->items_[static_cast<std::size_t>(sword)];
+    sw.isTool = true;
+    sw.hasAttackModifiers = true;
+    sw.attackDamageBonus = 5.0f;
+    sw.attackSpeedBonus = -2.4f;
     const int shield = add("shield", "item.minecraft.shield", 1, 336);
     reg->items_[static_cast<std::size_t>(shield)].equipSlot = EquipSlot::OffHand;
     add("water_bucket", "item.minecraft.water_bucket", 1);

@@ -75,6 +75,11 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.tamed = m.tamed;
         pose.sheared = m.sheared;
         pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
+        // What it wears: the item's name per armour slot, head first (the renderer draws them as the mob model's own armour layers).
+        for (std::size_t piece = 0; piece < 4; ++piece) {
+            const ItemStack& armor = m.equipment[static_cast<std::size_t>(kMobHead) + piece];
+            pose.armor[piece] = armor.isEmpty() ? std::string() : armor.type().name;
+        }
         pose.hurt = m.hurtTime > 0 || m.dead() ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead()) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
@@ -106,6 +111,13 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
             if (p.stuck == 0) mobs_->render(viewProj, camPos, "arrow", pose, mobFogColor, mobFogRange, envFog);
+        } else if (p.kind == Projectile::Kind::Fangs) {  // an evoker's fang, standing where it was raised (it does not move)
+            MobPose pose;
+            pose.position = {p.x, p.y, p.z};
+            int sky = 15, block = 0;
+            renderer_.lightAtWithCarried(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y + 0.5)), static_cast<int>(std::floor(p.z)), sky, block);
+            pose.light = entityLightColor(sky, block, effectiveGamma());
+            if (p.age < p.warmup + 20) mobs_->render(viewProj, camPos, "evoker_fangs", pose, mobFogColor, mobFogRange, envFog);
         } else {
             const auto charge = itemRegistry().find("fire_charge");
             if (!charge) continue;

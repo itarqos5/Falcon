@@ -46,6 +46,10 @@ struct MobPose {
     std::array<float, 2> paddleRowing{};
     // A boat that has just been hit rocks about its length by this many degrees (AbstractBoatRenderer's hurtTime shake).
     float boatShake = 0.0f;
+    // What it wears, head, chest, legs, feet: the item's name ("iron_helmet"), "" for an empty slot. Drawn as the mob's own armour layers (the
+    // game's "minecraft:<model>#helmet" ... in entity-models.json) in the body's pose, with the game's armour pictures
+    // (textures/entity/equipment/humanoid/iron). What it holds in its hand is **not** drawn: the mob renderer has no item-model path (docs/GAMEPLAY.md).
+    std::array<std::string, 4> armor;
 };
 
 // The mobs of a server, drawn from the game's own models (entity-models.json) and pictures (textures/entity): the mob types in the table of mob_renderer.cpp (about fifty of
@@ -108,6 +112,8 @@ private:
         EntityPart model;
         std::optional<EntityPart> wool;  // a sheep's fleece, a second model on top
         std::optional<EntityPart> small;  // an armor stand's small model
+        std::array<std::optional<EntityPart>, 4> armorLayers;  // head, chest, legs, feet: the model's own armour layers, read when first worn
+        std::array<bool, 4> armorTried{};
         std::unique_ptr<Texture2D> texture, woolTexture;
         std::unique_ptr<Texture2D> tameTexture;  // a tamed wolf's own picture (its variant's tame asset)
         char kind = 's';
@@ -115,6 +121,11 @@ private:
     };
     // The model and picture of a type, or of a baby of it ("<model>_baby", drawn at half the size).
     Loaded& load(const std::string& type, bool baby);
+    // One of the armour layers of a model (the game's "minecraft:<model>#helmet" ...), read the first time a mob of that type wears that piece.
+    // Null when the game's model file has no such layer.
+    const EntityPart* armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem);
+    // The picture of an armour layer ("humanoid"/"humanoid_leggings") for a material ("iron"); null when the game has none.
+    const Texture2D* armorTexture(const std::string& layer, const std::string& material);
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;
@@ -136,6 +147,7 @@ private:
     std::unique_ptr<Texture2D> hookTexture_;  // a white pixel, for the bobber's and the line's faces (they are coloured by uTint, not by a picture)
     std::unique_ptr<Texture2D> orbTexture_;   // the game's textures/entity/experience/experience_orb.png: sixteen pictures of one orb
     bool orbTried_ = false;
+    std::map<std::string, std::unique_ptr<Texture2D>> armorTextures_;  // "humanoid/iron" ...: the pictures of the armour pieces, by file
     ShaderProgram shader_;
     gl::GLint uProj_ = -1, uLight_ = -1, uSkin_ = -1, uTint_ = -1, uHurt_ = -1;
     gl::GLint uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1;
