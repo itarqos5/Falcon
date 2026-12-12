@@ -54,4 +54,12 @@ struct JigsawResult {
 // repeat the fields by hand. Nullopt when the file is missing or is not a jigsaw structure.
 [[nodiscard]] std::optional<JigsawSpec> readJigsawSpec(const std::string& dataRoot, const std::string& structureName);
 
+// ---- turning a template --------------------------------------------------------------------------------------------------------
+// The rules the jigsaw port turns every piece by, for the structures that are not jigsaw-built but are still made of the game's own
+// templates (the end city): a position inside a template turned clockwise `rotation` quarter turns, the size that template takes
+// once turned, and a block state turned with its piece (a stair's or a door's `facing`, a pillar's `axis`, a sign's `rotation`).
+[[nodiscard]] std::array<int, 3> rotatedTemplateSize(const std::array<int, 3>& size, int rotation);
+void rotateTemplatePosition(int& x, int& z, const std::array<int, 3>& size, int rotation);
+[[nodiscard]] Block rotateBlockState(const BlockRegistry& registry, Block state, int rotation);
+
 }  // namespace falcon::worldgen

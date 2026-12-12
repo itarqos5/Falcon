@@ -567,4 +567,13 @@ std::optional<JigsawSpec> readJigsawSpec(const std::string& dataRoot, const std:
     return spec;
 }
 
+// ---- turning a template -----------------------------------------------------------------------------------------------------------
+// The jigsaw port's own rotation rules, out where the other users of the game's templates can reach them (see the header).
+
+std::array<int, 3> rotatedTemplateSize(const std::array<int, 3>& size, int rotation) { return rotatedSize(size, rotation); }
+
+void rotateTemplatePosition(int& x, int& z, const std::array<int, 3>& size, int rotation) { rotatePosition(x, z, size, rotation); }
+
+Block rotateBlockState(const BlockRegistry& registry, Block state, int rotation) { return rotateState(registry, state, rotation); }
+
 }  // namespace falcon::worldgen

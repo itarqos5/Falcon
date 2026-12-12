@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <unordered_set>
 
@@ -66,7 +67,7 @@ struct Entry {
     int radius;
 };
 
-constexpr int kSurface = 0, kSeaFloor = 1, kUnderground = 2, kBeach = 3;
+constexpr int kSurface = 0, kSeaFloor = 1, kUnderground = 2, kBeach = 3, kNether = 4, kEndIsland = 5;
 
 // The game's eighteen abandoned camps share one little camp here (they differ only in the ground they are drawn on).
 const char* const kCamps[] = {"abandoned_camp_bamboo_jungle", "abandoned_camp_birch_forest", "abandoned_camp_cherry_grove", "abandoned_camp_dappled_forest",
@@ -77,9 +78,10 @@ const char* const kCamps[] = {"abandoned_camp_bamboo_jungle", "abandoned_camp_bi
 
 }  // namespace
 
-Structures::Structures(std::filesystem::path dataRoot, const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed)
-    : root_(std::move(dataRoot)), generator_(generator), registry_(registry), seed_(seed) {
-    const Entry table[] = {
+Structures::Structures(std::filesystem::path dataRoot, const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension)
+    : root_(std::move(dataRoot)), generator_(generator), registry_(registry), seed_(seed), dimension_(dimension) {
+    // The Overworld's structures. The stronghold is not here: it is on its rings, not on a grid (see placeStrongholds below).
+    const Entry overworld[] = {
         {"desert_pyramid", "desert_pyramids", kSurface, 11},
         {"igloo", "igloos", kSurface, 5},
         {"village_plains", "villages", kSurface, 24},
@@ -108,6 +110,19 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         {"ocean_ruin_warm", "ocean_ruins", kSeaFloor, 10},
         {"buried_treasure", "buried_treasures", kBeach, 4},
     };
+    // The Nether's: the fortress stands in the open middle of the Nether, at the game's height for it, and reaches seventy blocks
+    // around that middle (the long bridge is sixty blocks of span, with its room at the end).
+    const Entry nether[] = {
+        {"fortress", "nether_complexes", kNether, 72},
+    };
+    // The End's: the city stands on the ground of an outer island, a tower plus the bridges out of it (and the ship at the end of one).
+    const Entry end[] = {
+        {"end_city", "end_cities", kEndIsland, 64},
+    };
+    std::vector<Entry> entries;
+    if (dimension_ == 1) entries.assign(std::begin(nether), std::end(nether));
+    else if (dimension_ == 2) entries.assign(std::begin(end), std::end(end));
+    else entries.assign(std::begin(overworld), std::end(overworld));
 
     // What each kind is drawn as. The name is captured so one function can serve the kinds that differ only by biome.
     const auto buildFor = [](const std::string& name) {
@@ -129,6 +144,8 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             if (name.rfind("shipwreck", 0) == 0) return self.shipwreck(at, name == "shipwreck_beached");
             if (name.rfind("ocean_ruin", 0) == 0) return self.oceanRuin(at, name == "ocean_ruin_warm");
             if (name == "buried_treasure") return self.buriedTreasure(at);
+            if (name == "fortress") return self.fortress(at);
+            if (name == "end_city") return self.endCity(at);
         });
     };
 
@@ -143,8 +160,10 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
 
     // A kind joins the set it is placed by; every set is made before any kind is added to one, so no reference is left dangling.
     std::vector<std::pair<const char*, const char*>> order;
-    for (const Entry& entry : table) order.emplace_back(entry.name, entry.set);
-    for (const char* camp : kCamps) order.emplace_back(camp, "abandoned_camp");
+    for (const Entry& entry : entries) order.emplace_back(entry.name, entry.set);
+    if (dimension_ == 0) {
+        for (const char* camp : kCamps) order.emplace_back(camp, "abandoned_camp");
+    }
     for (const auto& [name, set] : order) groupFor(set);
 
     const auto add = [&](const char* name, const char* set, int anchor, int radius) {
@@ -152,6 +171,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         kind.name = name;
         kind.anchor = static_cast<Anchor>(anchor);
         kind.radius = radius;
+        kind.biomeRadius = kind.anchor == Anchor::Nether || kind.anchor == Anchor::EndIsland ? 16 : radius;
         kind.allowed.assign(generator_.biomes().size(), false);
         // Where it may stand: the game's own structure file names the biomes (or, more often, a tag of biomes).
         const std::filesystem::path biomeTags = root_ / "data" / "minecraft" / "tags" / "worldgen" / "biome";
@@ -173,12 +193,15 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             falcon::log::line("the biomes of %s cannot be read; it will not be placed\n", name);
             return;
         }
+        kind.share = shareOf(set, name);
         kind.build = buildFor(name);
         kindNames_.push_back(name);
         groupFor(set).kinds.push_back(std::move(kind));
     };
-    for (const Entry& entry : table) add(entry.name, entry.set, entry.anchor, entry.radius);
-    for (const char* camp : kCamps) add(camp, "abandoned_camp", kSurface, 8);
+    for (const Entry& entry : entries) add(entry.name, entry.set, entry.anchor, entry.radius);
+    if (dimension_ == 0) {
+        for (const char* camp : kCamps) add(camp, "abandoned_camp", kSurface, 8);
+    }
 
     // Each set's grid. Two of the things drawn here are features of the game rather than structures, so they have no file to read:
     // a dungeon (ten tries a chunk in the game, of which the feature itself takes a share) and a desert well (which the game used
@@ -200,6 +223,18 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         it = groups_.erase(it);
     }
     groups_.erase(std::remove_if(groups_.begin(), groups_.end(), [](const Group& g) { return g.kinds.empty(); }), groups_.end());
+    // The stronghold: on its rings, in the Overworld only. Its frames are the one thing in this file a player needs to finish the
+    // game, so a data set that cannot say where the rings are gets the game's own numbers (128 strongholds, 32 chunks between rings).
+    if (dimension_ == 0) {
+        if (!readRings(rings_)) {
+            rings_ = Rings{};
+            rings_.count = 128;
+            rings_.distance = 32;
+            rings_.spread = 3;
+            falcon::log::line("the stronghold's rings cannot be read; the game's own numbers are used\n");
+        }
+        kindNames_.push_back("stronghold");
+    }
     // A test aid: FALCON_STRUCTURE_DENSE divides the spacing of every grid, so a run that wants to look at a village or a monument
     // finds one near the spawn instead of crossing a thousand chunks. It changes where buildings land, so it is for screenshots only.
     if (const char* dense = std::getenv("FALCON_STRUCTURE_DENSE"); dense != nullptr) {
@@ -208,9 +243,14 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             group.spacing = std::max(1, group.spacing / divisor);
             group.separation = std::min(group.separation, group.spacing - 1);
         }
+        // The stronghold's rings shrink too, so a screenshot run finds one at the spawn: the first ring is 4 * distance chunks out.
+        rings_.distance = std::max(1, rings_.distance / divisor);
     }
-    falcon::log::line("structures: %zu kinds on %zu grids read from %s\n", kindNames_.size(), groups_.size(), root_.string().c_str());
+    if (dimension_ == 0) placeStrongholds();
+    falcon::log::line("structures: %zu kinds on %zu grids read from %s%s\n", kindNames_.size(), groups_.size(), root_.string().c_str(),
+                      strongholds_.empty() ? "" : (", and " + std::to_string(strongholds_.size()) + " strongholds on their rings").c_str());
 }
+
 
 // Where a structure may stand: the game's own structure file names it, either as a biome or, more often, as a tag of biomes.
 std::vector<std::string> Structures::readBiomes(const std::string& structure) const {
@@ -253,6 +293,132 @@ bool Structures::Placer::biomeIs(int lx, int lz, const std::string& name) const 
     const int wx = ox + lx, wz = oz + lz;
     const auto id = self.generator_.biomeAt(wx, self.generator_.surfaceHeightAt(wx, wz), wz);
     return self.generator_.biomes().name(id) == name;
+}
+
+// Whether a part of the building covering this local box reaches into the chunk being drawn. The stronghold and the end city ask
+// before they lay out a room: without it every chunk a city covers would pay for the whole city.
+bool Structures::Placer::touches(int lx0, int lz0, int lx1, int lz1) const {
+    const int x0 = ox + std::min(lx0, lx1), x1 = ox + std::max(lx0, lx1);
+    const int z0 = oz + std::min(lz0, lz1), z1 = oz + std::max(lz0, lz1);
+    return x1 >= chunkX * 16 && x0 <= chunkX * 16 + 15 && z1 >= chunkZ * 16 && z0 <= chunkZ * 16 + 15;
+}
+
+// The share of a set's dice one structure takes: `nether_complexes` names the fortress at weight 2 and the bastion at weight 3, so a
+// place on that grid holds a fortress two times out of five. A set that names only one structure, or whose file cannot be read, is
+// all of it.
+float Structures::shareOf(const std::string& set, const std::string& structure) const {
+    const auto doc = readJson(root_ / "data" / "minecraft" / "worldgen" / "structure_set" / (set + ".json"));
+    if (!doc) return 1.0f;
+    const auto list = doc->find("structures");
+    if (list == doc->end() || !list->is_array() || list->empty()) return 1.0f;
+    double total = 0.0, mine = 0.0;
+    bool found = false;
+    for (const auto& entry : *list) {
+        if (!entry.is_object()) continue;
+        const std::string name = entry.value("structure", std::string());
+        const double weight = std::max(1, entry.value("weight", 1));
+        total += weight;
+        if (name == "minecraft:" + structure || name == structure) {
+            mine = weight;
+            found = true;
+        }
+    }
+    if (!found || total <= 0.0) return 1.0f;
+    return static_cast<float>(mine / total);
+}
+
+// ConcentricRingsStructurePlacement: the strongholds are not on a grid but on rings round the world's middle.
+bool Structures::readRings(Rings& rings) const {
+    const auto doc = readJson(root_ / "data" / "minecraft" / "worldgen" / "structure_set" / "strongholds.json");
+    if (!doc) return false;
+    const auto placement = doc->find("placement");
+    if (placement == doc->end() || !placement->is_object()) return false;
+    if (placement->value("type", std::string()) != "minecraft:concentric_rings") return false;
+    rings.count = placement->value("count", 128);
+    rings.distance = std::max(1, placement->value("distance", 32));
+    rings.spread = std::max(1, placement->value("spread", 3));
+    rings.salt = placement->value("salt", std::uint64_t{0});
+    // The biomes the game likes a stronghold in (`preferred_biomes`, "#minecraft:stronghold_biased_to"), as a mark per biome.
+    rings.preferred.assign(generator_.biomes().size(), false);
+    std::vector<std::string> names;
+    if (const auto preferred = placement->find("preferred_biomes"); preferred != placement->end()) {
+        const std::filesystem::path tagRoot = root_ / "data" / "minecraft" / "tags" / "worldgen" / "biome";
+        const auto one = [&](const std::string& ref) {
+            if (!ref.empty() && ref[0] == '#') {
+                collectBiomes(tagRoot, ref, names, 0);
+                return;
+            }
+            names.push_back(ref.rfind("minecraft:", 0) == 0 ? ref : "minecraft:" + ref);
+        };
+        if (preferred->is_string()) one(preferred->get<std::string>());
+        else if (preferred->is_array()) {
+            for (const auto& value : *preferred) {
+                if (value.is_string()) one(value.get<std::string>());
+            }
+        }
+    }
+    for (const std::string& name : names) {
+        const auto id = generator_.biomes().find(name);
+        if (id != worldgen::kNoBiome) rings.preferred[id] = true;
+    }
+    if (std::none_of(rings.preferred.begin(), rings.preferred.end(), [](bool mark) { return mark; })) {
+        rings.preferred.assign(generator_.biomes().size(), true);  // (no tag to go by: any place in the Overworld will do)
+    }
+    return true;
+}
+
+// ChunkGeneratorStructureState.generateRingPositions, as far as it can be followed from the data: `count` strongholds, `spread` to a
+// ring, the first ring `4 * distance` chunks from the middle and each later ring `6 * distance` chunks further out, every stronghold
+// pushed a little off the exact ring by its own dice and to an angle of its own, and the whole place moved to the nearest chunk whose
+// biome is one the game prefers.
+//
+// What is this client's own: the dice. The game draws these from a RandomSource seeded with the set's salt, and the exact places of
+// a seed's strongholds would need that sequence (the game's own class at hand); here they come from the same hash the grids use, so a
+// world has its 128 strongholds on the game's rings, in the game's kinds of place, but not necessarily at vanilla's coordinates.
+void Structures::placeStrongholds() {
+    constexpr double kTau = 6.283185307179586;
+    std::uint64_t rng = mix64(static_cast<std::uint64_t>(seed_) ^ rings_.salt ^ 0x5714A1DULL * 0x9E3779B97F4A7C15ULL);
+    const auto unit = [&rng]() {  // a number in [0, 1)
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return static_cast<double>((rng >> 40) & 0xFFFFFFu) / 16777216.0;
+    };
+    const auto wholeChunk = [&](double blocks) { return static_cast<int>(std::floor(blocks / 16.0)); };
+    const auto preferredAt = [this](int chunkX, int chunkZ) {
+        const int wx = chunkX * 16 + 8, wz = chunkZ * 16 + 8;
+        const auto id = generator_.biomeAt(wx, 64, wz);
+        return id < rings_.preferred.size() && rings_.preferred[id];
+    };
+    strongholds_.reserve(static_cast<std::size_t>(std::max(0, rings_.count)));
+    int inRing = 0, ring = 0;
+    double angle = unit() * kTau;
+    for (int i = 0; i < rings_.count; ++i) {
+        const double radius = 16.0 * (4.0 * rings_.distance + static_cast<double>(rings_.distance) * 6.0 * ring) +
+                              (unit() - 0.5) * 16.0 * static_cast<double>(rings_.distance) * 2.5;
+        const double a = angle + static_cast<double>(inRing) * kTau / static_cast<double>(rings_.spread);
+        int cx = wholeChunk(std::cos(a) * radius), cz = wholeChunk(std::sin(a) * radius);
+        // The preferred biome: the place itself, or the nearest of the chunks round it that the game likes (it looks for one along
+        // its ring; a spiral of eight a ring out from the place is this client's stand-in for that search).
+        if (!preferredAt(cx, cz)) {
+            bool found = false;
+            for (int step = 1; step <= 8 && !found; ++step) {
+                const double da = a + static_cast<double>(step) * kTau / 16.0;
+                const int tx = wholeChunk(std::cos(da) * radius), tz = wholeChunk(std::sin(da) * radius);
+                if (preferredAt(tx, tz)) {
+                    cx = tx;
+                    cz = tz;
+                    found = true;
+                }
+            }
+        }
+        strongholds_.push_back({cx * 16 + 8, cz * 16 + 8});
+        if (++inRing >= rings_.spread) {
+            inRing = 0;
+            ++ring;
+            angle = unit() * kTau;
+        }
+    }
 }
 
 void Structures::roofEdge(Placer& at, int x0, int z0, int x1, int z1, int y, const char* stairName, Block fill) const {
@@ -310,7 +476,9 @@ void Structures::Placer::post(int lx, int ly, int lz, Block block, int stopAbove
 // One rebuilt section for every section the building touched, lowest first.
 void Structures::Placer::apply() {
     if (edits.empty()) return;
-    std::sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return sectionOf(a.y) < sectionOf(b.y); });
+    // Sections lowest first, and the edits of one section in the order they were made: `sort` alone would put two edits of the same
+    // section in any order, and a building that lays a wall down and then cuts a doorway through it depends on the order.
+    std::stable_sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return sectionOf(a.y) < sectionOf(b.y); });
     std::size_t i = 0;
     while (i < edits.size()) {
         const int sy = sectionOf(edits[i].y);
@@ -361,10 +529,16 @@ void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const {
                 const int ox = sx * 16 + 8;
                 const int oz = sz * 16 + 8;
                 for (const Kind& kind : group.kinds) {
-                    // What it stands on: dry land, the floor of the sea, a shore, or a depth in the stone.
+                    // What it stands on: dry land, the floor of the sea, a shore, a depth in the stone, the open middle of the
+                    // Nether (a fortress stands at the game's height for it there, not on the ground), or an outer island's ground.
                     int oy = 0;
                     if (kind.anchor == Anchor::Underground) {
                         oy = -30 + static_cast<int>(mix64(h ^ 0x51ED2701ULL) % 71);  // (anywhere of the stone the game's mines run through)
+                    } else if (kind.anchor == Anchor::Nether) {
+                        oy = 64;  // (the game starts a fortress at y 64, the middle of the Nether's 0..127: its bridges go out from there)
+                    } else if (kind.anchor == Anchor::EndIsland) {
+                        oy = generator_.surfaceHeightAt(ox, oz);
+                        if (oy < 40) continue;  // (the End's void between its islands: nothing to stand on)
                     } else {
                         oy = generator_.surfaceHeightAt(ox, oz);
                         if (kind.anchor == Anchor::Surface && (oy < kSeaLevel - 2 || oy >= 200)) continue;
@@ -373,12 +547,18 @@ void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const {
                     }
                     // Every corner of the footprint has to be one of its biomes, so a village never straddles a border into the sea.
                     std::size_t inside = 0;
-                    const int r = kind.radius;
+                    const int r = kind.biomeRadius;
                     for (const auto& [dx, dz] : {std::pair{-r, -r}, std::pair{r, -r}, std::pair{-r, r}, std::pair{r, r}, std::pair{0, 0}}) {
                         const auto id = generator_.biomeAt(ox + dx, generator_.surfaceHeightAt(ox + dx, oz + dz), oz + dz);
                         if (id < kind.allowed.size() && kind.allowed[id]) ++inside;
                     }
                     if (inside < 5) continue;
+                    // A set may hold several structures that stand everywhere in it (the Nether's fortress and bastion): each takes
+                    // the share of a place that its weight in the set's file gives it, and nothing else is drawn in that place.
+                    if (kind.share < 1.0f) {
+                        const float roll = static_cast<float>((mix64(h ^ 0x2B1D5F7AULL) >> 40) & 0xFFFFFFu) / static_cast<float>(0x1000000);
+                        if (roll >= kind.share) continue;
+                    }
                     Placer at{*this, chunk, chunkX, chunkZ, ox, oy, oz, {}, mix64(h ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(ox)) << 32) ^
                                                                                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(oz)))};
                     kind.build(*this, at);
@@ -389,6 +569,27 @@ void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const {
                 }
             }
         }
+    }
+    decorateStrongholds(chunk, chunkX, chunkZ);
+}
+
+// The strongholds whose middle falls in this chunk (or near enough that a room of one reaches into it). They are on their rings
+// rather than on a grid, so they are counted off a list of places instead of the cells of one.
+void Structures::decorateStrongholds(Chunk& chunk, int chunkX, int chunkZ) const {
+    constexpr int kReach = 72;  // (how far a stronghold's rooms reach from its middle: the corridors out and the portal room)
+    for (const auto& site : strongholds_) {
+        const int x0 = chunkX * 16, z0 = chunkZ * 16;
+        if (site[0] + kReach < x0 || site[0] - kReach > x0 + 15 || site[1] + kReach < z0 || site[1] - kReach > z0 + 15) continue;
+        // The stone the stronghold is cut into: some way under the ground its stair comes up through, and no deeper than the world.
+        const int surface = generator_.surfaceHeightAt(site[0], site[1]);
+        const int oy = std::clamp(surface - 30, kMinY + 8, 40);
+        Placer at{*this, chunk, chunkX, chunkZ, site[0], oy, site[1], {},
+                  mix64(static_cast<std::uint64_t>(seed_) ^ 0x5700D5AULL ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(site[0])) << 20) ^
+                        static_cast<std::uint64_t>(static_cast<std::uint32_t>(site[1])))};
+        stronghold(at);
+        if (at.edits.empty()) continue;
+        at.apply();
+        if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] stronghold at %d %d %d\n", site[0], oy, site[1]);
     }
 }
 
