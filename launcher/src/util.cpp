@@ -2,7 +2,11 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifdef FALCON_USE_CNG
 #include <bcrypt.h>
+#else
+#include <wincrypt.h>
+#endif
 #include <shellapi.h>
 #else
 #include "falcon/platform/dirs.hpp"
@@ -158,8 +162,14 @@ std::string toHex(const unsigned char* bytes, std::size_t count) {
 
 std::string randomHex(std::size_t byteCount) {
     std::string bytes(byteCount, '\0');
-#ifdef _WIN32
+#if defined(_WIN32) && defined(FALCON_USE_CNG)
     BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(byteCount), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+#elif defined(_WIN32)
+    HCRYPTPROV provider = 0;  // (CryptoAPI: Windows XP has no bcrypt.dll)
+    if (CryptAcquireContextA(&provider, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
+        CryptGenRandom(provider, static_cast<DWORD>(byteCount), reinterpret_cast<BYTE*>(bytes.data()));
+        CryptReleaseContext(provider, 0);
+    }
 #else
     RAND_bytes(reinterpret_cast<unsigned char*>(bytes.data()), static_cast<int>(byteCount));
 #endif

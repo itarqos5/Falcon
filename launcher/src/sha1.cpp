@@ -4,7 +4,11 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifdef FALCON_USE_CNG
 #include <bcrypt.h>
+#else
+#include <wincrypt.h>
+#endif
 #else
 #include <openssl/evp.h>
 #endif
@@ -47,7 +51,7 @@ private:
     EVP_MD_CTX* context_ = nullptr;
 };
 
-#else
+#elif defined(FALCON_USE_CNG)
 
 // Incremental SHA-1 or SHA-256 on CNG.
 class Digest {
@@ -73,6 +77,50 @@ private:
     std::size_t size_;
     BCRYPT_ALG_HANDLE alg_ = nullptr;
     BCRYPT_HASH_HANDLE hash_ = nullptr;
+};
+
+#else
+
+#ifndef MS_ENH_RSA_AES_PROV_XP_A
+#define MS_ENH_RSA_AES_PROV_XP_A "Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)"  // (XP before SP3, XP x64)
+#endif
+
+// Incremental SHA-1 or SHA-256 on CryptoAPI (Windows XP has it; SHA-256 needs the AES provider, SHA-1 is fine on the old one too).
+class Digest {
+public:
+    explicit Digest(bool sha256 = false) : size_(sha256 ? 32 : 20) {
+        if (!CryptAcquireContextA(&provider_, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) {
+            provider_ = 0;
+            if (!CryptAcquireContextA(&provider_, nullptr, MS_ENH_RSA_AES_PROV_XP_A, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) {
+                provider_ = 0;
+                if (sha256 || !CryptAcquireContextA(&provider_, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
+                    provider_ = 0;
+                    return;
+                }
+            }
+        }
+        if (!CryptCreateHash(provider_, sha256 ? 0x0000800c : CALG_SHA1, 0, 0, &hash_)) hash_ = 0;  // (0x800c is CALG_SHA_256: older headers lack it)
+    }
+    ~Digest() {
+        if (hash_ != 0) CryptDestroyHash(hash_);
+        if (provider_ != 0) CryptReleaseContext(provider_, 0);
+    }
+    Digest(const Digest&) = delete;
+    Digest& operator=(const Digest&) = delete;
+    void add(const void* data, std::size_t size) {
+        if (hash_ != 0 && size > 0) CryptHashData(hash_, static_cast<const BYTE*>(data), static_cast<DWORD>(size), 0);
+    }
+    std::string finish() {
+        unsigned char digest[32] = {};
+        DWORD length = static_cast<DWORD>(size_);
+        if (hash_ == 0 || !CryptGetHashParam(hash_, HP_HASHVAL, digest, &length, 0) || length != size_) return {};
+        return toHex(digest, size_);
+    }
+
+private:
+    std::size_t size_;
+    HCRYPTPROV provider_ = 0;
+    HCRYPTHASH hash_ = 0;
 };
 
 #endif

@@ -687,7 +687,13 @@ add_library(falcon_core
 add_library(falcon::core ALIAS falcon_core)
 if(WIN32)
     # server status pings: sockets and the SRV lookup; the login of a server in online mode: RSA, AES, SHA; a server's resource packs: the download
-    target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi bcrypt winhttp)
+    target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi advapi32 winhttp)
+    # The crypto goes through CryptoAPI (advapi32), which Windows XP has. Windows Vista and later also have CNG (bcrypt.dll): ON uses that instead.
+    option(FALCON_USE_CNG "Use CNG (bcrypt.dll, Windows Vista and later) for the crypto instead of CryptoAPI (which also runs on Windows XP)" OFF)
+    if(FALCON_USE_CNG)
+        target_compile_definitions(falcon_core PUBLIC FALCON_USE_CNG)
+        target_link_libraries(falcon_core PUBLIC bcrypt)
+    endif()
 elseif(APPLE)
     target_link_libraries(falcon_core PUBLIC resolv)  # the SRV lookup (res_query, in libresolv)
     # miniaudio plays through CoreAudio there, which is these frameworks; nothing else has to be installed.
