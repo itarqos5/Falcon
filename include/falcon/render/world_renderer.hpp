@@ -398,6 +398,7 @@ private:
         // How many vertices of the opaque and of the cutout part face each way (east, west, up, down, south, north, other): the parts are
         // stored in that order, so the draw can skip the directions that turn away from the camera.
         std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};  // vertices per group, in mesh order
+        bool hasEndPortal = false;  // holds an End portal or gateway face
         // The Chunk Fade option: a section that has just been built is drawn blended, from nothing (fade 0) to itself (1) over that many seconds.
         bool fadeSeen = false;    // it has been through a frame since it was built
         float fade = 1.0f;
@@ -514,6 +515,11 @@ private:
         gl::GLint endSky = -1, endPortal = -1, endTime = -1, endPortalLayer = -1, endGatewayLayer = -1;
     };
     TerrainUniforms uni_, uniSolid_;
+    // The same two programs with the End portals' starfield compiled in (made when a portal first comes into view).
+    ShaderProgram portalWorld_, portalWorldSolid_;
+    TerrainUniforms portalUni_, portalUniSolid_;
+    bool portalReady_ = false, portalBound_ = false;
+    void selectWorldPrograms(bool endPortal);
     TerrainUniforms queryUniforms(const ShaderProgram& program) const;
     void ensureVariantPrograms();  // the discard-free and depth-only world programs, made on the first frame they are needed (OpenGL only)
     bool underwater_ = false;
