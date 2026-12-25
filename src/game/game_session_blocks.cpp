@@ -988,6 +988,11 @@ void GameSession::interact(double dt, bool active) {
                 }
             }
         }
+        // Tools, bone meal and the small blocks that answer a click (game_session_interact.cpp).
+        if (!remote_ && useItemOnBlock(useStack, *target_)) {
+            swingArm(useOffHand);
+            return;
+        }
         // A crafting table, chest, furnace ...: its window opens (sneaking with something in the hand puts the item down instead).
         if (!remote_ && !(player_.sneaking && !useStack.isEmpty()) && useBlockContainer(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);

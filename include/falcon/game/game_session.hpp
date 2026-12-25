@@ -502,6 +502,12 @@ private:
     void potionBurst(double x, double y, double z, std::uint32_t colour, bool instant);
     void eyeShatter(int bx, int by, int bz);
     void dripThrough(Block block, int x, int y, int z);
+    // What a click with an item does to a block (game_session_interact.cpp).
+    bool useItemOnBlock(ItemStack& stack, const BlockHit& hit);
+    [[nodiscard]] Block sameShape(Block from, Block to) const;
+    void useUpOne(ItemStack& stack);
+    void wearTool(ItemStack& tool, int amount);
+    void popItem(const char* name, int count, int x, int y, int z);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();

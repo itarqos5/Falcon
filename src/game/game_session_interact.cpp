@@ -1,0 +1,73 @@
+// What an item in the hand, or the hand itself, does to the block clicked: the useOn and useItemOn methods of the 26.3 tools and blocks.
+
+#include "falcon/game/game_session.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace falcon {
+
+// The block of another kind with every property this one has kept (a copper stair stays the stair it was).
+Block GameSession::sameShape(Block from, Block to) const {
+    for (const BlockProperty& property : registry_->type(from).properties) to = registry_->with(to, property.name, registry_->get(from, property.name));
+    return to;
+}
+
+void GameSession::useUpOne(ItemStack& stack) {
+    if (creative()) return;
+    stack.shrink(1);
+    if (stack.isEmpty()) stack = ItemStack();
+}
+
+void GameSession::wearTool(ItemStack& tool, int amount) {
+    if (creative() || tool.maxDamage() <= 0) return;
+    tool.damage += amount;
+    if (tool.damage < tool.maxDamage()) return;
+    spawnEatingCrumbs(tool.type(), 5);  // (LivingEntity.breakItem: bits of the broken thing)
+    playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
+    tool = ItemStack();
+}
+
+// Block.popResource: the item jumps out about where the block is.
+void GameSession::popItem(const char* name, int count, int x, int y, int z) {
+    const auto item = itemRegistry().find(name);
+    if (!item || count <= 0) return;
+    itemEntities_.spawn(ItemStack(*item, count), x + 0.25 + randomFloat() * 0.5, y + 0.25 + randomFloat() * 0.5, z + 0.25 + randomFloat() * 0.5, randomFloat() * 0.2 - 0.1,
+                        0.2, randomFloat() * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+}
+
+bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
+    const int x = hit.x, y = hit.y, z = hit.z;
+    const Block clicked = renderer_.level().block(x, y, z);
+    const std::string block = registry_->type(clicked).name;
+    const std::string item = stack.isEmpty() ? std::string() : stack.type().name;
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    const bool handFree = !(player_.sneaking && !stack.isEmpty());  // (sneaking with something in hand leaves the block alone)
+    const auto sound = [&](const char* event) { playWorldSound(event, SoundSource::Blocks, 1.0f, 1.0f, &where); };
+    const bool clearAbove = registry_->isAir(renderer_.level().block(x, y + 1, z));
+    (void)handFree;
+    (void)sound;
+    (void)clearAbove;
+    // ShovelItem.useOn: grass and dirt with nothing on them are trodden into a path, and a lit campfire is put out.
+    if (item.ends_with("_shovel") && hit.face != kDown) {
+        const bool soil = block == "grass_block" || block == "dirt" || block == "coarse_dirt" || block == "podzol" || block == "mycelium" || block == "rooted_dirt";
+        if (soil && clearAbove) {
+            if (const auto path = registry_->find("dirt_path")) {
+                setBlock(x, y, z, *path);
+                sound("item.shovel.flatten");
+                wearTool(stack, 1);
+                return true;
+            }
+        }
+        if (block.ends_with("campfire") && registry_->get(clicked, "lit") == "true") {
+            setBlock(x, y, z, registry_->with(clicked, "lit", "false"));
+            sound("block.fire.extinguish");
+            wearTool(stack, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace falcon
