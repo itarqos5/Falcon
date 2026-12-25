@@ -438,6 +438,9 @@ const std::vector<Offset>& offsetsByDistance() {
 // the other workers are the player's.
 constexpr int kFillTile = 8;
 constexpr int kFillTileJobs = 4;
+// The fill waits behind the LOD tiles the view wants (2.0e6 .. 4.4e7, LodRenderer::update), and before the ones asked for ahead of a moving camera (9.0e7). Predicted tiles are cheap
+// and show the whole horizon; ahead of them, the fill (a chunk costs some 200 times a column) held every one of them back for seconds.
+constexpr float kFillPriority = 8.0e7f;
 
 }  // namespace
 
@@ -1008,7 +1011,7 @@ void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) 
     // (read here, on the main thread: a fill chunk is how far the LODs ask beyond the chunks)
     const int fillRadius = lodFillRadius_.load();
     // (a fill chunk keeps its place behind every chunk the player needs)
-    pool_.submitAt(pos.x, pos.z, playerChunkX_.load(), playerChunkZ_.load(), forTheLods ? 1.0e6f : 0.0f, [this, pos, forTheLods, fillRadius] {
+    pool_.submitAt(pos.x, pos.z, playerChunkX_.load(), playerChunkZ_.load(), forTheLods ? kFillPriority : 0.0f, [this, pos, forTheLods, fillRadius] {
         std::shared_ptr<Chunk> chunk;
         const int dx = pos.x - playerChunkX_.load();
         const int dz = pos.z - playerChunkZ_.load();
@@ -1744,7 +1747,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                 ++lodFillTileJobs_;
                 ++generating_;
                 const auto build = build_;
-                pool_.submit(static_cast<float>(o.d2) + 1.0e6f, [this, positions = std::move(positions), features, generator, build] {
+                pool_.submit(static_cast<float>(o.d2) + kFillPriority, [this, positions = std::move(positions), features, generator, build] {
                     // This tile's own window, thrown away with the job: its terrain and its passes are the tile's alone.
                     ProtoWindow window(*features, *generator);
                     std::vector<std::shared_ptr<Chunk>> made(positions.size());
