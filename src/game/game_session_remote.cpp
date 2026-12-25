@@ -73,8 +73,8 @@ std::string toLegacy(const StyledText& text) {
 }
 
 // What is thrown and drawn as the item it is (the entity type, the item): an ender pearl, a snowball ...
-constexpr const char* kThrownTypes[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "eye_of_ender", "small_fireball", "fireball", "wind_charge"};
-constexpr const char* kThrownItems[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "ender_eye", "fire_charge", "fire_charge", "wind_charge"};
+constexpr const char* kThrownTypes[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "eye_of_ender", "small_fireball", "fireball", "wind_charge", "splash_potion", "lingering_potion"};
+constexpr const char* kThrownItems[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "ender_eye", "fire_charge", "fire_charge", "wind_charge", "splash_potion", "lingering_potion"};
 
 // The number of an entity type in the entity type registry (registries.json of the game's data).
 int entityTypeNumber(const std::filesystem::path& dataRoot, const char* name) {
@@ -666,6 +666,16 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         playWorldSound(event, static_cast<SoundSource>(std::clamp(source, 0, kSoundSourceCount - 1)), volume, pitch, &at);
     };
     h.levelEvent = [this](int type, int x, int y, int z, int data) {
+        if (type == 2002 || type == 2007) {  // PARTICLES_SPELL_POTION_SPLASH and INSTANT: `data` is the colour
+            potionBurst(x + 0.5, y, z + 0.5, static_cast<std::uint32_t>(data), type == 2007);
+            const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
+            playWorldSound("entity.splash_potion.break", SoundSource::Neutral, 1.0f, randomFloat() * 0.1f + 0.9f, &at);
+            return;
+        }
+        if (type == 2003) {  // PARTICLES_EYE_OF_ENDER_DEATH
+            eyeShatter(x, y, z);
+            return;
+        }
         if (type != 2001) return;  // LevelEvent PARTICLES_DESTROY_BLOCK: the break sound and the block's own bits
         const Block broken = static_cast<Block>(data);
         if (registry_->isAir(broken)) return;
@@ -1041,22 +1051,6 @@ void GameSession::pumpRemote() {
             if (item.stack.isEmpty()) continue;
             items.push_back(groundItem(item));
         }
-        for (const auto& [id, thing] : remote_->players()) {  // an ender pearl, a snowball ... in the air: the item it is
-            const auto item = thrownItems_.find(thing.type);
-            if (item == thrownItems_.end()) continue;
-            ItemEntity e;
-            e.stack = ItemStack(item->second, 1);
-            e.x = thing.x;
-            e.y = thing.y;
-            e.z = thing.z;
-            e.xo = thing.xo;
-            e.yo = thing.yo;
-            e.zo = thing.zo;
-            e.age = 0;
-            e.id = id;
-            e.pickupDelay = 0;
-            items.push_back(e);
-        }
     }
     if (remote_->closed() && remoteLost_.empty()) {
         remoteLost_ = remote_->closeReason();
@@ -1265,7 +1259,7 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             const std::string* type = remote_->mobName(p.type);
             if (type == nullptr || !mobs_) continue;
             if ((p.entityFlags & 32) != 0) continue;  // invisible (the flag of entity data 0)
-            if (thrownItems_.count(p.type) != 0) continue;  // (drawn as an item: see pumpRemote)
+            if (thrownItems_.count(p.type) != 0) continue;  // (drawn as its picture: see renderThrown)
             if (*type == "item_frame" || *type == "glow_item_frame") {  // a frame with what is in it
                 const std::array<double, 3> middle = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
                 const float facing = p.data == 2 ? 180.0f : p.data == 3 ? 0.0f : p.data == 4 ? 90.0f : p.data == 5 ? 270.0f : p.yaw;

@@ -198,7 +198,7 @@ void GameSession::tickPotions() {
             p.y = ny;
             p.z = nz;
             if (particles_.hasSprites("portal")) {
-                particles_.spawnNamed("portal", nx - p.vx * 0.25, ny - p.vy * 0.25 - 0.5, nz - p.vz * 0.25, p.vx, p.vy, p.vz);
+                eyeTrail(nx, ny, nz, p.vx, p.vy, p.vz);
             }
             if (p.age > 80) {
                 breakThrowable(p);
@@ -265,6 +265,9 @@ void GameSession::tickPotions() {
 void GameSession::splashPotion(const LocalPotion& potion) {
     const std::array<double, 3> where = {potion.x, potion.y, potion.z};
     playWorldSound("entity.splash_potion.break", SoundSource::Neutral, 1.0f, randomFloat() * 0.1f + 0.9f, &where);
+    const std::string& effects = potion.contents.type;
+    potionBurst(potion.x, potion.y, potion.z, potion.contents.isEmpty() ? 0x385DC6u : potion.contents.color,
+                effects.find("healing") != std::string::npos || effects.find("harming") != std::string::npos);
     if (remote_ || dead_) return;
     const double dx = player_.x - potion.x, dy = player_.y + 0.9 - potion.y, dz = player_.z - potion.z;
     if (std::abs(dx) >= kSplashRadius || std::abs(dz) >= kSplashRadius || std::abs(dy) >= kSplashRadius + 1.0) return;
@@ -291,6 +294,7 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
             mobSim_->spawn("endermite", player_.x, player_.y, player_.z);  // (not persistent: it despawns like any other)
             log::line("ender pearl: an endermite came with it at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
         }
+        for (int i = 0; i < 32; ++i) particles_.spawnNamed("portal", shot.x, shot.y + randomFloat() * 2.0, shot.z, gaussian(), 0.0, gaussian());  // (ThrownEnderpearl.onHit)
         teleportToPearl(shot);
         return;
     }
@@ -300,6 +304,7 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         if (!remote_ && !dead_ && shot.surviveAfterDeath) {
             itemEntities_.spawn(ItemStack(shot.item, 1), shot.x, shot.y, shot.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f);
         }
+        if (!shot.surviveAfterDeath) eyeShatter(static_cast<int>(std::floor(shot.x)), static_cast<int>(std::floor(shot.y)), static_cast<int>(std::floor(shot.z)));
         log::line("eye of ender broke at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
         return;
     }
@@ -333,6 +338,13 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
     }
     // A snowball or an egg. The game's own rule: three points against a blaze or the ender dragon, nothing against any other body, and
     // every body it meets is pushed away from it.
+    // (Snowball and ThrownEgg.handleEntityEvent: eight bits of what broke.)
+    const int bits = static_cast<int>(models_.layerFor("item/" + kind));
+    for (int i = 0; i < 8; ++i) {
+        const bool egg = kind == "egg";
+        particles_.spawnItemBit(shot.x, shot.y, shot.z, egg ? (randomFloat() - 0.5) * 0.08 : 0.0, egg ? (randomFloat() - 0.5) * 0.08 : 0.0,
+                                egg ? (randomFloat() - 0.5) * 0.08 : 0.0, bits);
+    }
     if (mobSim_ == nullptr) return;
     for (const Mob& m : mobSim_->mobs()) {
         if (m.dead()) continue;
@@ -352,33 +364,10 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
     }
 }
 
-// The bottle in the air, drawn as the item it is (the game draws a ThrownPotion as its own sprite, turning as it flies).
+// The things in the air that are the player's: the thrown tridents, and everything that flies as its item's picture.
 void GameSession::renderPotions(const std::array<double, 3>& camPos) {
-    // (the thrown tridents are drawn here too: they are the other thing the player has in the air, and renderGroundItems draws both)
     renderPlayerTridents(camPos);
-    if (remote_ || potions_.empty()) return;
-    std::vector<ItemEntity> shown;
-    for (const LocalPotion& p : potions_) {
-        if (p.dimension != dimension_) continue;
-        if (!renderer_.isChunkVisible(chunkOf(static_cast<int>(std::floor(p.x))), chunkOf(static_cast<int>(std::floor(p.z))))) continue;
-        const double dx = p.x - camPos[0], dz = p.z - camPos[2];
-        if (dx * dx + dz * dz > 64.0 * 64.0) continue;
-        ItemEntity e;
-        e.stack = ItemStack(p.item, 1);
-        e.stack.potion = p.contents;
-        if (!p.contents.isEmpty()) e.stack.tintColor = p.contents.color;
-        e.x = p.x;
-        e.y = p.y;
-        e.z = p.z;
-        e.xo = p.xo;
-        e.yo = p.yo;
-        e.zo = p.zo;
-        e.age = p.age;
-        e.pickupDelay = ItemEntity::kNeverPickUp;
-        e.noBob = p.throwable == "ender_eye";
-        shown.push_back(std::move(e));
-    }
-    if (!shown.empty()) hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, shown, partialTick_);
+    renderThrown(camPos);
 }
 
 }  // namespace falcon
