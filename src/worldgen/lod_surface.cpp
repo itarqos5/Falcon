@@ -350,7 +350,7 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
         out.height = static_cast<std::int16_t>(floor);
         out.ground = LodGround::EndStone;
         out.r = out.g = out.b = 255;
-        out.empty = floor <= minY_;
+        out.empty = floor <= minY_ + 1;
         return out;
     }
 
