@@ -362,11 +362,10 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
             out.r = out.g = out.b = 255;
             return out;
         }
-        // (Measured against the real sea in the same view, the opaque colour was about a quarter too bright: the real water lets the dark sea floor show through it. x 0.78.)
-        const float deep = 0.78f * (1.0f - 0.15f * std::clamp(static_cast<float>(seaLevel_ - floor) / 32.0f, 0.0f, 1.0f));
-        out.r = byteOf(look.waterR * deep);
-        out.g = byteOf(look.waterG * deep);
-        out.b = byteOf(look.waterB * deep);
+        // (The water's own colour, as the chunks tint it: what shows through it is the mesher's business, LodRenderer::buildColumns.)
+        out.r = byteOf(look.waterR);
+        out.g = byteOf(look.waterG);
+        out.b = byteOf(look.waterB);
         return out;
     }
 
@@ -556,11 +555,9 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
         } else if (ice) {
             out.r = out.g = out.b = 255;
         } else {
-            // The depth gradient the predicted sea has, against the same sea in the chunks (a quarter too bright opaque).
-            const float deep = 0.78f * (1.0f - 0.15f * std::clamp(static_cast<float>(kSeaLevel - c.topY) / 32.0f, 0.0f, 1.0f));
-            out.r = byteOf(look.waterR * deep);
-            out.g = byteOf(look.waterG * deep);
-            out.b = byteOf(look.waterB * deep);
+            out.r = byteOf(look.waterR);
+            out.g = byteOf(look.waterG);
+            out.b = byteOf(look.waterB);
         }
     } else if (leaves) {
         out.ground = groundOf(groundName);
