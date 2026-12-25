@@ -86,6 +86,14 @@ void GameSession::tickAmbientParticles() {
         }
     }
     tickCampfireSmoke(px, py, pz);
+    if (!remote_ && mobSim_ != nullptr) {  // AbstractArrow.tick: a fully drawn arrow trails stars
+        for (const Projectile& shot : mobSim_->projectiles()) {
+            if (!shot.crit || std::abs(shot.vx) + std::abs(shot.vz) < 0.05) continue;  // (one stuck in something trails nothing)
+            for (int i = 0; i < 4; ++i) {
+                particles_.spawnNamed("crit", shot.x + shot.vx * i / 4.0, shot.y + shot.vy * i / 4.0, shot.z + shot.vz * i / 4.0, -shot.vx, -shot.vy + 0.2, -shot.vz);
+            }
+        }
+    }
     tickBlasts();
     if (!remote_ && mobSim_ != nullptr) {
         for (const Mob& m : mobSim_->mobs()) {
