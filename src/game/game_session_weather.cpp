@@ -71,11 +71,29 @@ void GameSession::tickWeather() {
         if (target) strikeLightning(target->x, target->y, target->z);
     }
     tickWeatherSound();
+    tickRainSplashes();
     static const bool log = std::getenv("FALCON_WEATHER_LOG") != nullptr;  // (a test aid: the weather, once a second)
     if (log && gameTime_ % 20 == 0) {
         falcon::log::line("weather: %s%s, rain in %d ticks, thunder in %d, clear for %d, levels %.2f/%.2f\n", weather_.raining ? "rain" : "clear",
                           weather_.thundering ? " and thunder" : "", weather_.rainTime, weather_.thunderTime, weather_.clearWeatherTime,
                           static_cast<double>(weather_.rainLevel), static_cast<double>(weather_.thunderLevel));
+    }
+}
+
+// WeatherEffectRenderer.tickRainParticles: drops splash on whatever the rain reaches within ten blocks, and steam off what is hot.
+void GameSession::tickRainSplashes() {
+    const float level = weather_.rainLevel;
+    if (level <= 0.05f) return;
+    const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
+    for (int i = static_cast<int>(100.0f * level * level); i > 0; --i) {
+        const int x = px + randomInt(21) - 10, z = pz + randomInt(21) - 10;
+        const int y = weatherTopAt(x, z);
+        if (y < kMinY || y > py + 10 || y < py - 10 || precipitationAt(x, y + 1, z) != weather::Precipitation::Rain) continue;
+        const Block block = renderer_.level().block(x, y, z);
+        const std::string& name = registry_->type(block).name;
+        const bool hot = name == "lava" || name == "magma_block" || (name.ends_with("campfire") && registry_->get(block, "lit") == "true");
+        const double top = y + (name == "water" ? 0.9 : hot ? 0.6 : 1.0);
+        particles_.spawnNamed(hot ? "smoke" : "rain", x + randomFloat(), top, z + randomFloat(), 0.0, 0.0, 0.0);
     }
 }
 

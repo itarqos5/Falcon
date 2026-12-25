@@ -458,6 +458,15 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.sizeCurve = Curve::Snap;
         return true;
     }
+    if (name == "rain") {  // WaterDropParticle
+        scattered(static_cast<double>(0.3f));
+        p.vy = static_cast<double>(r() * 0.2f + 0.1f);
+        p.gameGravity = 1.5f;  // (0.06 a tick)
+        p.lifetime = lifeOf(8.0);
+        p.motion = Motion::Drop;
+        randomFrame();
+        return true;
+    }
     return false;
 }
 
