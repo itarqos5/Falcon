@@ -494,7 +494,8 @@ void GameSession::interact(double dt, bool active) {
             if (target_) {
                 const std::string& clicked = registry_->type(registry_->state(renderer_.level().block(target_->x, target_->y, target_->z)).block).name;
                 mainUse = clicked.find("_log") != std::string::npos || clicked.find("_wood") != std::string::npos ||
-                          clicked.find("_stem") != std::string::npos || clicked.find("_hyphae") != std::string::npos || clicked == "bamboo_block";
+                          clicked.find("_stem") != std::string::npos || clicked.find("_hyphae") != std::string::npos || clicked == "bamboo_block" ||
+                          clicked.find("copper") != std::string::npos;
             }
         }
     }

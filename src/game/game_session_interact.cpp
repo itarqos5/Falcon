@@ -95,6 +95,30 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // AxeItem.useOn on copper: the wax comes off first, then a stage of the weathering.
+    if (item.ends_with("_axe") && block.find("copper") != std::string::npos) {
+        std::string into;
+        const bool waxed = block.starts_with("waxed_");
+        if (waxed) {
+            into = block.substr(6);
+        } else {
+            for (const auto& [from, to] : {std::pair{"oxidized_", "weathered_"}, std::pair{"weathered_", "exposed_"}, std::pair{"exposed_", ""}}) {
+                if (!block.starts_with(from)) continue;
+                into = to + block.substr(std::string(from).size());
+                if (into == "copper") into = "copper_block";
+                break;
+            }
+        }
+        if (!into.empty()) {
+            if (const auto next = registry_->find(into)) {
+                setBlock(x, y, z, sameShape(clicked, *next));
+                sparkleFaces(waxed ? "wax_off" : "scrape", x, y, z);
+                sound(waxed ? "item.axe.wax_off" : "item.axe.scrape");
+                wearTool(stack, 1);
+                return true;
+            }
+        }
+    }
     return false;
 }
 
