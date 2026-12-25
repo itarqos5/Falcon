@@ -471,6 +471,8 @@ public:
     // a frame takes the item, an armor stand is dressed ... all of it by the server's answer.
     void sendInteract(int entityId, double dx, double dy, double dz, bool secondary);
     void sendAttack(int entityId);  // the player hits this entity (ServerboundAttackPacket)
+    void holdActions(bool on) { connection_.hold(on); }  // (Connection::hold)
+    void releaseActions() { connection_.release(); }
     void sendSwing();                                          // the arm swings (ServerboundPunchPacket: the main hand)
     void sendCreativeSlot(int inventorySlot, const ItemStack& stack);  // creative mode: this slot of the inventory now holds this
     void sendContainerClose(int containerId);
