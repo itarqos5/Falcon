@@ -223,7 +223,7 @@ void GameSession::tickLocalMinecarts() {
             }
         }
         if (logTicks) {
-            const double speed = railShapeRunsAlongZ(cart.body.railShape) ? cart.body.vz : cart.body.vx;
+            const double speed = std::hypot(cart.body.vx, cart.body.vz);
             falcon::log::line("FALCON_MINECART: #%d %s at %.3f %.3f %.3f speed %.3f %s%s%s\n", cart.id, cart.type.c_str(), cart.body.x, cart.body.y, cart.body.z, speed,
                               cart.body.onRails ? "on a rail" : "off its rail", cart.body.poweredRailLit ? ", powered" : "",
                               cart.body.onDetectorRail ? ", detector" : "");

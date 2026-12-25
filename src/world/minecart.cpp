@@ -394,10 +394,7 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
 
     // The way the cart points follows the way it goes (AbstractMinecart's atan2(dx, dz) measured on the model's own axis: the cart's
     // length is along x, so 0 degrees is east and 90 south, which is what AbstractMinecartRenderer turns it by).
-    if (std::abs(speed) > kStill) {
-        const double headingX = alongZ ? 0.0 : speed, headingZ = alongZ ? speed : 0.0;
-        yaw = wrapDegrees(std::atan2(headingZ, headingX) * kRadToDeg);
-    }
+    if (std::hypot(vx, vz) > kStill) yaw = wrapDegrees(std::atan2(vz, vx) * kRadToDeg);
     if (railShapeAscends(railShape)) {
         const double climbX = railShape == RailShape::AscendingEast ? 1.0 : railShape == RailShape::AscendingWest ? -1.0 : 0.0;
         const double climbZ = railShape == RailShape::AscendingSouth ? 1.0 : railShape == RailShape::AscendingNorth ? -1.0 : 0.0;
