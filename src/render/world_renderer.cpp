@@ -34,16 +34,35 @@ const bool gLodPredictedOnly = std::getenv("FALCON_LOD_PREDICTED") != nullptr;
 void resolveLodLayers(worldgen::LodChunkSummary& summary, const BlockModels& models) {
     // The picture a column's side is drawn with: the first face the block's model really has (a plant or a fluid model
     // may have none of the sides; the top and the bottom stand in then, so no wall is ever left without a picture).
-    const auto sideLayerOf = [](const StateRender& state) {
+    // Only a plain cube has its pictures in faceLayer; a stair, a slab, a path, farmland or a grass block is a model, and its pictures are on its quads.
+    // Without them the LOD drew every one of those as stone or bare ground.
+    const auto quadLayerOf = [](const StateRender& state, bool up) {
+        std::uint16_t found = 0;
+        float best = -1.0f;
+        for (const ModelPart& part : state.parts) {
+            if (part.variants.empty() || !part.variants.front().quads) continue;
+            for (const ModelQuad& quad : *part.variants.front().quads) {
+                const bool wanted = up ? quad.face == kUp : (quad.face != kUp && quad.face != kDown);
+                if (!wanted || quad.layer == 0) continue;
+                // The highest top; the first side (a grass block's side lies under its see-through overlay).
+                const float height = up ? quad.pos[0][1] + quad.pos[2][1] : 0.0f;
+                if (height > best) best = height, found = quad.layer;
+            }
+        }
+        return found;
+    };
+    const auto sideLayerOf = [&](const StateRender& state) {
         for (const int face : {kNorth, kEast, kSouth, kWest, kUp, kDown}) {
             if (state.faceLayer[static_cast<std::size_t>(face)] != 0) return state.faceLayer[static_cast<std::size_t>(face)];
         }
-        return static_cast<std::uint16_t>(0);
+        if (const std::uint16_t side = quadLayerOf(state, false); side != 0) return side;
+        return state.particleLayer;
     };
     for (worldgen::LodRealColumn& column : summary.columns) {
         if (column.topBlock == 0) continue;
         const StateRender& state = models.render(static_cast<Block>(column.topBlock));
-        column.topLayer = state.faceLayer[kUp] != 0 ? state.faceLayer[kUp] : state.faceLayer[kNorth];
+        column.topLayer = state.faceLayer[kUp] != 0 ? state.faceLayer[kUp] : quadLayerOf(state, true);
+        if (column.topLayer == 0) column.topLayer = sideLayerOf(state);
         column.sideLayer = sideLayerOf(state);
         // The side picture of every run of the column's material profile: the wall of a cliff is drawn from them, so
         // each is the picture of the block that is really there (a block no LOD family knows is still itself). A run
