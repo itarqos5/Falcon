@@ -224,7 +224,8 @@ LodColumn LodSurface::column(int x, int z, LodPredictor how) const {
         return how == LodPredictor::Density ? generator_->surfaceHeightQuickAt(cx, cz) : generator_->preliminarySurfaceAt(cx, cz);
     };
     const int top = height(x, z);
-    LodColumn out = paint(x, z, top, false, 1);
+    // (A column's heights are the tops of its blocks, one above the block's own y, as the chunks draw them and as the sea level counts.)
+    LodColumn out = paint(x, z, top + 1, false, 1);
     out.shade = shadeOf(top, height(x, z - 1), height(x, z + 1), height(x - 1, z), height(x + 1, z));
     return out;
 }
@@ -540,8 +541,8 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
     out.topBlock = c.topBlock;
     out.topLayer = c.topLayer;
     out.sideLayer = c.sideLayer;
-    out.height = c.topY;
-    out.floor = c.groundY;
+    out.height = static_cast<std::int16_t>(c.topY + 1);  // (the top of the block, see column())
+    out.floor = static_cast<std::int16_t>(c.groundY + 1);
     out.canopy = c.canopy;
     out.canopyCover = c.canopyCoverage;
 
@@ -550,7 +551,6 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
         out.ice = ice;
         out.lava = lava;
         out.ground = LodGround::Water;
-        out.height = c.topY;  // (the real water surface, not the flat sea level)
         if (lava) {
             out.r = 255, out.g = 150, out.b = 50;
         } else if (ice) {
@@ -833,8 +833,11 @@ void LodSurface::gridRows(int originX, int originZ, int cell, int cells, LodMode
                     const int gi = nodes[static_cast<std::size_t>(a)], gj = nodes[static_cast<std::size_t>(b)];
                     // (the node's preliminary surface is already in `floors`: asking for it again was one more evaluation of the climate per node)
                     const int x = xOf(gi), z = zOf(gj);
-                    const int height = dimension_ != 0 ? surfaceHeight(x, z) : generator_->surfaceHeightNear(x, z, floors[at(gi, gj)]);
-                    row[static_cast<std::size_t>(a)] = static_cast<float>(height - floors[at(gi, gj)]);
+                    // A node row outside this band was never filled by this call: `floors` holds there whatever the thread's last tile left, and a correction worked
+                    // out against that threw whole rows of the tile up into needles or down into the sea (the far terrain cut into strips).
+                    const int base = dimension_ != 0 ? 0 : (gj >= g0 && gj <= g1 ? floors[at(gi, gj)] : generator_->preliminarySurfaceAt(x, z));
+                    const int height = dimension_ != 0 ? surfaceHeight(x, z) : generator_->surfaceHeightNear(x, z, base);
+                    row[static_cast<std::size_t>(a)] = static_cast<float>(height - base);
                 }
             }
             return row;
@@ -872,7 +875,8 @@ void LodSurface::gridRows(int originX, int originZ, int cell, int cells, LodMode
     ws.biomes.begin(count);
     for (int gj = g0; gj <= g1; ++gj) {
         for (int gi = 0; gi < side; ++gi) {
-            out.columns[at(gi, gj)] = paint(xOf(gi), zOf(gj), floors[at(gi, gj)], true, cell, &ws.biomes, biomeStride);
+            out.columns[at(gi, gj)] = paint(xOf(gi), zOf(gj), floors[at(gi, gj)] + 1, true, cell,  // (the top of the block, see column())
+                                         &ws.biomes, biomeStride);
         }
     }
     // (The light of a cell comes from its neighbours, and the mesher has them all: LodRenderer::buildColumns reads them there, so that no band depends on another.)
