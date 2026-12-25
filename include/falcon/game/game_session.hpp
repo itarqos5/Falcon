@@ -1145,6 +1145,8 @@ private:
         std::vector<float> cpu;  // ms per frame
         std::vector<float> gpu;
         std::vector<float> frame;  // wall-clock ms between frames
+        std::vector<float> lodDraw, lodUpdate;  // the LODs' CPU ms per frame
+        double warmed = 0.0;       // FALCON_BENCH_WARMUP: seconds waited so far
         std::size_t startRss = 0;
         std::size_t peakRss = 0;
         std::size_t endRss = 0;

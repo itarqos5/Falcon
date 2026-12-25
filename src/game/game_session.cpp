@@ -1324,12 +1324,20 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         lodBench_.done = true;
         falcon::log::line("lod bench: done\n");
     }
-    if (benchmark_.running) {
+    // (profiling aid: FALCON_BENCH_WARMUP=<seconds> lets the far terrain be built before anything is measured)
+    static const double warmup = std::getenv("FALCON_BENCH_WARMUP") != nullptr ? std::atof(std::getenv("FALCON_BENCH_WARMUP")) : 0.0;
+    if (benchmark_.running && ready() && benchmark_.warmed < warmup) benchmark_.warmed += dt;
+    if (benchmark_.running && benchmark_.warmed >= warmup) {
         // A fixed flight over the terrain: along +X at 24 blocks a second, turning slowly, 25 blocks above the ground.
         benchmark_.elapsed += dt;
         if (benchmark_.frame.empty()) benchmark_.startRss = processWorkingSetBytes();
         benchmark_.frame.push_back(static_cast<float>(dt * 1000.0));
         benchmark_.gpu.push_back(static_cast<float>(renderer_.gpuMillis()));
+        {
+            const LodStats lod = renderer_.lodStats();
+            benchmark_.lodDraw.push_back(static_cast<float>(lod.drawMs));
+            benchmark_.lodUpdate.push_back(static_cast<float>(lod.updateMs));
+        }
         benchmark_.peakRss = std::max(benchmark_.peakRss, processWorkingSetBytes());
         static const bool still = std::getenv("FALCON_BENCH_STILL") != nullptr;  // (profiling aid: measure the loaded scene without flying)
         if (!still) {
@@ -1770,6 +1778,8 @@ std::vector<std::string> GameSession::benchmarkReport() const {
     const double busy = std::max(static_cast<double>(average(b.cpu)), static_cast<double>(average(b.gpu)));
     if (busy > 0.0) lines.push_back(format("  headroom: the slower of CPU and GPU averages %.2f ms, so roughly %.0f fps if nothing else limited it", busy, 1000.0 / busy));
     lines.push_back(format("  RAM (working set): start %.0f MB, end %.0f MB, peak %.0f MB", megabytes(b.startRss), megabytes(b.endRss), megabytes(b.peakRss)));
+    lines.push_back(format("  LOD CPU per frame: draw avg %.2f ms, p95 %.2f; update avg %.2f ms, p95 %.2f", static_cast<double>(average(b.lodDraw)), static_cast<double>(percentile(b.lodDraw, 0.95)),
+                           static_cast<double>(average(b.lodUpdate)), static_cast<double>(percentile(b.lodUpdate, 0.95))));
     lines.push_back("  " + b.finalStats);
     if (!b.workerStats.empty()) lines.push_back("  worker time (jobs x average = total, summed over the threads): " + b.workerStats);
     return lines;
