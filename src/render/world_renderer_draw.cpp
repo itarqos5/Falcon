@@ -79,7 +79,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     lastViewProj_ = viewProj;
     lastFarPlane_ = farPlane;
     const auto checkWorldGl = [](const char* where) {
-        if (std::getenv("FALCON_GL_CHECK") == nullptr) return;
+        static const bool check = std::getenv("FALCON_GL_CHECK") != nullptr;
+        if (!check) return;
         if (const gl::GLenum error = gl::GetError(); error != 0) falcon::log::line("[world] OpenGL error 0x%04X after %s\n", error, where);
     };
 
