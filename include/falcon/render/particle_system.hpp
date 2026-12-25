@@ -49,7 +49,7 @@ struct Particle {
     // and goes out).
     enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
-    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly };
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
     enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 

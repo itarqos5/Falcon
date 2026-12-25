@@ -325,6 +325,27 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = name == "dripping_honey" ? 100.0 : lifeOf(64.0);
         return true;
     }
+    if (name == "bubble_column_up" || name == "current_down") {  // BubbleColumnUpParticle, WaterCurrentDownParticle
+        const bool up = name == "bubble_column_up";
+        p.size *= r() * 0.6f + 0.2f;
+        if (up) {
+            p.vx = xs * 0.2 + static_cast<double>(signedR() * 0.02f);
+            p.vy = ys * 0.2 + static_cast<double>(signedR() * 0.02f);
+            p.vz = zs * 0.2 + static_cast<double>(signedR() * 0.02f);
+            p.gameGravity = -0.125f / 0.04f * 0.04f;
+            p.drag = 0.85f;
+            p.lifetime = lifeOf(40.0);
+        } else {
+            p.vx = p.vz = 0.0;
+            p.vy = -0.05;
+            p.gameGravity = 0.002f;
+            p.lifetime = static_cast<double>(static_cast<int>(r() * 60.0f) + 30);
+        }
+        p.collide = false;
+        p.motion = Motion::Column;
+        randomFrame();
+        return true;
+    }
     return false;
 }
 
@@ -450,6 +471,14 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             }
             break;
         }
+        case Motion::Column:
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(static_cast<double>(p.drag));
+            if (level != nullptr && !FluidSimulator::waterAt(level->block(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z)))).water) {
+                p.age = p.lifetime;
+            }
+            break;
         case Motion::Physics: return;
     }
     if (p.lifeFrames && p.frameCount > 1) {

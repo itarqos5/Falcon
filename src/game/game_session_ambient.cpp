@@ -17,7 +17,7 @@ constexpr double kHalfTurn = 3.14159265358979323846;
 enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
-    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge,
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -56,6 +56,9 @@ Ambient ambientOf(const std::string& n) {
     if (n == "repeater") return kRepeater;
     if (n == "beehive" || n == "bee_nest") return kBeehive;
     if (n == "wet_sponge") return kWetSponge;
+    if (n == "bubble_column") return kBubbleUp;
+    if (n == "ender_chest") return kEnderChest;
+    if (n == "respawn_anchor") return kRespawnAnchor;
     return kNone;
 }
 
@@ -324,6 +327,27 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             put("dripping_water", px, sy != 0 ? y - 0.05 : y + r() * 0.8, pz);
             break;
         }
+        case kBubbleUp:  // BubbleColumnBlock.animateTick: soul sand sends bubbles up, magma drags them down
+            if (registry_->get(block, "drag") == "true") {
+                put("current_down", x + 0.5, y + 0.8, z + 0.5);
+                if (randomInt(200) == 0) say("block.bubble_column.whirlpool_ambient", 0.2f + randomFloat() * 0.2f, 0.9f + randomFloat() * 0.15f);
+            } else {
+                put("bubble_column_up", x + 0.5, y + 0.5, z + 0.5, 0.0, 0.04, 0.0);
+                put("bubble_column_up", x + r(), y + r(), z + r(), 0.0, 0.04, 0.0);
+                if (randomInt(200) == 0) say("block.bubble_column.upwards_ambient", 0.2f + randomFloat() * 0.2f, 0.9f + randomFloat() * 0.15f);
+            }
+            break;
+        case kEnderChest:  // EnderChestBlock.animateTick
+            for (int i = 0; i < 3; ++i) {
+                const int sx = randomInt(2) * 2 - 1, sz = randomInt(2) * 2 - 1;
+                put("portal", x + 0.5 + 0.25 * sx, y + r(), z + 0.5 + 0.25 * sz, r() * sx, (r() - 0.5) * 0.125, r() * sz);
+            }
+            break;
+        case kRespawnAnchor:  // RespawnAnchorBlock.animateTick: a charged anchor gives off tears of light
+            if (registry_->get(block, "charges") == "0") break;
+            if (randomInt(100) == 0) say("block.respawn_anchor.ambient", 1.0f, 1.0f);
+            put("reverse_portal", x + 0.5 + (0.5 - r()) * 0.8, y + 1.0, z + 0.5 + (0.5 - r()) * 0.8, 0.0, r() * 0.04, 0.0);
+            break;
         default: break;
     }
 }
