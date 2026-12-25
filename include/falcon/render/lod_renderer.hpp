@@ -79,6 +79,7 @@ struct LodStats {
 struct LodTextures {
     std::uint16_t grassTop = 0, grassSide = 0, dirt = 0, stone = 0, deepslate = 0, sand = 0, sandstone = 0, snow = 0, snowSide = 0, terracotta = 0, mycelium = 0, myceliumSide = 0,
                   gravel = 0, water = 0, ice = 0, lava = 0, log = 0;
+                  std::array<std::uint16_t, 8> logs{};  // the trunk of each leaf kind (as `leaves`); 0: `log`
     // The Nether's and the End's predicted ground (the real columns carry their own pictures).
     std::uint16_t netherrack = 0, soulSand = 0, basalt = 0, basaltSide = 0, blackstone = 0, crimsonNylium = 0, crimsonNyliumSide = 0, warpedNylium = 0, warpedNyliumSide = 0,
                   endStone = 0, bamboo = 0;
@@ -98,6 +99,8 @@ public:
 
     // A change of strength makes every tile again; a change of radius only changes which ones are wanted.
     void setSettings(const LodSettings& settings);
+    // The Smooth Lighting option, which the far terrain follows as the chunks do.
+    void setSmoothLighting(bool on);
     [[nodiscard]] const LodSettings& settings() const { return settings_; }
 
     // The fog of the world while LODs are on: start and end (blocks). The real chunks are not fogged at their own edge, the fog is for the far end of the LODs.
@@ -161,7 +164,7 @@ public:
     static constexpr std::size_t kKeepRealSummaries = 14000;
     // The most bands a wall has (the canopy, the topmost block, up to two layers of earth or sand, stone, deepslate), and so the most quads of a cell: its top and four such walls.
     static constexpr int kMaxBands = 6;
-    static constexpr int kMaxQuadsPerCell = 1 + 4 * kMaxBands;
+    static constexpr int kMaxQuadsPerCell = 3 + 4 * kMaxBands;  // top, underside of a crown, ground below it, four walls
 
     // 16 bytes: the place in the tile (x and z in cells, y in blocks), the picture (a layer of the texture array), the
     // tint with the face's shade already in it, which way the face looks and the quad's corner and voxel AO (in `face`),
@@ -182,7 +185,7 @@ public:
     static constexpr std::uint8_t kFlatPictureBit = 32;
     static constexpr int kAoShift = 6;
     // The columns of a tile as vertices (four to a quad), and the lowest and highest y among them. (Public for the tests.)
-    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
+    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true);
     // The same tile as full 3D voxel sections (solid/water cells over the tile's vertical range), greedy-meshed face by face.
     [[nodiscard]] static std::vector<Vertex> buildVoxels(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
     // Softens the real/predicted edge by moving the heights of the columns within two cells of it part of the way

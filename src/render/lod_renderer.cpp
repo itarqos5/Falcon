@@ -161,6 +161,7 @@ constexpr int kSea = worldgen::LodSurface::kSeaLevel;
 // tile of the finest cells - about a tenth of a second of noise and density - is made in a tenth of that time on eight cores, which is what makes the horizon fill in
 // almost at once. The bands share nothing but the grid (each writes its own rows) and the counter, so there is no lock in the work.
 struct TileBuild {
+    bool smooth = true;  // the Smooth Lighting option
     int level = 0, tx = 0, tz = 0;
     int epoch = 0;
     int cell = 0;
@@ -232,7 +233,7 @@ std::uint16_t topLayer(const worldgen::LodColumn& c, const LodTextures& t) {
 // picture of the block it is: the leaves of a tree on top (they stand over the ground), the topmost block of the ground, the earth under it, then stone, and deepslate under y 4
 // (the game mixes the two between y 8 and 0). At most kMaxBands.
 constexpr int kMaxBands = LodRenderer::kMaxBands;
-int wallBands(const worldgen::LodColumn& c, int low, int high, const LodTextures& t, std::array<Band, kMaxBands>& out, bool useBands) {
+int wallBands(const worldgen::LodColumn& c, int low, int high, const LodTextures& t, std::array<Band, kMaxBands>& out, bool useBands, bool hollow = false) {
     using worldgen::LodGround;
     int n = 0;
     const auto add = [&](int from, int to, std::uint16_t layer, const Colour& tint) {  // the part of [to, from] inside the wall
@@ -252,13 +253,79 @@ int wallBands(const worldgen::LodColumn& c, int low, int high, const LodTextures
     // and only what lies below the sample falls back to stone and deepslate. A predicted column has no blocks to show
     // and keeps the family layering below.
     if (useBands && c.bandCount > 0) {
+        // A tree column's air gap (between a leaf block and the ground) is filled with the leaves: the column is drawn as a solid
+        // crown, as the predicted path draws one, instead of a see-through hole under the greenery. A floating block that is not
+        // a crown keeps its real gap (testRealWallGap).
+        const std::uint16_t leafLayer = c.real && c.sideLayer != 0 ? c.sideLayer
+                                                                  : t.leaves[std::min<std::size_t>(static_cast<std::size_t>(c.tree), t.leaves.size() - 1)];
+        const Colour leafTint{c.r, c.g, c.b};
+        Colour previousTint = leafTint;  // (the band above a gap: the leaves, usually)
+        // A tree's runs are read only down to its ground. The chunk's sample holds a few runs, and a jungle or dark oak crown uses them all before the
+        // ground: what was left over was filled with stone, a pillar as high as the crown. Under the ground the column is layered like any other.
+        const bool tree = c.canopy > 0 && !c.water;
+        const int ground = c.height - c.canopy;
+        const int bottom = tree ? std::max(low, ground) : low;
+        bool onTrunk = false;  // (the last run was wood: a trunk whose end the sample did not reach goes on to the ground)
+        std::uint16_t trunkLayer = 0;
+        std::uint16_t previousLayer = leafLayer;
         int y = high;
-        for (int i = 0; i < c.bandCount && y > low && n < kMaxBands; ++i) {
+        for (int i = 0; i < c.bandCount && y > bottom && n < kMaxBands; ++i) {
             const worldgen::LodBand& band = c.bands[static_cast<std::size_t>(i)];
             if (band.thickness == 0) continue;
-            const int to = band.thickness >= 255 ? low : y - static_cast<int>(band.thickness);
-            if (band.layer != 0) add(y, to, band.layer, Colour{band.r, band.g, band.b});
-            y = std::max(to, low);
+            const int to = band.thickness >= 255 ? bottom : std::max(bottom, y - static_cast<int>(band.thickness));
+            onTrunk = tree && band.layer != 0 && (band.layer == t.log || std::find(t.logs.begin(), t.logs.end(), band.layer) != t.logs.end());
+            if (onTrunk) trunkLayer = band.layer;
+            if (band.layer != 0) {
+                previousTint = Colour{band.r, band.g, band.b};
+                previousLayer = band.layer;
+                add(y, to, band.layer, previousTint);
+            } else if (c.structure) {
+                // A gap with more of the building under it is a room; with nothing under it, the building ends here and the ground begins.
+                bool more = false;
+                for (int k = i + 1; k < c.bandCount; ++k) more = more || c.bands[static_cast<std::size_t>(k)].layer != 0;
+                if (!more) break;
+                add(y, to, previousLayer, previousTint);
+            } else if (tree) {
+                // Under a crown: air for the near cells (hollow), so a tree stands on its trunk; further away, leaves to the ground.
+                if (!hollow && leafLayer != 0) add(y, to, leafLayer, previousTint);
+            } else {
+                // A cave mouth or an overhang. No faces are made inside it, so leaving it open showed the sky through the hill: it is
+                // drawn as the material under it, in shadow.
+                std::uint16_t layer = t.stone;
+                Colour under = kWhite;
+                for (int k = i + 1; k < c.bandCount; ++k) {
+                    const worldgen::LodBand& next = c.bands[static_cast<std::size_t>(k)];
+                    if (next.layer != 0 && next.thickness != 0) {
+                        layer = next.layer;
+                        under = Colour{next.r, next.g, next.b};
+                        break;
+                    }
+                }
+                for (std::uint8_t& v : under) v = static_cast<std::uint8_t>(v * 7 / 10);
+                add(y, to, layer, under);
+            }
+            y = std::max(to, bottom);
+        }
+        if (tree) {
+            if (y > bottom) {
+                if (c.structure) {
+                } else if (onTrunk) add(y, bottom, trunkLayer, kWhite);
+                else if (!hollow && leafLayer != 0) add(y, bottom, leafLayer, previousTint);
+            }
+            const int base = c.structure ? std::max(y, ground) : ground;  // (where the ground layers begin)
+            if (base > low) {
+                worldgen::LodColumn under = c;
+                under.height = static_cast<std::int16_t>(base);
+                under.r = under.g = under.b = 255;
+                under.canopy = 0;
+                under.tree = 0;
+                under.bandCount = 0;
+                under.sideLayer = 0;
+                std::array<Band, kMaxBands> rest;
+                const int count = wallBands(under, low, std::min(base, high), t, rest, false);
+                for (int k = 0; k < count; ++k) add(rest[static_cast<std::size_t>(k)].high, rest[static_cast<std::size_t>(k)].low, rest[static_cast<std::size_t>(k)].layer, rest[static_cast<std::size_t>(k)].tint);
+            }
+            return n;
         }
         if (y > low) {  // below the sample: stone, and deepslate under y 4 (the game mixes the two between y 8 and 0)
             if (y > 4) {
@@ -425,6 +492,7 @@ LodTextures resolveTextures(const BlockModels& models, int dimension) {
     t.ice = layer("ice");
     t.lava = layer("lava_still");
     t.log = layer("oak_log");
+    t.logs = {layer("oak_log"), layer("oak_log"), layer("birch_log"), layer("spruce_log"), layer("acacia_log"), layer("jungle_log"), layer("cherry_log"), layer("dark_oak_log")};
     t.leaves = {layer("oak_leaves"), layer("oak_leaves"), layer("birch_leaves"), layer("spruce_leaves"), layer("acacia_leaves"), layer("jungle_leaves"), layer("cherry_leaves"), layer("dark_oak_leaves")};
     t.netherrack = layer("netherrack");
     t.soulSand = layer("soul_sand");
@@ -559,6 +627,13 @@ void LodRenderer::releaseAll() {
     shared_->jobCount.store(0);
 }
 
+void LodRenderer::setSmoothLighting(bool on) {
+    if (on == smooth_) return;
+    smooth_ = on;
+    shared_->epoch.fetch_add(1);  // (the light is in the vertices: every tile is made again)
+    releaseAll();
+}
+
 void LodRenderer::setSettings(const LodSettings& requested) {
     LodSettings s = requested;
     s.radiusChunks = std::clamp(s.radiusChunks, kLodMinChunks, kLodMaxChunks);
@@ -650,7 +725,7 @@ void LodRenderer::select(double camX, double camZ, double nearBlocks, double max
 // A tile as columns: for every cell a flat top, and a wall wherever the next cell is lower (walls between the cells of a tile are made by the higher one, so none is made
 // twice); a run of cells with the same top, picture and tint is one quad, so flat country (the sea above all) is a few quads. The edge of the tile also gets a wall that hangs a
 // good way under it whatever its neighbour is, which hides the gaps where it meets a tile of another level (their cells do not line up).
-std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY) {
+std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth) {
     std::vector<Vertex> out;
     out.reserve(2048);
     // Diagnostic: paint what each column was made from (real red, predicted blue) instead of its texture/tint, so a
@@ -667,9 +742,68 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
         return static_cast<int>(c.water && !c.real ? kSea : c.height);
     };
     const auto isEmpty = [&](int i, int j) { return grid.at(i, j).empty; };
+    // Biome tint blending (SeedGen Vulkanite blurs biome colours across neighbouring cells): a column's tint is averaged with the
+    // columns around it of the same kind of ground, two parts its own to one part each neighbour, so the border between two biomes
+    // of the same ground (grass beside grass, sea beside sea) eases over a cell instead of stepping. Neighbours of another kind of
+    // ground (sea beside land, rock beside grass) are never mixed.
+    constexpr int tintSide = kCells + 3;
+    // On the stack: a tile is meshed on a worker thread many times a second, and a vector per tile was an allocation (and a lock) every time.
+    std::array<Colour, (kCells + 3) * (kCells + 3)> tint{};
+    {
+        const auto sameKind = [](const worldgen::LodColumn& a, const worldgen::LodColumn& b) {
+            return a.ground == b.ground && a.water == b.water && a.ice == b.ice && a.topLayer == b.topLayer && a.real == b.real;
+        };
+        static constexpr int kDi[4] = {-1, 1, 0, 0}, kDj[4] = {0, 0, -1, 1};
+        for (int j = -1; j <= kCells; ++j) {
+            for (int i = -1; i <= kCells; ++i) {
+                const worldgen::LodColumn& c = grid.at(i, j);
+                if (c.empty) continue;
+                int r = static_cast<int>(c.r) * 2, g = static_cast<int>(c.g) * 2, b = static_cast<int>(c.b) * 2, weight = 2;
+                for (int d = 0; d < 4; ++d) {
+                    const int ni = i + kDi[d], nj = j + kDj[d];
+                    if (ni < -1 || ni > kCells || nj < -1 || nj > kCells) continue;
+                    const worldgen::LodColumn& n = grid.at(ni, nj);
+                    if (n.empty || !sameKind(c, n)) continue;
+                    r += n.r;
+                    g += n.g;
+                    b += n.b;
+                    ++weight;
+                }
+                // Snap a blended tint to steps of 4: a biome gradient stays smooth to the eye while equal-tinted runs still merge into
+                // one quad (every column a slightly different tint would split every top row into single-cell quads). A column whose
+                // neighbours share its tint keeps it exactly.
+                const auto snap = [](int v) { return static_cast<std::uint8_t>(std::min(252, (v + 2) & ~3)); };
+                const int ar = (r + weight / 2) / weight, ag = (g + weight / 2) / weight, ab = (b + weight / 2) / weight;
+                const bool same = ar == c.r && ag == c.g && ab == c.b;
+                tint[static_cast<std::size_t>((j + 1) * tintSide + (i + 1))] =
+                    same ? Colour{c.r, c.g, c.b} : Colour{snap(ar), snap(ag), snap(ab)};
+            }
+        }
+    }
+    // Water as the chunks show it is see-through: its own tint over whatever lies under it, lighter and sandier in the shallows, dark in the deep. The LOD has no
+    // second pass for it, so that floor is mixed into the tint here. (0.72 is the water picture's opacity; its grey averages about 0.66, which the shader multiplies by.)
+    for (int j = -1; j <= kCells; ++j) {
+        for (int i = -1; i <= kCells; ++i) {
+            const worldgen::LodColumn& c = grid.at(i, j);
+            if (c.empty || !c.water || c.lava || c.ice) continue;
+            static constexpr int kSteps[] = {1, 2, 3, 5, 8, 12, 18};  // (few depths, so that runs of cells still merge)
+            int depth = kSteps[0];
+            for (const int step : kSteps) {
+                if (top(i, j) - c.floor >= step) depth = step;
+            }
+            const float shallow = std::exp(-static_cast<float>(depth - 1) / 5.0f);
+            static constexpr float kDeepFloor[3] = {12.0f, 18.0f, 28.0f}, kShallowFloor[3] = {150.0f, 138.0f, 100.0f};
+            Colour& t = tint[static_cast<std::size_t>((j + 1) * tintSide + (i + 1))];
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float under = kDeepFloor[k] + (kShallowFloor[k] - kDeepFloor[k]) * shallow;
+                t[k] = static_cast<std::uint8_t>(std::min(255.0f, 0.72f * static_cast<float>(t[k]) + 0.28f * under / 0.66f));
+            }
+        }
+    }
+    const auto tintOf = [&](int i, int j) -> Colour { return tint[static_cast<std::size_t>((j + 1) * tintSide + (i + 1))]; };
     const auto colourOf = [&](int i, int j) {
-        const worldgen::LodColumn& c = grid.at(i, j);
-        return (static_cast<std::uint32_t>(c.r) << 16) | (static_cast<std::uint32_t>(c.g) << 8) | c.b;
+        const Colour c = tintOf(i, j);
+        return (static_cast<std::uint32_t>(c[0]) << 16) | (static_cast<std::uint32_t>(c[1]) << 8) | c[2];
     };
     // Two columns whose walls look the same: the same tint on top, the same kind of ground under it, the same trees, the
     // ground at the same height, and (a real column) the same runs of material down it.
@@ -682,57 +816,96 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
         }
         return true;
     };
+    // Near trees are drawn as trees: a crown with air under it, standing on its trunk. Such a column is "floating": its solid parts
+    // are the ground up to groundTop and, above it, crown and trunk. Only the near cells, where a block is big enough to see.
+    const auto groundTopOf = [&](int i, int j) { return static_cast<int>(grid.at(i, j).height) - grid.at(i, j).canopy; };
+    const auto floating = [&](int i, int j) {
+        const worldgen::LodColumn& c = grid.at(i, j);
+        if (cell > 2 || c.empty || c.water || c.structure || c.canopy == 0) return false;
+        if (c.real) return useBands && c.bandCount > 0;
+        return c.tree != 0 && c.canopyLow > groundTopOf(i, j) && c.canopyLow < c.height;
+    };
+    // The bands of a column's side between low and high (a floating column's have the air between them).
+    const auto columnBands = [&](int i, int j, const worldgen::LodColumn& column, int low, int high, std::array<Band, kMaxBands>& bands) {
+        if (!floating(i, j) || column.real) return wallBands(column, low, high, textures, bands, useBands, floating(i, j));
+        const int ground = groundTopOf(i, j);
+        worldgen::LodColumn under = column;
+        under.height = static_cast<std::int16_t>(ground);
+        under.canopy = 0;
+        under.tree = 0;
+        under.bandCount = 0;
+        int n = 0;
+        const Colour leaf{column.r, column.g, column.b};
+        const int crownLow = std::max<int>(column.canopyLow, low);
+        if (high > crownLow) bands[static_cast<std::size_t>(n++)] = {crownLow, high, textures.leaves[static_cast<std::size_t>(column.tree & 7)], leaf};
+        const int trunkHigh = std::min<int>(column.canopyLow, high), trunkLow = std::max(ground, low);
+        if (column.trunk && trunkHigh > trunkLow) {
+            const std::uint16_t wood = textures.logs[static_cast<std::size_t>(column.tree & 7)];
+            bands[static_cast<std::size_t>(n++)] = {trunkLow, trunkHigh, wood != 0 ? wood : textures.log, kWhite};
+        }
+        if (ground > low) {
+            std::array<Band, kMaxBands> rest;
+            const int count = wallBands(under, low, std::min(ground, high), textures, rest, false);
+            for (int k = 0; k < count && n < kMaxBands; ++k) bands[static_cast<std::size_t>(n++)] = rest[static_cast<std::size_t>(k)];
+        }
+        return n;
+    };
     const auto sameStyle = [&](int i, int j, int ni, int nj) {
         const worldgen::LodColumn& a = grid.at(i, j);
         const worldgen::LodColumn& b = grid.at(ni, nj);
         return colourOf(i, j) == colourOf(ni, nj) && a.ground == b.ground && a.bareSnow == b.bareSnow && a.water == b.water && a.ice == b.ice && a.tree == b.tree &&
-               a.real == b.real && a.topLayer == b.topLayer && a.sideLayer == b.sideLayer && a.height - a.canopy == b.height - b.canopy && sameBands(a, b);
+               a.real == b.real && a.topLayer == b.topLayer && a.sideLayer == b.sideLayer && a.height - a.canopy == b.height - b.canopy && sameBands(a, b) &&
+               a.sky == b.sky && a.block == b.block;
     };
-    const int skirt = std::min(2 * cell + 4, 48);  // compact transition apron (the vertex grow is at most 0.04 blocks)
+    // How far a tile's edge wall hangs: the next tile is sampled at its own cells, and between spikes its ground can be far lower than the ring here says.
+    // (The End's islands float over nothing, so theirs stay short.)
+    const int skirt = textures.stone == textures.endStone ? std::min(2 * cell + 4, 48) : std::min(2 * cell + 64, 320);
     // The shade of each way a face looks, as the game gives its blocks: up 1, north and south 0.8, east and west 0.6.
     const auto shaded = [](const Colour& rgb, float shade) {
         const auto channel = [&](std::uint8_t c) { return static_cast<std::uint8_t>(std::min(255.0f, std::floor(static_cast<float>(c) * shade + 0.5f))); };
-        return Colour{channel(rgb[0]), channel(rgb[1]), channel(rgb[2])};
-    };
-    // A real column's own light (0..255): the wall is dimmed by the sky/block light the chunk's light engine gives it.
-    const auto lit = [](const Colour& rgb, std::uint8_t light) {
-        const auto channel = [&](std::uint8_t c) { return static_cast<std::uint8_t>((static_cast<unsigned>(c) * light + 127u) / 255u); };
         return Colour{channel(rgb[0]), channel(rgb[1]), channel(rgb[2])};
     };
     // The shade of the ground of a cell: the game's own lookup (up 1, north and south 0.8, east and west 0.6) and nothing else. A slope's light is the slope's own colours
     // (the grass of a hill that turns away is darker ground): a light from a fixed sun neither follows the sky's time nor the brightness option, and it painted the fine cells
     // near the chunks (which the real chunks show plainly) with dark speckles.
     // (The tops keep the colour the biome gives them, whichever way the ground leans. What a slope looks like is in the ground's own colours.)
-    // The light of a predicted cell, from the ground round it (LodSurface::shadeOf's steps: a cell a neighbour rises
-    // above is in the shade, the more neighbours the darker; a cell on top of them is open to the sky). A real column
-    // carries the chunk's own sky/block light and uses that instead. This is the relief the predicted surface has: the
-    // tops of a pit, the foot of a wall and the floor of a valley are darker than the ridge above them, for nothing but
-    // the heights that are already in the grid.
-    const auto lightOf = [&](int i, int j) -> std::uint8_t {
-        const worldgen::LodColumn& c = grid.at(i, j);
-        const int here = top(i, j);
-        int higher = 0;
-        higher += top(i, j - 1) > here ? 1 : 0;  // north
-        higher += top(i, j + 1) > here ? 1 : 0;  // south
-        higher += top(i - 1, j) > here ? 1 : 0;  // west
-        higher += top(i + 1, j) > here ? 1 : 0;  // east
-        const int relief = 255 - higher * 22;
-        if (!c.real) return static_cast<std::uint8_t>(relief);
-        // A real column has the chunk's own light **and** that relief. The light alone is not enough: it is sampled in the
-        // air one block above the top, which on open ground is sky light 15 for every column, so a real forest or a real
-        // hillside came out as one flat bright sheet — flatter than the predicted field beside it, which at least has the
-        // relief. The two multiply, so a spot the chunk really has in the shade stays shaded and a cell beside a higher
-        // wall is darker still.
-        return static_cast<std::uint8_t>((static_cast<unsigned>(c.shade) * static_cast<unsigned>(relief) + 127u) / 255u);
+    // The smooth light at a corner of the cell grid (SeedGen Vulkanite's per-corner light interpolation): the average sky and
+    // block light of the up-to-four columns meeting there, so light eases from a real chunk's dark forest or lit cave mouth
+    // into the open predicted field beside it instead of stepping cell by cell. Worked out once per corner for the tile.
+    constexpr int cornerSide = kCells + 1;
+    std::array<std::uint8_t, cornerSide * cornerSide> cornerSky{}, cornerBlock{};
+    for (int z = 0; z <= kCells; ++z) {
+        for (int x = 0; x <= kCells; ++x) {
+            int sumSky = 0, sumBlock = 0, count = 0;
+            for (int dz = -1; dz <= 0; ++dz) {
+                for (int dx = -1; dx <= 0; ++dx) {
+                    const int i = x + dx, j = z + dz;
+                    if (i < -1 || i > kCells || j < -1 || j > kCells || isEmpty(i, j)) continue;
+                    const worldgen::LodColumn& c = grid.at(i, j);
+                    sumSky += std::clamp<int>(c.sky, 0, 15);
+                    sumBlock += std::clamp<int>(c.block, 0, 15);
+                    ++count;
+                }
+            }
+            const auto at = static_cast<std::size_t>(z * cornerSide + x);
+            cornerSky[at] = count == 0 ? 255 : static_cast<std::uint8_t>(std::lround(static_cast<double>(sumSky) / count * 17.0));
+            cornerBlock[at] = count == 0 ? 0 : static_cast<std::uint8_t>(std::lround(static_cast<double>(sumBlock) / count * 17.0));
+        }
+    }
+    const auto cornerLight = [&](int x, int z, std::uint8_t& sky, std::uint8_t& block) {
+        const auto at = static_cast<std::size_t>(z * cornerSide + x);
+        sky = cornerSky[at];
+        block = cornerBlock[at];
     };
-    const auto corner = [&](int x, int y, int z, std::uint16_t layer, const Colour& c, std::uint8_t face) {
+    const auto corner = [&](int x, int y, int z, std::uint16_t layer, const Colour& c, std::uint8_t face, std::uint8_t sky = 255, std::uint8_t block = 0,
+                            std::uint8_t ao = 3) {
         // (A quad is always four corners in a row: the vertex shader grows each quad by its corner, see kVertexShader.)
         const auto which = static_cast<std::uint8_t>(out.size() & 3u);
         const std::uint8_t flat = layer == textures.water ? kFlatPictureBit : 0;
-        // Column surfaces already carry the normal chunk-style relief in their tint. Mark all four
-        // corners as open so the shader does not apply the darkest voxel AO level to every column.
+        // The same 0.4..1.0 ambient occlusion curve the chunks' mesher uses (the vertex shader turns the two bits into 0.4 + 0.2 * bits):
+        // a corner with higher ground beside it is shaded. Tops get their own per-corner occlusion below; walls keep the open value.
         out.push_back({static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), static_cast<std::int16_t>(z), layer, c[0], c[1], c[2],
-                       static_cast<std::uint8_t>(face | (which << kCornerShift) | flat | (3u << kAoShift)), 255, 0, 0, 0});
+                       static_cast<std::uint8_t>(face | (which << kCornerShift) | flat | ((ao & 3u) << kAoShift)), sky, block, 0, 0});
         lowest = std::min(lowest, y);
         highest = std::max(highest, y);
     };
@@ -747,17 +920,56 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
             const int h = top(i, j);
             const std::uint32_t colour = colourOf(i, j);
             const std::uint16_t layer = topLayer(grid.at(i, j), textures);
-            // The chunks' smooth lighting: a cell the ground round it rises above is in the shade, a cell on top of its neighbours is open to the sky (lightOf above).
-            const std::uint8_t lightByte = lightOf(i, j);
+            // Lit as the chunks are under the Smooth Lighting option. On: each corner takes the light of the columns that meet there and is shaded by those that rise above the
+            // top (the mesher's ambient occlusion). Off: the cell's own light all over it, and no shading.
+            struct Lit {
+                std::uint8_t sky, block, ao;
+                bool operator==(const Lit&) const = default;
+            };
+            const auto litAt = [&](int x, int z) {
+                Lit l{255, 0, 3};
+                if (!smooth) {
+                    l.sky = static_cast<std::uint8_t>(std::clamp<int>(grid.at(i, j).sky, 0, 15) * 17);
+                    l.block = static_cast<std::uint8_t>(std::clamp<int>(grid.at(i, j).block, 0, 15) * 17);
+                    return l;
+                }
+                cornerLight(x, z, l.sky, l.block);
+                int occluders = 0;
+                for (int dz = -1; dz <= 0; ++dz) {
+                    for (int dx = -1; dx <= 0; ++dx) {
+                        const int ci = x + dx, cj = z + dz;
+                        if (ci < -1 || ci > kCells || cj < -1 || cj > kCells || isEmpty(ci, cj)) continue;
+                        if (top(ci, cj) > h) ++occluders;
+                    }
+                }
+                l.ao = static_cast<std::uint8_t>(std::clamp(3 - occluders, grid.at(i, j).water ? 3 : grid.at(i, j).canopy > 0 ? 2 : 0, 3));
+                return l;
+            };
+            const Lit l0 = litAt(i, j), l1 = litAt(i, j + 1);
+            Lit l2 = litAt(i + 1, j + 1), l3 = litAt(i + 1, j);
+            // A run is one quad, its light interpolated between its ends: it goes on only while the light does not change along it.
+            const bool even = l3 == l0 && l2 == l1;
             int e = i + 1;
-            while (e < kCells && !isEmpty(e, j) && top(e, j) == h && colourOf(e, j) == colour && topLayer(grid.at(e, j), textures) == layer && lightOf(e, j) == lightByte) ++e;
-            const Colour baseColour{grid.at(i, j).r, grid.at(i, j).g, grid.at(i, j).b};
-            const auto c = shaded(baseColour, static_cast<float>(lightByte) / 255.0f);
-            const Colour paint = debugSource ? (grid.at(i, j).real ? realColour : predictedColour) : c;
-            corner(i, h, j, layer, paint, kFaceTop);
-            corner(i, h, j + 1, layer, paint, kFaceTop);
-            corner(e, h, j + 1, layer, paint, kFaceTop);
-            corner(e, h, j, layer, paint, kFaceTop);
+            while (e < kCells && !isEmpty(e, j) && top(e, j) == h && colourOf(e, j) == colour && topLayer(grid.at(e, j), textures) == layer) {
+                if (smooth) {
+                    if (!even || !(litAt(e + 1, j) == l0) || !(litAt(e + 1, j + 1) == l1)) break;
+                } else if (grid.at(e, j).sky != grid.at(i, j).sky || grid.at(e, j).block != grid.at(i, j).block) {
+                    break;
+                }
+                ++e;
+            }
+            if (e > i + 1) {
+                l2 = litAt(e, j + 1);
+                l3 = litAt(e, j);
+            }
+            const Colour paint = debugSource ? (grid.at(i, j).real ? realColour : predictedColour) : tintOf(i, j);
+            const std::size_t first = out.size();
+            corner(i, h, j, layer, paint, kFaceTop, l0.sky, l0.block, l0.ao);
+            corner(i, h, j + 1, layer, paint, kFaceTop, l1.sky, l1.block, l1.ao);
+            corner(e, h, j + 1, layer, paint, kFaceTop, l2.sky, l2.block, l2.ao);
+            corner(e, h, j, layer, paint, kFaceTop, l3.sky, l3.block, l3.ao);
+            // (The quad is cut along its brighter pair of corners, as the chunks' are: see mesher.cpp. Each vertex keeps the corner it says it is.)
+            if (l0.ao + l2.ao < l1.ao + l3.ao) std::rotate(out.begin() + static_cast<std::ptrdiff_t>(first), out.begin() + static_cast<std::ptrdiff_t>(first) + 1, out.end());
             i = e;
         }
     }
@@ -776,8 +988,10 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
         if (isEmpty(ni, nj)) {  // (the End's void: an island's edge shows a short face, and the tile's edge a skirt)
             return {true, std::max(h - (onEdge ? skirt : 8), -64), h};
         }
-        const int neighbour = top(ni, nj);
-        if (onEdge) return {true, std::min(neighbour, h) - skirt, h};
+        // (Beside a tree the solid wall of ground reaches only to the tree's own ground: what stands above it is cut out below.)
+        const int neighbour = floating(ni, nj) ? groundTopOf(ni, nj) : top(ni, nj);
+        // (Sea against sea needs no edge wall: one showed as a dark line along every tile.)
+        if (onEdge && !(grid.at(i, j).water && grid.at(ni, nj).water)) return {true, std::min(neighbour, h) - skirt, h};
         return {neighbour < h, neighbour, h};
     };
     static constexpr std::uint8_t kFaceOfFacing[4] = {kFaceWest, kFaceEast, kFaceNorth, kFaceSouth};
@@ -793,62 +1007,178 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
                     ++t;
                     continue;
                 }
+                static constexpr int kStepI[4] = {-1, 1, 0, 0}, kStepJ[4] = {0, 0, -1, 1};
+                // A wall of or beside a tree is made cell by cell: its shape is that cell's own.
+                const auto treeAt = [&](int ci, int cj) { return floating(ci, cj) || floating(ci + kStepI[facing], cj + kStepJ[facing]); };
+                const bool treeWall = treeAt(i, j);
                 int e = t + 1;
-                while (e < kCells) {
+                while (!treeWall && e < kCells) {
                     const int ni = alongZ ? line : e, nj = alongZ ? e : line;
                     const Wall n = wallOf(facing, ni, nj);
-                    if (!n.has || n.low != w.low || n.high != w.high || !sameStyle(i, j, ni, nj)) break;
+                    if (!n.has || n.low != w.low || n.high != w.high || treeAt(ni, nj) || !sameStyle(i, j, ni, nj)) break;
                     ++e;
                 }
                 std::array<Band, kMaxBands> bands;
-                const int bandCount = wallBands(grid.at(i, j), w.low, w.high, textures, bands, useBands);
+                worldgen::LodColumn wallColumn = grid.at(i, j);  // (with the blended biome tint, the same the top of the column is drawn with)
+                const Colour wallTint = tintOf(i, j);
+                wallColumn.r = wallTint[0];
+                wallColumn.g = wallTint[1];
+                wallColumn.b = wallTint[2];
+                int bandCount = columnBands(i, j, wallColumn, w.low, w.high, bands);
+                // Cut out what the neighbour's own crown and trunk hide.
+                const int bi = i + kStepI[facing], bj = j + kStepJ[facing];
+                if (floating(bi, bj)) {
+                    std::array<Band, kMaxBands> other;
+                    const int theirs = columnBands(bi, bj, grid.at(bi, bj), groundTopOf(bi, bj), top(bi, bj), other);
+                    std::array<Band, kMaxBands> left = bands;
+                    int count = bandCount;
+                    for (int o = 0; o < theirs; ++o) {
+                        const Band& hide = other[static_cast<std::size_t>(o)];
+                        std::array<Band, kMaxBands> next;
+                        int n = 0;
+                        for (int k = 0; k < count; ++k) {
+                            const Band& b = left[static_cast<std::size_t>(k)];
+                            if (b.high > hide.high && n < kMaxBands) next[static_cast<std::size_t>(n++)] = {std::max(b.low, hide.high), b.high, b.layer, b.tint};
+                            if (b.low < hide.low && n < kMaxBands) next[static_cast<std::size_t>(n++)] = {b.low, std::min(b.high, hide.low), b.layer, b.tint};
+                        }
+                        left = next;
+                        count = n;
+                    }
+                    bands = left;
+                    bandCount = count;
+                }
+                // A wall's light is the light of the air in front of it: the column on the side the face looks to (the chunk mesher's own
+                // rule: a face reads the cell in front of it), or its own column on a tile edge or against the void. The run's two ends
+                // carry their end columns' light, so the shader eases it along the wall. Predicted columns are full sky.
+                const int nDx = facing == 0 ? -1 : facing == 1 ? 1 : 0;
+                const int nDz = facing == 2 ? -1 : facing == 3 ? 1 : 0;
+                const auto sideLight = [&](int ci, int cj, std::uint8_t& skyOut, std::uint8_t& blockOut) {
+                    const int nci = ci + nDx, ncj = cj + nDz;
+                    const bool front = nci >= -1 && nci <= kCells && ncj >= -1 && ncj <= kCells && !grid.at(nci, ncj).empty;
+                    const worldgen::LodColumn& src = front ? grid.at(nci, ncj) : grid.at(ci, cj);
+                    skyOut = static_cast<std::uint8_t>(std::clamp<int>(src.sky, 0, 15) * 17);
+                    blockOut = static_cast<std::uint8_t>(std::clamp<int>(src.block, 0, 15) * 17);
+                };
+                std::uint8_t skyA = 255, blockA = 0, skyB = 255, blockB = 0;
+                sideLight(alongZ ? line : t, alongZ ? t : line, skyA, blockA);
+                if (smooth) {
+                    sideLight(alongZ ? line : e - 1, alongZ ? e - 1 : line, skyB, blockB);
+                } else {
+                    skyB = skyA;
+                    blockB = blockA;
+                }
                 for (int k = 0; k < bandCount; ++k) {
                     Band band = bands[static_cast<std::size_t>(k)];
                     const worldgen::LodColumn& column = grid.at(i, j);
                     const std::uint16_t leafLayer = column.real && column.sideLayer != 0 ? column.sideLayer
                                                                                           : textures.leaves[static_cast<std::size_t>(column.tree & 7)];
-                    if (cell <= 2 && !column.real && column.canopy > 0 && !column.water && band.layer == leafLayer) {
+                    if (cell <= 2 && !floating(i, j) && !column.real && column.canopy > 0 && !column.water && band.layer == leafLayer) {
                         // The leaves of a tree stand on its trunk: the lower part of the crown's side is the trunk's own picture, so that the trees of a forest's edge
                         // read as crowns over trunks instead of leafy pillars down to the ground.
                         const int trunkTop = column.height - column.canopy + std::max(1, column.canopy / 3);
                         if (band.low < trunkTop) {
-                            const Band trunk{band.low, std::min(band.high, trunkTop), textures.log, kWhite};
-                            const auto tc = debugSource ? (column.real ? realColour : predictedColour)
-                                                        : (column.real ? lit(shaded(trunk.tint, shade), column.shade) : shaded(trunk.tint, shade));
+                            const std::uint16_t wood = textures.logs[static_cast<std::size_t>(column.tree & 7)];
+                            const Band trunk{band.low, std::min(band.high, trunkTop), wood != 0 ? wood : textures.log, kWhite};
+                            const auto tc = debugSource ? (column.real ? realColour : predictedColour) : shaded(trunk.tint, shade);
                             if (alongZ) {
                                 const int x = facing == 0 ? line : line + 1;
-                                corner(x, trunk.low, t, trunk.layer, tc, face);
-                                corner(x, trunk.high, t, trunk.layer, tc, face);
-                                corner(x, trunk.high, e, trunk.layer, tc, face);
-                                corner(x, trunk.low, e, trunk.layer, tc, face);
+                                corner(x, trunk.low, t, trunk.layer, tc, face, skyA, blockA);
+                                corner(x, trunk.high, t, trunk.layer, tc, face, skyA, blockA);
+                                corner(x, trunk.high, e, trunk.layer, tc, face, skyB, blockB);
+                                corner(x, trunk.low, e, trunk.layer, tc, face, skyB, blockB);
                             } else {
                                 const int z = facing == 2 ? line : line + 1;
-                                corner(t, trunk.low, z, trunk.layer, tc, face);
-                                corner(t, trunk.high, z, trunk.layer, tc, face);
-                                corner(e, trunk.high, z, trunk.layer, tc, face);
-                                corner(e, trunk.low, z, trunk.layer, tc, face);
+                                corner(t, trunk.low, z, trunk.layer, tc, face, skyA, blockA);
+                                corner(t, trunk.high, z, trunk.layer, tc, face, skyA, blockA);
+                                corner(e, trunk.high, z, trunk.layer, tc, face, skyB, blockB);
+                                corner(e, trunk.low, z, trunk.layer, tc, face, skyB, blockB);
                             }
                             band.low = trunk.high;
                         }
                     }
-                    const auto c = debugSource ? (column.real ? realColour : predictedColour)
-                                               : (column.real ? lit(shaded(band.tint, shade), column.shade) : shaded(band.tint, shade));
+                    const auto c = debugSource ? (column.real ? realColour : predictedColour) : shaded(band.tint, shade);
+                    // Smooth lighting: the foot of a wall is shaded by the ground it stands on, over its lowest block only, as on the chunks. (Where cells are wider than a block that
+                    // strip is too thin to see; a wall on a tile's edge goes on below the ground, so where its foot is is not known.)
+                    const bool onEdge = (facing == 0 && i == 0) || (facing == 1 && i == kCells - 1) || (facing == 2 && j == 0) || (facing == 3 && j == kCells - 1);
+                    std::uint8_t foot = 3;
+                    if (smooth && cell == 1 && !onEdge && !column.water && !floating(i, j) && band.low == w.low) {
+                        if (band.high - band.low > 1) {  // the lowest block is its own quad, the rest of the wall is open
+                            const int mid = band.low + 1;
+                            if (alongZ) {
+                                const int x = facing == 0 ? line : line + 1;
+                                corner(x, band.low, t, band.layer, c, face, skyA, blockA, 1);
+                                corner(x, mid, t, band.layer, c, face, skyA, blockA);
+                                corner(x, mid, e, band.layer, c, face, skyB, blockB);
+                                corner(x, band.low, e, band.layer, c, face, skyB, blockB, 1);
+                            } else {
+                                const int z = facing == 2 ? line : line + 1;
+                                corner(t, band.low, z, band.layer, c, face, skyA, blockA, 1);
+                                corner(t, mid, z, band.layer, c, face, skyA, blockA);
+                                corner(e, mid, z, band.layer, c, face, skyB, blockB);
+                                corner(e, band.low, z, band.layer, c, face, skyB, blockB, 1);
+                            }
+                            band.low = mid;
+                        } else {
+                            foot = 1;
+                        }
+                    }
                     if (alongZ) {
                         const int x = facing == 0 ? line : line + 1;
-                        corner(x, band.low, t, band.layer, c, face);
-                        corner(x, band.high, t, band.layer, c, face);
-                        corner(x, band.high, e, band.layer, c, face);
-                        corner(x, band.low, e, band.layer, c, face);
+                        corner(x, band.low, t, band.layer, c, face, skyA, blockA, foot);
+                        corner(x, band.high, t, band.layer, c, face, skyA, blockA);
+                        corner(x, band.high, e, band.layer, c, face, skyB, blockB);
+                        corner(x, band.low, e, band.layer, c, face, skyB, blockB, foot);
                     } else {
                         const int z = facing == 2 ? line : line + 1;
-                        corner(t, band.low, z, band.layer, c, face);
-                        corner(t, band.high, z, band.layer, c, face);
-                        corner(e, band.high, z, band.layer, c, face);
-                        corner(e, band.low, z, band.layer, c, face);
+                        corner(t, band.low, z, band.layer, c, face, skyA, blockA, foot);
+                        corner(t, band.high, z, band.layer, c, face, skyA, blockA);
+                        corner(e, band.high, z, band.layer, c, face, skyB, blockB);
+                        corner(e, band.low, z, band.layer, c, face, skyB, blockB);
                     }
                 }
                 t = e;
             }
+        }
+    }
+    // The underside of every crown, and the ground below it.
+    for (int j = 0; j < kCells; ++j) {
+        for (int i = 0; i < kCells; ++i) {
+            if (!floating(i, j)) continue;
+            const worldgen::LodColumn& c = grid.at(i, j);
+            const int ground = groundTopOf(i, j);
+            std::array<Band, kMaxBands> bands;
+            const int count = columnBands(i, j, c, ground, top(i, j), bands);
+            if (count == 0) continue;
+            const Band& crown = bands[0];
+            const auto sky = static_cast<std::uint8_t>(std::clamp<int>(c.sky, 0, 15) * 17);
+            const auto block = static_cast<std::uint8_t>(std::clamp<int>(c.block, 0, 15) * 17);
+            const auto flat = [&](int y, std::uint16_t layer, const Colour& colour, std::uint8_t ao) {
+                corner(i, y, j, layer, colour, kFaceTop, sky, block, ao);
+                corner(i, y, j + 1, layer, colour, kFaceTop, sky, block, ao);
+                corner(i + 1, y, j + 1, layer, colour, kFaceTop, sky, block, ao);
+                corner(i + 1, y, j, layer, colour, kFaceTop, sky, block, ao);
+            };
+            if (crown.low <= ground) continue;  // (leaves all the way down: nothing to see under them)
+            flat(crown.low, crown.layer, shaded(crown.tint, 0.5f), 3);
+            worldgen::LodColumn under = c;
+            under.canopy = 0;
+            under.tree = 0;
+            if (under.real) {
+                under.r = 100, under.g = 160, under.b = 70;  // (the column's tint is its leaves'; the ground takes a neighbour's below)
+                for (int d = 0; d < 4; ++d) {
+                    const int ni = i + (d == 0 ? -1 : d == 1 ? 1 : 0), nj = j + (d == 2 ? -1 : d == 3 ? 1 : 0);
+                    const worldgen::LodColumn& n = grid.at(ni, nj);
+                    if (!n.empty && n.canopy == 0 && !n.water) {
+                        under.r = n.r, under.g = n.g, under.b = n.b, under.ground = n.ground, under.topLayer = n.topLayer;
+                        break;
+                    }
+                }
+                if (under.topLayer == c.topLayer) under.topLayer = 0;
+            } else {
+                under.r = 100, under.g = 160, under.b = 70;
+            }
+            if (under.ground != worldgen::LodGround::Grass && under.ground != worldgen::LodGround::Mycelium) under.r = under.g = under.b = 255;
+            flat(ground, topLayer(under, textures), Colour{under.r, under.g, under.b}, 2);
         }
     }
     minY = static_cast<float>(lowest);
@@ -1356,6 +1686,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
     build->tz = key.tz;
     build->epoch = shared_->epoch.load();
     build->cell = cell;
+    build->smooth = smooth_;
     build->originX = originX;
     build->originZ = originZ;
     build->size = size;
@@ -1438,7 +1769,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                     // The visible path uses the column surface mesher: it preserves the sampled block
                     // bands and produces one top/wall surface per cell without inventing a filled voxel
                     // volume between sparse LOD samples.
-                    r.vertices = buildColumns(build->grid, build->cell, textures, r.minY, r.maxY);
+                    r.vertices = buildColumns(build->grid, build->cell, textures, r.minY, r.maxY, build->smooth);
                 } catch (const std::exception&) {
                     r.vertices.clear();
                     r.dropped = true;  // (never terminate a worker on an allocation failure; the tile is asked for again)
@@ -1666,7 +1997,7 @@ LodRenderer::Bench LodRenderer::bench(double camX, double camZ, int nearChunks, 
             const std::size_t t = nextTile.fetch_add(1);
             if (t >= builds.size()) return;
             float minY = 0.0f, maxY = 0.0f;
-            const std::vector<Vertex> quads = buildColumns(builds[t]->grid, builds[t]->cell, textures_, minY, maxY);
+            const std::vector<Vertex> quads = buildColumns(builds[t]->grid, builds[t]->cell, textures_, minY, maxY, smooth_);
             vertices.fetch_add(static_cast<long>(quads.size()));
         }
     };

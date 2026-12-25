@@ -1145,6 +1145,7 @@ void WorldRenderer::remeshAll() {
 void WorldRenderer::setSmoothLighting(bool on) {
     if (on == smoothLighting_) return;
     smoothLighting_ = on;
+    if (lod_) lod_->setSmoothLighting(on);
     remeshAll();
 }
 
@@ -1457,6 +1458,7 @@ void WorldRenderer::setLods(const LodSettings& settings) {
         lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_);
     }
     if (lod_) lod_->setSettings(lodSettings_);
+    if (lod_) lod_->setSmoothLighting(smoothLighting_);
 
     // The real summaries are made by the chunk workers only while the LODs are on; turning them off gives the memory
     // back and makes every LOD tile predicted again.
