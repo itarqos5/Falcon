@@ -41,10 +41,12 @@ enum class RailShape : std::uint8_t {
 // DetectorRailBlock: the rail that gives a signal while a cart stands on it.
 [[nodiscard]] bool isDetectorRail(const BlockRegistry& registry, Block block);
 
-// Where a rail put down at (x, y, z) should run: RailBlock.updateDir joins it to the rails beside it, so a line of rails laid along x or z
-// follows that line. The straight shapes only: making a corner or a slope needs RailState's own walk over the neighbours (an ascending rail
-// follows the rail above or below), which is not ported. A block that is not a rail comes back as it was given.
-[[nodiscard]] Block railStateForPlacement(const BlockRegistry& registry, Block placed, int x, int y, int z, const std::function<Block(int, int, int)>& at);
+// RailState: the rail at (x, y, z) takes the shape that joins it to the rails around it (straight, up a slope, or for a plain rail round a
+// corner), and the rails it now meets turn to meet it. `first` is true as it is put down (BaseRailBlock.updateDir); `powered` says a signal
+// reaches it, which is what picks the branch at a junction.
+void connectRail(const BlockRegistry& registry, int x, int y, int z, const std::function<Block(int, int, int)>& at, const std::function<void(int, int, int, Block)>& set, bool powered, bool first);
+// RailState.countPotentialConnections: how many of the four sides have a rail (level, one up or one down).
+[[nodiscard]] int railNeighbourCount(const BlockRegistry& registry, int x, int y, int z, const std::function<Block(int, int, int)>& at);
 
 // The power at a place: the strength of the redstone signal reaching the block there (GameSession asks its Redstone; a lot of 0 is silence).
 using RailSignal = std::function<int(int, int, int)>;

@@ -1076,8 +1076,11 @@ void GameSession::interact(double dt, bool active) {
             // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
             const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
             const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
-            // RailBlock.updateDir: a rail put down beside another joins it, so a line of them runs the way it is laid.
-            placed = railStateForPlacement(*registry_, placed, place[0], place[1], place[2], at);
+            // BaseRailBlock.getStateForPlacement: a rail goes down the way the player faces, then joins what is around it (below).
+            if (isRail(*registry_, placed)) {
+                const float turn = player_.yaw * 3.14159265f / 180.0f;
+                placed = registry_->with(placed, "shape", std::abs(std::sin(turn)) > std::abs(std::cos(turn)) ? "east_west" : "north_south");
+            }
             // A wall torch with nothing sturdy to hang on (a click on the side of a flower, say) falls back to the standing torch, as StandingAndWallBlockItem does.
             if (support_ && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light) && registry_->defaultState(heldBlock) != placed) placed = registry_->defaultState(heldBlock);
             const bool tall = support_ && support_->isLowerHalf(placed);
@@ -1104,6 +1107,10 @@ void GameSession::interact(double dt, bool active) {
             }
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
+            if (!remote_ && isRail(*registry_, placed)) {
+                connectRail(*registry_, place[0], place[1], place[2], at, [this](int bx, int by, int bz, Block b) { setBlock(bx, by, bz, b); },
+                            redstone_ && redstone_->hasNeighborSignal(place[0], place[1], place[2]), true);
+            }
             // A sculk sensor within eight blocks hears the block go down (VibrationSystem: BLOCK_PLACE).
             if (redstone_) redstone_->vibrate(place[0], place[1], place[2], vibration::blockPlace);
             if (!remote_) connectChest(place[0], place[1], place[2]);  // a chest next to a single chest makes a double one

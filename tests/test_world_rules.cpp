@@ -1460,9 +1460,33 @@ void test_minecart_real(const BlockRegistry& blocks) {
     const auto at = [&](int x, int y, int z) { return level.block(x, y, z); };
     level.setBlock(2, 61, 2, b("rail[shape=east_west]"));
     level.setBlock(4, 61, 2, b("rail[shape=east_west]"));
-    CHECK(blocks.get(railStateForPlacement(blocks, b("rail[shape=north_south]"), 3, 61, 2, at), "shape") == "east_west");
-    CHECK(blocks.get(railStateForPlacement(blocks, b("rail[shape=east_west]"), 3, 61, 12, at), "shape") == "east_west");  // (no rail beside it)
-    CHECK(blocks.get(railStateForPlacement(blocks, stone, 3, 61, 2, at), "shape") == "");  // (not a rail: left as it was)
+    const auto set = [&](int x, int y, int z, Block block) { level.setBlock(x, y, z, block); };
+    const auto lay = [&](int x, int y, int z, const char* kind = "rail") {
+        level.setBlock(x, y, z, b(kind));
+        connectRail(blocks, x, y, z, at, set, false, true);
+    };
+    const auto shapeAt = [&](int x, int y, int z) { return blocks.get(level.block(x, y, z), "shape"); };
+    lay(3, 61, 2);
+    CHECK(shapeAt(3, 61, 2) == "east_west");
+    // A corner: a line along x that turns south.
+    lay(8, 61, 8);
+    lay(9, 61, 8);
+    lay(9, 61, 9);
+    CHECK(shapeAt(9, 61, 8) == "south_west");
+    CHECK(shapeAt(9, 61, 9) == "north_south");
+    // A slope: the rail below climbs to one a block higher.
+    level.setBlock(13, 61, 12, stone);
+    lay(12, 61, 12);
+    lay(13, 62, 12);
+    CHECK(shapeAt(12, 61, 12) == "ascending_east");
+    // A cart sent east into the corner comes out of it heading south.
+    MinecartBody turning;
+    turning.x = 8.5;
+    turning.y = 61.0625;
+    turning.z = 8.5;
+    turning.vx = 0.3;
+    for (int i = 0; i < 5; ++i) turning.tick(level, none, false);
+    CHECK(turning.onRails && std::abs(turning.x - 9.5) < 1.0e-6 && turning.z > 8.5 && turning.vz > 0.0);
 
     // A line of rails, and a cart put on it going east: the rail holds it on its line and its own friction slows it.
     for (int x = 1; x <= 10; ++x) level.setBlock(x, 61, 2, b("rail[shape=east_west]"));
