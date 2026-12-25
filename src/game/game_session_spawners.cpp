@@ -51,7 +51,20 @@ std::string GameSession::defaultSpawnerMob(int x, int y, int z) const {
 // BaseSpawner: the monster spawner block. Its state lives in the block storages (BlockStorage::spawner), so it is saved
 // with the world like a chest's contents. A spawner block that the player has not touched (a fortress's blaze spawner,
 // a dungeon's, a stronghold's) gets its mob the first time its chunk is searched for spawners.
+// BaseSpawner.clientTick: smoke and flame about the cage while someone is within sixteen blocks.
+void GameSession::tickSpawnerFlames() {
+    for (const auto& [pos, storage] : storages_.all()) {
+        if (storage->kind != StorageKind::Spawner) continue;
+        const double dx = pos[0] + 0.5 - player_.x, dy = pos[1] + 0.5 - player_.y, dz = pos[2] + 0.5 - player_.z;
+        if (dx * dx + dy * dy + dz * dz > 256.0 || !registry_ || registry_->type(renderer_.level().block(pos[0], pos[1], pos[2])).name != "spawner") continue;
+        const double x = pos[0] + randomFloat(), y = pos[1] + randomFloat(), z = pos[2] + randomFloat();
+        particles_.spawnNamed("smoke", x, y, z, 0.0, 0.0, 0.0);
+        particles_.spawnNamed("flame", x, y, z, 0.0, 0.0, 0.0);
+    }
+}
+
 void GameSession::tickSpawners() {
+    tickSpawnerFlames();
     if (remote_ || !mobSim_ || !registry_) return;
     const Level& level = renderer_.level();
     const Block spawnerState = registry_->parse("spawner").value_or(Block::Air);
