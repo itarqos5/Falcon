@@ -129,12 +129,13 @@ ItemUseState GameSession::itemUseState() const {
     return state;
 }
 
-// A bite is quiet or loud by chance with a pitch around 1, a sip is quiet with a pitch of 0.9 to 1. (The crumbs that fly from a bite are not drawn.)
+// A bite is quiet or loud by chance with a pitch around 1, a sip is quiet with a pitch of 0.9 to 1. Crumbs fly from a bite.
 void GameSession::emitUseEffects(const ItemType& type) {
     const bool drink = type.consumeAnimation == "drink";
     const float volume = drink ? 0.5f : (randomFloat() < 0.5f ? 0.5f : 1.0f);
     const float pitch = drink ? 0.9f + randomFloat() * 0.1f : 1.0f + (randomFloat() - randomFloat()) * 0.2f;
     playWorldSound(type.consumeSound, SoundSource::Players, volume, pitch);
+    if (!drink) spawnEatingCrumbs(type, 5);
 }
 
 // LivingEntity.updatingUsingItem for the item that is used: a bite is heard every fourth tick once the first third of a meal is over; when

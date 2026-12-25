@@ -944,6 +944,7 @@ void GameSession::interact(double dt, bool active) {
                 const float pitch = static_cast<float>(std::pow(2.0, (note - 12.0) / 12.0));
                 const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
                 playWorldSound("block.note_block.harp", SoundSource::Blocks, 1.0f, pitch, &where);
+                particles_.spawnNamed("note", target_->x + 0.5, target_->y + 1.2, target_->z + 0.5, note / 24.0, 0.0, 0.0);
                 swingArm(useOffHand);
                 return;
             }
