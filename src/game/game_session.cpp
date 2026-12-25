@@ -244,6 +244,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
     particles_.init();
+    thrownSprites_.init();
     particles_.setResources(&resources_);
     particles_.setLightSource([this](int x, int y, int z, int& sky, int& block) { renderer_.lightAtWithCarried(x, y, z, sky, block); });
     // ClientLevel.doAddParticle: a particle the game adds through Level.addParticle (a crit hit's stars, a server's named burst) is refused past 32 blocks

@@ -25,6 +25,7 @@
 #include "falcon/render/async_cull.hpp"
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/render/particle_system.hpp"
+#include "falcon/render/sprite_renderer.hpp"
 #include "falcon/render/particle_emitters.hpp"
 #include "falcon/render/player_body.hpp"
 #include "falcon/world/boat.hpp"
@@ -488,6 +489,22 @@ private:
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
     [[nodiscard]] float randomFloat() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng_); }
+    [[nodiscard]] int randomInt(int bound) { return bound > 0 ? static_cast<int>(rng_() % static_cast<std::uint32_t>(bound)) : 0; }
+    [[nodiscard]] double gaussian() { return std::normal_distribution<double>(0.0, 1.0)(rng_); }
+    // The particles of the world and of what happens in it (game_session_ambient.cpp).
+    void tickAmbientParticles();
+    void animateBlock(std::uint8_t kind, Block block, int x, int y, int z);
+    void tickCampfireSmoke(int px, int py, int pz);
+    void tickGroundParticles(double fallBefore, bool wasOnGround);
+    void spawnSplashParticles(double vx, double vy, double vz);
+    void spawnDrowningParticles();
+    void spawnEatingCrumbs(const ItemType& type, int count);
+    void potionBurst(double x, double y, double z, std::uint32_t colour, bool instant);
+    void eyeShatter(int bx, int by, int bz);
+    // The thrown things (game_session_thrown.cpp).
+    void renderThrown(const std::array<double, 3>& camPos);
+    void tickRemoteThrownTrails();
+    void eyeTrail(double x, double y, double z, double vx, double vy, double vz);
     // ---- the player's body ----
     void tickBody();
     void loadSave();
@@ -1174,6 +1191,10 @@ private:
     std::shared_ptr<const worldgen::BiomeRegistry> remoteBiomes_;
     WorldRenderer renderer_;
     ParticleSystem particles_;  // the particles of this world (render/particle_system.hpp), ticked with it and drawn over it
+    SpriteRenderer thrownSprites_;
+    std::vector<std::uint8_t> ambientKinds_;     // what each block type puts out, by its index in the registry, once looked at
+    std::vector<std::array<int, 3>> campfires_;  // the campfires near the player, looked for once a second
+    int campfireScan_ = 0;
     struct EntityCullSphere { float x, y, z, r; };
     CullWorker entityCullWorker_;
     std::vector<EntityCullSphere> entityCullSpheres_;

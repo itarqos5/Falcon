@@ -1,0 +1,397 @@
+// The particles the world, the player and the things that break put out on their own: ClientLevel.animateTick with the blocks' animateTick
+// methods, Entity's sprint and splash particles, and the level events that are only particles. 26.3 client.
+
+#include "falcon/game/game_session.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace falcon {
+
+namespace {
+
+constexpr double kHalfTurn = 3.14159265358979323846;
+
+
+enum Ambient : std::uint8_t {
+    kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
+    kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire
+};
+
+Ambient ambientOf(const std::string& n) {
+    if (n == "torch") return kTorch;
+    if (n == "soul_torch") return kSoulTorch;
+    if (n == "copper_torch") return kCopperTorch;
+    if (n == "wall_torch") return kWallTorch;
+    if (n == "soul_wall_torch") return kSoulWallTorch;
+    if (n == "copper_wall_torch") return kCopperWallTorch;
+    if (n == "redstone_torch") return kRedstoneTorch;
+    if (n == "redstone_wall_torch") return kRedstoneWallTorch;
+    if (n == "furnace") return kFurnace;
+    if (n == "blast_furnace") return kBlastFurnace;
+    if (n == "smoker") return kSmoker;
+    if (n == "campfire") return kCampfire;
+    if (n == "soul_campfire") return kSoulCampfire;
+    if (n.ends_with("candle_cake")) return kCandleCake;
+    if (n.ends_with("candle")) return kCandle;
+    if (n == "nether_portal") return kPortal;
+    if (n == "fire" || n == "soul_fire") return kFire;
+    if (n == "end_rod") return kEndRod;
+    if (n == "crying_obsidian") return kCryingObsidian;
+    if (n == "mycelium") return kMycelium;
+    if (n == "cherry_leaves") return kCherryLeaves;
+    if (n == "pale_oak_leaves") return kPaleLeaves;
+    if (n.ends_with("azalea_leaves")) return kAzaleaLeaves;
+    if (n.ends_with("_leaves")) return kLeaves;
+    if (n == "brewing_stand") return kBrewingStand;
+    if (n == "enchanting_table") return kEnchantingTable;
+    if (n == "lava") return kLava;
+    if (n == "redstone_wire") return kRedstoneWire;
+    return kNone;
+}
+
+}  // namespace
+
+void GameSession::tickAmbientParticles() {
+    const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
+    // ClientLevel.animateTick: 667 random blocks within 16 of the player and 667 within 32, each given a chance to put something out.
+    for (int i = 0; i < 667; ++i) {
+        for (const int radius : {16, 32}) {
+            const int x = px + randomInt(radius) - randomInt(radius), y = py + randomInt(radius) - randomInt(radius), z = pz + randomInt(radius) - randomInt(radius);
+            const Block block = renderer_.level().block(x, y, z);
+            if (registry_->isAir(block)) continue;
+            const std::size_t index = registry_->state(block).block;
+            if (index >= ambientKinds_.size()) ambientKinds_.resize(index + 1, kUnknown);
+            std::uint8_t& kind = ambientKinds_[index];
+            if (kind == kUnknown) kind = ambientOf(registry_->type(block).name);
+            if (kind != kNone) animateBlock(kind, block, x, y, z);
+        }
+    }
+    tickCampfireSmoke(px, py, pz);
+}
+
+void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int z) {
+    const auto r = [this] { return static_cast<double>(randomFloat()); };
+    const auto lit = [&] { return registry_->get(block, "lit") == "true"; };
+    const std::array<double, 3> centre = {x + 0.5, y + 0.5, z + 0.5};
+    const auto say = [&](const char* event, float volume, float pitch) { playWorldSound(event, SoundSource::Blocks, volume, pitch, &centre); };
+    const auto put = [this](const char* name, double px, double py, double pz, double vx = 0.0, double vy = 0.0, double vz = 0.0) {
+        particles_.spawnNamed(name, px, py, pz, vx, vy, vz);
+    };
+    // The step of a horizontal "facing" property.
+    const auto facing = [&](int& sx, int& sz) {
+        const std::string_view f = registry_->get(block, "facing");
+        sx = f == "east" ? 1 : f == "west" ? -1 : 0;
+        sz = f == "south" ? 1 : f == "north" ? -1 : 0;
+    };
+    const std::array<float, 3> redstoneDust = {1.0f, 0.0f, 0.0f};
+    switch (kind) {
+        case kTorch:
+        case kSoulTorch:
+        case kCopperTorch: {
+            const char* flame = kind == kTorch ? "flame" : kind == kSoulTorch ? "soul_fire_flame" : "copper_fire_flame";
+            put("smoke", x + 0.5, y + 0.7, z + 0.5);
+            put(flame, x + 0.5, y + 0.7, z + 0.5);
+            break;
+        }
+        case kWallTorch:
+        case kSoulWallTorch:
+        case kCopperWallTorch: {
+            const char* flame = kind == kWallTorch ? "flame" : kind == kSoulWallTorch ? "soul_fire_flame" : "copper_fire_flame";
+            int sx = 0, sz = 0;
+            facing(sx, sz);
+            put("smoke", x + 0.5 - 0.27 * sx, y + 0.92, z + 0.5 - 0.27 * sz);
+            put(flame, x + 0.5 - 0.27 * sx, y + 0.92, z + 0.5 - 0.27 * sz);
+            break;
+        }
+        case kRedstoneTorch:
+        case kRedstoneWallTorch: {
+            if (!lit()) break;
+            int sx = 0, sz = 0;
+            if (kind == kRedstoneWallTorch) facing(sx, sz);
+            particles_.spawnTinted("dust", x + 0.5 + (r() - 0.5) * 0.2 - 0.27 * sx, y + 0.7 + (r() - 0.5) * 0.2 + (kind == kRedstoneWallTorch ? 0.22 : 0.0),
+                                   z + 0.5 + (r() - 0.5) * 0.2 - 0.27 * sz, 0.0, 0.0, 0.0, redstoneDust);
+            break;
+        }
+        case kRedstoneWire: {  // RedStoneWireBlock.animateTick, along the middle of the dust
+            const std::string_view power = registry_->get(block, "power");
+            if (power == "0" || randomFloat() >= 0.2f) break;
+            const float level = static_cast<float>(std::atoi(std::string(power).c_str())) / 15.0f;
+            particles_.spawnTinted("dust", x + 0.2 + r() * 0.6, y + 0.0625, z + 0.2 + r() * 0.6, 0.0, 0.0, 0.0,
+                                   {level * 0.6f + 0.4f, std::max(0.0f, level * level * 0.7f - 0.5f), std::max(0.0f, level * level * 0.6f - 0.7f)});
+            break;
+        }
+        case kFurnace:
+        case kBlastFurnace: {
+            if (!lit()) break;
+            if (r() < 0.1) say(kind == kFurnace ? "block.furnace.fire_crackle" : "block.blastfurnace.fire_crackle", 1.0f, 1.0f);
+            int sx = 0, sz = 0;
+            facing(sx, sz);
+            const double along = r() * 0.6 - 0.3;
+            const double px = x + 0.5 + (sx != 0 ? sx * 0.52 : along), pz = z + 0.5 + (sz != 0 ? sz * 0.52 : along);
+            const double py = y + r() * (kind == kFurnace ? 6.0 : 9.0) / 16.0;
+            put("smoke", px, py, pz);
+            if (kind == kFurnace) put("flame", px, py, pz);
+            break;
+        }
+        case kSmoker:
+            if (!lit()) break;
+            if (r() < 0.1) say("block.smoker.smoke", 1.0f, 1.0f);
+            put("smoke", x + 0.5, y + 1.1, z + 0.5);
+            break;
+        case kCampfire:
+        case kSoulCampfire:
+            if (!lit()) break;
+            if (randomInt(10) == 0) say("block.campfire.crackle", 0.5f + randomFloat(), randomFloat() * 0.7f + 0.6f);
+            if (kind == kCampfire && randomInt(5) == 0) {
+                for (int i = 0; i < randomInt(1) + 1; ++i) put("lava", x + 0.5, y + 0.5, z + 0.5, r() / 2.0, 5.0e-5, r() / 2.0);
+            }
+            break;
+        case kCandle:
+        case kCandleCake: {
+            if (!lit()) break;
+            // CandleBlock.getParticleOffsets (sixteenths) by how many candles stand there; a cake's one stands higher.
+            static constexpr double kWicks[4][4][3] = {{{8, 8, 8}},
+                                                       {{6, 7, 8}, {10, 8, 7}},
+                                                       {{8, 5, 10}, {6, 7, 8}, {9, 8, 7}},
+                                                       {{7, 5, 9}, {10, 7, 9}, {6, 7, 6}, {9, 8, 6}}};
+            const int count = kind == kCandleCake ? 1 : std::clamp(std::atoi(std::string(registry_->get(block, "candles")).c_str()), 1, 4);
+            for (int i = 0; i < count; ++i) {
+                const double wx = x + (kind == kCandleCake ? 8.0 : kWicks[count - 1][i][0]) / 16.0;
+                const double wy = y + (kind == kCandleCake ? 16.0 : kWicks[count - 1][i][1]) / 16.0;
+                const double wz = z + (kind == kCandleCake ? 8.0 : kWicks[count - 1][i][2]) / 16.0;
+                const float roll = randomFloat();
+                if (roll < 0.3f) {
+                    put("smoke", wx, wy, wz);
+                    if (roll < 0.17f) say("block.candle.ambient", 1.0f + randomFloat(), randomFloat() * 0.7f + 0.3f);
+                }
+                put("small_flame", wx, wy, wz);
+            }
+            break;
+        }
+        case kPortal: {
+            if (randomInt(100) == 0) say("block.portal.ambient", 0.5f, randomFloat() * 0.4f + 0.8f);
+            const bool alongX = registry_->get(block, "axis") == "x";
+            for (int i = 0; i < 4; ++i) {
+                double px = x + r(), pz = z + r();
+                const double py = y + r();
+                double vx = (r() - 0.5) * 0.5;
+                const double vy = (r() - 0.5) * 0.5;
+                double vz = (r() - 0.5) * 0.5;
+                const int side = randomInt(2) * 2 - 1;
+                if (alongX) {
+                    pz = z + 0.5 + 0.25 * side;
+                    vz = r() * 2.0 * side;
+                } else {
+                    px = x + 0.5 + 0.25 * side;
+                    vx = r() * 2.0 * side;
+                }
+                put("portal", px, py, pz, vx, vy, vz);
+            }
+            break;
+        }
+        case kFire:
+            if (randomInt(24) == 0) say("block.fire.ambient", 1.0f + randomFloat(), randomFloat() * 0.7f + 0.3f);
+            for (int i = 0; i < 3; ++i) put("large_smoke", x + r(), y + r() * 0.5 + 0.5, z + r());  // (fire standing on a block)
+            break;
+        case kEndRod:
+            if (randomInt(5) == 0) {
+                const std::string_view f = registry_->get(block, "facing");
+                const double sx = f == "east" ? 1.0 : f == "west" ? -1.0 : 0.0, sy = f == "up" ? 1.0 : f == "down" ? -1.0 : 0.0, sz = f == "south" ? 1.0 : f == "north" ? -1.0 : 0.0;
+                const double off = 0.4 - (r() + r()) * 0.4;
+                put("end_rod", x + 0.55 - r() * 0.1 + sx * off, y + 0.55 - r() * 0.1 + sy * off, z + 0.55 - r() * 0.1 + sz * off, gaussian() * 0.005, gaussian() * 0.005, gaussian() * 0.005);
+            }
+            break;
+        case kCryingObsidian:
+            if (randomInt(5) == 0 && registry_->isAir(renderer_.level().block(x, y - 1, z))) {
+                particles_.spawnTinted("dripping_water", x + r(), y - 0.05, z + r(), 0.0, 0.0, 0.0, {2.6f, 0.2f, 0.8f});
+            }
+            break;
+        case kMycelium:
+            if (randomInt(10) == 0) particles_.spawnTinted("dust", x + r(), y + 1.1, z + r(), 0.0, 0.0, 0.0, {0.45f, 0.42f, 0.47f});
+            break;
+        case kLeaves:
+        case kCherryLeaves:
+        case kPaleLeaves:
+        case kAzaleaLeaves: {
+            const float chance = kind == kCherryLeaves ? 0.1f : kind == kPaleLeaves ? 0.02f : 0.01f;
+            const Block below = renderer_.level().block(x, y - 1, z);
+            if (!registry_->isAir(below)) break;
+            // LeavesBlock.animateTick: rain collected on the leaves drips through now and then.
+            if (weather_.rainLevel > 0.2f && randomInt(15) == 0 && precipitationAt(x, y + 1, z) == weather::Precipitation::Rain) put("dripping_water", x + r(), y - 0.05, z + r());
+            if (randomFloat() >= chance) break;
+            const double px = x + r(), pz = z + r();
+            if (kind == kCherryLeaves) {
+                put("cherry_leaves", px, y - 0.05, pz);
+            } else if (kind == kPaleLeaves) {
+                put("pale_oak_leaves", px, y - 0.05, pz);
+            } else {
+                std::uint32_t tint = 0x70922D;  // (an azalea's leaves have their own colour)
+                if (kind == kLeaves) {
+                    int biome = -1;
+                    if (const Chunk* chunk = renderer_.level().chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->biomes) biome = chunk->biomes->at(x & 15, y, z & 15);
+                    tint = models_.tintColorForBiome(models_.render(block), biome, x, z);
+                }
+                particles_.spawnTinted("tinted_leaves", px, y - 0.05, pz, 0.0, 0.0, 0.0,
+                                       {static_cast<float>((tint >> 16) & 0xFFu) / 255.0f, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f, static_cast<float>(tint & 0xFFu) / 255.0f});
+            }
+            break;
+        }
+        case kBrewingStand: put("smoke", x + 0.4 + r() * 0.2, y + 0.7 + r() * 0.3, z + 0.4 + r() * 0.2); break;
+        case kEnchantingTable:
+            // EnchantingTableBlock.animateTick: glyphs fly in from the bookshelves two blocks out, past an open space.
+            for (int dz = -2; dz <= 2; ++dz) {
+                for (int dx = -2; dx <= 2; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dz)) != 2) continue;
+                    for (int dy = 0; dy <= 1; ++dy) {
+                        if (randomInt(16) != 0) continue;
+                        const Block shelf = renderer_.level().block(x + dx, y + dy, z + dz);
+                        if (registry_->type(shelf).name != "bookshelf" || !registry_->isAir(renderer_.level().block(x + dx / 2, y + dy, z + dz / 2))) continue;
+                        put("enchant", x + 0.5, y + 2.0, z + 0.5, dx + r() - 0.5, dy - r() - 1.0, dz + r() - 0.5);
+                    }
+                }
+            }
+            break;
+        case kLava: {  // LavaFluid.animateTick, at the open top
+            if (!registry_->isAir(renderer_.level().block(x, y + 1, z))) break;
+            if (randomInt(100) == 0) {
+                put("lava", x + r(), y + 1.0, z + r());
+                say("block.lava.pop", 0.2f + randomFloat() * 0.2f, 0.9f + randomFloat() * 0.15f);
+            }
+            if (randomInt(200) == 0) say("block.lava.ambient", 0.2f + randomFloat() * 0.2f, 0.9f + randomFloat() * 0.15f);
+            break;
+        }
+        default: break;
+    }
+}
+
+// CampfireBlockEntity.particleTick: every lit campfire sends its smoke up each tick it happens to, not only when the random ticks find it.
+// The campfires near the player are looked for once a second.
+void GameSession::tickCampfireSmoke(int px, int py, int pz) {
+    if (campfireScan_-- <= 0) {
+        campfireScan_ = 20;
+        campfires_.clear();
+        for (int y = py - 16; y <= py + 16 && campfires_.size() < 64; ++y) {
+            for (int z = pz - 32; z <= pz + 32; ++z) {
+                for (int x = px - 32; x <= px + 32; ++x) {
+                    const Block b = renderer_.level().block(x, y, z);
+                    if (registry_->isAir(b)) continue;
+                    const std::size_t index = registry_->state(b).block;
+                    if (index >= ambientKinds_.size()) ambientKinds_.resize(index + 1, kUnknown);
+                    std::uint8_t& kind = ambientKinds_[index];
+                    if (kind == kUnknown) kind = ambientOf(registry_->type(b).name);
+                    if (kind == kCampfire || kind == kSoulCampfire) campfires_.push_back({x, y, z});
+                }
+            }
+        }
+    }
+    for (const auto& [x, y, z] : campfires_) {
+        const Block b = renderer_.level().block(x, y, z);
+        if (registry_->isAir(b) || registry_->get(b, "lit") != "true" || randomFloat() >= 0.11f) continue;
+        const bool signal = registry_->get(b, "signal_fire") == "true";
+        for (int i = 0; i < randomInt(2) + 2; ++i) {
+            const double side = randomInt(2) == 0 ? 1.0 : -1.0;
+            particles_.spawnNamed(signal ? "campfire_signal_smoke" : "campfire_cosy_smoke", x + 0.5 + randomFloat() / 3.0 * side, y + randomFloat() + randomFloat(),
+                                  z + 0.5 + randomFloat() / 3.0 * side, 0.0, 0.07, 0.0, true);
+        }
+    }
+}
+
+// Entity.spawnSprintParticle, and the dust of a hard landing (LivingEntity.checkFallDamage).
+void GameSession::tickGroundParticles(double fallBefore, bool wasOnGround) {
+    if (player_.spectator || player_.flying) return;
+    const bool landed = player_.onGround && !wasOnGround && fallBefore > 3.0 && !player_.inWater;
+    const bool sprinting = player_.sprinting && !player_.inWater && !player_.sneaking && player_.onGround;
+    if (!landed && !sprinting) return;
+    const int bx = static_cast<int>(std::floor(player_.x)), by = static_cast<int>(std::floor(player_.y - 0.2)), bz = static_cast<int>(std::floor(player_.z));
+    const Block under = renderer_.level().block(bx, by, bz);
+    if (registry_->isAir(under)) return;
+    const StateRender& state = models_.render(under);
+    std::uint32_t tint = 0xFFFFFF;
+    if (registry_->type(under).name != "grass_block") {
+        int biome = -1;
+        if (const Chunk* chunk = renderer_.level().chunk({chunkOf(bx), chunkOf(bz)}); chunk != nullptr && chunk->biomes) biome = chunk->biomes->at(bx & 15, by, bz & 15);
+        tint = models_.tintColorForBiome(state, biome, bx, bz);
+    }
+    const int layer = static_cast<int>(state.particleLayer);
+    constexpr double kWidth = 0.6;
+    if (sprinting) {
+        particles_.spawnTerrainBit(player_.x + (randomFloat() - 0.5) * kWidth, player_.y + 0.1, player_.z + (randomFloat() - 0.5) * kWidth, player_.vx * -4.0, 1.5,
+                                   player_.vz * -4.0, layer, tint);
+    }
+    if (landed) {
+        const double strength = std::min(2.5, 0.2 + std::floor(fallBefore - 3.0) / 15.0);
+        for (int i = 0; i < static_cast<int>(150.0 * strength); ++i) {
+            particles_.spawnTerrainBit(player_.x, player_.y, player_.z, gaussian() * 0.15, gaussian() * 0.15, gaussian() * 0.15, layer, tint);
+        }
+    }
+}
+
+// Entity.doWaterSplashEffect: bubbles and drops in a square as wide as the body, at the water's surface.
+void GameSession::spawnSplashParticles(double vx, double vy, double vz) {
+    constexpr double kWidth = 0.6;
+    const double surface = std::floor(player_.y) + 1.0;
+    for (int i = 0; i < static_cast<int>(1.0 + kWidth * 20.0); ++i) {
+        const double x = player_.x + (randomFloat() * 2.0 - 1.0) * kWidth, z = player_.z + (randomFloat() * 2.0 - 1.0) * kWidth;
+        particles_.spawnNamed("bubble", x, surface, z, vx, vy - randomFloat() * 0.2, vz);
+    }
+    for (int i = 0; i < static_cast<int>(1.0 + kWidth * 20.0); ++i) {
+        const double x = player_.x + (randomFloat() * 2.0 - 1.0) * kWidth, z = player_.z + (randomFloat() * 2.0 - 1.0) * kWidth;
+        particles_.spawnNamed("splash", x, surface, z, vx, vy, vz);
+    }
+}
+
+// LivingEntity.makeDrownParticles, each time the water hurts.
+void GameSession::spawnDrowningParticles() {
+    for (int i = 0; i < 8; ++i) {
+        particles_.spawnNamed("bubble", player_.x + randomFloat() - randomFloat(), player_.y + randomFloat() - randomFloat(), player_.z + randomFloat() - randomFloat(),
+                              player_.vx, player_.vy, player_.vz);
+    }
+}
+
+// LivingEntity.spawnItemParticles: crumbs of what is being eaten, out of the mouth.
+void GameSession::spawnEatingCrumbs(const ItemType& type, int count) {
+    const int layer = static_cast<int>(models_.layerFor("item/" + type.name));
+    const double pitch = -static_cast<double>(player_.pitch) * kHalfTurn / 180.0, yaw = -static_cast<double>(player_.yaw) * kHalfTurn / 180.0;
+    const auto turn = [&](double x, double y, double z) {  // Vec3.xRot, then yRot
+        const double y1 = y * std::cos(pitch) + z * std::sin(pitch), z1 = z * std::cos(pitch) - y * std::sin(pitch);
+        return std::array<double, 3>{x * std::cos(yaw) + z1 * std::sin(yaw), y1, z1 * std::cos(yaw) - x * std::sin(yaw)};
+    };
+    const double eye = player_.y + (player_.sneaking ? 1.27 : 1.62);
+    for (int i = 0; i < count; ++i) {
+        const auto v = turn((randomFloat() - 0.5) * 0.1, randomFloat() * 0.1 + 0.1, 0.0);
+        const double down = -randomFloat() * 0.6 - 0.3;
+        const auto at = turn((randomFloat() - 0.5) * 0.3, down, 0.6);
+        particles_.spawnItemBit(player_.x + at[0], eye + at[1], player_.z + at[2], v[0], v[1] + 0.05, v[2], layer);
+    }
+}
+
+// LevelEventHandler 2002 and 2007 (a splash potion breaking: shards of the bottle and a cloud of its colour) and 2003 (an eye of ender
+// shattering: its shards, and two rings of purple drawn in from five blocks out).
+void GameSession::potionBurst(double x, double y, double z, std::uint32_t colour, bool instant) {
+    const int bottle = static_cast<int>(models_.layerFor("item/splash_potion"));
+    for (int i = 0; i < 8; ++i) particles_.spawnItemBit(x, y, z, gaussian() * 0.15, randomFloat() * 0.2, gaussian() * 0.15, bottle);
+    const std::array<float, 3> rgb = {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f,
+                                      static_cast<float>(colour & 0xFFu) / 255.0f};
+    for (int i = 0; i < 100; ++i) {
+        const double power = randomFloat() * 4.0, angle = randomFloat() * kHalfTurn * 2.0;
+        const double xs = std::cos(angle) * power, ys = 0.01 + randomFloat() * 0.5, zs = std::sin(angle) * power;
+        const float shade = 0.75f + randomFloat() * 0.25f;
+        particles_.spawnTinted(instant ? "instant_effect" : "effect", x + xs * 0.1, y + 0.3, z + zs * 0.1, xs, ys, zs, {rgb[0] * shade, rgb[1] * shade, rgb[2] * shade});
+    }
+}
+
+void GameSession::eyeShatter(int bx, int by, int bz) {
+    const double x = bx + 0.5, y = by, z = bz + 0.5;
+    const int eye = static_cast<int>(models_.layerFor("item/ender_eye"));
+    for (int i = 0; i < 8; ++i) particles_.spawnItemBit(x, y, z, gaussian() * 0.15, randomFloat() * 0.2, gaussian() * 0.15, eye);
+    for (double a = 0.0; a < kHalfTurn * 2.0; a += kHalfTurn / 20.0) {
+        for (const double speed : {-5.0, -7.0}) {
+            particles_.spawnNamed("portal", x + std::cos(a) * 5.0, y - 0.4, z + std::sin(a) * 5.0, std::cos(a) * speed, 0.0, std::sin(a) * speed);
+        }
+    }
+}
+
+}  // namespace falcon
