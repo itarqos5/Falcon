@@ -390,12 +390,15 @@ void blendHybridGrid(worldgen::LodGrid& grid) {
                 other = realColumn;
             }
             if (other == nullptr) continue;
-            c.height = static_cast<std::int16_t>(mixInt(c.height, other->height, w));
+            // (The ground is what eases into the other side's; a tree keeps its own size on it.)
+            const int before = c.height - c.canopy;
+            const int moved = mixInt(before, other->height - other->canopy, w);
+            c.height = static_cast<std::int16_t>(moved + c.canopy);
+            if (c.canopyLow != 0) c.canopyLow = static_cast<std::int16_t>(c.canopyLow + (moved - before));
             c.floor = static_cast<std::int16_t>(mixInt(c.floor, other->floor, w));
             c.r = mixByte(c.r, other->r, w);
             c.g = mixByte(c.g, other->g, w);
             c.b = mixByte(c.b, other->b, w);
-            c.canopy = static_cast<std::uint8_t>(std::clamp(mixInt(c.canopy, other->canopy, w), 0, 255));
             c.canopyCover = mixByte(c.canopyCover, other->canopyCover, w);
             if (c.floor > c.height) c.floor = c.height;
             if (c.canopy > c.height - c.floor) c.canopy = static_cast<std::uint8_t>(std::clamp(c.height - c.floor, 0, 255));
