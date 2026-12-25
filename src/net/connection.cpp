@@ -2,6 +2,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/util/server_address.hpp"
 
+#include <utility>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -284,8 +285,21 @@ void Connection::transmit(Bytes& bytes) {
     }
 }
 
+void Connection::release() {
+    if (held_.empty()) return;
+    const std::vector<Packet> packets = std::move(held_);
+    held_.clear();
+    const int holds = std::exchange(holds_, 0);
+    for (const Packet& p : packets) send(p.id, p.body);
+    holds_ = holds;
+}
+
 void Connection::send(int id, const Bytes& body) {
     if (!open_.load()) return;
+    if (holds_ > 0) {
+        held_.push_back({id, body});
+        return;
+    }
     static const bool logSent = std::getenv("FALCON_SENT_LOG") != nullptr;
     if (logSent) falcon::log::line("sent %d, %zu bytes\n", id, body.size());  // (a test aid: what the lab is told)
     Bytes bytes = frameOf(id, body, threshold_.load());
@@ -307,6 +321,7 @@ bool Connection::sendAndEncrypt(int id, const Bytes& body, const std::uint8_t* s
 }
 
 void Connection::close() {
+    held_.clear();
     if (socket_ != ~static_cast<std::uintptr_t>(0)) {
         open_.store(false);
         shutdown(asSocket(socket_), SD_BOTH);  // wakes the reader if it waits in recv()

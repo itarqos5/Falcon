@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace falcon::net {
 
@@ -29,6 +30,10 @@ public:
     // Blocks until connected or failed (a few seconds at most).
     bool connect(const std::string& host, int port, std::string& error);
     void send(int id, const Bytes& body);
+    // While held (main thread only, and never round poll()), send() keeps the packets instead, in order, until release(). What a click or a key sends is held like this until
+    // the next tick: see GameSession::update.
+    void hold(bool on) { holds_ += on ? 1 : -1; }
+    void release();
     // Sends this packet as it is (the answer to the server's request for encryption, which carries the shared secret), and from then on encrypts everything that is sent and
     // decrypts everything that is received, with `secret` (16 bytes) as the key and the first IV. False when the system's cipher cannot be set up (nothing is sent then).
     bool sendAndEncrypt(int id, const Bytes& body, const std::uint8_t* secret);
@@ -50,6 +55,8 @@ private:
     void transmit(Bytes& bytes);  // (under the send lock) encrypts when that is on, then writes it all
 
     std::uintptr_t socket_ = ~static_cast<std::uintptr_t>(0);
+    int holds_ = 0;            // main thread only
+    std::vector<Packet> held_;  // main thread only
     std::thread reader_;
     std::atomic<bool> open_{false};
     std::atomic<bool> login_{true};
