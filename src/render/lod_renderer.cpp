@@ -26,15 +26,11 @@ uniform mat4 uViewProj;
 uniform vec3 uOffset;                  // where the tile's corner is, relative to the camera
 uniform float uCell;                   // the width of a cell, in blocks
 uniform float uTileFade;               // tile alpha (the authoritative coverage path always supplies 1)
-out vec3 vColor;
-out vec2 vLight;
-out float vDist;
-out vec2 vUv;
-flat out float vLayer;
-flat out float vFlat;
-out vec2 vXZ;
-out vec3 vPos;
-flat out float vFace;
+// Three outputs and no more: this shader is what a long view costs, and on many graphics cards each output a vertex hands on is paid for.
+// The pixel shader works the rest out (the distance, the place in the picture) from where the pixel is.
+out vec4 vColorSky;   // the colour, and the sky light
+out vec4 vPosBlock;   // where it is, from the camera, and the block light
+flat out vec3 vKind;  // the picture's layer, the flat bit and the face
 void main() {
     vec3 block = vec3(aPos.x * uCell, aPos.y, aPos.z * uCell);  // in blocks from the tile's corner, which is a whole number of blocks: a picture lines up from tile to tile
     vec3 p = block + uOffset;
@@ -42,8 +38,6 @@ void main() {
     int bits = int(aColor.a * 255.0 + 0.5);
     int face = bits & 7;
     int corner = (bits >> 3) & 3;
-    vFlat = float((bits >> 5) & 1);
-    vXZ = p.xz;
     // Sub-pixel quad growth to seal T-junction cracks without inflating or deforming distant mountains:
     float grow = min(0.04, 0.005 + 0.00002 * dist);
     float alongX = corner >= 2 ? 1.0 : -1.0;                    // the corners run (low, low), (low, high), (high, high), (high, low) along the quad's two axes
@@ -57,28 +51,17 @@ void main() {
     // The chunks' own smooth-lighting curve (mesher emitCube): a vertex with 0..3 full-block corners round it is shaded by (1 - 0.2 * occluders), 0.4..1.0. The face shade is already in aColor.rgb (palette of the face), so this is the only extra shade here.
     int aoBits = (bits >> 6) & 3;
     float ao = 0.4 + 0.2 * float(aoBits);
-    vColor = aColor.rgb * ao;
-    vLight = aLight.xy;
-    vFace = float(face);
-    vDist = dist;
-    vPos = p;
-    // A top is laid out along x and z; the sides of north and south along x and up, those of west and east along z and up (v runs down the picture).
-    vUv = face == 0 ? block.xz : (face < 3 ? vec2(block.x, -block.y) : vec2(block.z, -block.y));
-    vLayer = aPos.w;
+    vColorSky = vec4(aColor.rgb * ao, aLight.x);
+    vPosBlock = vec4(p, aLight.y);
+    vKind = vec3(aPos.w, float((bits >> 5) & 1), float(face));
 }
 )";
 
 constexpr char kFragmentShader[] = R"(// vk: lod.frag
 #version 330 core
-in vec3 vColor;
-in vec2 vLight;
-in float vDist;
-in vec2 vUv;
-flat in float vLayer;
-flat in float vFlat;
-in vec2 vXZ;
-in vec3 vPos;
-flat in float vFace;
+in vec4 vColorSky;
+in vec4 vPosBlock;
+flat in vec3 vKind;
 uniform vec2 uHoleOrigin;              // the corner of the chunk the player is in, relative to the camera
 uniform float uHoleRadius2;            // the chunks drawn as chunks: those whose distance (in chunks) from that one is at most this, squared; -1: none
 uniform sampler2DArray uTex;           // the block pictures, mip-mapped: far away a block is its average colour
@@ -102,6 +85,13 @@ float bayer4(vec2 fragCoord) {
     return (hi * 4.0 + lo + 0.5) / 16.0;
 }
 void main() {
+    vec3 vPos = vPosBlock.xyz;
+    vec2 vXZ = vPos.xz;
+    float vDist = length(vPos);
+    float vLayer = vKind.x, vFlat = vKind.y;
+    // A top is laid out along x and z; the sides of north and south along x and up, those of west and east along z and up (v runs down the picture).
+    vec3 block = vPos - uOffset;
+    vec2 vUv = vKind.z < 0.5 ? block.xz : (vKind.z < 2.5 ? vec2(block.x, -block.y) : vec2(block.z, -block.y));
     // Above zero: that share of the pixels. Below zero: the rest of them, for the coarser tile that the first is replacing.
     if (uTileFade < 0.0 ? bayer4(gl_FragCoord.xy) < -uTileFade : (uTileFade < 0.999 && bayer4(gl_FragCoord.xy) >= uTileFade)) discard;
     // The chunks are drawn where the LODs are not (see LodRenderer::render): a cell inside the circle of chunks is not drawn, except the sea, which stays there as dark as the sea floor under
@@ -137,7 +127,7 @@ void main() {
         float h2 = fract(sin(dot(cell + vec2(3.1, 7.7), vec2(39.3468, 11.135))) * 24634.6345);
         if (vFlat < 0.5) rgb *= 1.0 + ((h - 0.5) * 0.14 + (h2 - 0.5) * 0.07) * clamp((uCell - 1.0) / 3.0, 0.0, 1.0);  // (a block-sized cell is left as the chunks are)
     }
-    vec3 light = texture(uLightmap, vLight * (15.0 / 16.0) + vec2(0.5 / 16.0)).rgb;  // the chunk's own light map formula, per vertex
+    vec3 light = texture(uLightmap, vec2(vColorSky.a, vPosBlock.w) * (15.0 / 16.0) + vec2(0.5 / 16.0)).rgb;  // the chunk's own light map formula, per vertex
     // Distant Horizons style haze: none at all through the near and the middle distance, where the cells are still sharp enough to be looked at, and then a smooth
     // fade over the last part of the range into the sky's own colour, so the horizon dissolves instead of the whole field wearing a milky veil.
     float d = max(0.0, vDist - uFogRange.x);
@@ -147,14 +137,10 @@ void main() {
     float fog = farOnly * farOnly;
     float env = clamp((vDist - uEnvFog.x) / max(1.0, uEnvFog.y - uEnvFog.x), 0.0, 1.0);
     fog = max(fog, env);
-    // Relief normal from screen-space derivatives, oriented toward the camera (both sides of a wall can be seen).
-    vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
-    vec3 viewDir = normalize(-vPos);
-    if (dot(n, viewDir) < 0.0) n = -n;
     // The chunks are lit exactly this way: texture * biome tint * face shade * vertex AO * the light map. Face shade is
     // already in the vertex colour (buildVoxels), the vertex AO is the chunks' own curve, and the light map below is
     // sampled with the vertex's real sky/block light levels, exactly as the chunk fragment shader does.
-    vec3 col = rgb * vColor;
+    vec3 col = rgb * vColorSky.rgb;
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);
     else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)

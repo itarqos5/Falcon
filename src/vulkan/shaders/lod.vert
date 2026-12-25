@@ -16,15 +16,11 @@ layout(std140, set = 0, binding = 0) uniform Block {
     float uTileFade;
     vec2 uGrain;
 } u;
-layout(location = 0) out vec3 vColor;
-layout(location = 1) out float vDist;
-layout(location = 2) out vec2 vUv;
-layout(location = 3) flat out float vLayer;
-layout(location = 4) flat out float vFlat;
-layout(location = 5) out vec2 vXZ;
-layout(location = 6) out vec3 vPos;
-layout(location = 7) flat out float vFace;
-layout(location = 8) out vec2 vLight;
+// Three outputs and no more: this shader is what a long view costs, and on many graphics cards each output a vertex hands on is paid for.
+// The pixel shader works the rest out (the distance, the place in the picture) from where the pixel is.
+layout(location = 0) out vec4 vColorSky;   // the colour, and the sky light
+layout(location = 1) out vec4 vPosBlock;   // where it is, from the camera, and the block light
+layout(location = 2) flat out vec3 vKind;  // the picture's layer, the flat bit and the face
 void main() {
     vec3 block = vec3(aPos.x * u.uCell, aPos.y, aPos.z * u.uCell);
     vec3 p = block + u.uOffset;
@@ -32,8 +28,6 @@ void main() {
     int bits = int(aColor.a * 255.0 + 0.5);
     int face = bits & 7;
     int corner = (bits >> 3) & 3;
-    vFlat = float((bits >> 5) & 1);
-    vXZ = p.xz;
     float grow = min(0.04, 0.005 + 0.00002 * dist);
     float alongX = corner >= 2 ? 1.0 : -1.0;
     float alongZ = (corner == 1 || corner == 2) ? 1.0 : -1.0;
@@ -46,11 +40,7 @@ void main() {
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
     int aoBits = (bits >> 6) & 3;
     float ao = 0.4 + 0.2 * float(aoBits);
-    vColor = aColor.rgb * ao;
-    vLight = aLight.xy;
-    vFace = float(face);
-    vDist = dist;
-    vPos = p;
-    vUv = face == 0 ? block.xz : (face < 3 ? vec2(block.x, -block.y) : vec2(block.z, -block.y));
-    vLayer = aPos.w;
+    vColorSky = vec4(aColor.rgb * ao, aLight.x);
+    vPosBlock = vec4(p, aLight.y);
+    vKind = vec3(aPos.w, float((bits >> 5) & 1), float(face));
 }

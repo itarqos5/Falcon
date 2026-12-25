@@ -1,14 +1,8 @@
 #version 450
 // The Vulkan twin of kFragmentShader in src/render/lod_renderer.cpp.
-layout(location = 0) in vec3 vColor;
-layout(location = 1) in float vDist;
-layout(location = 2) in vec2 vUv;
-layout(location = 3) flat in float vLayer;
-layout(location = 4) flat in float vFlat;
-layout(location = 5) in vec2 vXZ;
-layout(location = 6) in vec3 vPos;
-layout(location = 7) flat in float vFace;
-layout(location = 8) in vec2 vLight;
+layout(location = 0) in vec4 vColorSky;
+layout(location = 1) in vec4 vPosBlock;
+layout(location = 2) flat in vec3 vKind;
 layout(std140, set = 0, binding = 0) uniform Block {
     mat4 uViewProj;
     vec3 uOffset;
@@ -35,6 +29,13 @@ float bayer4(vec2 fragCoord) {
     return (hi * 4.0 + lo + 0.5) / 16.0;
 }
 void main() {
+    vec3 vPos = vPosBlock.xyz;
+    vec2 vXZ = vPos.xz;
+    float vDist = length(vPos);
+    float vLayer = vKind.x, vFlat = vKind.y;
+    // A top is laid out along x and z; the sides of north and south along x and up, those of west and east along z and up (v runs down the picture).
+    vec3 block = vPos - u.uOffset;
+    vec2 vUv = vKind.z < 0.5 ? block.xz : (vKind.z < 2.5 ? vec2(block.x, -block.y) : vec2(block.z, -block.y));
     if (u.uTileFade < 0.0 ? bayer4(gl_FragCoord.xy) < -u.uTileFade : (u.uTileFade < 0.999 && bayer4(gl_FragCoord.xy) >= u.uTileFade)) discard;
     vec2 inChunk = (vXZ - u.uHoleOrigin) * (1.0 / 16.0);
     vec2 chunk = floor(inChunk);
@@ -59,7 +60,7 @@ void main() {
         float h2 = fract(sin(dot(cell + vec2(3.1, 7.7), vec2(39.3468, 11.135))) * 24634.6345);
         if (vFlat < 0.5) rgb *= 1.0 + ((h - 0.5) * 0.14 + (h2 - 0.5) * 0.07) * clamp((u.uCell - 1.0) / 3.0, 0.0, 1.0);
     }
-    vec3 light = texture(uLightmap, vLight * (15.0 / 16.0) + vec2(0.5 / 16.0)).rgb;
+    vec3 light = texture(uLightmap, vec2(vColorSky.a, vPosBlock.w) * (15.0 / 16.0) + vec2(0.5 / 16.0)).rgb;
     float d = max(0.0, vDist - u.uFogRange.x);
     float span = max(1.0, u.uFogRange.y - u.uFogRange.x);
     float fogNorm = clamp(d / span, 0.0, 1.0);
@@ -67,10 +68,7 @@ void main() {
     float fog = farOnly * farOnly;
     float env = clamp((vDist - u.uEnvFog.x) / max(1.0, u.uEnvFog.y - u.uEnvFog.x), 0.0, 1.0);
     fog = max(fog, env);
-    vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
-    vec3 viewDir = normalize(-vPos);
-    if (dot(n, viewDir) < 0.0) n = -n;
-    vec3 col = rgb * vColor;
+    vec3 col = rgb * vColorSky.rgb;
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);
     else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)
