@@ -68,6 +68,7 @@ void GameSession::tickAmbientParticles() {
             std::uint8_t& kind = ambientKinds_[index];
             if (kind == kUnknown) kind = ambientOf(registry_->type(block).name);
             if (kind != kNone) animateBlock(kind, block, x, y, z);
+            dripThrough(block, x, y, z);
         }
     }
     tickCampfireSmoke(px, py, pz);
@@ -402,6 +403,17 @@ void GameSession::eyeShatter(int bx, int by, int bz) {
             particles_.spawnNamed("portal", x + std::cos(a) * 5.0, y - 0.4, z + std::sin(a) * 5.0, std::cos(a) * speed, 0.0, std::sin(a) * speed);
         }
     }
+}
+
+// ClientLevel.trySpawnDripParticles: water or lava lying on a solid block drips out of its underside, now and then.
+void GameSession::dripThrough(Block block, int x, int y, int z) {
+    if (randomInt(10) != 0 || !registry_->state(block).has(kStateOpaqueCube)) return;
+    if (!registry_->isAir(renderer_.level().block(x, y - 1, z))) return;
+    const Block above = renderer_.level().block(x, y + 1, z);
+    if (registry_->isAir(above)) return;
+    const std::string& name = registry_->type(above).name;
+    if ((name != "water" && name != "lava") || randomInt(10) != 0) return;
+    particles_.spawnNamed(name == "water" ? "dripping_water" : "dripping_lava", x + randomFloat(), y - 0.05, z + randomFloat(), 0.0, 0.0, 0.0);
 }
 
 }  // namespace falcon

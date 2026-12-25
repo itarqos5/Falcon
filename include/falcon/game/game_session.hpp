@@ -501,6 +501,7 @@ private:
     void spawnEatingCrumbs(const ItemType& type, int count);
     void potionBurst(double x, double y, double z, std::uint32_t colour, bool instant);
     void eyeShatter(int bx, int by, int bz);
+    void dripThrough(Block block, int x, int y, int z);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
