@@ -426,6 +426,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "damage_indicator") {  // CritParticle.DamageIndicatorProvider: dark hearts that hop and fall
+        scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+        p.vx = p.vx * 0.1 + xs * 0.4;
+        p.vy = p.vy * 0.1 + (ys + 1.0) * 0.4;
+        p.vz = p.vz * 0.1 + zs * 0.4;
+        const float grey = r() * 0.3f + 0.6f;
+        p.color = {grey, grey, grey};
+        p.size *= 0.75f;
+        p.lifetime = 20.0;
+        p.gameGravity = 0.5f;
+        p.drag = 0.7f;
+        p.collide = false;
+        p.critTint = true;
+        p.sizeCurve = Curve::Snap;
+        return true;
+    }
     return false;
 }
 

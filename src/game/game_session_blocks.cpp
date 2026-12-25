@@ -151,6 +151,12 @@ void GameSession::attackMob(int id) {
         if (hurtLanded && igniteSeconds > 0.0f) {
             if (Mob* victim = mobSim_->find(id); victim != nullptr) victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
         }
+        if (hurtLanded && damage > 2.0f) {  // Player.attack: a heart for every two points dealt
+            for (int i = 0; i < static_cast<int>(damage * 0.5f); ++i) {
+                particles_.spawnNamed("damage_indicator", mobX + gaussian() * 0.1, (victimBox.minY + victimBox.maxY) * 0.5, mobZ + gaussian() * 0.1, gaussian() * 0.2,
+                                      0.0, gaussian() * 0.2);
+            }
+        }
         stats_["custom/damage_dealt"] += static_cast<std::int64_t>(std::lround(damage * 10.0f));
         if (wasAlive) {
             for (const Mob& m : mobSim_->mobs()) {
