@@ -1483,7 +1483,8 @@ LodRenderer::Bench WorldRenderer::lodBench(double camX, double camZ, int nearChu
 }
 
 void WorldRenderer::update(double playerX, double playerZ, int renderDistance, double uploadBudgetMs) {
-    if (lod_ && lodSettings_.enabled) lod_->update(playerX, playerZ, renderDistance, uploadBudgetMs * 0.5);
+    if (lod_ && lodSettings_.enabled) lod_->update(playerX, playerZ, renderDistance, uploadBudgetMs * 0.5, lodZoom_, zoomRequest_.dirX, zoomRequest_.dirZ,
+                                                  zoomRequest_.halfAngle > 5.0f ? zoomRequest_.halfAngle - 5.0f : 60.0f);  // (setZoom's angle has 5 degrees over)
     const int pcx = chunkOf(static_cast<int>(std::floor(playerX)));
     const int pcz = chunkOf(static_cast<int>(std::floor(playerZ)));
     playerChunkX_ = pcx;

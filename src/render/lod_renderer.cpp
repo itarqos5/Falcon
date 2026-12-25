@@ -579,6 +579,20 @@ void LodRenderer::setSettings(const LodSettings& requested) {
 
 // ---- which tiles --------------------------------------------------------------------------------------------------------------------------------------------------
 
+double LodRenderer::buildPriority(double distance, double centreX, double centreZ, double camX, double camZ) const {
+    // As SeedGen Vulkanite's zoompriority: what the view is looking at is asked for first, so the horizon fills from the centre of the view
+    // outward instead of building the countryside behind the player first. While zoomed in the weight is strong (the narrow cone looked
+    // through refines first); the normal view keeps a mild preference so a far tile behind the camera waits for the ones in front.
+    const double weight = zoom_ > 1.2 ? 8.0 : 1.5;
+    const double dx = centreX - camX, dz = centreZ - camZ;
+    const double length = std::hypot(dx, dz);
+    if (length < 1.0e-3) return distance;
+    const double cosine = std::clamp((dx * lookX_ + dz * lookZ_) / length, -1.0, 1.0);
+    const double angle = std::min(3.14159265358979, std::acos(cosine) * std::max(1.0, zoom_));  // (zoomed, a few degrees off the crosshair is already the edge of the screen)
+    const double offAxis = (1.0 - std::cos(angle)) * 0.5;  // 0 on the view axis .. 1 at the edge of what can be seen and behind
+    return distance * (1.0 + weight * offAxis);
+}
+
 void LodRenderer::split(const TileKey& key, double camX, double camZ, double nearBlocks, double maxBlocks) {
     const double size = tileSize(key.level);
     const double x0 = static_cast<double>(key.tx) * size, z0 = static_cast<double>(key.tz) * size;
@@ -587,28 +601,46 @@ void LodRenderer::split(const TileKey& key, double camX, double camZ, double nea
     if (near >= maxBlocks) return;  // beyond the last LOD
     const double farX = std::max(std::abs(camX - x0), std::abs(camX - (x0 + size))), farZ = std::max(std::abs(camZ - z0), std::abs(camZ - (z0 + size)));
     if (std::hypot(farX, farZ) <= nearBlocks * 0.9) return;  // wholly inside the loaded chunks: they are drawn there
-    // A cell is too coarse when it is more than k times as far as it is wide; inside the loaded chunks nothing is drawn, so nothing there asks for detail.
-    // Hysteresis: a parent that was split last frame keeps its children out to 1/0.8 further, so a camera near a threshold does not flip tiles back and forth.
+    // A cell is too coarse when it is more than k times as far as it is wide **on the screen**: a zoomed view magnifies every cell, so the quadtree
+    // refines further out while the camera is zoomed in (SeedGen Vulkanite's screen-space error). Inside the loaded chunks nothing is drawn, so
+    // nothing there asks for detail. Hysteresis: a parent that was split last frame keeps its children out to 1/0.8 further, so a camera near a
+    // threshold does not flip tiles back and forth.
     const double distance = std::max(near, nearBlocks * 0.9);
     const double hysteresis = splitWas_.contains(key) ? 0.8 : 1.0;
-    if (key.level > 0 && static_cast<double>(cellOf(key.level)) > static_cast<double>(detail_.k) * distance * hysteresis && wanted_.size() < 8000) {
+    // A zoom magnifies only what is looked through, so only the tiles in the view are refined for it (with a margin for the turn before the next selection). Refining all
+    // round asked for three times as many tiles as there is room for, and the ones past the limit below stayed huge flat slabs.
+    double zoom = 1.0;
+    if (splitZoom_ > 1.01) {
+        const double mx = x0 + size * 0.5 - camX, mz = z0 + size * 0.5 - camZ;
+        const double length = std::hypot(mx, mz), reach = size * 0.71;
+        const double half = viewHalf_ + 0.06;  // (what the zoomed view shows, and a little over)
+        if (length <= reach || std::acos(std::clamp((mx * lookX_ + mz * lookZ_) / length, -1.0, 1.0)) - std::asin(reach / length) < half) zoom = splitZoom_;
+    }
+    if (key.level > 0 && static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * distance * hysteresis && wanted_.size() < 8000) {
         splitNow_.insert(key);
         for (int b = 0; b < 2; ++b) {
             for (int a = 0; a < 2; ++a) split({key.level - 1, key.tx * 2 + a, key.tz * 2 + b}, camX, camZ, nearBlocks, maxBlocks);
         }
         return;
     }
-    wanted_.push_back({key, near});
+    wanted_.push_back({key, near, buildPriority(near, x0 + size * 0.5, z0 + size * 0.5, camX, camZ)});
 }
 
 void LodRenderer::select(double camX, double camZ, double nearBlocks, double maxBlocks) {
-    wanted_.clear();
-    splitNow_.clear();
+    // (Under the number of tiles the store keeps, LodRenderer::evict: a deep zoom over a far radius refines a little less rather than leaving part of the view coarse.)
+    constexpr std::size_t kWantedBudget = 11000;
+    splitZoom_ = std::clamp(zoom_, 1.0, 16.0);
     const double size = tileSize(topLevel_);
     const auto first = [&](double v) { return static_cast<int>(std::floor((v - maxBlocks) / size)); };
     const auto last = [&](double v) { return static_cast<int>(std::floor((v + maxBlocks) / size)); };
-    for (int tz = first(camZ); tz <= last(camZ); ++tz) {
-        for (int tx = first(camX); tx <= last(camX); ++tx) split({topLevel_, tx, tz}, camX, camZ, nearBlocks, maxBlocks);
+    for (;;) {
+        wanted_.clear();
+        splitNow_.clear();
+        for (int tz = first(camZ); tz <= last(camZ); ++tz) {
+            for (int tx = first(camX); tx <= last(camX); ++tx) split({topLevel_, tx, tz}, camX, camZ, nearBlocks, maxBlocks);
+        }
+        if (wanted_.size() <= kWantedBudget || splitZoom_ <= 1.01) break;
+        splitZoom_ = std::max(1.0, splitZoom_ * 0.7);
     }
     splitWas_.swap(splitNow_);
 }
@@ -1309,6 +1341,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
         Tile tile;
         touch(tile);
         tile.building = true;
+        tile.zoomOnly = zoom_ > 1.2;  // (split by the zoom: kept longer after zooming out, as SeedGen Vulkanite's zoomkeep)
         entry = &tiles_.emplace(key, tile).first->second;
         ++storeVersion_;  // (a new entry: the resolved lists are still right for everything else, so not invalidateLists)
     }
@@ -1776,16 +1809,17 @@ void LodRenderer::upload(Result&& result) {
 
 void LodRenderer::evict() {
     // Tiles are kept while they may be wanted again, within a budget of vertices (and of tiles, for the book-keeping); the ones not wanted for the longest go first.
-    constexpr std::size_t kKeepTiles = 6000;
+    constexpr std::size_t kKeepTiles = 12000;
     constexpr std::size_t kKeepVertices = 12u * 1000u * 1000u;  // 144 MB
     if (tiles_.size() <= kKeepTiles && uploadedVertices_ <= kKeepVertices) return;
     // Ten seconds, not a hundred and twenty frames: a tile the player walked away from a moment ago is still there when
     // they walk back (a hundred and twenty frames is two seconds at 60 a second and twelve at ten, so the same walk
-    // would keep a tile on one PC and rebuild it on another).
-    constexpr double kKeepSeconds = 10.0;
+    // would keep a tile on one PC and rebuild it on another). Tiles split by a zoom are kept 15 seconds (SeedGen Vulkanite's zoomkeep).
+    constexpr double kKeepSeconds = 10.0, kKeepZoomSeconds = 15.0;
     std::vector<std::pair<double, TileKey>> old;
     for (const auto& [key, tile] : tiles_) {
-        if (tile.state == State::Uploaded && nowSec_ - tile.lastUsedSec > kKeepSeconds) old.emplace_back(tile.lastUsedSec, key);
+        const double keep = tile.zoomOnly ? kKeepZoomSeconds : kKeepSeconds;
+        if (tile.state == State::Uploaded && nowSec_ - tile.lastUsedSec > keep) old.emplace_back(tile.lastUsedSec, key);
     }
     std::sort(old.begin(), old.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     if (!old.empty()) invalidateLists();
@@ -1799,10 +1833,17 @@ void LodRenderer::evict() {
     }
 }
 
-void LodRenderer::update(double camX, double camZ, int nearChunks, double uploadBudgetMs) {
+void LodRenderer::update(double camX, double camZ, int nearChunks, double uploadBudgetMs, double zoom, double lookX, double lookZ, double viewHalfDegrees) {
+    viewHalf_ = std::clamp(viewHalfDegrees, 3.0, 80.0) * 3.14159265358979 / 180.0;
     const auto updateStarted = std::chrono::steady_clock::now();
     ++frame_;
     nowSec_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - clockStart_).count();
+    zoom_ = std::clamp(zoom, 1.0, 16.0);
+    const double lookLength = std::hypot(lookX, lookZ);
+    if (lookLength > 1.0e-4) {
+        lookX_ = lookX / lookLength;
+        lookZ_ = lookZ / lookLength;
+    }
     // The most tiles being made at once: past this the queue is longer than the camera can use, and the nearest are made first anyway.
     constexpr int kMaxBuilding = 1500;
     stats_.tilesBuilding = shared_->building.load();
@@ -1828,18 +1869,34 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
     // camera that has not moved (a menu, an inventory, a player who is looking rather than walking) is not walked again:
     // the leaves are the ones it picked last frame. (Comparing the inputs exactly, not how far the camera went: the
     // split tests are continuous in the camera's place, so there is no distance below which the answer cannot change.)
-    const bool sameInputs = selectValid_ && camX == selectCamX_ && camZ == selectCamZ_ && nearChunks == selectNear_ && settings_.radiusChunks == selectRadius_ && topLevel_ == selectTop_;
+    const bool sameInputs = selectValid_ && camX == selectCamX_ && camZ == selectCamZ_ && nearChunks == selectNear_ && settings_.radiusChunks == selectRadius_ && topLevel_ == selectTop_ &&
+                            zoom_ == selectZoom_ && (zoom_ <= 1.2 || lookX_ * selectLookX_ + lookZ_ * selectLookZ_ > 0.996);  // (zoomed, the tiles wanted turn with the view)
     if (!sameInputs) {
         select(camX, camZ, nearBlocks, maxBlocks);
-        // Nearest first. The tiles come out of the quadtree in the order of its rows, and with a limit on how many are being made (below) the ones that came last, which may be the nearest, were
-        // asked for last: some tiles next to the player waited for hundreds of far ones in other directions.
-        std::stable_sort(wanted_.begin(), wanted_.end(), [](const Wanted& a, const Wanted& b) { return a.distance < b.distance; });
+        // Nearest first (and, zoomed in, the cone looked through first). The tiles come out of the quadtree in the order of its rows, and with a limit on how many are
+        // being made (below) the ones that came last, which may be the nearest, were asked for last: some tiles next to the player waited for hundreds of far ones.
+        std::stable_sort(wanted_.begin(), wanted_.end(), [](const Wanted& a, const Wanted& b) { return a.priority < b.priority; });
         selectValid_ = true;
         selectCamX_ = camX;
         selectCamZ_ = camZ;
         selectNear_ = nearChunks;
         selectRadius_ = settings_.radiusChunks;
         selectTop_ = topLevel_;
+        selectZoom_ = zoom_;
+        selectLookX_ = lookX_;
+        selectLookZ_ = lookZ_;
+    } else {
+        // The same leaves, but the view has turned: reorder what is still to be asked for around the new direction of view (a few degrees of turn is enough).
+        const double cosTurn = lookX_ * selectLookX_ + lookZ_ * selectLookZ_;
+        if (cosTurn < (zoom_ > 1.2 ? 0.995 : 0.99)) {
+            for (Wanted& w : wanted_) {
+                const double tile = tileSize(w.key.level);
+                w.priority = buildPriority(w.distance, static_cast<double>(w.key.tx) * tile + tile * 0.5, static_cast<double>(w.key.tz) * tile + tile * 0.5, camX, camZ);
+            }
+            std::stable_sort(wanted_.begin(), wanted_.end(), [](const Wanted& a, const Wanted& b) { return a.priority < b.priority; });
+            selectLookX_ = lookX_;
+            selectLookZ_ = lookZ_;
+        }
     }
 
     // Nothing has moved: the same leaves of the same quadtree, every one of them resolved, and no summary changed since
@@ -1876,7 +1933,7 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
                     const int zone = zoneOf(w.distance);
                     const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 2.0e7 : 4.0e7);
                     it->second.staleReal = false;
-                    request(w.key, zoneBase + 2.0e6 + w.distance, modeFor(w.distance, w.key.level), true);
+                    request(w.key, zoneBase + 2.0e6 + w.priority, modeFor(w.distance, w.key.level), true);
                 }
                 continue;
             }
@@ -1889,7 +1946,7 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
             // uploads; a coarse stand-in would overlap finer children and produce z-fighting.
             const int zone = zoneOf(w.distance);
             const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 2.0e7 : 4.0e7);
-            wantedTiles_.push_back(request(w.key, zoneBase + 2.0e6 + w.distance, modeFor(w.distance, w.key.level)));
+            wantedTiles_.push_back(request(w.key, zoneBase + 2.0e6 + w.priority, modeFor(w.distance, w.key.level)));
         }
     }
 
@@ -1918,7 +1975,7 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
             wanted_ = std::move(current);
             for (const Wanted& w : ahead) {
                 if (shared_->building.load() >= kMaxBuilding) break;
-                if (tiles_.count(w.key) == 0) request(w.key, 9.0e7 + w.distance, modeFor(w.distance, w.key.level));
+                if (tiles_.count(w.key) == 0) request(w.key, 9.0e7 + w.priority, modeFor(w.distance, w.key.level));
             }
         }
     }

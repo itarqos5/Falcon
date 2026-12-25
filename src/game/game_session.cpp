@@ -1226,6 +1226,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
             renderer_.setZoom(player_.x, player_.z, -std::sin(turned), std::cos(turned), coneHalf, 40);
         } else renderer_.setZoom(player_.x, player_.z, -std::sin(yaw), std::cos(yaw), halfAngle, zoom ? reach : 0);
     }
+    renderer_.setLodZoom(1.0f / std::max(0.05f, fovModifier_));  // (the LOD quadtree refines with the zoom, and builds the cone looked through first)
     renderer_.update(player_.x, player_.z, distance, ready_ ? 1.5 : 6.0);
     if (ready_) {  // far tiles are all work for the threads: while some are being made, more of the PC makes them
         // The LOD fill (Real Terrain Distance) is also pure worker work, and it is the slowest thing in the game while it

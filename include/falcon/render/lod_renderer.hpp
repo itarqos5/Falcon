@@ -105,7 +105,10 @@ public:
 
     // Main thread, every frame: decides which tiles are wanted round the camera, asks for the ones that are missing, and puts finished ones on the GPU for at most
     // `uploadBudgetMs`. `nearChunks` is the radius (chunks) of the real world, which the LODs do not draw over.
-    void update(double camX, double camZ, int nearChunks, double uploadBudgetMs);
+    // `zoom`: how many times the view is zoomed in (1: the normal view; a spyglass is 10). The quadtree is chosen by how large a cell is on the screen,
+    // so a zoomed view refines the LODs further out, and while zoomed the tiles in the direction looked at are asked for first. `lookX`/`lookZ`: that direction
+    // on the ground plane (unit length, the camera's forward vector when the LODs are updated).
+    void update(double camX, double camZ, int nearChunks, double uploadBudgetMs, double zoom = 1.0, double lookX = 0.0, double lookZ = 0.0, double viewHalfDegrees = 60.0);
     // Draws the LODs (the framebuffer's depth is left with them in it: the caller clears it before drawing the chunks). `view` is the camera's view matrix (rotation; the
     // world is drawn relative to the camera), the camera's place is in blocks. `lightmapTexture` is the world's light map (sky light across, block light down): LODs are lit with its
     // brightest sky, so they follow the time of day like the chunks. The pictures must have been uploaded (BlockModels::uploadPending).
@@ -221,6 +224,15 @@ private:
         bool hybrid = false;            // its last build had real summaries under it
         bool fullReal = false;          // ... and every column was real
         int realColumns = 0, totalColumns = 0;  // columns of the last build that came from a real chunk summary
+        // The Bayer-dither fade-in of a newly uploaded tile: when it arrived on the GPU (seconds since the renderer started), -1 once it
+        // is solid (or was rebuilt in place, which swaps without a fade). Over 400 ms the tile's pixels dissolve in, stippled, over its
+        // coarser parent while that is still there (SeedGen Vulkanite's fade).
+        double fadeStartSec = -1.0;
+        // Built while the view was zoomed in: kept longer after zooming out (15 s), so zooming back in does not rebuild it.
+        bool zoomOnly = false;
+        std::uint64_t listId = 0;  // the draw list it was last part of
+        TileKey fadeFrom{};        // the coarser tile it is dissolving in over, when `replacing`
+        bool replacing = false;
     };
     struct Draw {
         Tile* tile;
@@ -257,9 +269,12 @@ private:
     struct Wanted {
         TileKey key;
         double distance;
+        double priority = 0.0;  // the order the tiles are built in: distance, weighted by how far off the view axis a tile is while zoomed
     };
 
     [[nodiscard]] static Detail detailOf(int detail);
+    // The build priority of a tile at `centre` (world blocks): its distance, multiplied up when it is away from the direction looked at while zoomed in.
+    [[nodiscard]] double buildPriority(double distance, double centreX, double centreZ, double camX, double camZ) const;
     // "The view wants this tile now": what keeps a tile from being evicted while it is on the screen.
     void touch(Tile& tile) { tile.lastUsedSec = nowSec_; }
     [[nodiscard]] int cellOf(int level) const { return detail_.cellMin << level; }
@@ -326,6 +341,10 @@ private:
     void invalidateLists();
     void invalidateDraws();
     std::unordered_set<TileKey, TileKeyHash> splitWas_, splitNow_;  // hysteresis: a parent that was split stays split a little longer
+    std::uint64_t listId_ = 0;  // counts the draw lists made
+    double viewHalf_ = 1.0;   // half the width of the view, in radians
+    bool smooth_ = true;
+    double splitZoom_ = 1.0;  // the zoom the selection under way refines for (select)
     std::vector<Wanted> wanted_;  // the leaves of the quadtree this frame
     // The store entries of `wanted_`, resolved once (nullptr: wanted but not there). Kept while the wanted set and the
     // store are unchanged, so a still camera needs no hash lookups at all. (`loopComplete_`: every wanted tile was
@@ -338,6 +357,10 @@ private:
     bool selectValid_ = false;
     double selectCamX_ = 0.0, selectCamZ_ = 0.0;
     int selectNear_ = 0, selectRadius_ = 0, selectTop_ = 0;
+    double selectZoom_ = 1.0;
+    double lookX_ = 0.0, lookZ_ = 1.0;  // where the view looks on the ground plane (the zoom's cone direction)
+    double selectLookX_ = 0.0, selectLookZ_ = 1.0;  // the direction the wanted list's priorities were computed for
+    double zoom_ = 1.0;  // how many times the view is zoomed in (1: normal); set by update()
     std::vector<Draw> draws_;     // the tiles drawn last frame, kept to be filled again (the frame makes no allocations of its own)
     std::uint64_t drawsVersion_ = 0;
     bool drawsValid_ = false;
