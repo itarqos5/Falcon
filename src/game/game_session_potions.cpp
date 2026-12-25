@@ -274,6 +274,61 @@ void GameSession::splashMobs(const PotionContents& contents, double x, double y,
     }
 }
 
+// AreaEffectCloud.serverTick: it waits half a second, then shrinks over thirty, giving whoever stands in it a quarter of the potion's time
+// (half of an instant effect) once a second, and losing half a block of radius each time it does.
+void GameSession::tickPotionClouds() {
+    for (PotionCloud& cloud : clouds_) {
+        if (cloud.dimension != dimension_) continue;
+        ++cloud.age;
+        const bool waiting = cloud.age < 10;
+        cloud.radius -= 3.0f / 600.0f;
+        const std::uint32_t colour = cloud.contents.color;
+        const std::array<float, 3> rgb = {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f,
+                                          static_cast<float>(colour & 0xFFu) / 255.0f};
+        const int count = waiting ? 2 : static_cast<int>(std::ceil(3.14159265f * cloud.radius * cloud.radius));
+        for (int i = 0; i < count; ++i) {
+            const float angle = randomFloat() * 6.2831855f, out = std::sqrt(randomFloat()) * (waiting ? 0.2f : cloud.radius);
+            particles_.spawnTinted("entity_effect", cloud.x + std::cos(angle) * out, cloud.y, cloud.z + std::sin(angle) * out, (0.5 - randomFloat()) * 0.15, 0.01,
+                                   (0.5 - randomFloat()) * 0.15, rgb);
+        }
+        if (waiting || cloud.age % 5 != 0) continue;
+        const auto inside = [&](double x, double y, double z) {
+            const double dx = x - cloud.x, dz = z - cloud.z;
+            return dx * dx + dz * dz <= static_cast<double>(cloud.radius) * cloud.radius && y > cloud.y - 1.0 && y < cloud.y + 0.5;
+        };
+        const auto ready = [&](int who) {
+            const auto it = cloud.nextAt.find(who);
+            return it == cloud.nextAt.end() || cloud.age >= it->second;
+        };
+        const auto used = [&](int who) {
+            cloud.nextAt[who] = cloud.age + 20;
+            cloud.radius -= 0.5f;
+        };
+        if (!dead_ && ready(-1) && inside(player_.x, player_.y, player_.z)) {
+            for (const MobEffectSpec& spec : cloud.contents.effects) {
+                if (spec.id == "instant_health") {
+                    vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << spec.amplifier) * 0.5f);
+                } else if (spec.id == "instant_damage") {
+                    hurt(static_cast<float>(6 << spec.amplifier) * 0.5f, true);
+                } else {
+                    addEffect(spec.id, spec.duration / 4, spec.amplifier, spec.showIcon);
+                }
+            }
+            used(-1);
+        }
+        if (mobSim_ == nullptr) continue;
+        std::vector<int> standing;
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.dead() && ready(m.id) && inside(m.x, m.y, m.z)) standing.push_back(m.id);
+        }
+        for (const int id : standing) {
+            for (const MobEffectSpec& spec : cloud.contents.effects) mobSim_->addEffect(id, spec.id, spec.duration / 4, spec.amplifier, 0.5f);
+            used(id);
+        }
+    }
+    std::erase_if(clouds_, [](const PotionCloud& c) { return c.age >= 610 || c.radius < 0.5f; });
+}
+
 // ThrownPotion.splash: the bottle breaks, and every body in the box four blocks either way and two up and down gets its effects, each
 // times how close it stood. Falcon's mobs have no effects of their own (world/mob.hpp), so the player is the body here.
 void GameSession::splashPotion(const LocalPotion& potion) {
@@ -283,6 +338,10 @@ void GameSession::splashPotion(const LocalPotion& potion) {
     potionBurst(potion.x, potion.y, potion.z, potion.contents.isEmpty() ? 0x385DC6u : potion.contents.color,
                 effects.find("healing") != std::string::npos || effects.find("harming") != std::string::npos);
     if (remote_) return;
+    if (itemRegistry().item(potion.item).name == "lingering_potion" && !potion.contents.effects.empty()) {  // (ThrownLingeringPotion: a cloud instead of a splash)
+        clouds_.push_back({potion.contents, potion.x, potion.y, potion.z, 3.0f, 0, dimension_, {}});
+        return;
+    }
     splashMobs(potion.contents, potion.x, potion.y, potion.z);
     if (dead_) return;
     const double dx = player_.x - potion.x, dy = player_.y + 0.9 - potion.y, dz = player_.z - potion.z;

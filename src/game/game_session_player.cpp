@@ -288,6 +288,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickLocalHangings();
         if (ready_ && !remote_) tickFishing();
         if (ready_ && !remote_) tickPotions();
+        if (ready_ && !remote_) tickPotionClouds();
         if (ready_ && !remote_) tickPlayerTridents();  // (the tridents the player has thrown: their flight and their return)
         if (ready_) tickContainers();
         if (ready_ && !remote_) tickSpawners();

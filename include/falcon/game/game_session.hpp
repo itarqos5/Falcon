@@ -512,6 +512,16 @@ private:
     void growthParticles(int x, int y, int z, int count);
     // LivingEntity.tickEffects: now and then a swirl of an effect's colour about whoever has it.
     void effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient);
+    // AreaEffectCloud: what a lingering potion leaves behind.
+    struct PotionCloud {
+        PotionContents contents;
+        double x = 0, y = 0, z = 0;
+        float radius = 3.0f;
+        int age = 0, dimension = 0;
+        std::map<int, int> nextAt;  // whom it has given to, and the age it may again (-1 is the player)
+    };
+    std::vector<PotionCloud> clouds_;
+    void tickPotionClouds();
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
