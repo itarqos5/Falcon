@@ -63,8 +63,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   tag is honoured.)
 - **Breeding** (Animal.setInLove / getBreedingPartner / spawnChildFromBreeding, BreedGoal): feeding a grown animal that is not in its cooldown puts it in love for 600 ticks, and two of a kind in
   love within eight blocks walk to each other; within a block and a half they have a baby between them, pay the player 1 to 7 experience, and both take a 6000-tick cooldown (five minutes).
-  A baby's speed and health are the mean of its parents' moved by up to a twentieth (Animal's attribute inheritance), so a line of cows drifts. The hearts the game shows are **not drawn**
-  (the particle engine has no breeding burst): the state is in `FALCON_MOB_LOG` and in the `animal:` lines of `logs/client.log`.
+  A baby's speed and health are the mean of its parents' moved by up to a twentieth (Animal's attribute inheritance), so a line of cows drifts. The hearts are drawn as the game draws them; the state is in `FALCON_MOB_LOG` and in the `animal:` lines of `logs/client.log`.
 - **Babies** (AgeableMob): age -24000, so twenty minutes to grow up; half the size, drawn at 0.5 from the game's own baby model and picture (`<model>_baby#main`, `<name>_baby.png`, which every
   animal has), with a baby's half-size box. They follow the nearest grown one of their kind (FollowParentGoal), cannot breed, and drop neither loot nor experience. Feeding one takes a tenth of
   the time it has left off (a tenth of 20 minutes is 2 minutes a feeding; the last ten seconds are the age counting down a tick at a time).
@@ -282,14 +281,13 @@ speed rule for farmland and neighbours), sugar cane and cactus grow, farmland dr
   in the game. In survival one cart of the stack is used up.
 * Riding: a right click on a cart sits in it (a cart is ridden like a boat, minus the steering), Sneak puts the player down beside it, and a left click breaks it (a blow counts ten times its damage; past 40 the cart breaks and drops
   itself, and a creative player's blow breaks it at once with no drop).
-* Rails: the four rail blocks (`rail`, `powered_rail`, `detector_rail`, `activator_rail`) with the game's `shape` property. A rail put down beside another joins it (`RailBlock.updateDir`), so a line laid along x or z runs that way. **The
-  curved and the ascending shapes are not placed yet**: a rail is put down straight, and the game's `RailState` walk (a corner, a rail that climbs onto the rail above it) is the next step. A rail put down by the world generator (a mineshaft)
+* Rails: the four rail blocks (`rail`, `powered_rail`, `detector_rail`, `activator_rail`) with the game's `shape` property. A rail goes down the way the player faces and then joins what is around it (`RailState`): a line, a corner (plain rail only), or a slope up to a rail a block higher; the rails it meets turn to meet it, and where three meet a redstone signal switches the corner. A rail put down by the world generator (a mineshaft)
   keeps whatever shape it was made with.
-* A cart follows its rail (`AbstractMinecart`): it is held on the middle of the rail's line, keeps only the motion along it, is slowed by its own friction (0.96 of its speed a tick, 0.997 with a player in it), gathers speed down a slope and
+* A cart follows its rail (`OldMinecartBehavior.moveAlongTrack`): it is held on the line between the two ends of the rail's shape, round corners too, keeps only the motion along it, is slowed by its own friction (0.96 of its speed a tick, 0.997 with a player in it), gathers speed down a slope and
   loses it up one (gravity along the 45 degree rail), and its speed is held to `max_minecart_speed`'s 8 blocks a second (0.4 a tick). A `powered_rail` that redstone lights pushes it along (+0.06 a tick, or 0.02 from a standstill, the way it
-  points); one that has no power holds a cart still on a slope and does nothing on the flat. A rider steers nothing, and the cart turns nobody: the player's own look stays free.
+  points); one that has no power holds a cart still on a slope and brakes it on the flat. A rider steers nothing, and the cart turns nobody: the player's own look stays free.
 * `detector_rail`: a cart standing on one presses it (`DetectorRailBlock.checkPressed` sets the rail's own `powered` property, which `Redstone` reads as 15 to every neighbour), and lets go when it leaves or breaks. A `powered_rail` the cart rides is
-  drawn lit or dark as its redstone power says (the cart keeps that property up to date as it passes; nothing updates a powered rail that has no cart on it yet). `activator_rail` is placed, ridden and powered like a powered rail but sets
+  drawn lit or dark as its redstone power says (a signal carries along up to eight powered rails of a line, `PoweredRailBlock.findPoweredRailSignal`). `activator_rail` is placed, ridden and powered like a powered rail but sets
   nothing off (no TNT cart, no hopper, no command block cart).
 * Drawing: `MobRenderer`'s minecart model (`AbstractMinecartRenderer`): the cart up by 0.375, turned along its rail and tilted with a slope (45 degrees, the rail's own climb; the game's exact pitch for a cart on a slope is not readable from the
   data files here). Saved with the world like boats, per dimension (`WorldSave::minecarts`, save version 4).
@@ -401,7 +399,7 @@ game's data), and `game/game_session_potions.cpp` (`BrewingStandBlockEntity`'s w
 * **Approximate or missing**:
   * Falcon's mobs have no status effects at all (`world/mob.hpp`), so a splash potion only reaches the player, not the mobs it lands among.
   * Lingering potions can be brewed and thrown but leave no cloud: they break like a splash potion (no `AreaEffectCloud`, so no lasting area and no re-application).
-  * A thrown potion does not turn as it flies and is drawn as the flat item, not as the game's own sprite; water is not what it breaks on (it falls through and breaks on the floor).
+  * Water is not what it breaks on (it falls through and breaks on the floor).
   * A splash potion thrown in creative is not used up (the game takes it); a glass bottle in creative is kept and the bottle of water is added, as the game does.
   * Brewing recipes that name a potion *tag* or a list of potions (a data pack's) are read as the first name only. The game's own 279 files each name one potion.
   * Tipped arrows (a potion and eight arrows) are not made: the crafting recipe exists in the data, but an arrow's potion has no effect here.
@@ -868,6 +866,7 @@ nothing at all, and nothing is logged per tick about it.
   orbit). The defaults are the game's own numbers, so nothing that existed before any of this moved differently.
 * **How it looks over its life** is a curve each for the size and the opacity: `Constant` (the game's own, and the default: it keeps both to the last tick),
   `Linear` (down steadily), `Ease` (holds, then gives up at the end) and `FadeInOut` (blooms over the first fifth of its life, then goes out over the rest).
+* **The game's own particles** (flame, smoke, portal, campfire smoke, drips, leaves, splashes, spell swirls ...) each move as their class does: `render/particle_kinds.cpp`. What puts them out is `game/game_session_ambient.cpp` (the blocks' `animateTick`, sprinting and landing, water, eating, bottles and eyes breaking) and `game/game_session_thrown.cpp` (thrown things, drawn as their item's picture, and the eye's trail).
 * **A burst** (`ParticleSystem::spawn(ParticleBurst)`) is the whole of that in one call: a named particle, a place, a velocity, a spread, how many, how long,
   how big, a tint, and the physics above. The old positional `spawn(...)` is the same burst with the defaults.
 * **A batch** (`ParticleSystem::spawnBatch`) puts a burst at many places in one call, each place with its own tint: the loop and the sprite lookup happen once,
