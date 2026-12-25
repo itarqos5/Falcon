@@ -176,6 +176,12 @@ random per chunk and per feature, the game's `FeatureSorter` order, and the plac
 * **The other features** of the data this port does not read: `fallen_tree`, `fossil`, `vines`, `spike`, `underwater_magma`, `blue_ice`, `end_podium`, `bonus_chest`, `void_start_platform`.
   A placed feature whose configured feature has one of those types is not placed (the probe prints it under "not drawn yet").
 
+## Particles and small interactions
+
+* Effect swirls on the player, creatures and other players; biome spores and ash in the Nether; explosions; the sweep arc, damage hearts and critical arrow trails; bits while digging and when a tool breaks; spawner flames; rain splashes; the server's numbered level events.
+* By hand or tool: shovel paths and putting out campfires, hoe tilling, waxing and scraping copper, cake, flower pots, berries, carving pumpkins, snuffing candles, bone meal and the composter (a full one is ready at once, not a second later).
+* Not checked by eye: most of the above. The counts and colours are from the classes or close to them.
+
 ## Buckets, lava and /tp
 
 - Buckets (`game_session_buckets.cpp`, `BucketItem.use`): an empty bucket scoops up a source of water or lava (or the water of a waterlogged block) it is aimed at, within five blocks; a full
@@ -398,7 +404,8 @@ game's data), and `game/game_session_potions.cpp` (`BrewingStandBlockEntity`'s w
   that share), including the instant ones at that share. A potion in the air is not saved with the world (neither is the fishing bobber).
 * **Approximate or missing**:
   * Falcon's mobs have no status effects at all (`world/mob.hpp`), so a splash potion only reaches the player, not the mobs it lands among.
-  * Lingering potions can be brewed and thrown but leave no cloud: they break like a splash potion (no `AreaEffectCloud`, so no lasting area and no re-application).
+  * Lingering potions leave an `AreaEffectCloud`: radius 3, waiting 10 ticks, shrinking to nothing over 30 seconds, giving a quarter of the time (half of an instant effect) once a second to the player and creatures in it, and losing half a block of radius for each. It is not saved with the world.
+  * Creatures take splash and cloud effects: instant health and damage (the other way round for the undead), poison, regeneration, wither, speed and slowness. Other effects show their swirls and do nothing to them.
   * Water is not what it breaks on (it falls through and breaks on the floor).
   * A splash potion thrown in creative is not used up (the game takes it); a glass bottle in creative is kept and the bottle of water is added, as the game does.
   * Brewing recipes that name a potion *tag* or a list of potions (a data pack's) are read as the first name only. The game's own 279 files each name one potion.
