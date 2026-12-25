@@ -1,0 +1,435 @@
+// The game's particles that behave in their own way, ported from the 26.3 client (net/minecraft/client/particle): what each provider's constructor sets
+// and what its tick does. Everything a particle does not say here is SingleQuadParticle's.
+
+#include "falcon/render/particle_system.hpp"
+
+#include "falcon/world/block_registry.hpp"
+#include "falcon/world/chunk.hpp"
+#include "falcon/world/fluids.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace falcon {
+
+namespace {
+constexpr double kHalfTurn = 3.14159265358979323846;
+}
+
+bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, double ys, double zs) {
+    using Motion = Particle::Motion;
+    using Curve = Particle::Curve;
+    const auto r = [this] { return random(); };
+    const auto signedR = [this] { return random() * 2.0f - 1.0f; };
+    // "(int)(n / (nextFloat * 0.8 + 0.2))", the lifetime most of them have.
+    const auto lifeOf = [&](double n) { return static_cast<double>(static_cast<int>(n / (static_cast<double>(r()) * 0.8 + 0.2))); };
+    const auto randomFrame = [&] { p.frame = p.frameCount > 1 ? randomInt(p.frameCount) : 0; };
+    const auto scattered = [&](double scale) {  // Particle(level, x, y, z, 0, 0, 0)'s own scatter, scaled
+        scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+        p.vx *= scale;
+        p.vy *= scale;
+        p.vz *= scale;
+    };
+    p.size = 0.1f * (r() * 0.5f + 0.5f) * 2.0f;  // SingleQuadParticle.quadSize
+    p.lifetime = static_cast<double>(static_cast<int>(4.0f / (r() * 0.9f + 0.1f)));
+    p.gameGravity = 0.0f;
+    p.drag = 0.98f;
+    p.collide = true;
+
+    if (name == "flame" || name == "soul_fire_flame" || name == "copper_fire_flame" || name == "small_flame") {  // FlameParticle, a RisingParticle
+        scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+        p.vx = p.vx * 0.01 + xs;
+        p.vy = p.vy * 0.01 + ys;
+        p.vz = p.vz * 0.01 + zs;
+        p.x = p.px = p.x + static_cast<double>((r() - r()) * 0.05f);
+        p.y = p.py = p.y + static_cast<double>((r() - r()) * 0.05f);
+        p.z = p.pz = p.z + static_cast<double>((r() - r()) * 0.05f);
+        p.lifetime = lifeOf(8.0) + 4.0;
+        p.drag = 0.96f;
+        p.collide = false;
+        p.sizeCurve = Curve::HalfEase;
+        p.glow = Particle::Glow::Flame;
+        if (name == "small_flame") p.size *= 0.5f;
+        return true;
+    }
+    if (name == "smoke" || name == "large_smoke") {  // BaseAshSmokeParticle
+        const float scale = name == "large_smoke" ? 2.5f : 1.0f;
+        scattered(0.1);
+        p.vx += xs;
+        p.vy += ys;
+        p.vz += zs;
+        const float grey = r() * 0.3f;
+        p.color = {grey, grey, grey};
+        p.size *= 0.75f * scale;
+        p.lifetime = std::max(1.0, static_cast<double>(static_cast<int>(8.0 / (static_cast<double>(r()) * 0.8 + 0.2) * scale)));
+        p.gameGravity = -0.1f;
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.sizeCurve = Curve::Snap;
+        p.lifeFrames = true;
+        return true;
+    }
+    if (name == "lava") {  // LavaParticle
+        scattered(static_cast<double>(0.8f));
+        p.vy = static_cast<double>(r() * 0.4f + 0.05f);
+        p.size *= r() * 2.0f + 0.2f;
+        p.lifetime = lifeOf(16.0);
+        p.gameGravity = 0.75f;
+        p.drag = 0.999f;
+        p.sizeCurve = Curve::Ease;
+        p.glow = Particle::Glow::Lava;
+        p.motion = Motion::Lava;
+        randomFrame();
+        return true;
+    }
+    if (name == "campfire_cosy_smoke" || name == "campfire_signal_smoke") {  // CampfireSmokeParticle
+        const bool signal = name == "campfire_signal_smoke";
+        p.size *= 3.0f;
+        p.lifetime = static_cast<double>(randomInt(50) + (signal ? 280 : 80));
+        p.vx = xs;
+        p.vy = ys + static_cast<double>(r() / 500.0f);
+        p.vz = zs;
+        p.alpha = signal ? 0.95f : 0.9f;
+        p.motion = Motion::Campfire;
+        randomFrame();
+        return true;
+    }
+    if (name == "portal" || name == "reverse_portal") {  // PortalParticle: (ox, oy, oz) is where it ends, the speed is how far off it starts
+        p.ox = p.x;
+        p.oy = p.y;
+        p.oz = p.z;
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.size = 0.1f * (r() * 0.2f + 0.5f);
+        const float shade = r() * 0.6f + 0.4f;
+        p.color = {shade * 0.9f, shade * 0.3f, shade};
+        p.lifetime = static_cast<double>(static_cast<int>(r() * 10.0f) + 40);
+        p.sizeCurve = Curve::Rise;
+        p.glow = Particle::Glow::Portal;
+        p.motion = Motion::Portal;
+        p.collide = false;
+        randomFrame();
+        return true;
+    }
+    if (name == "enchant") {  // FlyTowardsPositionParticle: from (x + speed) to (x)
+        p.ox = p.x;
+        p.oy = p.y;
+        p.oz = p.z;
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.x = p.px = p.x + xs;
+        p.y = p.py = p.y + ys;
+        p.z = p.pz = p.z + zs;
+        p.size = 0.1f * (r() * 0.5f + 0.2f);
+        const float shade = r() * 0.6f + 0.4f;
+        p.color = {0.9f * shade, 0.9f * shade, shade};
+        p.lifetime = static_cast<double>(static_cast<int>(r() * 10.0f) + 30);
+        p.motion = Motion::ToTarget;
+        p.collide = false;
+        randomFrame();
+        return true;
+    }
+    if (name == "heart" || name == "angry_villager" || name == "note") {  // HeartParticle, NoteParticle
+        const bool note = name == "note";
+        scattered(static_cast<double>(0.01f));
+        p.vy += note ? 0.2 : 0.1;
+        p.size *= 1.5f;
+        p.lifetime = note ? 6.0 : 16.0;
+        p.drag = note ? 0.66f : 0.86f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.collide = note;
+        p.sizeCurve = Curve::Snap;
+        if (note) {  // (the speed's x is the note, a twenty-fourth of the way through the colours)
+            const auto channel = [xs](float phase) {
+                return std::max(0.0f, std::sin((static_cast<float>(xs) + phase) * 6.2831855f) * 0.65f + 0.35f);
+            };
+            p.color = {channel(0.0f), channel(0.33333334f), channel(0.6666667f)};
+        }
+        randomFrame();
+        return true;
+    }
+    if (name == "poof") {  // ExplodeParticle
+        p.vx = xs + static_cast<double>(signedR() * 0.05f);
+        p.vy = ys + static_cast<double>(signedR() * 0.05f);
+        p.vz = zs + static_cast<double>(signedR() * 0.05f);
+        const float grey = r() * 0.3f + 0.7f;
+        p.color = {grey, grey, grey};
+        p.size = 0.1f * (r() * r() * 6.0f + 1.0f);
+        p.lifetime = lifeOf(16.0) + 2.0;
+        p.gameGravity = -0.1f;
+        p.drag = 0.9f;
+        p.lifeFrames = true;
+        return true;
+    }
+    if (name == "splash") {  // SplashParticle, a WaterDropParticle
+        scattered(static_cast<double>(0.3f));
+        p.vy = static_cast<double>(r() * 0.2f + 0.1f);
+        if (ys == 0.0 && (xs != 0.0 || zs != 0.0)) {
+            p.vx = xs;
+            p.vy = 0.1;
+            p.vz = zs;
+        }
+        p.gameGravity = 1.0f;  // (0.04 a tick)
+        p.lifetime = lifeOf(8.0);
+        p.motion = Motion::Drop;
+        randomFrame();
+        return true;
+    }
+    if (name == "bubble") {  // BubbleParticle
+        p.size *= r() * 0.6f + 0.2f;
+        p.vx = xs * 0.2 + static_cast<double>(signedR() * 0.02f);
+        p.vy = ys * 0.2 + static_cast<double>(signedR() * 0.02f);
+        p.vz = zs * 0.2 + static_cast<double>(signedR() * 0.02f);
+        p.lifetime = lifeOf(8.0);
+        p.motion = Motion::Bubble;
+        randomFrame();
+        return true;
+    }
+    if (name == "end_rod") {  // EndRodParticle, a SimpleAnimatedParticle
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.size *= 0.75f;
+        p.lifetime = static_cast<double>(60 + randomInt(12));
+        p.gameGravity = 0.0125f;
+        p.drag = 0.91f;
+        p.fullBright = true;
+        p.lifeFrames = true;
+        p.motion = Motion::EndRod;
+        return true;
+    }
+    if (name == "dust") {  // DustParticle
+        scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+        p.vx *= 0.1;
+        p.vy *= 0.1;
+        p.vz *= 0.1;
+        const float shade = r() * 0.4f + 0.6f;
+        const float grain = (r() * 0.2f + 0.8f) * shade;
+        p.color = {grain, grain, grain};
+        p.size *= 0.75f;
+        p.lifetime = std::max(1.0, lifeOf(8.0));
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.sizeCurve = Curve::Snap;
+        p.lifeFrames = true;
+        return true;
+    }
+    if (name == "effect" || name == "instant_effect" || name == "entity_effect") {  // SpellParticle
+        scatterVelocity(0.5 - static_cast<double>(r()), ys, 0.5 - static_cast<double>(r()), p.vx, p.vy, p.vz);
+        p.vy *= 0.2;
+        if (xs == 0.0 && zs == 0.0) {
+            p.vx *= 0.1;
+            p.vz *= 0.1;
+        }
+        p.size *= 0.75f;
+        p.lifetime = lifeOf(8.0);
+        p.gameGravity = -0.1f;
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.collide = false;
+        p.lifeFrames = true;
+        return true;
+    }
+    const bool water = name == "dripping_water" || name == "falling_water" || name == "dripping_dripstone_water" || name == "falling_dripstone_water";
+    const bool lava = name == "dripping_lava" || name == "falling_lava" || name == "landing_lava" || name == "dripping_dripstone_lava" || name == "falling_dripstone_lava";
+    if (water || lava) {  // DripParticle: hanging under a block, then falling, then (lava) lying where it landed
+        p.lava = lava;
+        p.lifeFrames = false;
+        p.color = lava ? std::array<float, 3>{1.0f, 0.2857143f, 0.083333336f} : std::array<float, 3>{0.2f, 0.3f, 1.0f};
+        if (lava) p.glow = Particle::Glow::Lava;
+        if (name.starts_with("dripping")) {
+            p.motion = Motion::DripHang;
+            p.gameGravity = 1.5f * 0.02f;  // (0.06, a fiftieth of it)
+            p.lifetime = 40.0;
+        } else if (name.starts_with("falling")) {
+            p.motion = Motion::DripFall;
+            p.gameGravity = 1.5f;
+            p.lifetime = lifeOf(64.0);
+        } else {
+            p.motion = Motion::DripLand;
+            p.gameGravity = 1.5f;
+            p.lifetime = lifeOf(16.0);
+        }
+        return true;
+    }
+    if (name == "cherry_leaves" || name == "pale_oak_leaves" || name == "tinted_leaves") {  // FallingLeavesParticle
+        const bool cherry = name == "cherry_leaves";
+        const float fall = cherry ? 0.25f : 0.07f;
+        p.wind = cherry ? 2.0f : 10.0f;
+        p.swirl = !cherry;
+        p.flowAway = cherry;
+        p.size = (cherry ? 1.0f : 2.0f) * (random() < 0.5f ? 0.05f : 0.075f);
+        p.rollSpeed = static_cast<float>((r() < 0.5f ? -30.0 : 30.0) * kHalfTurn / 180.0);
+        p.rollAcceleration = static_cast<float>((r() < 0.5f ? -5.0 : 5.0) * kHalfTurn / 180.0);
+        p.windAngle = r();
+        p.lifetime = 300.0;
+        p.gameGravity = fall * 1.2f * 0.0025f / 0.04f;
+        p.vx = p.vz = 0.0;
+        p.vy = cherry ? 0.0 : -0.021;
+        p.motion = Motion::Leaf;
+        randomFrame();
+        return true;
+    }
+    return false;
+}
+
+void ParticleSystem::tickKind(Particle& p, const Level* level) {
+    using Motion = Particle::Motion;
+    const double gravity = 0.04 * static_cast<double>(std::max(0.0f, p.gameGravity));
+    const auto slow = [&p](double friction) {
+        p.vx *= friction;
+        p.vy *= friction;
+        p.vz *= friction;
+    };
+    const double t = std::clamp(p.age / std::max(1.0, p.lifetime), 0.0, 1.0);
+    switch (p.motion) {
+        case Motion::Portal: {
+            const double f = 1.0 + t - 2.0 * t * t;
+            p.x = p.ox + p.vx * f;
+            p.y = p.oy + p.vy * f + (1.0 - t);
+            p.z = p.oz + p.vz * f;
+            break;
+        }
+        case Motion::ToTarget: {
+            const double left = 1.0 - t, sag = t * t * t * t;
+            p.x = p.ox + p.vx * left;
+            p.y = p.oy + p.vy * left - sag * 1.2;
+            p.z = p.oz + p.vz * left;
+            break;
+        }
+        case Motion::Campfire:
+            p.vx += static_cast<double>(random() / 5000.0f * (random() < 0.5f ? 1.0f : -1.0f));
+            p.vz += static_cast<double>(random() / 5000.0f * (random() < 0.5f ? 1.0f : -1.0f));
+            p.vy -= 3.0e-6;
+            moveParticle(p, level);
+            if (p.age >= p.lifetime - 60.0 && p.alpha > 0.01f) p.alpha -= 0.015f;
+            if (p.alpha <= 0.0f) p.age = p.lifetime;
+            break;
+        case Motion::DripHang:
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(static_cast<double>(0.02f) * 0.98);
+            // (A drop of lava cools as it hangs.)
+            if (p.lava) p.color = {1.0f, 16.0f / static_cast<float>(p.age + 16.0), 4.0f / static_cast<float>(p.age + 8.0)};
+            if (p.age + 1.0 >= p.lifetime) {
+                children_.push_back({p.lava ? "falling_lava" : "falling_water", p.x, p.y, p.z, p.vx, p.vy, p.vz});
+            }
+            break;
+        case Motion::DripFall:
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(0.98);
+            if (p.onGround) {
+                p.age = p.lifetime;
+                if (p.lava) children_.push_back({"landing_lava", p.x, p.y, p.z, 0.0, 0.0, 0.0});
+            }
+            break;
+        case Motion::DripLand:
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(0.98);
+            break;
+        case Motion::Leaf: {
+            const double age = std::min(p.age / 300.0, 1.0);
+            const double angle = static_cast<double>(p.windAngle) * 60.0 * kHalfTurn / 180.0;
+            double dx = 0.0, dz = 0.0;
+            if (p.flowAway) {
+                dx += std::cos(angle) * p.wind * std::pow(age, 1.25);
+                dz += std::sin(angle) * p.wind * std::pow(age, 1.25);
+            }
+            if (p.swirl) {
+                const double period = (1000.0 + static_cast<double>(p.windAngle) * 3000.0) * kHalfTurn / 180.0;
+                dx += age * std::cos(age * period) * p.wind;
+                dz += age * std::sin(age * period) * p.wind;
+            }
+            p.vx += dx * 0.0025;
+            p.vz += dz * 0.0025;
+            p.vy -= gravity;
+            p.rollSpeed += p.rollAcceleration / 20.0f;
+            p.roll += p.rollSpeed / 20.0f;
+            moveParticle(p, level);
+            if (p.onGround || (p.age > 1.0 && (p.vx == 0.0 || p.vz == 0.0))) p.age = p.lifetime;
+            break;
+        }
+        case Motion::Bubble:
+            p.vy += 0.002;
+            moveParticle(p, level);
+            slow(static_cast<double>(0.85f));
+            if (level != nullptr && !FluidSimulator::waterAt(level->block(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z)))).water) {
+                p.age = p.lifetime;
+            }
+            break;
+        case Motion::Drop:
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(0.98);
+            if (p.onGround) {
+                if (random() < 0.5f) p.age = p.lifetime;
+                p.vx *= 0.7;
+                p.vz *= 0.7;
+            }
+            break;
+        case Motion::EndRod:
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(static_cast<double>(p.drag));
+            if (p.age > p.lifetime / 2.0) {  // SimpleAnimatedParticle: fading away, its colour easing to a warm white
+                p.alpha = static_cast<float>(1.0 - (p.age - std::floor(p.lifetime / 2.0)) / p.lifetime);
+                const std::array<float, 3> fade = {0.9490196f, 0.87058824f, 0.7882353f};
+                for (std::size_t i = 0; i < 3; ++i) p.color[i] += (fade[i] - p.color[i]) * 0.2f;
+            }
+            break;
+        case Motion::Lava:
+            if (static_cast<double>(random()) > t) children_.push_back({"smoke", p.x, p.y, p.z, p.vx, p.vy, p.vz});
+            return;  // (it flies as any particle does)
+        case Motion::Physics: return;
+    }
+    if (p.lifeFrames && p.frameCount > 1) {
+        p.frame = std::clamp((static_cast<int>(p.age) * (p.frameCount - 1)) / std::max(1, static_cast<int>(p.lifetime)), 0, p.frameCount - 1);
+    }
+}
+
+void ParticleSystem::spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer) {
+    quiesce();
+    if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;
+    Particle p;
+    p.x = p.px = x;
+    p.y = p.py = y;
+    p.z = p.pz = z;
+    scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+    p.vx = p.vx * static_cast<double>(0.1f) + xs;
+    p.vy = p.vy * static_cast<double>(0.1f) + ys;
+    p.vz = p.vz * static_cast<double>(0.1f) + zs;
+    p.lifetime = static_cast<double>(static_cast<int>(4.0f / (random() * 0.9f + 0.1f)));
+    p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f / 2.0f;
+    p.gameGravity = 1.0f;
+    p.collide = true;
+    p.texU = random() * 3.0f;
+    p.texV = random() * 3.0f;
+    p.layer = layer;
+    push(p);
+}
+
+void ParticleSystem::spawnTerrainBit(double x, double y, double z, double xs, double ys, double zs, int layer, std::uint32_t blockTint) {
+    quiesce();
+    if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;
+    Particle p;
+    p.x = p.px = x;
+    p.y = p.py = y;
+    p.z = p.pz = z;
+    scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+    p.lifetime = static_cast<double>(static_cast<int>(4.0f / (random() * 0.9f + 0.1f)));
+    p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f / 2.0f;
+    p.gameGravity = 1.0f;
+    p.collide = true;
+    p.color = {0.6f * static_cast<float>((blockTint >> 16) & 0xFFu) / 255.0f, 0.6f * static_cast<float>((blockTint >> 8) & 0xFFu) / 255.0f,
+               0.6f * static_cast<float>(blockTint & 0xFFu) / 255.0f};
+    p.texU = random() * 3.0f;
+    p.texV = random() * 3.0f;
+    p.layer = layer;
+    push(p);
+}
+
+}  // namespace falcon

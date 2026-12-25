@@ -71,6 +71,8 @@ float Particle::lifeFactor(Curve curve, double t) {
         case Curve::FadeInOut:  // blooms over the first fifth of its life, then goes out over the rest
             return static_cast<float>(u < 0.2 ? u * 5.0 : 1.0 - (u - 0.2) / 0.8);
         case Curve::Snap: return static_cast<float>(std::min(1.0, u * 32.0));  // (CritParticle.getQuadSize: full size in the first ticks)
+        case Curve::HalfEase: return static_cast<float>(1.0 - 0.5 * u * u);  // FlameParticle.getQuadSize
+        case Curve::Rise: return static_cast<float>(1.0 - (1.0 - u) * (1.0 - u));  // PortalParticle.getQuadSize
         case Curve::Constant: break;
     }
     return 1.0f;
@@ -469,26 +471,32 @@ std::size_t ParticleSystem::spawnAttack(double x, double y, double z, double wid
 }
 
 std::size_t ParticleSystem::spawnNamed(std::string_view name, double x, double y, double z, double xs, double ys, double zs, bool force) {
+    return spawnTinted(name, x, y, z, xs, ys, zs, {1.0f, 1.0f, 1.0f}, force);
+}
+
+std::size_t ParticleSystem::spawnTinted(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const std::array<float, 3>& colour, bool force) {
     quiesce();
     int sheet = -1, frames = 1;
     if (!resolveSheet(name, sheet, frames)) return 0;
     if (!force && spawnPolicy_ && !spawnPolicy_(x, y, z)) return 0;
     Particle p;
-    // SingleQuadParticle's own constructor, as a named particle that asks for nothing more behaves: base lifetime, Particle's scatter of the speed
-    // asked for, and a quad of random size.
-    p.lifetime = static_cast<double>(static_cast<int>(4.0f / (random() * 0.9f + 0.1f)));
     p.x = p.px = x;
     p.y = p.py = y;
     p.z = p.pz = z;
-    scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
-    p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f;
-    p.gameGravity = 0.0f;  // (Particle.gravity is 0 unless the particle's own class sets one)
-    p.drag = 0.98f;
-    p.collide = true;      // (Particle.hasPhysics is true by default)
     p.sheet = sheet;
     p.frameCount = frames;
-    p.lifeFrames = frames > 1;  // (SingleQuadParticle.setSpriteFromAge: the frames of the set over its life)
-    p.frame = 0;
+    if (!makeKind(name, p, xs, ys, zs)) {
+        // SingleQuadParticle's own constructor, as a named particle that asks for nothing more behaves: base lifetime, Particle's scatter of the speed
+        // asked for, and a quad of random size.
+        p.lifetime = static_cast<double>(static_cast<int>(4.0f / (random() * 0.9f + 0.1f)));
+        scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+        p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f;
+        p.gameGravity = 0.0f;  // (Particle.gravity is 0 unless the particle's own class sets one)
+        p.drag = 0.98f;
+        p.collide = true;      // (Particle.hasPhysics is true by default)
+        p.lifeFrames = frames > 1;  // (SingleQuadParticle.setSpriteFromAge: the frames of the set over its life)
+    }
+    for (std::size_t i = 0; i < 3; ++i) p.color[i] *= colour[i];
     push(p);
     return 1;
 }
@@ -539,6 +547,12 @@ void ParticleSystem::tick(const Level* level) {
         p.pz = p.z;
         p.age += 1.0;
         if (!p.alive()) continue;
+        if (p.motion != Particle::Motion::Physics && p.motion != Particle::Motion::Lava) {
+            tickKind(p, level);
+            if (!p.fullBright && light_ != nullptr) refreshLight(p);
+            continue;
+        }
+        if (p.motion == Particle::Motion::Lava) tickKind(p, level);  // (the smoke a lava pop leaves; it then flies as any particle does)
         // Particle.tick: gravity, then the move, then what is left of the speed (friction on all three axes, then the ground's own damping across it).
         p.vy -= p.gameGravity >= 0.0f ? 0.04 * static_cast<double>(p.gameGravity) : static_cast<double>(p.gravity);
         // A pull towards a point: the one thing that turns a straight flight into an orbit (an emitter's ring, a vortex). A particle made without one skips
@@ -584,6 +598,10 @@ void ParticleSystem::tick(const Level* level) {
         }
     }
     std::erase_if(particles_, [](const Particle& p) { return !p.alive(); });
+    // (What the particles put out this tick: not ticked until the next one.)
+    std::vector<Child> born;
+    born.swap(children_);
+    for (const Child& c : born) spawnNamed(c.name, c.x, c.y, c.z, c.vx, c.vy, c.vz);
     // ParticleEngine.tick: the tracking emitters tick after the particles (their children are not ticked again until the next tick).
     if (!attackEmitters_.empty()) {
         std::vector<AttackEmitter> keep;
@@ -680,7 +698,13 @@ void ParticleSystem::render(const Matrix4f& viewProj, const std::array<double, 3
         for (const std::uint32_t index : order) {
             const Particle& p = particles_[index];
             // The light of the block it is in multiplies its colour (Particle.getLightColor), or it is drawn at its own brightness.
-            const std::array<float, 3> light = p.fullBright ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : entityLightColor(p.sky, p.block, gamma_);
+            int blockLight = p.block;
+            if (p.glow != Particle::Glow::None) {
+                const double t = std::clamp(p.age / std::max(1.0, p.lifetime), 0.0, 1.0);
+                const double add = p.glow == Particle::Glow::Lava ? 1.0 : p.glow == Particle::Glow::Flame ? t : t * t * t * t;
+                blockLight = std::min(15, blockLight + static_cast<int>(add * 15.0));
+            }
+            const std::array<float, 3> light = p.fullBright ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : entityLightColor(p.sky, blockLight, gamma_);
             const std::array<float, 3> tint = {p.color[0] * light[0], p.color[1] * light[1], p.color[2] * light[2]};
             float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
             float layer = -1.0f;
@@ -729,6 +753,9 @@ void ParticleSystem::render(const Matrix4f& viewProj, const std::array<double, 3
             if (p.facing == Particle::Facing::Flat) {  // lying in the world's horizontal plane, its +V toward -Z
                 const std::array<float, 3> p0 = {cx - s, cy, cz - s}, p1 = {cx + s, cy, cz - s}, p2 = {cx + s, cy, cz + s}, p3 = {cx - s, cy, cz + s};
                 sprites_.quad(p0, p1, p2, p3, u0, v0, u1, v1, tint, alpha, layer, fromBlocks);
+            } else if (p.roll != 0.0f) {
+                const float c = std::cos(p.roll), sn = std::sin(p.roll);
+                sprites_.quad(at(-c + sn, -sn - c), at(c + sn, sn - c), at(c - sn, sn + c), at(-c - sn, -sn + c), u0, v0, u1, v1, tint, alpha, layer, fromBlocks);
             } else {
                 sprites_.quad(at(-1.0f, -1.0f), at(1.0f, -1.0f), at(1.0f, 1.0f), at(-1.0f, 1.0f), u0, v0, u1, v1, tint, alpha, layer, fromBlocks);
             }

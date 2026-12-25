@@ -47,7 +47,11 @@ struct Particle {
     // How its size or its opacity changes over the ticks it lives: the same the whole way through (the game's own SingleQuadParticle, and what every particle
     // did before the curves existed), down to nothing, down slowly and then all at once, or up over the first fifth and down over the rest (a puff that blooms
     // and goes out).
-    enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap };
+    enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise };
+    // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod };
+    // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
+    enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 
     double x = 0.0, y = 0.0, z = 0.0;       // where it is now, in blocks
     double px = 0.0, py = 0.0, pz = 0.0;    // where it was at the last tick: the frame is drawn between the two (Particle.xo/yo/zo)
@@ -89,6 +93,12 @@ struct Particle {
     Facing facing = Facing::Billboard;
     Blend blend = Blend::Alpha;
     bool critTint = false;             // CritParticle.tick: green and blue fade (0.96 and 0.9 a tick), turning the star golden as it falls
+    Motion motion = Motion::Physics;
+    Glow glow = Glow::None;
+    bool lava = false;                 // a drip of lava rather than of water
+    float roll = 0.0f, rollSpeed = 0.0f, rollAcceleration = 0.0f;  // a falling leaf turns as it falls (radians)
+    bool swirl = false, flowAway = false;                          // FallingLeavesParticle's two kinds of wind
+    float wind = 0.0f, windAngle = 0.0f;
 
     [[nodiscard]] bool alive() const { return age < lifetime; }
     // What a curve leaves `t` of the way through a life (0 when it appears, 1 at the end). Constant is exactly 1.0 everywhere, so a particle that asks for no
@@ -199,6 +209,13 @@ public:
     // jitter of +/-0.4 on each axis, made a unit vector and given a speed of (nextFloat + nextFloat + 1) * 0.15 * 0.4, then 0.1 up), the base
     // lifetime of 4 / (nextFloat * 0.9 + 0.1) ticks and a quad 0.1 * (nextFloat * 0.5 + 0.5) * 2 wide. What a named server burst makes.
     std::size_t spawnNamed(std::string_view name, double x, double y, double z, double xs, double ys, double zs, bool force = false);
+    // The same for a particle whose options carry a colour: redstone dust, a potion's swirls, tinted leaves.
+    std::size_t spawnTinted(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const std::array<float, 3>& colour, bool force = false);
+    // BreakingItemParticle: a bit of an item's picture (`layer` of the block pictures): a thrown thing shattering, food being eaten.
+    [[nodiscard]] const Texture2D& atlas() const { return atlas_; }
+    void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer);
+    // TerrainParticle with a speed: one bit of a block's picture, as kicked up by a sprinting foot or a hard landing.
+    void spawnTerrainBit(double x, double y, double z, double xs, double ys, double zs, int layer, std::uint32_t blockTint);
     // Whether a particle the game adds through ClientLevel.addParticle is let in (distance and the Particles option: ClientLevel.doAddParticle). Without one,
     // every particle that asks is let in (the mods, and tests). Terrain particles never ask.
     void setSpawnPolicy(std::function<bool(double, double, double)> policy) { spawnPolicy_ = std::move(policy); }
@@ -240,6 +257,12 @@ private:
     std::size_t emitAt(const ParticleBurst& burst, double x, double y, double z, const std::array<float, 3>& colour, int count, int sheet, int frames);
     // Particle(ClientLevel, x, y, z, xSpeed, ySpeed, zSpeed)'s scatter: turns the speed asked for into the velocity the particle really gets.
     void scatterVelocity(double xs, double ys, double zs, double& vx, double& vy, double& vz);
+    // The named particle as the game's provider makes it; false for a name that has no behaviour of its own here.
+    bool makeKind(std::string_view name, Particle& p, double xs, double ys, double zs);
+    // One tick of a particle whose motion is not Particle.tick's. What it puts out in turn goes into `children_`.
+    void tickKind(Particle& p, const Level* level);
+    struct Child { std::string name; double x, y, z, vx, vy, vz; };
+    std::vector<Child> children_;
     [[nodiscard]] int randomInt(int bound);
     void moveParticle(Particle& p, const Level* level);
     // Packs one decoded sprite into the atlas (a tall picture - frames one under another - is split into its frames first, as the stitcher does).
