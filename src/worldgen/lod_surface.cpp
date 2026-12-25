@@ -462,13 +462,18 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
                                 break;
                             }
                         }
+                        // The trunk may stand anywhere in the cell this column is read for.
+                        const bool trunkHere = tx - x >= -(cell / 2) && tx - x <= (cell - 1) / 2 && tz - z >= -(cell / 2) && tz - z <= (cell - 1) / 2;
+                        bestTrunk = bestTrunk || trunkHere;
                         if (hit < 0) continue;
-                        const int top = floor + lodTreeTop(kind, h);
+                        // A crown column's layers count downwards from the tree's highest leaves: low is its highest, high its lowest.
+                        const int treeTop = floor + lodTreeTop(kind, h);
+                        const int top = treeTop - crown[hit].low;
+                        const int bottom = treeTop - crown[hit].high - 1;
+                        bestLow = bestLow > 0 ? std::min(bestLow, bottom) : bottom;
                         if (top > bestTop) {
                             bestTop = top;
                             bestKind = kind;
-                            bestLow = top - crown[hit].low;
-                            bestTrunk = (crown[hit].dx == 0 && crown[hit].dz == 0) && (x == tx && z == tz);
                         }
                         continue;
                     }
