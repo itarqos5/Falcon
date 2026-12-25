@@ -17,7 +17,7 @@ constexpr double kHalfTurn = 3.14159265358979323846;
 enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
-    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush,
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -52,6 +52,8 @@ Ambient ambientOf(const std::string& n) {
     if (n == "water") return kWater;
     if (n == "spore_blossom") return kSporeBlossom;
     if (n == "firefly_bush") return kFireflyBush;
+    if (n == "redstone_ore" || n == "deepslate_redstone_ore") return kRedstoneOre;
+    if (n == "repeater") return kRepeater;
     return kNone;
 }
 
@@ -287,6 +289,25 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             if (randomInt(30) == 0 && rawBrightnessAt(x, y, z) <= 13) say("block.firefly_bush.idle", 1.0f, 1.0f);
             if (rawBrightnessAt(x, y, z) <= 13 && r() <= 0.7) put("firefly", x + r() * 10.0 - 5.0, y + r() * 5.0, z + r() * 10.0 - 5.0);
             break;
+        case kRedstoneOre:  // RedStoneOreBlock.spawnParticles: a lit ore sparkles on every open face
+            if (!lit()) break;
+            for (int face = 0; face < 6; ++face) {
+                const int sx = face == 4 ? -1 : face == 5 ? 1 : 0, sy = face == 0 ? -1 : face == 1 ? 1 : 0, sz = face == 2 ? -1 : face == 3 ? 1 : 0;
+                if (registry_->state(renderer_.level().block(x + sx, y + sy, z + sz)).has(kStateOpaqueCube)) continue;
+                particles_.spawnTinted("dust", x + (sx != 0 ? 0.5 + 0.5625 * sx : r()), y + (sy != 0 ? 0.5 + 0.5625 * sy : r()), z + (sz != 0 ? 0.5 + 0.5625 * sz : r()), 0.0, 0.0,
+                                       0.0, redstoneDust);
+            }
+            break;
+        case kRepeater: {  // RepeaterBlock.animateTick
+            if (registry_->get(block, "powered") != "true") break;
+            int sx = 0, sz = 0;
+            facing(sx, sz);
+            const double delay = std::atoi(std::string(registry_->get(block, "delay")).c_str());
+            const double along = randomInt(2) == 0 ? -5.0 / 16.0 : (delay * 2.0 - 1.0) / 16.0;
+            particles_.spawnTinted("dust", x + 0.5 + (r() - 0.5) * 0.2 + along * sx, y + 0.4 + (r() - 0.5) * 0.2, z + 0.5 + (r() - 0.5) * 0.2 + along * sz, 0.0, 0.0, 0.0,
+                                   redstoneDust);
+            break;
+        }
         default: break;
     }
 }
