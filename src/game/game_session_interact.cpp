@@ -161,6 +161,19 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         sound("block.cave_vines.pick_berries");
         return true;
     }
+    // PumpkinBlock.useItemOn: shears carve a face toward the player and shake out the seeds.
+    if (block == "pumpkin" && item == "shears") {
+        if (const auto carved = registry_->find("carved_pumpkin")) {
+            const float turn = player_.yaw * 3.14159265f / 180.0f;
+            const float lookX = -std::sin(turn), lookZ = std::cos(turn);
+            const char* facing = std::abs(lookX) > std::abs(lookZ) ? (lookX > 0.0f ? "west" : "east") : (lookZ > 0.0f ? "north" : "south");
+            setBlock(x, y, z, registry_->with(*carved, "facing", facing));
+            popItem("pumpkin_seeds", 4, x, y, z);
+            sound("block.pumpkin.carve");
+            wearTool(stack, 1);
+            return true;
+        }
+    }
     return false;
 }
 
