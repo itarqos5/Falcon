@@ -1654,6 +1654,21 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildVoxels(const worldgen::LodGri
     return out;
 }
 
+std::array<std::uint32_t, 5> LodRenderer::groupByFace(std::vector<Vertex>& vertices) {
+    std::array<std::uint32_t, 5> counts{};
+    for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) counts[static_cast<std::size_t>(vertices[q].face & kFaceMask)] += 4;
+    std::array<std::size_t, 5> at{};
+    for (std::size_t f = 1; f < 5; ++f) at[f] = at[f - 1] + counts[f - 1];
+    std::vector<Vertex> sorted(vertices.size());
+    for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
+        std::size_t& to = at[static_cast<std::size_t>(vertices[q].face & kFaceMask)];
+        std::copy_n(vertices.begin() + static_cast<std::ptrdiff_t>(q), 4, sorted.begin() + static_cast<std::ptrdiff_t>(to));
+        to += 4;
+    }
+    vertices = std::move(sorted);
+    return counts;
+}
+
 void LodRenderer::blendHybrid(worldgen::LodGrid& grid) { blendHybridGrid(grid); }
 
 LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, worldgen::LodMode mode, bool replace) {
@@ -1770,6 +1785,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                     // bands and produces one top/wall surface per cell without inventing a filled voxel
                     // volume between sparse LOD samples.
                     r.vertices = buildColumns(build->grid, build->cell, textures, r.minY, r.maxY, build->smooth);
+                    r.faces = groupByFace(r.vertices);
                 } catch (const std::exception&) {
                     r.vertices.clear();
                     r.dropped = true;  // (never terminate a worker on an allocation failure; the tile is asked for again)
@@ -2116,6 +2132,7 @@ void LodRenderer::upload(Result&& result) {
     tile.buffer = buffer;
     tile.first = first;
     tile.count = count;
+    tile.faces = result.faces;
     tile.minY = result.minY;
     tile.maxY = result.maxY;
     tile.state = State::Uploaded;
@@ -2461,19 +2478,39 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         }
         gl::Uniform3f(uOffset_, rx, ry, rz);
         gl::Uniform1f(uCell_, static_cast<float>(cellOf(d.key.level)));
-        const std::uint32_t quads = d.tile->count / 4;
-        if (gl::DrawElementsBaseVertex != nullptr) {
-            gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr, static_cast<gl::GLint>(d.tile->first));
-        } else {
-            // OpenGL 3.1 has no base-vertex draw: point the two attributes at where the tile's vertices start instead (the buffer is bound above).
-            const auto at = [&](std::size_t offset) {
-                return reinterpret_cast<const void*>(static_cast<std::uintptr_t>(d.tile->first) * sizeof(Vertex) + offset);
-            };
-            gl::VertexAttribPointer(0, 4, gl::SHORT, 0, sizeof(Vertex), at(0));
-            gl::VertexAttribPointer(1, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), at(8));
-            gl::VertexAttribPointer(2, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), at(12));
-            gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
         }
+        // A wall is seen only from the side it looks to: a north wall from further north (-z) than it stands, and every wall of this tile stands between its edges.
+        // So a tile wholly to one side of the camera needs one of the two ways along that axis, not both. (kFaceTop, North, South, West, East.)
+        const bool seen[5] = {true, rz + size > -1.0f, rz < 1.0f, rx + size > -1.0f, rx < 1.0f};
+        static const bool allFaces = std::getenv("FALCON_LOD_ALL_FACES") != nullptr;  // (to compare: draw every wall)
+        std::uint32_t quads = 0;
+        const auto drawRange = [&](std::uint32_t firstVertex, std::uint32_t vertexCount) {
+            const std::uint32_t n = vertexCount / 4;
+            quads += n;
+            if (gl::DrawElementsBaseVertex != nullptr) {
+                gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(n * 6), gl::UNSIGNED_INT, nullptr, static_cast<gl::GLint>(firstVertex));
+            } else {
+                // OpenGL 3.1 has no base-vertex draw: point the attributes at where the vertices start instead (the buffer is bound above).
+                const auto at = [&](std::size_t offset) { return reinterpret_cast<const void*>(static_cast<std::uintptr_t>(firstVertex) * sizeof(Vertex) + offset); };
+                gl::VertexAttribPointer(0, 4, gl::SHORT, 0, sizeof(Vertex), at(0));
+                gl::VertexAttribPointer(1, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), at(8));
+                gl::VertexAttribPointer(2, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), at(12));
+                gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(n * 6), gl::UNSIGNED_INT, nullptr);
+            }
+        };
+        std::uint32_t start = d.tile->first, run = 0, next = d.tile->first;
+        for (std::size_t f = 0; f < 5; ++f) {
+            const std::uint32_t n = d.tile->faces[f];
+            if (n != 0 && (seen[f] || allFaces)) {
+                if (run == 0) start = next;
+                run += n;
+            } else if (n != 0 && run != 0) {
+                drawRange(start, run);
+                run = 0;
+            }
+            next += n;
+        }
+        if (run != 0) drawRange(start, run);
         ++stats_.tilesDrawn;
         stats_.trianglesDrawn += static_cast<long>(quads) * 2;
         if (d.tile->realColumns > 0) {

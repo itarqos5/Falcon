@@ -188,6 +188,9 @@ public:
     [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true);
     // The same tile as full 3D voxel sections (solid/water cells over the tile's vertical range), greedy-meshed face by face.
     [[nodiscard]] static std::vector<Vertex> buildVoxels(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
+    // Puts the quads in the order of the way they look (tops, north, south, west, east), so that the ways the camera cannot see are left out of the draw.
+    // Returns the vertices of each. (Public for the tests.)
+    static std::array<std::uint32_t, 5> groupByFace(std::vector<Vertex>& vertices);
     // Softens the real/predicted edge by moving the heights of the columns within two cells of it part of the way
     // toward the other kind (only the height; materials change at a wall). Public for the tests.
     static void blendHybrid(worldgen::LodGrid& grid);
@@ -215,6 +218,7 @@ private:
         State state = State::Requested;
         int buffer = -1;                // where its vertices are (Uploaded): the buffer, the first vertex and how many
         std::uint32_t first = 0, count = 0;
+        std::array<std::uint32_t, 5> faces{};  // how many of the vertices look each way (kFaceTop .. kFaceEast), which is the order they are in
         float minY = 0.0f, maxY = 0.0f; // the height range, skirt included
         // When the view last wanted this tile, in seconds since the renderer started: what eviction goes by. (Seconds,
         // not frames: a hundred and twenty frames is half a second at 240 a second and twelve at ten, and how long a
@@ -243,6 +247,7 @@ private:
         float bias;
     };
     struct Result {
+        std::array<std::uint32_t, 5> faces{};
         TileKey key;
         int epoch;
         float priority = 0.0f;  // the job's priority, kept so the uploads go nearest-first too
