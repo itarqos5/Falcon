@@ -318,6 +318,13 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "dripping_honey" || name == "falling_honey") {
+        p.color = {0.522f, 0.408f, 0.094f};
+        p.vx = p.vy = p.vz = 0.0;
+        p.gameGravity = name == "dripping_honey" ? 0.0015f : 0.25f;
+        p.lifetime = name == "dripping_honey" ? 100.0 : lifeOf(64.0);
+        return true;
+    }
     return false;
 }
 

@@ -17,7 +17,7 @@ constexpr double kHalfTurn = 3.14159265358979323846;
 enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
-    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater,
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -54,6 +54,8 @@ Ambient ambientOf(const std::string& n) {
     if (n == "firefly_bush") return kFireflyBush;
     if (n == "redstone_ore" || n == "deepslate_redstone_ore") return kRedstoneOre;
     if (n == "repeater") return kRepeater;
+    if (n == "beehive" || n == "bee_nest") return kBeehive;
+    if (n == "wet_sponge") return kWetSponge;
     return kNone;
 }
 
@@ -306,6 +308,20 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             const double along = randomInt(2) == 0 ? -5.0 / 16.0 : (delay * 2.0 - 1.0) / 16.0;
             particles_.spawnTinted("dust", x + 0.5 + (r() - 0.5) * 0.2 + along * sx, y + 0.4 + (r() - 0.5) * 0.2, z + 0.5 + (r() - 0.5) * 0.2 + along * sz, 0.0, 0.0, 0.0,
                                    redstoneDust);
+            break;
+        }
+        case kBeehive:  // BeehiveBlock.animateTick: a full hive drips honey from underneath
+            if (registry_->get(block, "honey_level") != "5" || r() < 0.3) break;
+            if (!registry_->state(renderer_.level().block(x, y - 1, z)).has(kStateOpaqueCube)) put("dripping_honey", x + r(), y - 0.05, z + r());
+            break;
+        case kWetSponge: {  // WetSpongeBlock.animateTick: water comes out of any side but the top
+            const int face = randomInt(6);
+            if (face == 1) break;
+            const int sx = face == 4 ? -1 : face == 5 ? 1 : 0, sy = face == 0 ? -1 : 0, sz = face == 2 ? -1 : face == 3 ? 1 : 0;
+            if (registry_->state(renderer_.level().block(x + sx, y + sy, z + sz)).has(kStateOpaqueCube)) break;
+            const double px = sx != 0 ? x + (sx > 0 ? 1.1 : -0.05) : x + r();
+            const double pz = sz != 0 ? z + (sz > 0 ? 1.1 : -0.05) : z + r();
+            put("dripping_water", px, sy != 0 ? y - 0.05 : y + r() * 0.8, pz);
             break;
         }
         default: break;
