@@ -39,21 +39,11 @@ export const downloads: Download[] = [
     note: 'Its window needs GTK 3 and WebKitGTK 4.1.',
     checksum: true,
   },
-  {
-    id: 'macos',
-    platform: 'macOS',
-    systems: 'Intel; Apple Silicon through Rosetta',
-    file: 'out-FalconLauncher-macos-x86_64.zip',
-    format: '.zip',
-    size: '3.4 MB',
-    note: 'Unsigned: right-click and choose Open the first time.',
-    checksum: true,
-  },
 ];
 
 export const downloadUrl = (file: string) => `${RELEASE}/download/${file}`;
 
-export const platforms = ['Windows', 'Linux', 'macOS'];
+export const platforms = ['Windows', 'Linux'];
 
 // Seconds from starting the program to being in a new world (render distance 8, same seed).
 export const startup = {
@@ -97,7 +87,7 @@ export const caveats = [
   },
   {
     title: 'Windows only.',
-    text: 'Everything measured on this page was measured on Windows. The Linux and macOS builds have not been benchmarked.',
+    text: 'Everything measured on this page was measured on Windows. The Linux build has not been benchmarked.',
   },
   {
     title: 'Same options.',
@@ -105,10 +95,7 @@ export const caveats = [
   },
 ];
 
-export type FeatureIconName = 'menus' | 'terrain' | 'caves' | 'dimensions' | 'survival' | 'multiplayer' | 'shaders' | 'lod' | 'saving' | 'graphics' | 'native' | 'account';
-
 export type Feature = {
-  icon: FeatureIconName;
   title: string;
   text: string;
   flag?: string;
@@ -116,63 +103,51 @@ export type Feature = {
 
 export const features: Feature[] = [
   {
-    icon: 'menus',
     title: 'The game’s own menus',
     text: 'Title, world list, options, resource packs, pause, inventory — laid out from the game’s own pictures and rules, not a lookalike.',
   },
   {
-    icon: 'terrain',
     title: 'The same terrain, from the seed',
     text: 'A port of the game’s world generator, checked against the real game until the blocks match. The same seed gives the same land.',
   },
   {
-    icon: 'caves',
     title: 'Caves, ores and aquifers',
     text: 'Noise terrain, carvers, ore veins, aquifers and surface rules, all following the game’s generation.',
   },
   {
-    icon: 'dimensions',
     title: 'The Nether and the End',
     text: 'Portals, the dragon, the outer islands and their chorus plants. Each dimension has its own sky and light.',
   },
   {
-    icon: 'survival',
     title: 'Survival, block by block',
     text: 'Mining with the game’s loot, crafting and its recipe book, chests, furnaces, beds, food, effects, boats.',
   },
   {
-    icon: 'multiplayer',
     title: 'Multiplayer, protocol 26.3',
     text: 'Joins servers in online or offline mode; other players arrive as the game draws them — skins, capes, armour, elytra, chat.',
   },
   {
-    icon: 'shaders',
     title: 'Shader packs',
     text: 'Iris and BSL packs load: gbuffers, deferred and shadow passes, water, sky, depth, block ids. Still a preview.',
     flag: 'Preview',
   },
   {
-    icon: 'lod',
     title: 'A whole world of distance',
     text: 'Columns of distant terrain beyond the loaded chunks, built from the seed — no chunks generated for them. Up to the whole world.',
   },
   {
-    icon: 'saving',
     title: 'Worlds saved while you play',
     text: 'Region files and an autosave; block edits are kept as a difference from the generator rather than a file that grows forever.',
   },
   {
-    icon: 'graphics',
     title: 'OpenGL and Vulkan',
     text: 'OpenGL 3.3, or 4.5 when the driver has it, and an optional Vulkan renderer behind the same calls. The renderers do not change.',
   },
   {
-    icon: 'native',
     title: 'No JVM. No garbage collector.',
     text: 'C++20 straight to the machine: a few MB at the title screen, and a launcher of about 12 MB. Frame pacing and its own mesh format.',
   },
   {
-    icon: 'account',
     title: 'Your account, your files',
     text: 'Signs in with Microsoft, checks that the account owns Java Edition, and downloads the game’s files from Mojang. Nothing is bundled.',
   },
@@ -312,7 +287,7 @@ export const faq = [
   { q: 'Is Falcon made by Mojang or Microsoft?', a: 'No. It is an independent project, not approved by or connected to Mojang or Microsoft. “Minecraft” is a trademark of Mojang Synergies AB.' },
   {
     q: 'Which systems does it run on?',
-    a: 'Windows 10 and 11, 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later, current Arch), and macOS on Intel, or Apple Silicon through Rosetta. The Linux launcher shows its window with WebKitGTK 4.1 (on Debian and Ubuntu: sudo apt install libwebkit2gtk-4.1-0). The macOS launcher is unsigned, so the first time you open it, right-click it and choose Open.',
+    a: 'Windows 10 and 11 (64-bit), and 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later, current Arch). The Linux launcher shows its window with WebKitGTK 4.1 (on Debian and Ubuntu: sudo apt install libwebkit2gtk-4.1-0). There is no macOS download at the moment.',
   },
   { q: 'Do I need to buy Minecraft?', a: 'Yes. The launcher only works for a Microsoft account that owns Minecraft: Java Edition, and the client checks it again before it opens.' },
   { q: 'Do I need Java installed?', a: 'No. Falcon is a native C++ program with no JVM. It does read the files of a copy of the game you own — the launcher downloads the assets for you — but it never starts Java.' },

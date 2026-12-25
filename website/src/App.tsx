@@ -1,14 +1,4 @@
-import { useLayoutEffect } from 'react';
-import {
-  LICENSE,
-  REPO,
-  VERSION,
-  downloadUrl,
-  downloads,
-  memory,
-  memoryRatio,
-  startup,
-} from './data';
+import { LICENSE, REPO, VERSION, downloadUrl, downloads, memory, memoryRatio, platforms, startup } from './data';
 import { Download, GitHub } from './icons';
 import { Hero } from './Hero';
 import { Client } from './sections/Client';
@@ -26,9 +16,8 @@ function Nav() {
     <header className="nav">
       <div className="container nav-inner">
         <a className="brand" href="#top" aria-label="Falcon, back to the top">
-          <img src="/falcon.png" alt="" width="26" height="26" />
-          <span className="brand-name">Falcon</span>
-          <span className="brand-version mono">v{VERSION}</span>
+          <img src="/falcon.png" alt="" width="24" height="24" />
+          <span>Falcon</span>
         </a>
 
         <nav className="nav-links" aria-label="Sections">
@@ -43,11 +32,10 @@ function Nav() {
         <div className="nav-actions">
           <a className="nav-gh" href={REPO} target="_blank" rel="noreferrer" aria-label="Falcon on GitHub">
             <GitHub />
-            <span>GitHub</span>
           </a>
-          <a className="nav-dl" href={downloadUrl(win.file)} download>
+          <a className="btn btn-primary btn-sm" href={downloadUrl(win.file)} download>
             <Download />
-            <span>Download</span>
+            Download
           </a>
         </div>
       </div>
@@ -55,20 +43,21 @@ function Nav() {
   );
 }
 
-function Tape() {
+// The four numbers the page leads with, each one also explained in its section.
+function Facts() {
   const cells = [
-    { value: startup.falconFirst.seconds.toFixed(1) + ' s', text: 'from launch to a new world' },
+    { value: startup.falconFirst.seconds.toFixed(1) + ' s', text: 'from launch to a new world, first start' },
     { value: String(memory.falcon.mb) + ' MB', text: 'memory once the world is ready' },
     { value: memoryRatio.toFixed(1) + '×', text: 'less memory than the Java client' },
-    { value: '0 JVM', text: 'no Java runtime' },
+    { value: '0', text: 'Java runtimes needed' },
   ];
   return (
-    <section className="tape" aria-label="Measured performance">
-      <div className="container tape-inner">
+    <section className="facts-band" aria-label="Measured performance">
+      <div className="container facts-grid">
         {cells.map((c) => (
-          <div className="tape-cell" key={c.text}>
-            <span className="tape-value mono">{c.value}</span>
-            <span className="tape-text">{c.text}</span>
+          <div className="fact" key={c.text}>
+            <span className="fact-value mono">{c.value}</span>
+            <span className="fact-text">{c.text}</span>
           </div>
         ))}
       </div>
@@ -82,16 +71,16 @@ function Footer() {
       <div className="container footer-grid">
         <div className="footer-brand">
           <a className="brand" href="#top">
-            <img src="/falcon.png" alt="" width="26" height="26" />
-            <span className="brand-name">Falcon</span>
+            <img src="/falcon.png" alt="" width="24" height="24" />
+            <span>Falcon</span>
           </a>
-          <p>A Minecraft: Java Edition 26.4 client, rebuilt in C++ and open source.</p>
-          <p className="footer-meta mono">
+          <p>A Minecraft: Java Edition 26.4 client for {platforms.join(' and ')}, rebuilt in C++ and open source.</p>
+          <p className="mono dim">
             v{VERSION} · {LICENSE}
           </p>
         </div>
 
-        <div className="footer-col">
+        <nav className="footer-col" aria-label="Project">
           <h3>Project</h3>
           <a href={REPO} target="_blank" rel="noreferrer">
             Source
@@ -99,15 +88,15 @@ function Footer() {
           <a href={`${REPO}/releases`} target="_blank" rel="noreferrer">
             Releases
           </a>
-          <a href={`${REPO}/blob/main/README.md`} target="_blank" rel="noreferrer">
+          <a href={`${REPO}#readme`} target="_blank" rel="noreferrer">
             README
           </a>
           <a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noreferrer">
             Licence
           </a>
-        </div>
+        </nav>
 
-        <div className="footer-col">
+        <nav className="footer-col" aria-label="Documentation">
           <h3>Documentation</h3>
           <a href={`${REPO}/blob/main/docs/performance.md`} target="_blank" rel="noreferrer">
             Performance
@@ -121,7 +110,7 @@ function Footer() {
           <a href={`${REPO}/blob/main/docs/GAMEPLAY.md`} target="_blank" rel="noreferrer">
             Gameplay
           </a>
-        </div>
+        </nav>
 
         <div className="footer-col">
           <h3>Legal</h3>
@@ -135,32 +124,11 @@ function Footer() {
         <span>Measurements on this page were made on one Windows PC; the notes say what they do not show.</span>
         <a href="#top">Back to top</a>
       </div>
-
     </footer>
   );
 }
 
 export default function App() {
-  useLayoutEffect(() => {
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) return;
-    document.documentElement.classList.add('reveal-ready');
-    const items = Array.from(document.querySelectorAll<HTMLElement>('[data-reveal]'));
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('in');
-            io.unobserve(entry.target);
-          }
-        }
-      },
-      { rootMargin: '0px 0px -6% 0px', threshold: 0.04 },
-    );
-    items.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, []);
-
   return (
     <>
       <a className="skip" href="#client">
@@ -169,7 +137,7 @@ export default function App() {
       <Nav />
       <main>
         <Hero />
-        <Tape />
+        <Facts />
         <Client />
         <Features />
         <Screens />

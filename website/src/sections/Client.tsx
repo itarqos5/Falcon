@@ -1,4 +1,4 @@
-import { Section, SectionHead } from '../ui';
+import { Section } from '../ui';
 
 const points = [
   {
@@ -17,37 +17,33 @@ const points = [
 
 export function Client() {
   return (
-    <Section id="client">
-      <SectionHead
-        index="01"
-        label="The client"
-        title="A client, not an emulator."
-        lead="Falcon reimplements Minecraft: Java Edition’s client in C++20, one subsystem at a time, and holds it against the real game. Your copy of the game supplies the pictures and sounds; the program that draws them is Falcon’s."
-      />
+    <Section
+      id="client"
+      index="01"
+      title="A client, not an emulator."
+      lead="Falcon reimplements Minecraft: Java Edition’s client in C++20, one subsystem at a time, and checks it against the real game. Your copy of the game supplies the pictures and sounds; the program that draws them is Falcon’s."
+    >
+      <figure className="framed">
+        <div className="window-bar mono">
+          <span>falcon</span>
+          <span>title screen</span>
+        </div>
+        <img src="/title.jpg" alt="Falcon’s title screen" width="1600" height="900" loading="lazy" />
+        <figcaption>The title screen, drawn from your own game files.</figcaption>
+      </figure>
 
-      <div className="client-grid">
-        <figure className="client-shot" data-reveal>
-          <div className="frame-bar">
-            <span className="frame-name">falcon.exe</span>
-            <span className="frame-meta">title screen</span>
-          </div>
-          <img src="/title.jpg" alt="Falcon’s title screen" width="1600" height="900" loading="lazy" />
-          <figcaption>The title screen, drawn from your own game files</figcaption>
-        </figure>
-
-        <div className="client-points" data-reveal>
-          {points.map((p, i) => (
-            <article className="client-point" key={p.title}>
-              <span className="point-index">{String(i + 1).padStart(2, '0')}</span>
+      <ol className="rows">
+        {points.map((p, i) => (
+          <li className="row" key={p.title}>
+            <span className="row-index mono">{String(i + 1).padStart(2, '0')}</span>
+            <div>
               <h3>{p.title}</h3>
               <p>{p.text}</p>
-            </article>
-          ))}
-          <p className="client-note">
-            The screens, the font and the sounds come from the copy of the game on your PC. What is on this page is Falcon’s own picture of it.
-          </p>
-        </div>
-      </div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="note">The screens, the font and the sounds come from the copy of the game on your PC. What is on this page is Falcon’s own picture of it.</p>
     </Section>
   );
 }

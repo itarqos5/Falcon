@@ -1,25 +1,33 @@
 import type { ReactNode } from 'react';
-import { Arrow, Download as DownloadIcon } from './icons';
+import { Arrow } from './icons';
 
-export function SectionHead({ index, label, title, lead }: { index: string; label: string; title: ReactNode; lead?: ReactNode }) {
+// A page section: the index and the heading sit in a left column, the content in a right one.
+// On a phone the two stack.
+export function Section({
+  id,
+  index,
+  title,
+  lead,
+  alt = false,
+  children,
+}: {
+  id?: string;
+  index: string;
+  title: ReactNode;
+  lead?: ReactNode;
+  alt?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <header className="sec-head" data-reveal>
-      <div className="sec-label">
-        <span className="sec-index">{index}</span>
-        <span>{label}</span>
+    <section className={alt ? 'sec sec-alt' : 'sec'} id={id} aria-labelledby={id ? `${id}-title` : undefined}>
+      <div className="container sec-grid">
+        <header className="sec-head">
+          <span className="sec-index mono">{index}</span>
+          <h2 id={id ? `${id}-title` : undefined}>{title}</h2>
+          {lead ? <p className="sec-lead">{lead}</p> : null}
+        </header>
+        <div className="sec-body">{children}</div>
       </div>
-      <div className="sec-main">
-        <h2>{title}</h2>
-        {lead ? <p className="sec-lead">{lead}</p> : null}
-      </div>
-    </header>
-  );
-}
-
-export function Section({ id, children, alt = false }: { id?: string; children: ReactNode; alt?: boolean }) {
-  return (
-    <section className={alt ? 'section section-alt' : 'section'} id={id}>
-      <div className="container">{children}</div>
     </section>
   );
 }
@@ -27,35 +35,30 @@ export function Section({ id, children, alt = false }: { id?: string; children: 
 type BtnProps = {
   href: string;
   children: ReactNode;
-  variant?: 'primary' | 'solid' | 'ghost' | 'text';
-  size?: 'md' | 'lg';
+  variant?: 'primary' | 'ghost' | 'text';
   download?: boolean;
   external?: boolean;
   className?: string;
 };
 
-export function Btn({ href, children, variant = 'solid', size = 'md', download = false, external = false, className = '' }: BtnProps) {
+export function Btn({ href, children, variant = 'primary', download = false, external = false, className = '' }: BtnProps) {
+  const ext = external ? { target: '_blank', rel: 'noreferrer' } : {};
   if (variant === 'text') {
     return (
-      <a className={`text-link ${className}`} href={href} {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}>
+      <a className={`text-link ${className}`} href={href} {...ext}>
         {children}
         <Arrow />
       </a>
     );
   }
   return (
-    <a
-      className={`btn btn-${variant} btn-${size} ${className}`}
-      href={href}
-      {...(download ? { download: true } : {})}
-      {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-    >
-      {download ? <DownloadIcon /> : null}
-      <span>{children}</span>
+    <a className={`btn btn-${variant} ${className}`} href={href} {...(download ? { download: true } : {})} {...ext}>
+      {children}
     </a>
   );
 }
 
+// One bar of a measurement, drawn to a shared scale. The value is also in the label for screen readers.
 export function Bar({
   label,
   value,
@@ -74,16 +77,14 @@ export function Bar({
   note?: string;
 }) {
   const width = Math.max(2, Math.min(100, (value / scale) * 100));
+  const shown = `${value.toFixed(decimals)}${suffix}`;
   return (
     <div className="bar">
       <div className="bar-top">
         <span className="bar-label">{label}</span>
-        <span className="bar-value">
-          {value.toFixed(decimals)}
-          <em>{suffix}</em>
-        </span>
+        <span className="bar-value mono">{shown}</span>
       </div>
-      <div className="bar-track" role="img" aria-label={`${label}: ${value.toFixed(decimals)}${suffix}`}>
+      <div className="bar-track" role="img" aria-label={`${label}: ${shown}`}>
         <span className={falcon ? 'bar-fill falcon' : 'bar-fill'} style={{ width: `${width}%` }} />
       </div>
       {note ? <p className="bar-note">{note}</p> : null}

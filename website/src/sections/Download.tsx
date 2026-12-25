@@ -1,43 +1,50 @@
 import { downloads, downloadUrl } from '../data';
-import { Download } from '../icons';
-import { SectionHead } from '../ui';
+import { Download as DownloadIcon } from '../icons';
 
+// The download band lists the files of the latest GitHub release (releases/latest), so no link here points at a version that is not published.
 export function DownloadBand() {
   return (
-    <section className="download" id="download">
-      <div className="container download-inner">
-        <SectionHead index="09" label="Download" title="Take the client." lead="Free and open source. The launcher carries the client, so there is one file per system. Linux and macOS come with a SHA-256 file." />
+    <section className="dl-band" id="download" aria-labelledby="download-title">
+      <div className="container">
+        <div className="sec-grid">
+          <header className="sec-head">
+            <span className="sec-index mono">09</span>
+            <h2 id="download-title">Take the client.</h2>
+            <p className="sec-lead">Free and open source. The launcher carries the client, so there is one file per system. Linux comes with a SHA-256 file.</p>
+          </header>
 
-        <div className="dl-grid" data-reveal>
-          {downloads.map((d) => (
-            <div className="dl" key={d.id}>
-              <div className="dl-top">
-                <h3 className="dl-platform">{d.platform}</h3>
-                <span className="dl-size mono">{d.size}</span>
-              </div>
-              <p className="dl-systems">{d.systems}</p>
-              <a className="dl-file mono" href={downloadUrl(d.file)} download>
-                {d.file}
-                <Download />
-              </a>
-              <p className="dl-note">{d.note}</p>
-              <div className="dl-links">
-                <a className="dl-get" href={downloadUrl(d.file)} download>
-                  Download
-                </a>
-                {d.checksum ? (
-                  <a className="dl-check mono" href={downloadUrl(`${d.file}.sha256`)}>
-                    SHA-256
+          <div className="sec-body">
+            <div className="dl-table">
+              {downloads.map((d) => (
+                <div className="dl" key={d.id}>
+                  <div className="dl-main">
+                    <h3>{d.platform}</h3>
+                    <p className="dl-systems">{d.systems}</p>
+                    <p className="dl-note">{d.note}</p>
+                  </div>
+                  <div className="dl-file">
+                    <a className="mono" href={downloadUrl(d.file)} download>
+                      {d.file}
+                    </a>
+                    <span className="mono dim">{d.size}</span>
+                    {d.checksum ? (
+                      <a className="mono dim" href={downloadUrl(`${d.file}.sha256`)}>
+                        SHA-256
+                      </a>
+                    ) : null}
+                  </div>
+                  <a className="btn btn-primary dl-btn" href={downloadUrl(d.file)} download>
+                    <DownloadIcon />
+                    Download
                   </a>
-                ) : null}
-              </div>
+                </div>
+              ))}
             </div>
-          ))}
+            <p className="note">
+              You need a Microsoft account that owns Java Edition. Falcon contains no Minecraft assets or code; everything it draws comes from the copy of the game on your PC.
+            </p>
+          </div>
         </div>
-
-        <p className="download-foot" data-reveal>
-          You need a Microsoft account that owns Java Edition. Falcon contains no Minecraft assets or code; everything it draws comes from the copy of the game on your PC.
-        </p>
       </div>
     </section>
   );
