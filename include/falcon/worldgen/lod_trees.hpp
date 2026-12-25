@@ -12,7 +12,7 @@
 
 namespace falcon::worldgen {
 
-// The kind of a tree as LodTrees::kind has it (0 oak, 1 birch, 2 spruce, 3 acacia, 4 jungle, 5 cherry, 6 dark oak; 255 none).
+// The kind of a tree as LodTrees::kind has it (1 oak, 2 birch, 3 spruce, 4 acacia, 5 jungle, 6 cherry, 7 dark oak; 255 none).
 inline constexpr std::uint8_t kLodTreeNone = 255;
 
 // Is there a tree candidate at (x, z) that no tree within two blocks beats? `u` is the candidate's own number in 0..1 (the smaller it is, the more it wins): compared with the

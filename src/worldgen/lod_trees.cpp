@@ -60,9 +60,9 @@ std::uint8_t lodTreeKind(std::uint64_t h, const int kinds[3]) {
 
 int lodTreeCrownRadius(std::uint8_t kind) {
     switch (kind) {
-        case 2: return 3;          // spruce: the cone's widest layer
-        case 3: return 4;          // acacia: the flat table reaches four blocks
-        case 4: case 6: return 3;  // jungle and dark oak: the wide crowns
+        case 3: return 3;          // spruce: the cone's widest layer
+        case 4: return 4;          // acacia: the flat table reaches four blocks
+        case 5: case 7: return 3;  // jungle and dark oak: the wide crowns
         default: return 2;
     }
 }
@@ -73,12 +73,12 @@ namespace {
 // (world/feature_tree.cpp).
 int trunkHeight(std::uint64_t& state, std::uint8_t kind) {
     switch (kind) {
-        case 1: return 5 + static_cast<int>(rnd(state, 3));
-        case 2: return 6 + static_cast<int>(rnd(state, 4));
-        case 3: return 5 + static_cast<int>(rnd(state, 3));
-        case 4: return 8 + static_cast<int>(rnd(state, 6));
-        case 5: return 5 + static_cast<int>(rnd(state, 2));
-        case 6: return 6 + static_cast<int>(rnd(state, 3));
+        case 2: return 5 + static_cast<int>(rnd(state, 3));
+        case 3: return 6 + static_cast<int>(rnd(state, 4));
+        case 4: return 5 + static_cast<int>(rnd(state, 3));
+        case 5: return 8 + static_cast<int>(rnd(state, 6));
+        case 6: return 5 + static_cast<int>(rnd(state, 2));
+        case 7: return 6 + static_cast<int>(rnd(state, 3));
         default: return 4 + static_cast<int>(rnd(state, 3));
     }
 }
@@ -117,7 +117,7 @@ int lodTreeCrown(std::uint8_t kind, std::uint64_t h, LodCrownColumn* out, int ca
             }
         }
     };
-    if (kind == 2) {  // spruce: a cone, a layer narrower going up, its layer 0 of |dx| + |dz| <= r + 1 for r > 1
+    if (kind == 3) {  // spruce: a cone, a layer narrower going up, its layer 0 of |dx| + |dz| <= r + 1 for r > 1
         for (int y = highest; y >= 4; --y) {
             const int k = highest - y;
             const int r = k == 0 ? 0 : std::min(3, (k + 1) / 2);
@@ -128,7 +128,7 @@ int lodTreeCrown(std::uint8_t kind, std::uint64_t h, LodCrownColumn* out, int ca
                 }
             }
         }
-    } else if (kind == 3) {  // acacia: a flat table, a narrower layer over it (the decoration draws it from a bent trunk, four blocks to one side)
+    } else if (kind == 4) {  // acacia: a flat table, a narrower layer over it (the decoration draws it from a bent trunk, four blocks to one side)
         static constexpr int kDir[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         const int* d = kDir[rnd(state, 4)];
         (void)rnd(state, 2);  // (how far up the trunk bends; the table sits at the trunk's top, four blocks to the bend's side)
@@ -145,7 +145,7 @@ int lodTreeCrown(std::uint8_t kind, std::uint64_t h, LodCrownColumn* out, int ca
                 leaf(cx + dx, cz + dz, highest);
             }
         }
-    } else if (kind == 4 || kind == 5 || kind == 6) {  // jungle, cherry, dark oak: a wide blob, its middle over the trunk
+    } else if (kind == 5 || kind == 6 || kind == 7) {  // jungle, cherry, dark oak: a wide blob, its middle over the trunk
         blob(top - 2, 2);
         blob(top - 1, 3);
         blob(top, 3);

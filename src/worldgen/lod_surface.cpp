@@ -493,9 +493,9 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
                 // The leaf texture is multiplied by the foliage tint of the biome (oak, acacia, jungle, dark oak); birch and spruce leaves have a colour of their own, cherry leaves none.
                 r = look.leafR, g = look.leafG, b = look.leafB;
                 switch (bestKind) {
-                    case 1: r = 0x80, g = 0xA7, b = 0x55; break;
-                    case 2: r = 0x61, g = 0x99, b = 0x61; break;
-                    case 5: r = g = b = 255; break;
+                    case 2: r = 0x80, g = 0xA7, b = 0x55; break;  // birch
+                    case 3: r = 0x61, g = 0x99, b = 0x61; break;  // spruce
+                    case 6: r = g = b = 255; break;                // cherry
                     default: break;
                 }
                 out.height = static_cast<std::int16_t>(bestTop);
