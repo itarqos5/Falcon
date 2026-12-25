@@ -14,6 +14,7 @@ layout(std140, set = 0, binding = 0) uniform Block {
     vec2 uHoleOrigin;
     float uHoleRadius2;
     float uTileFade;
+    vec2 uGrain;
 } u;
 layout(location = 0) out vec3 vColor;
 layout(location = 1) out float vDist;

@@ -19,11 +19,23 @@ layout(std140, set = 0, binding = 0) uniform Block {
     vec2 uHoleOrigin;
     float uHoleRadius2;
     float uTileFade;
+    vec2 uGrain;
 } u;
 layout(set = 1, binding = 0) uniform sampler2DArray uTex;
 layout(set = 1, binding = 2) uniform sampler2D uLightmap;
 layout(location = 0) out vec4 frag;
+// 4 x 4 Bayer ordered dither (the same matrix as SeedGen Vulkanite's tile fade): pixels appear stippled as uTileFade rises from 0 to 1.
+float bayer4(vec2 fragCoord) {
+    float x = mod(floor(fragCoord.x), 4.0);
+    float y = mod(floor(fragCoord.y), 4.0);
+    float xl = mod(x, 2.0), xh = floor(x * 0.5);
+    float yl = mod(y, 2.0), yh = floor(y * 0.5);
+    float lo = 2.0 * abs(xl - yl) + yl;
+    float hi = 2.0 * abs(xh - yh) + yh;
+    return (hi * 4.0 + lo + 0.5) / 16.0;
+}
 void main() {
+    if (u.uTileFade < 0.0 ? bayer4(gl_FragCoord.xy) < -u.uTileFade : (u.uTileFade < 0.999 && bayer4(gl_FragCoord.xy) >= u.uTileFade)) discard;
     vec2 inChunk = (vXZ - u.uHoleOrigin) * (1.0 / 16.0);
     vec2 chunk = floor(inChunk);
     bool underChunks = dot(chunk, chunk) <= u.uHoleRadius2;
@@ -38,9 +50,15 @@ void main() {
         }
     }
     if (underChunks && vFlat < 0.5) discard;
-    vec4 t = vFlat > 0.5 ? textureLod(uTex, vec3(vUv, vLayer), 16.0) : texture(uTex, vec3(vUv, vLayer), -0.5);
-    if (t.a < 0.1 && vFlat < 0.5) discard;  // clean leaf cutout holes
-    vec3 rgb = t.rgb;
+    vec4 t = texture(uTex, vec3(vUv, vLayer), vFlat > 0.5 ? 0.0 : -1.0);  // (the sea has the chunks' own ripples)
+    // A leaf picture's holes show the shade inside the crown: a far crown has no faces in it, so cutting them out showed the sky through forests.
+    vec3 rgb = t.a < 0.1 ? textureLod(uTex, vec3(vUv, vLayer), 16.0).rgb * 0.55 : t.rgb;
+    {
+        vec2 cell = floor((vXZ - u.uOffset.xz) / max(1.0, u.uCell) + 0.01) + u.uGrain;
+        float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        float h2 = fract(sin(dot(cell + vec2(3.1, 7.7), vec2(39.3468, 11.135))) * 24634.6345);
+        if (vFlat < 0.5) rgb *= 1.0 + ((h - 0.5) * 0.14 + (h2 - 0.5) * 0.07) * clamp((u.uCell - 1.0) / 3.0, 0.0, 1.0);
+    }
     vec3 light = texture(uLightmap, vLight * (15.0 / 16.0) + vec2(0.5 / 16.0)).rgb;
     float d = max(0.0, vDist - u.uFogRange.x);
     float span = max(1.0, u.uFogRange.y - u.uFogRange.x);
@@ -53,22 +71,8 @@ void main() {
     vec3 viewDir = normalize(-vPos);
     if (dot(n, viewDir) < 0.0) n = -n;
     vec3 col = rgb * vColor;
-    if (vFlat > 0.5) {
-        float fresnel = pow(clamp(vDist / max(100.0, u.uFogRange.y), 0.0, 1.0), 3.0) * 0.35;
-        fresnel = mix(fresnel, pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.35, 0.5);
-        col = mix(col, u.uFogColor, fresnel);
-    }
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);
-    else if (vFlat > 0.5) {
-        float seaMix = 1.0;
-        if (!atTheEdge && u.uHoleRadius2 >= 0.0) {
-            float radius = sqrt(max(u.uHoleRadius2, 0.0));
-            seaMix = clamp((length(chunk + vec2(0.5)) - radius) / 1.5, 0.0, 1.0);
-        } else if (atTheEdge) {
-            seaMix = 0.5;
-        }
-        lit = mix(vec3(0.065), lit, seaMix);
-    }
-    frag = vec4(mix(lit, u.uFogColor, fog), u.uTileFade);
+    else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)
+    frag = vec4(mix(lit, u.uFogColor, fog), 1.0);
 }

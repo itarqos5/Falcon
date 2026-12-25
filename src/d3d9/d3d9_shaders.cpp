@@ -491,8 +491,22 @@ float uTileFade : register(c12);
 sampler2D uTex : register(s0);
 sampler2D uLightmap : register(s1);
 @ARRAY_HELPER@
+float2 uGrain : register(c13);
+// 4 x 4 Bayer ordered dither (SeedGen Vulkanite's tile fade): pixels appear stippled as uTileFade rises from 0 to 1.
+float bayer4(float2 fragCoord) {
+    float x = fmod(floor(fragCoord.x), 4.0);
+    if (x < 0.0) x += 4.0;
+    float y = fmod(floor(fragCoord.y), 4.0);
+    if (y < 0.0) y += 4.0;
+    float xl = fmod(x, 2.0), xh = floor(x * 0.5);
+    float yl = fmod(y, 2.0), yh = floor(y * 0.5);
+    float lo = 2.0 * abs(xl - yl) + yl;
+    float hi = 2.0 * abs(xh - yh) + yh;
+    return (hi * 4.0 + lo + 0.5) / 16.0;
+}
 float4 main(float3 vColor : TEXCOORD0, float vDist : TEXCOORD1, float2 vUv : TEXCOORD2, float vLayer : TEXCOORD3, float vFlat : TEXCOORD4,
-            float2 vXZ : TEXCOORD5, float3 vPos : TEXCOORD6, float vFace : TEXCOORD7, float2 vLight : TEXCOORD8) : COLOR {
+            float2 vXZ : TEXCOORD5, float3 vPos : TEXCOORD6, float vFace : TEXCOORD7, float2 vLight : TEXCOORD8, float2 vpos : VPOS) : COLOR {
+    if (uTileFade < 0.0 ? bayer4(vpos) < -uTileFade : (uTileFade < 0.999 && bayer4(vpos) >= uTileFade)) discard;
     float2 inChunk = (vXZ - uHoleOrigin) * (1.0 / 16.0);
     float2 chunk = floor(inChunk);
     bool underChunks = dot(chunk, chunk) <= uHoleRadius2;
@@ -512,10 +526,16 @@ float4 main(float3 vColor : TEXCOORD0, float vDist : TEXCOORD1, float2 vUv : TEX
     if (underChunks && vFlat < 0.5) discard;
     float2 deriv = d3d9ScreenDeriv(vUv);
     float lodBase = log2(max(max(deriv.x, deriv.y), 1e-8));
-    // The sea is its average colour (smallest mip); everything else keeps its texels.
-    float4 t = vFlat > 0.5 ? d3d9ArraySample(uTex, vUv, vLayer, 16.0) : d3d9ArraySample(uTex, vUv, vLayer, lodBase - 0.5);
-    if (t.a < 0.1 && vFlat < 0.5) discard;
-    float3 rgb = t.rgb;
+    // The sea is its average colour (smallest mip); everything else keeps its texels, one mip sharper than the hardware picks.
+    float4 t = d3d9ArraySample(uTex, vUv, vLayer, vFlat > 0.5 ? lodBase : lodBase - 1.0);  // (the sea has the chunks' own ripples)
+    // A leaf picture's holes show the shade inside the crown (a far crown has no faces in it, so cutting them out showed the sky).
+    float3 rgb = t.a < 0.1 ? d3d9ArraySample(uTex, vUv, vLayer, 16.0).rgb * 0.55 : t.rgb;
+    {
+        float2 cell = floor((vXZ - uOffset.xz) / max(1.0, uCell) + 0.01) + uGrain;
+        float h = frac(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453);
+        float h2 = frac(sin(dot(cell + float2(3.1, 7.7), float2(39.3468, 11.135))) * 24634.6345);
+        if (vFlat < 0.5) rgb *= 1.0 + ((h - 0.5) * 0.14 + (h2 - 0.5) * 0.07) * saturate((uCell - 1.0) / 3.0);
+    }
     float3 light = tex2D(uLightmap, vLight * (15.0 / 16.0) + float2(0.5 / 16.0, 0.5 / 16.0)).rgb;
     float d = max(0.0, vDist - uFogRange.x);
     float span = max(1.0, uFogRange.y - uFogRange.x);
@@ -528,24 +548,10 @@ float4 main(float3 vColor : TEXCOORD0, float vDist : TEXCOORD1, float2 vUv : TEX
     float3 viewDir = normalize(-vPos);
     if (dot(n, viewDir) < 0.0) n = -n;
     float3 col = rgb * vColor;
-    if (vFlat > 0.5) {
-        float fresnel = pow(clamp(vDist / max(100.0, uFogRange.y), 0.0, 1.0), 3.0) * 0.35;
-        fresnel = lerp(fresnel, pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.35, 0.5);
-        col = lerp(col, uFogColor, fresnel);
-    }
     float3 lit = col * light;
     if (underChunks) lit = float3(0.065, 0.065, 0.065);
-    else if (vFlat > 0.5) {
-        float seaMix = 1.0;
-        if (!atTheEdge && uHoleRadius2 >= 0.0) {
-            float radius = sqrt(max(uHoleRadius2, 0.0));
-            seaMix = clamp((length(chunk + float2(0.5, 0.5)) - radius) / 1.5, 0.0, 1.0);
-        } else if (atTheEdge) {
-            seaMix = 0.5;
-        }
-        lit = lerp(float3(0.065, 0.065, 0.065), lit, seaMix);
-    }
-    return float4(lerp(lit, uFogColor, fog), uTileFade);
+    else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)
+    return float4(lerp(lit, uFogColor, fog), 1.0);
 }
 )HLSL";
 
@@ -643,6 +649,7 @@ constexpr UniformDef kLodUniforms[] = {
     {"uViewProj", 0, kMat4}, {"uOffset", 4, kVec3}, {"uCell", 5, kFloat}, {"uFogColor", 6, kVec3}, {"uFogRange", 7, kVec2},
     {"uEnvFog", 8, kVec2}, {"uHoleOrigin", 9, kVec2}, {"uHoleRadius2", 10, kFloat}, {"uTex", 0, kSampler2DArray}, {"uLightmap", 1, kSampler2D},
     {"uTileFade", 12, kFloat}, {"d3d9Array", 11, kSystemArray},
+    {"uGrain", 13, kVec2},
 };
 constexpr UniformDef kSpriteUniforms[] = {
     {"uViewProj", 0, kMat4}, {"uFogColor", 4, kVec3}, {"uFullbright", 5, kFloat}, {"uFogRange", 6, kVec2}, {"uPicture", 0, kSampler2D},
@@ -849,6 +856,11 @@ sampler2D uTex : register(s0);
 sampler2D uLightmap : register(s1);
 @ARRAY_HELPER@
 float4 main(float3 vColor : TEXCOORD0, float4 vUvLayer : TEXCOORD1, float3 vInfo : TEXCOORD2, float3 vChunk : TEXCOORD3) : COLOR {
+    // (ps_2_0 has no VPOS: the tile fade dithers on a world-space cell hash here.)
+    if (uTileFade < 0.999) {
+        float dither = frac(sin(dot(floor(vChunk.xy * 16.0) * 4.0, float2(12.9898, 78.233))) * 43758.5453);
+        clip(uTileFade < 0.0 ? dither + uTileFade : uTileFade - dither - 0.001);  // (below zero: the pixels its replacement has not taken)
+    }
     float2 chunk = floor(vChunk.xy);
     float outside = dot(chunk, chunk) - uHoleRadius2;
     float flatness = vInfo.z - 0.5;
@@ -859,7 +871,7 @@ float4 main(float3 vColor : TEXCOORD0, float4 vUvLayer : TEXCOORD1, float3 vInfo
     float3 lit = col * tex2D(uLightmap, float2(15.5 / 16.0, 0.5 / 16.0)).rgb;
     float seaMix = outside <= 0.0 ? 0.0 : saturate((outside + chunk.x + chunk.y + 0.5) * vChunk.z);
     lit = lerp(float3(0.065, 0.065, 0.065), lit, flatness > 0.0 ? seaMix : 1.0);
-    return float4(lerp(lit, uFogColor, vInfo.x), uTileFade);
+    return float4(lerp(lit, uFogColor, vInfo.x), 1.0);
 }
 )HLSL";
 

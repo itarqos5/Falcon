@@ -87,9 +87,23 @@ uniform vec3 uFogColor;
 uniform vec2 uFogRange;                // the world's fog: start, end (distance from the camera)
 uniform vec2 uEnvFog;                  // the fog of the medium the eyes are in (water); far away when there is none
 uniform float uCell;                   // the width of a cell in blocks (the same value the vertex shader has): the grain below is one cell at a time
-uniform float uTileFade;
+uniform vec3 uOffset;                  // the tile's corner relative to the camera (as in the vertex shader)
+uniform vec2 uGrain;                   // the tile's corner in its own cells, in the world
+uniform float uTileFade;               // 1: solid; below 1: a newly built tile dissolving in (Bayer-dithered discard, no blending)
 out vec4 frag;
+// 4 x 4 Bayer ordered dither, the same matrix as SeedGen Vulkanite's tile fade: pixels appear stippled as uTileFade rises from 0 to 1.
+float bayer4(vec2 fragCoord) {
+    float x = mod(floor(fragCoord.x), 4.0);
+    float y = mod(floor(fragCoord.y), 4.0);
+    float xl = mod(x, 2.0), xh = floor(x * 0.5);
+    float yl = mod(y, 2.0), yh = floor(y * 0.5);
+    float lo = 2.0 * abs(xl - yl) + yl;
+    float hi = 2.0 * abs(xh - yh) + yh;
+    return (hi * 4.0 + lo + 0.5) / 16.0;
+}
 void main() {
+    // Above zero: that share of the pixels. Below zero: the rest of them, for the coarser tile that the first is replacing.
+    if (uTileFade < 0.0 ? bayer4(gl_FragCoord.xy) < -uTileFade : (uTileFade < 0.999 && bayer4(gl_FragCoord.xy) >= uTileFade)) discard;
     // The chunks are drawn where the LODs are not (see LodRenderer::render): a cell inside the circle of chunks is not drawn, except the sea, which stays there as dark as the sea floor under
     // the chunks' own water: the chunks' water is see-through, and at the edge of the circle the eye looks through it past the last chunk, where nothing else would be behind it.
     vec2 inChunk = (vXZ - uHoleOrigin) * (1.0 / 16.0);
@@ -109,10 +123,20 @@ void main() {
     }
     if (underChunks && vFlat < 0.5) discard;
     // The sea is one average colour (its smallest mip): keeping any of the tiled water texture made long stripes
-    // across the ocean when it was seen from high up. Everything else keeps its texels.
-    vec4 t = vFlat > 0.5 ? textureLod(uTex, vec3(vUv, vLayer), 16.0) : texture(uTex, vec3(vUv, vLayer), -0.5);
-    if (t.a < 0.1 && vFlat < 0.5) discard;  // clean leaf cutout holes; no dark fringe noise
-    vec3 rgb = t.rgb;
+    // across the ocean when it was seen from high up. Everything else keeps its texels, one mip sharper than the hardware
+    // picks (as v1.4.5 did): preserves texture definition on distant terrain.
+    vec4 t = texture(uTex, vec3(vUv, vLayer), vFlat > 0.5 ? 0.0 : -1.0);  // (the sea has the chunks' own ripples)
+    // A leaf picture's holes show the shade inside the crown: a far crown has no faces in it, so cutting them out showed the sky through forests.
+    vec3 rgb = t.a < 0.1 ? textureLod(uTex, vec3(vUv, vLayer), 16.0).rgb * 0.55 : t.rgb;
+    // The grain of the ground, once a cell is wider than a picture: a few per cent of light either way, cell by cell, from the place's own seed (v1.4.5's
+    // noise pass, like Distant Horizons'): the mip maps of a far picture have averaged the grain away, and without this a field of 16-block cells is one
+    // flat sheet of one colour.
+    {
+        vec2 cell = floor((vXZ - uOffset.xz) / max(1.0, uCell) + 0.01) + uGrain;  // (of the world's ground, not the camera's: it stays put as the player moves)
+        float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        float h2 = fract(sin(dot(cell + vec2(3.1, 7.7), vec2(39.3468, 11.135))) * 24634.6345);
+        if (vFlat < 0.5) rgb *= 1.0 + ((h - 0.5) * 0.14 + (h2 - 0.5) * 0.07) * clamp((uCell - 1.0) / 3.0, 0.0, 1.0);  // (a block-sized cell is left as the chunks are)
+    }
     vec3 light = texture(uLightmap, vLight * (15.0 / 16.0) + vec2(0.5 / 16.0)).rgb;  // the chunk's own light map formula, per vertex
     // Distant Horizons style haze: none at all through the near and the middle distance, where the cells are still sharp enough to be looked at, and then a smooth
     // fade over the last part of the range into the sky's own colour, so the horizon dissolves instead of the whole field wearing a milky veil.
@@ -131,26 +155,10 @@ void main() {
     // already in the vertex colour (buildVoxels), the vertex AO is the chunks' own curve, and the light map below is
     // sampled with the vertex's real sky/block light levels, exactly as the chunk fragment shader does.
     vec3 col = rgb * vColor;
-    if (vFlat > 0.5) {
-        float fresnel = pow(clamp(vDist / max(100.0, uFogRange.y), 0.0, 1.0), 3.0) * 0.35;
-        fresnel = mix(fresnel, pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.35, 0.5);
-        col = mix(col, uFogColor, fresnel);
-    }
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);
-    else if (vFlat > 0.5) {
-        // The sea under the chunks is dark (the chunk water lets the floor show through it). Outside the chunks,
-        // ease that dark tone into the LOD sea over a one-and-a-half-chunk ring instead of a hard stripe.
-        float seaMix = 1.0;
-        if (!atTheEdge && uHoleRadius2 >= 0.0) {
-            float radius = sqrt(max(uHoleRadius2, 0.0));
-            seaMix = clamp((length(chunk + vec2(0.5)) - radius) / 1.5, 0.0, 1.0);
-        } else if (atTheEdge) {
-            seaMix = 0.5;
-        }
-        lit = mix(vec3(0.065), lit, seaMix);
-    }
-    frag = vec4(mix(lit, uFogColor, fog), uTileFade);
+    else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)
+    frag = vec4(mix(lit, uFogColor, fog), 1.0);
 }
 )";
 
@@ -568,6 +576,7 @@ LodRenderer::LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> gen
     uHoleOrigin_ = program_.uniform("uHoleOrigin");
     uHoleRadius2_ = program_.uniform("uHoleRadius2");
     uTileFade_ = program_.uniform("uTileFade");
+    uGrain_ = program_.uniform("uGrain");
     uTex_ = program_.uniform("uTex");
     uLightmap_ = program_.uniform("uLightmap");
 
@@ -2142,6 +2151,8 @@ void LodRenderer::upload(Result&& result) {
     tile.fullReal = result.fullReal;
     tile.realColumns = result.realColumns;
     tile.totalColumns = result.totalColumns;
+    // A newly built tile dissolves in over its coarser parent (SeedGen Vulkanite's dither fade); a tile rebuilt in place (a real summary arrived) swaps solid.
+    tile.fadeStartSec = wasUploaded ? -1.0 : nowSec_;
     if (std::getenv("FALCON_LOD_DEBUG_TILES") != nullptr) {
         falcon::log::line("lod tile level %d (%d,%d): %s, %d/%d real columns, stamp %llu\n", result.key.level, result.key.tx, result.key.tz,
                           result.hybrid ? (result.fullReal ? "full-real" : "partial") : "predicted", result.realColumns, result.totalColumns,
@@ -2391,46 +2402,112 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     const Frustum frustum = extractFrustum(viewProj);
 
     std::vector<Draw>& draws = draws_;  // (kept between frames: the draw list is filled without allocating)
+    // SeedGen Vulkanite's tile fade: a tile dissolves in over 400 ms through a 4 x 4 Bayer dither in the fragment shader (a pixel is kept or discarded, no blending).
+    constexpr double kTileFadeSeconds = 0.4;
+    const auto fadeOf = [&](const Tile& tile) -> float {
+        if (tile.fadeStartSec < 0.0) return 1.0f;
+        return static_cast<float>(std::clamp((nowSec_ - tile.fadeStartSec) / kTileFadeSeconds, 0.0, 1.0));
+    };
     // Which tiles stand in for which lives in the store, not in the camera: while the wanted leaves and the store are the
     // same as when the list was made, the list is still right — only the frustum test and the uniforms are per frame
     // (a frame that rebuilt it walked every wanted tile through the map again, 0.2 ms of a 3.5 ms frame).
     if (!drawsValid_ || drawsVersion_ != storeVersion_) {
         draws.clear();
-        // The tiles under `key` that are on the GPU, down to `depth` levels finer (the nearest ones: a tile that is there is not looked under). True if there was any.
-        const auto addFinerTiles = [&](const TileKey& key, int depth, const auto& self) -> bool {
-            if (key.level == 0 || depth == 0) return false;
-            bool any = false;
+        const std::uint64_t previous = listId_++;
+        const auto uploaded = [&](const TileKey& key) -> Tile* {
+            const auto it = tiles_.find(key);
+            return it != tiles_.end() && it->second.state == State::Uploaded ? &it->second : nullptr;
+        };
+        // Every part of the ground is drawn by exactly one tile. Where a wanted tile is not ready, the nearest coarser one that is stays for the whole of its square, until
+        // everything wanted inside it has arrived: the picture that was there holds, then changes at once, never one laid over the other.
+        std::unordered_set<TileKey, TileKeyHash> covers;
+        const auto coveredAbove = [&](TileKey key) {
+            while (key.level < topLevel_) {
+                ++key.level;
+                key.tx >>= 1;
+                key.tz >>= 1;
+                if (covers.contains(key)) return true;
+            }
+            return false;
+        };
+        const auto draw = [&](Tile& tile, const TileKey& key) {
+            if (tile.listId == listId_) return;
+            tile.listId = listId_;
+            touch(tile);
+            draws.push_back({&tile, key, nullptr});
+        };
+        std::vector<TileKey> bare;  // wanted, not ready, and nothing coarser to show
+        for (const Wanted& w : wanted_) {
+            if (uploaded(w.key) != nullptr) continue;
+            TileKey up = w.key;
+            bool found = false;
+            while (!found && up.level < topLevel_) {
+                ++up.level;
+                up.tx >>= 1;
+                up.tz >>= 1;
+                found = uploaded(up) != nullptr;
+            }
+            if (found) covers.insert(up);
+            else bare.push_back(w.key);
+        }
+        // (The tiles under `key` that are on the GPU, down to `depth` levels finer: what a coarser tile being made has to show meanwhile.)
+        const auto addFinerTiles = [&](const TileKey& key, int depth, const auto& self) -> void {
+            if (key.level == 0 || depth == 0) return;
             for (int b = 0; b < 2; ++b) {
                 for (int a = 0; a < 2; ++a) {
                     const TileKey child{key.level - 1, key.tx * 2 + a, key.tz * 2 + b};
-                    const auto it = tiles_.find(child);
-                    if (it != tiles_.end() && it->second.state == State::Uploaded) {
-                        touch(it->second);  // (kept: it is on the screen)
-                        any = true;
-                        if (it->second.drawnFrame != frame_) {  // (a stand-in may serve several leaves: each tile is drawn once)
-                            it->second.drawnFrame = frame_;
-                            draws.push_back({&it->second, child, 0.0f});
-                        }
-                    } else if (self(child, depth - 1, self)) {
-                        any = true;
+                    if (Tile* tile = uploaded(child)) {
+                        if (!coveredAbove(child)) draw(*tile, child);
+                    } else {
+                        self(child, depth - 1, self);
                     }
                 }
             }
-            return any;
         };
+        for (const TileKey& key : bare) {
+            if (!coveredAbove(key)) addFinerTiles(key, 3, addFinerTiles);
+        }
+        for (const TileKey& key : covers) {
+            if (!coveredAbove(key)) draw(*uploaded(key), key);
+        }
         for (const Wanted& w : wanted_) {
-            const auto it = tiles_.find(w.key);
-            if (it == tiles_.end() || it->second.state != State::Uploaded) {
-                // Keep any already uploaded finer children while this exact leaf is rebuilt. Never
-                // draw a coarser parent over a finer child: each visible region has one owner.
-                addFinerTiles(w.key, 3, addFinerTiles);
+            Tile* tile = uploaded(w.key);
+            if (tile == nullptr || coveredAbove(w.key)) continue;
+            const bool fresh = tile->listId != previous && tile->listId != listId_;
+            draw(*tile, w.key);
+            if (fresh) {
+                // It takes over from a coarser tile that was on the screen: all that do start now, together.
+                TileKey up = w.key;
+                tile->replacing = false;
+                while (up.level < topLevel_) {
+                    ++up.level;
+                    up.tx >>= 1;
+                    up.tz >>= 1;
+                    Tile* coarse = uploaded(up);
+                    if (coarse != nullptr && coarse->listId == previous) {
+                        tile->replacing = true;
+                        tile->fadeFrom = up;
+                        tile->fadeStartSec = nowSec_;
+                        break;
+                    }
+                }
+            }
+        }
+        // The coarser tiles still dissolving out (each once: `drawnFrame`).
+        const std::size_t solid = draws.size();
+        for (std::size_t i = 0; i < solid; ++i) {
+            Tile* tile = draws[i].tile;
+            if (!tile->replacing) continue;
+            Tile* coarse = fadeOf(*tile) < 1.0f ? uploaded(tile->fadeFrom) : nullptr;
+            if (coarse == nullptr || coarse->listId == listId_) {
+                tile->replacing = false;
                 continue;
             }
-            Tile* tile = &it->second;
-            if (tile->drawnFrame == frame_) continue;
-            tile->drawnFrame = frame_;
-            touch(*tile);
-            draws.push_back({tile, w.key, 0.0f});
+            if (coarse->drawnFrame == frame_) continue;
+            coarse->drawnFrame = frame_;
+            coarse->listId = listId_;  // (still on the screen: a list made during the fade finds it)
+            touch(*coarse);
+            draws.push_back({coarse, tile->fadeFrom, tile});
         }
         std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) { return a.tile->buffer < b.tile->buffer; });
         drawsValid_ = true;
@@ -2459,15 +2536,16 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     gl::BindVertexArray(vao_);
     int bound = -1;
     int levelsSeen = 0;
+    float currentFade = 1.0f;
     gl::Uniform1f(uTileFade_, 1.0f);
-    const auto drawOne = [&](const Draw& d) {
+    const auto drawOne = [&](const Draw& d, float fade) {
         // (Also the finer tiles that stand in for a leaf this frame, which are not in the wanted list: they are on the
         // screen, so they must not be let go while the list is only rebuilt when something changes.)
         touch(*d.tile);
         const float size = static_cast<float>(tileSize(d.key.level));
         const double ox = static_cast<double>(d.key.tx) * static_cast<double>(size), oz = static_cast<double>(d.key.tz) * static_cast<double>(size);
         const float rx = static_cast<float>(ox - camX), rz = static_cast<float>(oz - camZ);
-        const float ry = static_cast<float>(-camY) - d.bias;
+        const float ry = static_cast<float>(-camY);
         if (!frustum.mayContain({rx, d.tile->minY + ry, rz}, {rx + size, d.tile->maxY + ry, rz + size})) return;
         if (d.tile->buffer != bound) {
             bound = d.tile->buffer;
@@ -2478,6 +2556,11 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         }
         gl::Uniform3f(uOffset_, rx, ry, rz);
         gl::Uniform1f(uCell_, static_cast<float>(cellOf(d.key.level)));
+        const auto grain = [](int t) { return static_cast<float>((static_cast<std::int64_t>(t) * 32) & 4095); };  // (32 cells a tile)
+        gl::Uniform2f(uGrain_, grain(d.key.tx), grain(d.key.tz));
+        if (fade != currentFade) {
+            currentFade = fade;
+            gl::Uniform1f(uTileFade_, fade);
         }
         // A wall is seen only from the side it looks to: a north wall from further north (-z) than it stands, and every wall of this tile stands between its edges.
         // So a tile wholly to one side of the camera needs one of the two ways along that axis, not both. (kFaceTop, North, South, West, East.)
@@ -2526,9 +2609,14 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         }
         levelsSeen |= 1 << d.key.level;
     };
-    // Every draw is an authoritative tile. Parent underlays and alpha fades are
-    // intentionally absent so adjacent levels cannot z-fight during replacement.
-    for (const Draw& d : draws) drawOne(d);
+    for (const Draw& d : draws) {
+        if (d.partner == nullptr) {
+            drawOne(d, fadeOf(*d.tile));
+        } else if (const float in = fadeOf(*d.partner); in < 1.0f) {
+            drawOne(d, -std::max(in, 0.001f));
+        }
+    }
+    if (currentFade != 1.0f) gl::Uniform1f(uTileFade_, 1.0f);
     for (int l = 0; l < 31; ++l) stats_.levels += (levelsSeen >> l) & 1;
     gl::BindVertexArray(0);
     stats_.drawMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawStarted).count();

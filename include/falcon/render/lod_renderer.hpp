@@ -244,7 +244,7 @@ private:
     struct Draw {
         Tile* tile;
         TileKey key;
-        float bias;
+        Tile* partner = nullptr;  // set: this is a coarser tile dissolving out, pixel for pixel as `partner` dissolves in over it
     };
     struct Result {
         std::array<std::uint32_t, 5> faces{};
@@ -324,6 +324,7 @@ private:
     ShaderProgram program_;
     gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1, uTex_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1,
               uTileFade_ = -1;
+    int uGrain_ = -1;
     gl::GLuint vao_ = 0, indexBuffer_ = 0;
     // The vertices of every tile sit in a few big buffers (a buffer for each tile would be thousands of allocations).
     static constexpr std::uint32_t kVerticesPerBuffer = 1u << 20;
