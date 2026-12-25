@@ -601,8 +601,6 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
                 case 6: band.r = band.g = band.b = 255; break;               // cherry
                 default: break;
             }
-        } else if (has(bandName, "grass_block") || has(bandName, "mycelium")) {
-            band.r = look.r, band.g = look.g, band.b = look.b;
         } else if (has(bandName, "water") || has(bandName, "lava") || has(bandName, "ice")) {
             band.r = out.r, band.g = out.g, band.b = out.b;  // the fluid's own colour (the sea's depth gradient, the lava's orange)
         }
