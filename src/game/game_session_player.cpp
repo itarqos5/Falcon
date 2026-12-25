@@ -88,6 +88,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
     // The game's own catch-up limit, on a server too: see kMaxTicksPerFrame (the server resets its one-position-a-tick count on
     // client_tick_end, which goes out after every tick here).
     for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
+        if (remote_) remote_->releaseActions();  // (what the clicks and keys since the last tick sent: before this tick's movement)
         playerAgeTicks_ += 1.0;
         for (int slot = 0; slot < inventory_.size(); ++slot) {
             ItemStack& stack = inventory_.item(slot);

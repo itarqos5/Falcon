@@ -58,6 +58,20 @@ struct DeferredLoads {
 
 namespace {
 
+// What is sent to the server while one of these is alive waits for the next tick (MultiplayerClient::holdActions).
+struct HeldSends {
+    net::MultiplayerClient* client;
+    explicit HeldSends(net::MultiplayerClient* c) : client(c) {
+        if (client) client->holdActions(true);
+    }
+    ~HeldSends() {
+        if (client) client->holdActions(false);
+    }
+    HeldSends(const HeldSends&) = delete;
+    HeldSends& operator=(const HeldSends&) = delete;
+};
+
+
 // The block registry, read from the game's data on first use and then shared by every world this run opens.
 std::shared_ptr<const BlockRegistry> loadRegistry(const ScreenServices& services, const ResourceManager& resources) {
     std::shared_ptr<const BlockRegistry> registry = currentBlockRegistry();
@@ -1357,7 +1371,12 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     // attack and a block placement are sent) and only then ticks the world, whose player tick ends with the movement packet. That order
     // is on the wire for a server to read, and Grim's Post check flags a digging/use/attack packet that follows the movement of the same
     // tick (the lab's place_break row got "Post (x20) player digging" from exactly that): the vanilla client never sends one.
-    if (active || keepTicking) interact(dt, active);
+    // On a server the clicks of a frame without a tick are held until the next one, so that they leave just before its movement as the game's do (and after the
+    // answers to the server's pings, which go out as packets are read): sent at once they sat between two ticks, and Grim flagged the swing ("Post punch").
+    if (active || keepTicking) {
+        const HeldSends held(remote_.get());
+        interact(dt, active);
+    }
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
     if (active || keepTicking) tickPlayer(frameSeconds, active);  // (a pinned camera, for screenshots, freezes the player, not the world)
     if (active || keepTicking) tickHud(frameSeconds);
@@ -1422,6 +1441,7 @@ void GameSession::onKey(int key, int mods) {
 // an item, the perspective, and the swap with the offhand. A mouse button reaches the same actions through here, which is how a side button put on a hotbar
 // slot selects it.
 void GameSession::actionPress(const KeyId& id, int mods) {
+    const HeldSends held(remote_.get());  // (a key's packets leave with the next tick: see update)
     for (int slot = 0; slot < 9; ++slot) {
         if (info_.gameType != 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {
             inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
@@ -1542,6 +1562,7 @@ void GameSession::pickBlock(Block block) {
         case PickAction::Kind::Add: inventory_.addAndPick(ItemStack(item, 1)); break;
         case PickAction::Kind::None: break;
     }
+    const HeldSends held(remote_.get());
     syncHeldSlot();
 }
 
@@ -1617,6 +1638,7 @@ void GameSession::onScroll(double dy) {
     if (whole == 0) return;
     scrollAccumulator_ -= whole;
     inventory_.setSelected(inventory_.selected - (whole > 0 ? 1 : -1));
+    const HeldSends held(remote_.get());
     syncHeldSlot();
 }
 
