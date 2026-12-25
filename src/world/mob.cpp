@@ -1543,6 +1543,30 @@ struct MobBrain {
 };
 
 // ---------------------------------------------------------------------------------------------------------------
+void Mobs::addEffect(int id, const std::string& effect, int duration, int amplifier, float scale) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead() || m->species == nullptr) return;
+    const std::string_view name = m->species->id;
+    const bool undead = name.find("zombie") != std::string_view::npos || name.find("skeleton") != std::string_view::npos || name.find("zombified") != std::string_view::npos ||
+                        name == "husk" || name == "drowned" || name == "stray" || name == "bogged" || name == "phantom" || name == "wither" || name == "zoglin";
+    if (effect == "instant_health" || effect == "instant_damage") {  // HealOrHarmMobEffect
+        const bool heals = (effect == "instant_health") != undead;
+        if (heals) {
+            m->health = std::min(m->healthValue(), m->health + static_cast<float>(4 << amplifier) * scale);
+        } else {
+            hurt(id, static_cast<float>(6 << amplifier) * scale, m->x, m->z, 0.0f, true, true);
+        }
+        return;
+    }
+    if (duration <= 0 || (undead && (effect == "poison" || effect == "regeneration"))) return;
+    for (Mob::Effect& e : m->effects) {
+        if (e.id != effect) continue;
+        if (amplifier > e.amplifier || (amplifier == e.amplifier && duration > e.duration)) e = {effect, duration, amplifier};
+        return;
+    }
+    m->effects.push_back({effect, duration, amplifier});
+}
+
 // One tick of one mob
 
 void Mobs::tickMob(Mob& m, const MobTick& in) {
@@ -1554,6 +1578,17 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     ++m.age;
     if (m.hurtTime > 0) --m.hurtTime;
     if (m.invulnerable > 0) --m.invulnerable;
+    if (!m.effects.empty() && !m.dead()) {
+        for (std::size_t i = 0; i < m.effects.size(); ++i) {
+            const Mob::Effect e = m.effects[i];
+            const int shift = std::min(e.amplifier, 4);
+            if (e.id == "regeneration" && m.age % std::max(1, 50 >> shift) == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
+            if (e.id == "poison" && m.age % std::max(1, 25 >> shift) == 0 && m.health > 1.0f) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
+            if (e.id == "wither" && m.age % std::max(1, 40 >> shift) == 0) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
+        }
+        for (Mob::Effect& e : m.effects) --e.duration;
+        std::erase_if(m.effects, [](const Mob::Effect& e) { return e.duration <= 0; });
+    }
     const MobSpecies& sp = *m.species;
     const bool flies = (sp.traits & kMobFlies) != 0;
     if ((sp.traits & kMobCrystal) != 0) return;  // (an end crystal hangs where it is until something hurts it)

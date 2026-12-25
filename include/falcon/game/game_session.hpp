@@ -907,6 +907,7 @@ private:
     };
     std::vector<LocalPotion> potions_;  // (not saved with the world: a bottle in the air is the moment's, like the bobber)
     void tickPotions();  // one game tick of every bottle in the air: its flight, and what it breaks on
+    void splashMobs(const PotionContents& contents, double x, double y, double z);
     void splashPotion(const LocalPotion& potion);  // ThrownPotion.splash: what it gives whoever stood within four blocks
     // ThrowableItemProjectile.onHit for the four things that are not bottles: the snowball and the egg (three points against a blaze or
     // the ender dragon and nothing else), the ender pearl (it takes the thrower after it) and the wind charge (a burst that pushes

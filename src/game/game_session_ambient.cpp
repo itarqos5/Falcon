@@ -2,6 +2,7 @@
 // methods, Entity's sprint and splash particles, and the level events that are only particles. 26.3 client.
 
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,6 +82,13 @@ void GameSession::tickAmbientParticles() {
         }
     }
     tickCampfireSmoke(px, py, pz);
+    if (!remote_ && mobSim_ != nullptr) {
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.effects.empty() || m.dead()) continue;
+            const Mob::Effect& e = m.effects[static_cast<std::size_t>(randomInt(static_cast<int>(m.effects.size())))];
+            effectSwirl(m.x, m.y, m.z, m.width, m.height, static_cast<std::uint32_t>(mobEffectColor(e.id)), false, false);
+        }
+    }
     if (remote_) {
         for (const auto& [id, who] : remote_->players()) {
             if (who.effectColours.empty()) continue;

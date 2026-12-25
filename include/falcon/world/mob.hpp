@@ -143,6 +143,11 @@ struct Mob {
     double fallDistance = 0.0;
     int age = 0;
     int hurtTime = 0, invulnerable = 0, deathTime = 0;
+    struct Effect {
+        std::string id;
+        int duration = 0, amplifier = 0;
+    };
+    std::vector<Effect> effects;  // status effects from a potion (not saved)
     float lastHurt = 0.0f;
     float limbSpeed = 0.0f, limbPos = 0.0f, limbSpeedO = 0.0f, limbPosO = 0.0f;  // The walk animation
     bool persistent = false;  // never despawns (a /summoned mob, a mob that was named)
@@ -212,7 +217,14 @@ struct Mob {
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
-    [[nodiscard]] float speedValue() const { return baseSpeed > 0.0f ? baseSpeed : species->speed; }
+    [[nodiscard]] float speedValue() const {
+        float speed = baseSpeed > 0.0f ? baseSpeed : species->speed;
+        for (const Effect& e : effects) {  // MobEffects.SPEED and SLOWNESS: +20% and -15% a level
+            if (e.id == "speed") speed *= 1.0f + 0.2f * static_cast<float>(e.amplifier + 1);
+            if (e.id == "slowness") speed *= std::max(0.0f, 1.0f - 0.15f * static_cast<float>(e.amplifier + 1));
+        }
+        return speed;
+    }
     [[nodiscard]] float healthValue() const { return baseHealth > 0.0f ? baseHealth : species->health; }
     [[nodiscard]] Aabb box() const {
         const double h = static_cast<double>(width) / 2.0;
@@ -311,6 +323,8 @@ public:
     // LivingEntity.knockback on its own: a push of this strength away from the direction (towardX, towardZ) (the blow of a sprinting player pushes a second time, along where they look).
     void push(int id, float strength, double towardX, double towardZ);
     [[nodiscard]] Mob* find(int id);
+    // LivingEntity.addEffect, for what a potion gives: instant health and damage happen at once (the other way round for the undead).
+    void addEffect(int id, const std::string& effect, int duration, int amplifier, float scale = 1.0f);
     [[nodiscard]] int count(MobKind kind) const;
     // /kill and /gamemode peaceful: removes the mobs the test selects, returning how many.
     int remove(const std::function<bool(const Mob&)>& which);

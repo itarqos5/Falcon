@@ -260,6 +260,20 @@ void GameSession::tickPotions() {
     }
 }
 
+// The creatures within four blocks of a splash, each by how close it stood.
+void GameSession::splashMobs(const PotionContents& contents, double x, double y, double z) {
+    if (mobSim_ == nullptr || contents.effects.empty()) return;
+    std::vector<std::pair<int, double>> near;  // (the ids first: a potion of harming takes some out of the list)
+    for (const Mob& m : mobSim_->mobs()) {
+        const double dx = m.x - x, dy = m.y + static_cast<double>(m.height) / 2.0 - y, dz = m.z - z;
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!m.dead() && distance < kSplashRadius) near.emplace_back(m.id, distance);
+    }
+    for (const auto& [id, distance] : near) {
+        for (const MobEffectSpec& spec : contents.effects) mobSim_->addEffect(id, spec.id, splashDuration(spec.duration, distance), spec.amplifier, splashScale(distance));
+    }
+}
+
 // ThrownPotion.splash: the bottle breaks, and every body in the box four blocks either way and two up and down gets its effects, each
 // times how close it stood. Falcon's mobs have no effects of their own (world/mob.hpp), so the player is the body here.
 void GameSession::splashPotion(const LocalPotion& potion) {
@@ -268,7 +282,9 @@ void GameSession::splashPotion(const LocalPotion& potion) {
     const std::string& effects = potion.contents.type;
     potionBurst(potion.x, potion.y, potion.z, potion.contents.isEmpty() ? 0x385DC6u : potion.contents.color,
                 effects.find("healing") != std::string::npos || effects.find("harming") != std::string::npos);
-    if (remote_ || dead_) return;
+    if (remote_) return;
+    splashMobs(potion.contents, potion.x, potion.y, potion.z);
+    if (dead_) return;
     const double dx = player_.x - potion.x, dy = player_.y + 0.9 - potion.y, dz = player_.z - potion.z;
     if (std::abs(dx) >= kSplashRadius || std::abs(dz) >= kSplashRadius || std::abs(dy) >= kSplashRadius + 1.0) return;
     const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
