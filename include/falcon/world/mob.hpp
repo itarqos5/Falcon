@@ -253,6 +253,8 @@ struct MobsHost {
     // The experience a death or a birth pays, dropped at (x, y, z) as orbs the player has to walk into (ExperienceOrb.award), not paid
     // straight into the bar.
     std::function<void(int points, double x, double y, double z)> addExperience;
+    // A particle a creature puts out (Level.addParticle): hearts, smoke, the puff of a death.
+    std::function<void(const char* name, double x, double y, double z, double vx, double vy, double vz)> particle;
     std::function<void(int ticks)> burnPlayer;
     std::function<int(int x, int z)> surfaceY;                                  // the highest block of a column that is not air
     std::function<void(int x, int y, int z, int& sky, int& block)> light;      // the light stored at a cell (the sky light as it is by day)
@@ -329,6 +331,7 @@ public:
     Fed feed(int id);
     // TamableAnimal.tame, with the species' own chance (the caller has already used up the bone, the cod or the seeds). True when it worked.
     bool tame(int id);
+    void emitAround(const Mob& m, const char* name, int count);
     // TamableAnimal.setOrderedToSit: a tamed animal sits down where it is, or gets up and comes along.
     void setSitting(int id, bool sitting);
     // Sheep.shear: how many wool items it gives up (0 when it has none, or is a lamb), and it is left shorn.

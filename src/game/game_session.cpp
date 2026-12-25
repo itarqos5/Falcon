@@ -561,6 +561,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             // (a death or a birth drops its experience where it happened: the game rule mob_drops is about the items, and the experience
             // is dropped even when it is off)
             mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
+            mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) { particles_.spawnNamed(name, x, y, z, vx, vy, vz); };
             mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
             mobHost.surfaceY = [this](int x, int z) { return renderer_.surfaceHeight(x, z); };
             mobHost.light = [this](int x, int y, int z, int& sky, int& block) { renderer_.lightAt(x, y, z, sky, block); };

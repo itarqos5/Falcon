@@ -661,18 +661,33 @@ Mobs::Fed Mobs::feed(int id) {
     }
     if (!animalCanFallInLove(m->growingAge, m->love)) return Fed::Nothing;
     m->love = kAnimalLoveTicks;
+    emitAround(*m, "heart", 7);  // (Animal.setInLove: entity event 18)
     falcon::log::line("animal: %s #%d is in love\n", m->species->id, m->id);
     return Fed::InLove;
 }
 
 // TamableAnimal.tame, with the chance of the species (Wolf, Cat and Ocelot one in three, Parrot one in ten, the ridden horse family one in three). The
 // caller rolls nothing: the attempt has already cost it the bone, the cod or the seeds, as the game does.
+// Particles about a creature's body: getRandomX(1), getRandomY() + 0.5 and getRandomZ(1), drifting a little.
+void Mobs::emitAround(const Mob& m, const char* name, int count) {
+    if (!host_.particle) return;
+    for (int i = 0; i < count; ++i) {
+        const double w = static_cast<double>(m.width), h = static_cast<double>(m.height);
+        const double x = m.x + (randomInt(2001) / 1000.0 - 1.0) * w, y = m.y + randomInt(1001) / 1000.0 * h + 0.5, z = m.z + (randomInt(2001) / 1000.0 - 1.0) * w;
+        host_.particle(name, x, y, z, (randomInt(2001) - 1000) * 0.00002, (randomInt(2001) - 1000) * 0.00002, (randomInt(2001) - 1000) * 0.00002);
+    }
+}
+
 bool Mobs::tame(int id) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || m->tamed) return false;
     const AnimalRule* rule = animalRule(m->species->id);
     if (rule == nullptr || rule->tameOneIn <= 0) return false;
-    if (randomInt(rule->tameOneIn) != 0) return false;  // (the game's smoke instead of hearts)
+    if (randomInt(rule->tameOneIn) != 0) {  // TamableAnimal.spawnTamingParticles: smoke for a try that failed, hearts for one that did not
+        emitAround(*m, "smoke", 7);
+        return false;
+    }
+    emitAround(*m, "heart", 7);
     m->tamed = true;
     m->sitting = false;
     m->collarColor = std::string_view(m->species->id) == "wolf" ? kWolfCollarRed : kSheepWoolWhite;  // (a wolf's collar is red, a cat's white)
@@ -1551,7 +1566,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (m.growingAge == 0) applyAgeSize(m);
     }
     if (m.growingAge != 0) m.love = 0;  // (Animal.aiStep: hearts are only for a grown animal that is not in a cooldown)
-    if (m.love > 0) --m.love;           // (the hearts of the game are particles Falcon does not draw: the clock is what matters)
+    if (m.love > 0 && --m.love % 10 == 0) emitAround(m, "heart", 1);  // (Animal.aiStep)
 
     if ((sp.traits & kMobDragon) != 0) {  // EnderDragon.tick: the wing beat (flapTime) is eased from oFlapTime each frame; a perched dragon beats slowly
         m.oFlapTime = m.flapTime;
@@ -1579,6 +1594,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.y += 0.1;
         } else {
             ++m.deathTime;
+            if (m.deathTime == 20) emitAround(m, "poof", 20);  // (LivingEntity.makePoofParticles, as the body goes)
         }
         m.moveSpeed = 0.0f;
     } else {
