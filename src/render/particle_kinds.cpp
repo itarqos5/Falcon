@@ -282,6 +282,26 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "spore_blossom_air") {  // SuspendedParticle.SporeBlossomAirProvider
+        scatterVelocity(0.0, -0.8, 0.0, p.vx, p.vy, p.vz);
+        p.y = p.py = p.y - 0.125;
+        p.size *= r() * 0.6f + 0.6f;
+        p.lifetime = static_cast<double>(500 + randomInt(501));
+        p.gameGravity = 0.01f;
+        p.drag = 1.0f;
+        p.collide = false;
+        p.color = {0.32f, 0.5f, 0.22f};
+        randomFrame();
+        return true;
+    }
+    if (name == "falling_spore_blossom") {
+        p.size *= 0.75f;
+        p.lifetime = lifeOf(64.0);
+        p.gameGravity = 0.005f;
+        p.color = {0.32f, 0.5f, 0.22f};
+        p.vx = p.vy = p.vz = 0.0;
+        return true;
+    }
     return false;
 }
 

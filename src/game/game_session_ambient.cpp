@@ -17,7 +17,7 @@ constexpr double kHalfTurn = 3.14159265358979323846;
 enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
-    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater,
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -50,6 +50,7 @@ Ambient ambientOf(const std::string& n) {
     if (n == "lava") return kLava;
     if (n == "redstone_wire") return kRedstoneWire;
     if (n == "water") return kWater;
+    if (n == "spore_blossom") return kSporeBlossom;
     return kNone;
 }
 
@@ -274,6 +275,13 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             }
             break;
         }
+        case kSporeBlossom:  // SporeBlossomBlock.animateTick: drops under the flower, spores through the air below it
+            put("falling_spore_blossom", x + r(), y + 0.7, z + r());
+            for (int i = 0; i < 14; ++i) {
+                const int ax = x + randomInt(21) - 10, ay = y - randomInt(10), az = z + randomInt(21) - 10;
+                if (!registry_->state(renderer_.level().block(ax, ay, az)).has(kStateOpaqueCube)) put("spore_blossom_air", ax + r(), ay + r(), az + r());
+            }
+            break;
         default: break;
     }
 }
