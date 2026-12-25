@@ -643,7 +643,7 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     arenaCapacity_ = 2u * 1024u * 1024u;
     gl::GenBuffers(1, &arenaBuffer_);
     gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     gl::GenVertexArrays(1, &arenaVao_);
     setupArenaVao();
 
@@ -861,7 +861,7 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
     gl::GLuint packed = 0;
     gl::GenBuffers(1, &packed);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, packed);
-    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     arenaCapacity_ = newCapacity;
     std::vector<std::uint32_t> oldBase;
     oldBase.reserve(live.size());
@@ -880,7 +880,7 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
         gl::GLuint packedId = 0;
         gl::GenBuffers(1, &packedId);
         gl::BindBuffer(gl::COPY_WRITE_BUFFER, packedId);
-        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
+        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
         gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
         std::uint32_t idAt = 0;
         for (std::size_t i = 0; i < live.size(); ++i) {
@@ -923,7 +923,7 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
     gl::GLuint bigger = 0;
     gl::GenBuffers(1, &bigger);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, bigger);
-    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
     gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(MeshVertex)));
     gl::DeleteBuffers(1, &arenaBuffer_);
@@ -933,7 +933,7 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
         gl::GLuint biggerId = 0;
         gl::GenBuffers(1, &biggerId);
         gl::BindBuffer(gl::COPY_WRITE_BUFFER, biggerId);
-        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
+        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
         gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
         gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(std::uint16_t)));
         gl::DeleteBuffers(1, &idArenaBuffer_);
@@ -1405,7 +1405,7 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
         if (idArenaBuffer_ == 0) {
             gl::GenBuffers(1, &idArenaBuffer_);
             gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);
-            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
             setupArenaVao();
         }
         gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);

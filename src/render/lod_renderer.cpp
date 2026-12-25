@@ -2062,7 +2062,7 @@ bool LodRenderer::allocate(std::uint32_t count, int& buffer, std::uint32_t& firs
     Buffer b;
     gl::GenBuffers(1, &b.id);
     gl::BindBuffer(gl::ARRAY_BUFFER, b.id);
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(static_cast<std::size_t>(kVerticesPerBuffer) * sizeof(Vertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(static_cast<std::size_t>(kVerticesPerBuffer) * sizeof(Vertex)), nullptr, gl::STATIC_DRAW);  // (written once a tile, read every frame: it belongs in the graphics card's own memory, not fetched across the bus)
     b.free[count] = kVerticesPerBuffer - count;
     if (kVerticesPerBuffer == count) b.free.clear();
     buffers_.push_back(std::move(b));

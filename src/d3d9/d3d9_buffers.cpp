@@ -199,7 +199,7 @@ void BufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) 
     GlBuffer* b = bound(target);
     if (b == nullptr) return;
     // STREAM_DRAW buffers are refilled every frame: the D3D9 vertex buffer is kept (when it is large enough) instead of being released here and created again at
-    // the next draw. DYNAMIC_DRAW is not treated so: that is the mesh arena, which is written a part at a time while queued draws read it, and stays managed.
+    // the next draw. DYNAMIC_DRAW and STATIC_DRAW are not treated so: the latter is the mesh arena, which is written a part at a time while queued draws read it, and stays managed.
     const bool streaming = usage == 0x88E0 && target != gl::ELEMENT_ARRAY_BUFFER;
     if (streaming && b->streaming && b->ib == nullptr && size > 0) {
         b->indexRanges.clear();
@@ -212,9 +212,9 @@ void BufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) 
     if (size <= 0) return;
     b->discard = true;
     if (data == nullptr) {
-        // DYNAMIC_DRAW vertex buffers (the mesh arena, the LOD buffers) are filled from the front: only reserve, so that the unused room is neither
+        // DYNAMIC_DRAW and STATIC_DRAW vertex buffers (the mesh arena, the LOD buffers) are filled from the front: only reserve, so that the unused room is neither
         // cleared (hundreds of MB at once when the arena grows) nor copied into the D3D9 buffer.
-        if (usage == 0x88E8 && target != gl::ELEMENT_ARRAY_BUFFER) b->shadow.reserve(static_cast<std::size_t>(size));
+        if ((usage == 0x88E8 || usage == 0x88E4) && target != gl::ELEMENT_ARRAY_BUFFER) b->shadow.reserve(static_cast<std::size_t>(size));
         else b->shadow.assign(static_cast<std::size_t>(size), 0);
         return;
     }
