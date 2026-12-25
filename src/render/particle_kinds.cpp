@@ -414,6 +414,18 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "explosion" || name == "sweep_attack") {  // HugeExplosionParticle and AttackSweepParticle: still, grey, full bright
+        const bool sweep = name == "sweep_attack";
+        const float grey = r() * 0.6f + 0.4f;
+        p.color = {grey, grey, grey};
+        p.size = (sweep ? 1.0f : 2.0f) * (1.0f - static_cast<float>(xs) * 0.5f);
+        p.lifetime = sweep ? 4.0 : static_cast<double>(6 + randomInt(4));
+        p.vx = p.vy = p.vz = 0.0;
+        p.collide = false;
+        p.fullBright = true;
+        p.lifeFrames = true;
+        return true;
+    }
     return false;
 }
 

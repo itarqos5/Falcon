@@ -381,6 +381,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 // the mods are told here, from the client, as the game tells its own listeners.
                 host.exploded = [this](double x, double y, double z, float power, int blocks) {
                     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->exploded(x, y, z, power, blocks);
+                    explosionParticles(x, y, z, power);
                     // A bang is a vibration of the loudest frequency: a sculk sensor eight blocks off hears it.
                     if (redstone_) {
                         redstone_->vibrate(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)),

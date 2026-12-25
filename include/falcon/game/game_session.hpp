@@ -523,6 +523,14 @@ private:
     std::vector<PotionCloud> clouds_;
     void tickPotionClouds();
     void biomeParticle(int x, int y, int z);
+    // HugeExplosionSeedParticle: the big bangs still going off.
+    struct Blast {
+        double x = 0, y = 0, z = 0;
+        int age = 0;
+    };
+    std::vector<Blast> blasts_;
+    void explosionParticles(double x, double y, double z, float power);
+    void tickBlasts();
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();

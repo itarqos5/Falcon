@@ -86,6 +86,7 @@ void GameSession::tickAmbientParticles() {
         }
     }
     tickCampfireSmoke(px, py, pz);
+    tickBlasts();
     if (!remote_ && mobSim_ != nullptr) {
         for (const Mob& m : mobSim_->mobs()) {
             if (m.effects.empty() || m.dead()) continue;
@@ -534,6 +535,26 @@ void GameSession::biomeParticle(int x, int y, int z) {
     if (name.ends_with("basalt_deltas")) particle = "white_ash", chance = 0.118093334f;
     if (particle == nullptr || randomFloat() > chance || registry_->state(renderer_.level().block(x, y, z)).has(kStateOpaqueCube)) return;
     particles_.spawnNamed(particle, x + randomFloat(), y + randomFloat(), z + randomFloat(), 0.0, 0.0, 0.0);
+}
+
+// ServerLevel.explode: a small bang is one puff, a big one a seed that throws six a tick about itself for eight ticks.
+void GameSession::explosionParticles(double x, double y, double z, float power) {
+    if (power < 2.0f) {
+        particles_.spawnNamed("explosion", x, y, z, 1.0, 0.0, 0.0);
+    } else {
+        blasts_.push_back({x, y, z, 0});
+    }
+}
+
+void GameSession::tickBlasts() {
+    for (Blast& blast : blasts_) {
+        for (int i = 0; i < 6; ++i) {
+            particles_.spawnNamed("explosion", blast.x + (randomFloat() - randomFloat()) * 4.0, blast.y + (randomFloat() - randomFloat()) * 4.0,
+                                  blast.z + (randomFloat() - randomFloat()) * 4.0, blast.age / 8.0, 0.0, 0.0);
+        }
+        ++blast.age;
+    }
+    std::erase_if(blasts_, [](const Blast& b) { return b.age >= 8; });
 }
 
 }  // namespace falcon
