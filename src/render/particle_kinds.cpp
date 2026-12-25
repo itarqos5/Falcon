@@ -368,6 +368,20 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         }
         return true;
     }
+    if (name == "happy_villager" || name == "mycelium" || name == "composter") {  // SuspendedTownParticle
+        scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+        p.vx *= static_cast<double>(0.02f);
+        p.vy *= static_cast<double>(0.02f);
+        p.vz *= static_cast<double>(0.02f);
+        const float grey = name == "mycelium" ? r() * 0.1f + 0.2f : 1.0f;
+        p.color = {grey, grey, grey};
+        p.size *= r() * 0.6f + 0.5f;
+        p.lifetime = lifeOf(20.0);
+        p.drag = 0.99f;
+        p.collide = false;
+        randomFrame();
+        return true;
+    }
     return false;
 }
 

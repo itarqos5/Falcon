@@ -221,7 +221,7 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             }
             break;
         case kMycelium:
-            if (randomInt(10) == 0) particles_.spawnTinted("dust", x + r(), y + 1.1, z + r(), 0.0, 0.0, 0.0, {0.45f, 0.42f, 0.47f});
+            if (randomInt(10) == 0) put("mycelium", x + r(), y + 1.1, z + r());
             break;
         case kLeaves:
         case kCherryLeaves:

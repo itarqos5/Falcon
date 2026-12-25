@@ -126,6 +126,7 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             // BoneMealItem.applyBonemeal on the block in front; one piece of bone meal is used up when something grew (the plan
             // already said it would, so a "no" here only happens if the block changed in between).
             if (physics_ != nullptr && physics_->boneMeal(plan.cell[0], plan.cell[1], plan.cell[2])) {
+                growthParticles(plan.cell[0], plan.cell[1], plan.cell[2], 15);
                 playWorldSound("item.bone_meal.use", SoundSource::Blocks, 1.0f, 1.0f, &at);
             } else {
                 throwOut();

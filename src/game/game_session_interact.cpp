@@ -181,6 +181,13 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         sound("block.candle.extinguish");
         return true;
     }
+    // BoneMealItem.useOn: the same growth a dispenser gets, from the hand.
+    if (item == "bone_meal" && physics_ != nullptr && physics_->boneMeal(x, y, z)) {
+        growthParticles(x, y, z, 15);
+        sound("item.bone_meal.use");
+        useUpOne(stack);
+        return true;
+    }
     return false;
 }
 
@@ -193,6 +200,18 @@ void GameSession::sparkleFaces(const char* particle, int x, int y, int z) {
             at[axis] = (axis == 0 ? x : axis == 1 ? y : z) + 0.5 + 0.55 * side;
             particles_.spawnNamed(particle, at[0], at[1], at[2], randomFloat() - 0.5, randomFloat() - 0.5, randomFloat() - 0.5);
         }
+    }
+}
+
+// BoneMealItem.addGrowthParticles: green sparks over what grew, spread wide over grass.
+void GameSession::growthParticles(int x, int y, int z, int count) {
+    const Block block = renderer_.level().block(x, y, z);
+    const std::string& name = registry_->type(block).name;
+    const bool wide = name == "grass_block" || name == "water";
+    for (int i = 0; i < (wide ? count * 3 : count); ++i) {
+        const double spread = wide ? 3.0 : 0.5;
+        particles_.spawnNamed("happy_villager", x + 0.5 + (randomFloat() * 2.0 - 1.0) * spread, y + (wide ? 1.0 : static_cast<double>(randomFloat())),
+                              z + 0.5 + (randomFloat() * 2.0 - 1.0) * spread, gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
     }
 }
 
