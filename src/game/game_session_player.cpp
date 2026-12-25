@@ -238,7 +238,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                     }
                 }
                 const bool wasOnGround = player_.onGround;
+                const double fallBefore = player_.fallDistance;
                 player_.tick(input, renderer_.level());
+                tickGroundParticles(fallBefore, wasOnGround);
                 jumpedThisTick = input.jump && wasOnGround && !player_.onGround && player_.vy > 0.0;
                 tickGlide();
                 sendRemoteTick(input);
@@ -248,7 +250,10 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             if (ready_ && !dead_) {
                 footsteps(input.shift);
                 if (const int damage = player_.takeFallDamage(); damage > 0 && survivalBars() && !remote_) fallDamage(damage);  // (on a server it says how much it hurt)
-                if (player_.inWater && !wasInWater_) splash(vx, vy, vz);
+                if (player_.inWater && !wasInWater_) {
+                    splash(vx, vy, vz);
+                    spawnSplashParticles(vx, vy, vz);
+                }
                 wasInWater_ = player_.inWater;
                 tickBody();
                 tickStatistics(jumpedThisTick);
@@ -293,6 +298,8 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         // server too: what bursts there are the server's to ask for, but the particles themselves are the client's own. The emitters put this tick's particles
         // in first, so that everything in the pool has moved the same number of times.
         if (ready_) {
+            tickAmbientParticles();
+            tickRemoteThrownTrails();
             emitters_.tick(particles_);
             particles_.tick(&renderer_.level());
         }
@@ -811,6 +818,7 @@ void GameSession::tickAir() {
         if (loseAir && --airSupply_ <= -20) {
             airSupply_ = 0;
             hurt(2.0f, false, true);  // (drowning ignores armor)
+            spawnDrowningParticles();
         }
     } else if (airSupply_ < kMaxAir) {
         airSupply_ = std::min(airSupply_ + 4, kMaxAir);
