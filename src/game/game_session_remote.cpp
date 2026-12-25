@@ -676,7 +676,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             eyeShatter(x, y, z);
             return;
         }
-        if (type != 2001) return;  // LevelEvent PARTICLES_DESTROY_BLOCK: the break sound and the block's own bits
+        if (type != 2001) {
+            levelEventParticles(type, x, y, z, data);
+            return;
+        }
+        // LevelEvent PARTICLES_DESTROY_BLOCK: the break sound and the block's own bits
         const Block broken = static_cast<Block>(data);
         if (registry_->isAir(broken)) return;
         const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};

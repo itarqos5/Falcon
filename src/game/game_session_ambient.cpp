@@ -570,4 +570,39 @@ void GameSession::breakItem(const ItemType& item) {
     playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
 }
 
+void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
+    const auto puffs = [&](const char* name, int count, double ox, double oy, double oz, double wide, double tall) {
+        for (int i = 0; i < count; ++i) {
+            particles_.spawnNamed(name, x + ox + randomFloat() * wide, y + oy + randomFloat() * tall, z + oz + randomFloat() * wide, 0.0, 0.0, 0.0);
+        }
+    };
+    switch (type) {
+        case 1501: puffs("large_smoke", 8, 0.0, 1.2, 0.0, 1.0, 0.0); break;       // lava turned to stone
+        case 1502: puffs("smoke", 5, 0.2, 0.2, 0.2, 0.6, 0.6); break;             // a redstone torch burning out
+        case 1503: puffs("smoke", 16, 0.3125, 0.8125, 0.3125, 0.375, 0.0); break;  // an eye set in a portal frame
+        case 1505: growthParticles(x, y, z, data > 0 ? data : 15); break;
+        case 2000: {  // a dispenser's smoke, out of the face it points from (Direction by number)
+            static constexpr int kStep[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+            const int* step = kStep[((data % 6) + 6) % 6];
+            for (int i = 0; i < 10; ++i) {
+                const double speed = randomFloat() * 0.2 + 0.01;
+                particles_.spawnNamed("smoke", x + 0.5 + step[0] * 0.6, y + 0.5 + step[1] * 0.6, z + 0.5 + step[2] * 0.6, step[0] * speed, step[1] * speed, step[2] * speed);
+            }
+            break;
+        }
+        case 2004:  // a spawner making its mobs
+            for (int i = 0; i < 20; ++i) {
+                const double sx = x + 0.5 + (randomFloat() - 0.5) * 2.0, sy = y + 0.5 + (randomFloat() - 0.5) * 2.0, sz = z + 0.5 + (randomFloat() - 0.5) * 2.0;
+                particles_.spawnNamed("smoke", sx, sy, sz, 0.0, 0.0, 0.0);
+                particles_.spawnNamed("flame", sx, sy, sz, 0.0, 0.0, 0.0);
+            }
+            break;
+        case 3002: sparkleFaces("electric_spark", x, y, z); break;
+        case 3003: sparkleFaces("wax_on", x, y, z); break;
+        case 3004: sparkleFaces("wax_off", x, y, z); break;
+        case 3005: sparkleFaces("scrape", x, y, z); break;
+        default: break;
+    }
+}
+
 }  // namespace falcon

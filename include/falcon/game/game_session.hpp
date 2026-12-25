@@ -535,6 +535,8 @@ private:
     void breakItem(const ItemType& item);  // LivingEntity.breakItem: the bits and the crack of a worn-out thing
     void tickSpawnerFlames();
     void tickRainSplashes();
+    // LevelEventHandler: the particles a numbered level event stands for.
+    void levelEventParticles(int type, int x, int y, int z, int data);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
