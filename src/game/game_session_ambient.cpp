@@ -72,13 +72,17 @@ void GameSession::tickAmbientParticles() {
         for (const int radius : {16, 32}) {
             const int x = px + randomInt(radius) - randomInt(radius), y = py + randomInt(radius) - randomInt(radius), z = pz + randomInt(radius) - randomInt(radius);
             const Block block = renderer_.level().block(x, y, z);
-            if (registry_->isAir(block)) continue;
+            if (registry_->isAir(block)) {
+                biomeParticle(x, y, z);
+                continue;
+            }
             const std::size_t index = registry_->state(block).block;
             if (index >= ambientKinds_.size()) ambientKinds_.resize(index + 1, kUnknown);
             std::uint8_t& kind = ambientKinds_[index];
             if (kind == kUnknown) kind = ambientOf(registry_->type(block).name);
             if (kind != kNone) animateBlock(kind, block, x, y, z);
             dripThrough(block, x, y, z);
+            biomeParticle(x, y, z);
         }
     }
     tickCampfireSmoke(px, py, pz);
@@ -509,6 +513,27 @@ void GameSession::effectSwirl(double x, double y, double z, double width, double
     if (randomInt((invisible ? 15 : 4) * (ambient ? 5 : 1)) != 0) return;
     particles_.spawnTinted("entity_effect", x + (randomFloat() - 0.5) * width, y + randomFloat() * height, z + (randomFloat() - 0.5) * width, 1.0, 1.0, 1.0,
                            {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f, static_cast<float>(colour & 0xFFu) / 255.0f});
+}
+
+// ClientLevel.animateTick's AmbientParticle: the Nether's forests, valley and deltas fill their air with spores and ash. The chances are each
+// biome's "visual/ambient_particles".
+void GameSession::biomeParticle(int x, int y, int z) {
+    if (dimension_ != 1) return;
+    const worldgen::OverworldGenerator* generator = activeGenerator();
+    const worldgen::BiomeRegistry* biomes = generator != nullptr ? &generator->biomes() : remoteBiomes_.get();
+    if (biomes == nullptr) return;
+    worldgen::BiomeId id = worldgen::kNoBiome;
+    if (const Chunk* chunk = renderer_.level().chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->biomes) id = static_cast<worldgen::BiomeId>(chunk->biomes->at(x & 15, y, z & 15));
+    if (id == worldgen::kNoBiome || id >= biomes->size()) return;
+    const std::string name(biomes->name(id));
+    const char* particle = nullptr;
+    float chance = 0.0f;
+    if (name.ends_with("crimson_forest")) particle = "crimson_spore", chance = 0.025f;
+    if (name.ends_with("warped_forest")) particle = "warped_spore", chance = 0.01428f;
+    if (name.ends_with("soul_sand_valley")) particle = "ash", chance = 0.00625f;
+    if (name.ends_with("basalt_deltas")) particle = "white_ash", chance = 0.118093334f;
+    if (particle == nullptr || randomFloat() > chance || registry_->state(renderer_.level().block(x, y, z)).has(kStateOpaqueCube)) return;
+    particles_.spawnNamed(particle, x + randomFloat(), y + randomFloat(), z + randomFloat(), 0.0, 0.0, 0.0);
 }
 
 }  // namespace falcon

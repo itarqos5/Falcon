@@ -522,6 +522,7 @@ private:
     };
     std::vector<PotionCloud> clouds_;
     void tickPotionClouds();
+    void biomeParticle(int x, int y, int z);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();

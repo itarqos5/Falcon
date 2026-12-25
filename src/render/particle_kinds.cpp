@@ -382,6 +382,38 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "warped_spore" || name == "crimson_spore" || name == "ash" || name == "white_ash") {  // SuspendedParticle, AshParticle, WhiteAshParticle
+        if (name == "ash" || name == "white_ash") {
+            const bool white = name == "white_ash";
+            scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+            p.vx *= 0.1;
+            p.vy *= -0.1;
+            p.vz *= 0.1;
+            p.vx += xs;
+            p.vy += ys;
+            p.vz += zs;
+            const float grey = r() * 0.5f;
+            p.color = white ? std::array<float, 3>{0.729f, 0.694f, 0.761f} : std::array<float, 3>{grey, grey, grey};
+            p.size *= 0.75f;
+            p.lifetime = std::max(1.0, lifeOf(20.0));
+            p.gameGravity = white ? 0.0125f : 0.1f;
+            p.drag = 0.96f;
+            p.collide = false;
+            p.lifeFrames = true;
+            p.sizeCurve = Curve::Snap;
+            return true;
+        }
+        const bool warped = name == "warped_spore";
+        scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+        p.y = p.py = p.y - 0.125;
+        p.size *= r() * 0.6f + 0.6f;
+        p.lifetime = lifeOf(16.0);
+        p.drag = 1.0f;
+        p.collide = false;
+        p.color = warped ? std::array<float, 3>{0.1f, 0.1f, 0.3f} : std::array<float, 3>{0.9f, 0.4f, 0.5f};
+        randomFrame();
+        return true;
+    }
     return false;
 }
 
