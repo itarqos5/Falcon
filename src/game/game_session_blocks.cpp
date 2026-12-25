@@ -171,6 +171,11 @@ void GameSession::attackMob(int id) {
             }
             bool swept = false;
             for (const int other : beside) swept = mobSim_->hurt(other, sweepDamage, player_.x, player_.z, 0.4f, true) || swept;
+            {  // Player.sweepAttack: the arc of the blade, a block in front at half height
+                const double turn = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
+                const double sx = -std::sin(turn), sz = std::cos(turn);
+                particles_.spawnNamed("sweep_attack", player_.x + sx, player_.y + 0.9, player_.z + sz, sx, 0.0, sz);
+            }
             if (swept) playWorldSound("entity.player.attack.sweep", SoundSource::Players, 1.0f, 1.0f);
         }
     }
