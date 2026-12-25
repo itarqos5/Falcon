@@ -67,6 +67,24 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // HoeItem.useOn: farmland from grass and dirt, dirt from coarse dirt, and the hanging roots out of rooted dirt.
+    if (item.ends_with("_hoe")) {
+        const char* into = nullptr;
+        if (hit.face != kDown && clearAbove) {
+            if (block == "grass_block" || block == "dirt" || block == "dirt_path") into = "farmland";
+            if (block == "coarse_dirt") into = "dirt";
+        }
+        if (block == "rooted_dirt") into = "dirt";
+        if (into != nullptr) {
+            if (const auto tilled = registry_->find(into)) {
+                setBlock(x, y, z, *tilled);
+                if (block == "rooted_dirt") popItem("hanging_roots", 1, x, y + 1, z);
+                sound("item.hoe.till");
+                wearTool(stack, 1);
+                return true;
+            }
+        }
+    }
     return false;
 }
 
