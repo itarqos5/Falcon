@@ -106,6 +106,8 @@ struct RemotePlayer {
     int livingFlags = 0;
     int skinParts = 0x7F;
     bool mainArmLeft = false;
+    std::vector<std::uint32_t> effectColours;  // the swirls of its status effects (LivingEntity's synced particle list)
+    bool effectsAmbient = false;
     // Mobs: the baby flag (index 16 on the animals and the zombies), the creeper's fuse (index 16 is its swell direction, then
     // powered and ignited; Creeper.tick turns ignited into a swelling direction and the swelling runs 0..30), and the flags a
     // sheep's wool colour, a tamed wolf and a tamed cat carry.

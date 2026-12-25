@@ -1415,6 +1415,31 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                         continue;
                     }
                 }
+                if (serializer == 17 && index == 10 && who != nullptr) {  // LivingEntity.DATA_EFFECT_PARTICLES
+                    const int n = r.varint();
+                    if (!r.ok || n < 0 || n > 4096) break;
+                    std::vector<std::uint32_t> colours;
+                    bool known = true;
+                    for (int i = 0; i < n && known; ++i) {
+                        const int type = r.varint();
+                        const auto name = particleNames_.find(type);
+                        if (name != particleNames_.end() && name->second == "entity_effect") {
+                            colours.push_back(static_cast<std::uint32_t>(r.i32()) & 0xFFFFFFu);
+                        } else {
+                            const auto kind = particleKinds_.find(type);
+                            known = skipParticleData(kind == particleKinds_.end() ? ParticleData::None : kind->second, r, componentIds_);
+                        }
+                    }
+                    if (!r.ok || !known) break;
+                    who->effectColours = std::move(colours);
+                    continue;
+                }
+                if (serializer == 8 && index == 11 && who != nullptr) {  // LivingEntity.DATA_EFFECT_AMBIENCE_ID
+                    const bool ambient = r.boolean();
+                    if (!r.ok) break;
+                    who->effectsAmbient = ambient;
+                    continue;
+                }
                 if (serializer == 0) {  // a byte
                     const int value = r.u8();
                     if (!r.ok) break;

@@ -81,6 +81,13 @@ void GameSession::tickAmbientParticles() {
         }
     }
     tickCampfireSmoke(px, py, pz);
+    if (remote_) {
+        for (const auto& [id, who] : remote_->players()) {
+            if (who.effectColours.empty()) continue;
+            const std::uint32_t colour = who.effectColours[static_cast<std::size_t>(randomInt(static_cast<int>(who.effectColours.size())))];
+            effectSwirl(who.x, who.y, who.z, 0.6, 1.8, colour, (who.entityFlags & 32) != 0, who.effectsAmbient);
+        }
+    }
 }
 
 void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int z) {
