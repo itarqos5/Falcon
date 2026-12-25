@@ -531,6 +531,7 @@ private:
     std::vector<Blast> blasts_;
     void explosionParticles(double x, double y, double z, float power);
     void tickBlasts();
+    void crackParticle(Block block, int x, int y, int z, int face);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();

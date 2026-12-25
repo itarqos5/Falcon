@@ -227,6 +227,25 @@ void GameSession::spawnBlockBreakParticles(Block broken, int x, int y, int z) {
     particles_.spawnTerrainParticles(x, y, z, static_cast<int>(state.particleLayer), tint, blockOutlines().shape(broken).boxes);
 }
 
+// ParticleEngine.crack: while a block is being dug, a smaller bit of it flies off the face being hit every tick.
+void GameSession::crackParticle(Block block, int x, int y, int z, int face) {
+    const StateRender& state = models_.render(block);
+    double at[3] = {x + 0.1 + randomFloat() * 0.8, y + 0.1 + randomFloat() * 0.8, z + 0.1 + randomFloat() * 0.8};
+    if (face == kDown) at[1] = y - 0.1;
+    if (face == kUp) at[1] = y + 1.1;
+    if (face == kNorth) at[2] = z - 0.1;
+    if (face == kSouth) at[2] = z + 1.1;
+    if (face == kWest) at[0] = x - 0.1;
+    if (face == kEast) at[0] = x + 1.1;
+    std::uint32_t tint = 0xFFFFFF;
+    if (registry_->type(block).name != "grass_block") {
+        int biome = -1;
+        if (const Chunk* chunk = renderer_.level().chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->biomes) biome = chunk->biomes->at(x & 15, y, z & 15);
+        tint = models_.tintColorForBiome(state, biome, x, z);
+    }
+    particles_.spawnTerrainBit(at[0], at[1], at[2], 0.0, 0.0, 0.0, static_cast<int>(state.particleLayer), tint);
+}
+
 void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     const Block broken = renderer_.level().block(x, y, z);
     // Block.playerWillDestroy, which ServerPlayerGameMode.destroyBlock calls just before the block goes (the creative instant break goes through the
@@ -376,6 +395,7 @@ void GameSession::digSurvival(double dt, bool fresh) {
         }
         ++digTicks_;
         swingArm();
+        crackParticle(block, pos[0], pos[1], pos[2], digFace_);
         if (digProgress_ >= 1.0f) {
             if (remote_) remote_->sendDig(net::kActionStopDestroy, pos[0], pos[1], pos[2], digFace_);  // the block is done
             breakBlockAt(pos[0], pos[1], pos[2], true);
