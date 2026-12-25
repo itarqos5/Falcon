@@ -174,6 +174,13 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // AbstractCandleBlock.useItemOn: a free hand snuffs a lit candle.
+    if ((block.ends_with("candle") || block.ends_with("candle_cake")) && item.empty() && registry_->get(clicked, "lit") == "true") {
+        setBlock(x, y, z, registry_->with(clicked, "lit", "false"));
+        particles_.spawnNamed("smoke", x + 0.5, y + 0.6, z + 0.5, 0.0, 0.1, 0.0);
+        sound("block.candle.extinguish");
+        return true;
+    }
     return false;
 }
 
