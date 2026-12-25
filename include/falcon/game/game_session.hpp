@@ -199,7 +199,7 @@ public:
     [[nodiscard]] bool hudHidden() const { return hudHidden_; }
     void noteCpuMillis(double ms) {
         cpuMillis_ = cpuMillis_ == 0.0 ? ms : cpuMillis_ * 0.95 + ms * 0.05;
-        if (benchmark_.running) benchmark_.cpu.push_back(static_cast<float>(ms));
+        if (benchmark_.running && !benchmark_.frame.empty()) benchmark_.cpu.push_back(static_cast<float>(ms));  // (not the loading and warm-up frames)
     }
     // One frame, start to start: how long it took and how much of it went to each task (the Developer page of the video settings reads the last few hundred).
     void noteFrame(double frameMs, const FramePhaseTimes& phases) { frameStats_.record(frameMs, phases); }
