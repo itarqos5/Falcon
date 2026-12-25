@@ -19,7 +19,7 @@ struct EffectColor {
     std::string_view id;
     int color;
 };
-constexpr std::array<EffectColor, 20> kEffectColors = {{
+constexpr EffectColor kEffectColors[] = {
     {"speed", 0x7CAFC6},
     {"slowness", 0x5A6C81},
     {"strength", 0x932423},
@@ -40,7 +40,25 @@ constexpr std::array<EffectColor, 20> kEffectColors = {{
     {"oozing", 0x99FFA3},
     {"infested", 0x8C9B8C},
     {"weaving", 0x786297},
-}};
+    {"haste", 0xD9C043},
+    {"mining_fatigue", 0x4A4217},
+    {"nausea", 0x551D4A},
+    {"blindness", 0x1F1F23},
+    {"hunger", 0x587653},
+    {"wither", 0x736156},
+    {"health_boost", 0xF87D23},
+    {"absorption", 0x2552A5},
+    {"glowing", 0x94A061},
+    {"levitation", 0xCEFFFF},
+    {"unluck", 0xC0A44D},
+    {"darkness", 0x292721},
+    {"conduit_power", 0x1DC2D1},
+    {"dolphins_grace", 0x88A3BE},
+    {"bad_omen", 0x0B6138},
+    {"hero_of_the_village", 0x44FF44},
+    {"trial_omen", 0x16A6A6},
+    {"raid_omen", 0xDE4058},
+};
 
 constexpr int kWindChargedColor = 0xBDC9FF;  // (not in the array above: its colour is not one this table knew from before)
 
