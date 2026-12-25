@@ -668,8 +668,13 @@ void ParticleSystem::render(const Matrix4f& viewProj, const std::array<double, 3
         buildOrder(pushedOutFrustum(extractFrustum(viewProj), 3.0f), cameraPosition, partial, alphaOrder_, additiveOrder_);
     }
     // The camera's right and up in the world: the first row of the view matrix, the same two axes the world renderer billboards its sprites with.
-    const std::array<float, 3> right = {viewProj.m[0], viewProj.m[4], viewProj.m[8]};
-    const std::array<float, 3> up = {viewProj.m[1], viewProj.m[5], viewProj.m[9]};
+    // (Unit vectors: those rows carry the projection's scale, which would stretch every quad by the shape of the window.)
+    const auto unit = [](float a, float b, float c) {
+        const float length = std::max(1.0e-6f, std::sqrt(a * a + b * b + c * c));
+        return std::array<float, 3>{a / length, b / length, c / length};
+    };
+    const std::array<float, 3> right = unit(viewProj.m[0], viewProj.m[4], viewProj.m[8]);
+    const std::array<float, 3> up = unit(viewProj.m[1], viewProj.m[5], viewProj.m[9]);
     const auto drawList = [&](const std::vector<std::uint32_t>& order, const SpriteBlend blend) {
         sprites_.begin(viewProj, fogColor, fogRange, atlas_, &blockPictures, lightmap, true);
         for (const std::uint32_t index : order) {
