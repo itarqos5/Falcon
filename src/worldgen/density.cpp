@@ -301,33 +301,33 @@ float DensityEvaluator::compute(const Node& n) {
             const int sx = x_, sy = y_, sz = z_;
             const int x0 = sx - fx, y0 = sy - fy, z0 = sz - fz;
             float c[8];  // index dx + 2 dy + 4 dz
-            if (corners_.empty()) {
-                corners_.resize(g_->nodes.size() * 2);
-                cornerNext_.assign(g_->nodes.size(), 0);
+            // Inside a chunk being made the structures' beard is part of the thread, not of the position: nothing is kept then.
+            CornerPoint* points = nullptr;
+            if (threadBeardifier() == nullptr) {
+                if (corners_.empty()) corners_.resize(g_->nodes.size());
+                auto& table = corners_[static_cast<std::size_t>(&n - g_->nodes.data())];
+                if (!table) table = std::make_unique<CornerPoint[]>(kCornerSlots);
+                points = table.get();
             }
-            const auto self = static_cast<std::size_t>(&n - g_->nodes.data());
-            CornerSet* sets = &corners_[self * 2];
-            const CornerSet* known = nullptr;
-            for (int k = 0; k < 2; ++k) {
-                if (sets[k].valid && sets[k].x0 == x0 && sets[k].y0 == y0 && sets[k].z0 == z0) known = &sets[k];
-            }
-            if (known != nullptr) {
-                for (int k = 0; k < 8; ++k) c[k] = known->c[k];
-            } else {
-                for (int dz = 0; dz < 2; ++dz) {
-                    for (int dx = 0; dx < 2; ++dx) {
-                        for (int dy = 0; dy < 2; ++dy) {  // (the two heights of one column one after the other: what does not depend on y is worked out once for both)
-                            setPosition(x0 + dx * cxz, y0 + dy * cy, z0 + dz * cxz);
-                            c[dx + 2 * dy + 4 * dz] = eval(n.a);
+            bool moved = false;
+            for (int dz = 0; dz < 2; ++dz) {
+                for (int dx = 0; dx < 2; ++dx) {
+                    for (int dy = 0; dy < 2; ++dy) {  // (the two heights of one column one after the other: what does not depend on y is worked out once for both)
+                        const int px = x0 + dx * cxz, py = y0 + dy * cy, pz = z0 + dz * cxz;
+                        CornerPoint* point = points == nullptr ? nullptr : points + ((px / cxz) & 15) + 16 * (((pz / cxz) & 15) + 16 * ((py / cy) & 7));
+                        float& value = c[dx + 2 * dy + 4 * dz];
+                        if (point != nullptr && point->valid && point->x == px && point->y == py && point->z == pz) {
+                            value = point->value;
+                            continue;
                         }
+                        setPosition(px, py, pz);
+                        moved = true;
+                        value = eval(n.a);
+                        if (point != nullptr) *point = {px, py, pz, value, true};
                     }
                 }
-                setPosition(sx, sy, sz);
-                CornerSet& slot = sets[cornerNext_[self]];
-                cornerNext_[self] = static_cast<std::uint8_t>(cornerNext_[self] ^ 1u);
-                slot.x0 = x0, slot.y0 = y0, slot.z0 = z0, slot.valid = true;
-                for (int k = 0; k < 8; ++k) slot.c[k] = c[k];
             }
+            if (moved) setPosition(sx, sy, sz);
             const float tx = static_cast<float>(fx) / static_cast<float>(cxz);
             const float ty = static_cast<float>(fy) / static_cast<float>(cy);
             const float tz = static_cast<float>(fz) / static_cast<float>(cxz);

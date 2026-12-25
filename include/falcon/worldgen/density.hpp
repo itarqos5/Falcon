@@ -78,17 +78,18 @@ private:
     void bumpAll();
     void bumpXZ();
 
-    // The eight corner values of the last two cells an `interpolated` node was read in (per node; made on its first use). A search for the top of the ground probes one column a few
-    // blocks apart, nearly always inside the same cell, and the corners (each a whole noise evaluation) were worked out again for every probe.
-    struct CornerSet {
-        int x0 = 0, y0 = 0, z0 = 0;
+    // The values of an `interpolated` node at the points of its cell grid (made for a node on its first use). A search for the top of the ground probes columns a block apart, and
+    // the sixteen columns of a cell, and the cells beside and above it, share these points, each a whole noise evaluation: every one is worked out once. A slot is picked by the
+    // point's place in the grid, so any 16 x 8 x 16 points in a row of places never push each other out.
+    struct CornerPoint {
+        int x = 0, y = 0, z = 0;
+        float value = 0.0f;
         bool valid = false;
-        float c[8] = {};
     };
+    static constexpr int kCornerSlots = 16 * 8 * 16;
     const detail::GraphData* g_;
     std::uint64_t graphId_;
-    std::vector<CornerSet> corners_;      // two for each node
-    std::vector<std::uint8_t> cornerNext_;  // which of a node's two to overwrite next
+    std::vector<std::unique_ptr<CornerPoint[]>> corners_;  // kCornerSlots for each interpolated node, by node
     std::vector<float> val_;
     std::vector<std::uint32_t> stamp_;
     std::uint32_t stampAll_ = 1;
