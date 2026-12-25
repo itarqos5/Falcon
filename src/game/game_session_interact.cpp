@@ -8,6 +8,33 @@
 
 namespace falcon {
 
+namespace {
+
+// ComposterBlock.bootStrap: the chance each thing adds a layer.
+float compostChance(const std::string& item) {
+    const auto any = [&item](std::initializer_list<const char*> names) {
+        for (const char* n : names) {
+            if (item == n) return true;
+        }
+        return false;
+    };
+    if (any({"cake", "pumpkin_pie"})) return 1.0f;
+    if (any({"baked_potato", "bread", "cookie", "hay_block", "brown_mushroom_block", "red_mushroom_block", "mushroom_stem", "nether_wart_block", "warped_wart_block",
+             "flowering_azalea", "pitcher_plant", "torchflower"})) return 0.85f;
+    if (any({"apple", "azalea", "beetroot", "big_dripleaf", "carrot", "cocoa_beans", "crimson_fungus", "warped_fungus", "crimson_roots", "warped_roots", "fern", "large_fern",
+             "lily_pad", "melon", "moss_block", "brown_mushroom", "red_mushroom", "nether_wart", "potato", "pumpkin", "carved_pumpkin", "sea_pickle", "shroomlight",
+             "spore_blossom", "wheat", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy",
+             "cornflower", "lily_of_the_valley", "wither_rose", "sunflower", "lilac", "rose_bush", "peony"})) return 0.65f;
+    if (any({"cactus", "dried_kelp_block", "flowering_azalea_leaves", "glow_lichen", "melon_slice", "nether_sprouts", "sugar_cane", "tall_grass", "twisting_vines", "vine",
+             "weeping_vines"})) return 0.5f;
+    if (item.ends_with("_leaves") || item.ends_with("_sapling") || item.ends_with("_seeds") ||
+        any({"dried_kelp", "glow_berries", "sweet_berries", "short_grass", "hanging_roots", "kelp", "mangrove_propagule", "mangrove_roots", "moss_carpet", "pink_petals",
+             "seagrass", "small_dripleaf"})) return 0.3f;
+    return 0.0f;
+}
+
+}  // namespace
+
 // The block of another kind with every property this one has kept (a copper stair stays the stair it was).
 Block GameSession::sameShape(Block from, Block to) const {
     for (const BlockProperty& property : registry_->type(from).properties) to = registry_->with(to, property.name, registry_->get(from, property.name));
@@ -187,6 +214,29 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         sound("item.bone_meal.use");
         useUpOne(stack);
         return true;
+    }
+    // ComposterBlock: plants go in, each with its own chance of adding a layer; a full one gives bone meal.
+    if (block == "composter" && handFree) {
+        const int level = std::atoi(std::string(registry_->get(clicked, "level")).c_str());
+        if (level == 8) {
+            popItem("bone_meal", 1, x, y + 1, z);
+            setBlock(x, y, z, registry_->with(clicked, "level", "0"));
+            sound("block.composter.empty");
+            return true;
+        }
+        const float chance = compostChance(item);
+        if (chance > 0.0f && level < 7) {
+            const bool added = level == 0 || randomFloat() < chance;
+            // (The game waits a second before a seventh layer is ready to take out; here it is ready at once.)
+            if (added) setBlock(x, y, z, registry_->with(clicked, "level", std::to_string(level + 1 == 7 ? 8 : level + 1)));
+            sound(added ? "block.composter.fill_success" : "block.composter.fill");
+            for (int i = 0; i < 10; ++i) {  // (ComposterBlock.handleFill)
+                particles_.spawnNamed("composter", x + 0.13125 + 0.7375 * randomFloat(), y + 0.125 * (level + 1) + 0.04 + randomFloat() * 0.8,
+                                      z + 0.13125 + 0.7375 * randomFloat(), gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
+            }
+            useUpOne(stack);
+            return true;
+        }
     }
     return false;
 }
