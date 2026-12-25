@@ -343,7 +343,6 @@ private:
     bool drawsValid_ = false;
 
     // The pool's thread count as the tile bands use it, read once a frame (the pool's own lock is taken for it).
-    int bands_ = 1;
     // Seconds since the renderer was made, from the same clock every frame (the tiles' ages for eviction).
     std::chrono::steady_clock::time_point clockStart_ = std::chrono::steady_clock::now();
     double nowSec_ = 0.0;

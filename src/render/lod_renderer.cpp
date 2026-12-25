@@ -168,7 +168,6 @@ struct TileBuild {
     double size = 0.0, askedFrom = 0.0, centreX = 0.0, centreZ = 0.0;
     float priority = 0.0f;
     worldgen::LodGrid grid;
-    std::atomic<int> bandsLeft{0};
     // The hybrid real data: the chunk summaries the tile can touch (its own chunk span plus a one-cell ring) and the
     // versions they were when it was asked for.
     bool hybrid = false;
@@ -1348,13 +1347,10 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
         for (const worldgen::LodSummaryPtr& summary : build->real) hash = (hash ^ (summary ? summary->version : 0)) * 0x100000001b3ull;
         build->realStamp = hash;
     }
-    // How many jobs share the tile: one for every thread the pool is running, up to eight. A tile of the finest cells reads whole chunks, and two bands would read the
-    // same ones again, so those are made by one job (they are also the cheap ones: about 16 microseconds a column against a hundred for a probed one).
-    const int bands = mode == worldgen::LodMode::Chunk ? 1 : bands_;
-    build->bandsLeft.store(bands);
-    for (int b = 0; b < bands; ++b) {
-        const int first = side * b / bands, last = side * (b + 1) / bands;
-        pool_.submit(static_cast<float>(priority), [surface = surface_, shared = shared_, textures = textures_, build, mode, first, last] {
+    // One job for the whole tile. Splitting it into bands of rows made every band read again the sample rows its neighbour had read (the sparse grid of exact heights, the
+    // preliminary surface, the grid points of the density), which cost about as much again as the tile itself; with many tiles waiting, every thread has one of its own anyway.
+    {
+        pool_.submit(static_cast<float>(priority), [surface = surface_, shared = shared_, textures = textures_, build, mode, first = 0, last = side] {
             const bool live = shared->epoch.load() == build->epoch;
             if (live) {
                 const auto started = std::chrono::steady_clock::now();
@@ -1382,8 +1378,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                 shared->jobMs.fetch_add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
                 shared->jobCount.fetch_add(1);
             }
-            if (build->bandsLeft.fetch_sub(1) != 1) return;  // (not the last band: the tile is meshed when they all are)
-            if (build->hybrid && !build->fullReal) blendHybridGrid(build->grid);  // the last band has the whole grid; smooth the real/predicted edge
+            if (build->hybrid && !build->fullReal) blendHybridGrid(build->grid);  // smooth the real/predicted edge
             Result r;
             r.key = TileKey{build->level, build->tx, build->tz};
             r.epoch = build->epoch;
@@ -1603,21 +1598,18 @@ LodRenderer::Bench LodRenderer::bench(double camX, double camZ, int nearChunks, 
     }
     out.columns = static_cast<long>(builds.size()) * side * side;
 
-    const int bands = std::clamp(threads, 1, 64);
+    const int workerCount = std::clamp(threads, 1, 64);
     const auto started = std::chrono::steady_clock::now();
-    // The rows of a tile as its bands: every thread takes the next band of the next tile, so all of them are busy to the end.
-    std::atomic<std::size_t> nextBand{0};
+    // Every thread takes the next tile, as the game's own jobs do.
+    std::atomic<std::size_t> nextTile{0};
     std::atomic<double> modeSeconds[3] = {};
     std::atomic<long> modeColumns[3] = {};
-    const std::size_t bandsTotal = builds.size() * static_cast<std::size_t>(bands);
     const auto readRows = [&] {
         for (;;) {
-            const std::size_t job = nextBand.fetch_add(1);
-            if (job >= bandsTotal) return;
-            const std::size_t t = job / static_cast<std::size_t>(bands);
-            const int b = static_cast<int>(job % static_cast<std::size_t>(bands));
-            TileBuild& build = *builds[t];  // (a band writes rows of its own: several jobs hold the same tile at once)
-            const int first = side * b / bands, last = side * (b + 1) / bands;
+            const std::size_t t = nextTile.fetch_add(1);
+            if (t >= builds.size()) return;
+            TileBuild& build = *builds[t];
+            const int first = 0, last = side;
             const worldgen::LodMode mode = modeFor(wanted_[t].distance, wanted_[t].key.level);
             const auto bandStarted = std::chrono::steady_clock::now();
             surface_->gridRows(build.originX, build.originZ, build.cell, kCells, mode, build.grid, first, last - first);
@@ -1628,13 +1620,13 @@ LodRenderer::Bench LodRenderer::bench(double camX, double camZ, int nearChunks, 
         }
     };
     std::vector<std::thread> workers;
-    workers.reserve(static_cast<std::size_t>(bands - 1));
-    for (int i = 1; i < bands; ++i) workers.emplace_back(readRows);
+    workers.reserve(static_cast<std::size_t>(workerCount - 1));
+    for (int i = 1; i < workerCount; ++i) workers.emplace_back(readRows);
     readRows();
     for (std::thread& w : workers) w.join();
     out.readSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     // Then the quads of every tile.
-    std::atomic<std::size_t> nextTile{0};
+    nextTile = 0;
     std::atomic<long> vertices{0};
     const auto makeQuads = [&] {
         for (;;) {
@@ -1647,7 +1639,7 @@ LodRenderer::Bench LodRenderer::bench(double camX, double camZ, int nearChunks, 
     };
     const auto meshStarted = std::chrono::steady_clock::now();
     workers.clear();
-    for (int i = 1; i < bands; ++i) workers.emplace_back(makeQuads);
+    for (int i = 1; i < workerCount; ++i) workers.emplace_back(makeQuads);
     makeQuads();
     for (std::thread& w : workers) w.join();
     out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -1832,7 +1824,6 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
     mediumBlocks_ = nearBlocks + zoneSpan * 0.45;
     shared_->camX = camX;
     shared_->camZ = camZ;
-    bands_ = std::clamp(static_cast<int>(pool_.activeCount()), 1, 8);  // (the pool's own lock: once a frame, not once a tile)
     // Which tiles the quadtree wants is a function of the camera's place and the settings and of nothing else, so a
     // camera that has not moved (a menu, an inventory, a player who is looking rather than walking) is not walked again:
     // the leaves are the ones it picked last frame. (Comparing the inputs exactly, not how far the camera went: the
