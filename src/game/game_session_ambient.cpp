@@ -17,7 +17,7 @@ constexpr double kHalfTurn = 3.14159265358979323846;
 enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
-    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom,
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -51,6 +51,7 @@ Ambient ambientOf(const std::string& n) {
     if (n == "redstone_wire") return kRedstoneWire;
     if (n == "water") return kWater;
     if (n == "spore_blossom") return kSporeBlossom;
+    if (n == "firefly_bush") return kFireflyBush;
     return kNone;
 }
 
@@ -281,6 +282,10 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
                 const int ax = x + randomInt(21) - 10, ay = y - randomInt(10), az = z + randomInt(21) - 10;
                 if (!registry_->state(renderer_.level().block(ax, ay, az)).has(kStateOpaqueCube)) put("spore_blossom_air", ax + r(), ay + r(), az + r());
             }
+            break;
+        case kFireflyBush:  // FireflyBushBlock.animateTick: a hum, and fireflies about it in the dark
+            if (randomInt(30) == 0 && rawBrightnessAt(x, y, z) <= 13) say("block.firefly_bush.idle", 1.0f, 1.0f);
+            if (rawBrightnessAt(x, y, z) <= 13 && r() <= 0.7) put("firefly", x + r() * 10.0 - 5.0, y + r() * 5.0, z + r() * 10.0 - 5.0);
             break;
         default: break;
     }

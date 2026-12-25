@@ -302,6 +302,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.vx = p.vy = p.vz = 0.0;
         return true;
     }
+    if (name == "firefly") {  // FireflyParticle: drifts, turns now and then, and fades in and out
+        scatterVelocity(0.5 - static_cast<double>(r()), r() < 0.5f ? ys : -ys, 0.5 - static_cast<double>(r()), p.vx, p.vy, p.vz);
+        p.vx *= static_cast<double>(0.8f);
+        p.vy *= static_cast<double>(0.8f);
+        p.vz *= static_cast<double>(0.8f);
+        p.size *= 0.75f;
+        p.lifetime = static_cast<double>(200 + randomInt(101));
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.collide = false;
+        p.fullBright = true;
+        p.alpha = 0.0f;
+        p.motion = Motion::Firefly;
+        randomFrame();
+        return true;
+    }
     return false;
 }
 
@@ -414,6 +430,19 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
         case Motion::Lava:
             if (static_cast<double>(random()) > t) children_.push_back({"smoke", p.x, p.y, p.z, p.vx, p.vy, p.vz});
             return;  // (it flies as any particle does)
+        case Motion::Firefly: {
+            p.vy -= gravity;
+            moveParticle(p, level);
+            slow(static_cast<double>(p.drag));
+            if (level != nullptr && level->block(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z))) != Block::Air) p.age = p.lifetime;
+            p.alpha = static_cast<float>(std::clamp(std::min(t / 0.3, (1.0 - t) / 0.5), 0.0, 1.0));
+            if (random() > 0.95f || p.age <= 1.0) {
+                p.vx = static_cast<double>(-0.05f + 0.1f * random());
+                p.vy = static_cast<double>(-0.05f + 0.1f * random());
+                p.vz = static_cast<double>(-0.05f + 0.1f * random());
+            }
+            break;
+        }
         case Motion::Physics: return;
     }
     if (p.lifeFrames && p.frameCount > 1) {
