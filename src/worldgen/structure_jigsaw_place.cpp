@@ -677,12 +677,18 @@ std::mutex& layoutMutex() {
     static std::mutex mutex;
     return mutex;
 }
-std::unordered_map<LayoutKey, std::shared_ptr<const JigsawPlacement>, LayoutHash>& layoutCache() {
-    static std::unordered_map<LayoutKey, std::shared_ptr<const JigsawPlacement>, LayoutHash> cache;
+// One structure's layout: made once, by the first thread that asks, while any others that want it wait for that one (the chunks round a village are made side by side, and every
+// thread used to assemble its own copy of the same one at the same moment). Assembling one asks for no other, so the wait always ends.
+struct LayoutSlot {
+    std::mutex mutex;
+    std::shared_ptr<const JigsawPlacement> layout;
+};
+std::unordered_map<LayoutKey, std::shared_ptr<LayoutSlot>, LayoutHash>& layoutCache() {
+    static std::unordered_map<LayoutKey, std::shared_ptr<LayoutSlot>, LayoutHash> cache;
     return cache;
 }
-std::deque<LayoutKey>& layoutOrder() {
-    static std::deque<LayoutKey> order;
+std::deque<std::pair<LayoutKey, std::size_t>>& layoutOrder() {  // (oldest first, with each one's block count)
+    static std::deque<std::pair<LayoutKey, std::size_t>> order;
     return order;
 }
 }  // namespace
@@ -690,22 +696,30 @@ std::deque<LayoutKey>& layoutOrder() {
 std::shared_ptr<const JigsawPlacement> assembleJigsawAt(const JigsawSpec& spec, const std::string& dataRoot, const BlockRegistry& registry, const BlockTags* tags,
                                                        std::int64_t seed, int chunkX, int chunkZ) {
     const LayoutKey key{dataRoot, spec.startPool, seed, chunkX, chunkZ};
+    std::shared_ptr<LayoutSlot> slot;
     {
         std::lock_guard<std::mutex> lock(layoutMutex());
-        const auto it = layoutCache().find(key);
-        if (it != layoutCache().end()) return it->second;
+        std::shared_ptr<LayoutSlot>& found = layoutCache()[key];
+        if (!found) found = std::make_shared<LayoutSlot>();
+        slot = found;
     }
+    std::lock_guard<std::mutex> making(slot->mutex);
+    if (slot->layout) return slot->layout;
     Assembler assembler(spec, dataRoot, registry, tags, seed, chunkX, chunkZ);
-    auto built = std::make_shared<const JigsawPlacement>(assembler.run(falcon::kMinY, falcon::kMaxY - 1));
+    slot->layout = std::make_shared<const JigsawPlacement>(assembler.run(falcon::kMinY, falcon::kMaxY - 1));
+    // What is kept is bounded by its size, not by its number: the structures near the player are of many kinds, most of them small (six layouts, the old limit, were fewer
+    // than the structures within reach of a few chunks, so they were assembled again and again).
+    constexpr std::size_t kKeptBlocks = 3'000'000, kMinKept = 6, kMaxKept = 128;
     std::lock_guard<std::mutex> lock(layoutMutex());
-    layoutCache().emplace(key, built);
-    layoutOrder().push_back(key);
-    constexpr std::size_t kCacheSize = 6;  // (a trial chamber's layout is a few hundred thousand blocks)
-    while (layoutOrder().size() > kCacheSize) {
-        layoutCache().erase(layoutOrder().front());
+    layoutOrder().push_back({key, slot->layout->blocks.size()});
+    std::size_t blocks = 0;
+    for (const auto& kept : layoutOrder()) blocks += kept.second;
+    while (layoutOrder().size() > kMinKept && (blocks > kKeptBlocks || layoutOrder().size() > kMaxKept)) {
+        blocks -= layoutOrder().front().second;
+        layoutCache().erase(layoutOrder().front().first);
         layoutOrder().pop_front();
     }
-    return built;
+    return slot->layout;
 }
 
 }  // namespace falcon::worldgen
