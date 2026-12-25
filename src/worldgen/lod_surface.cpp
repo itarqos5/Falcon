@@ -609,7 +609,9 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
     // The chunk's own sky and block light levels travel to the LOD vertex and are sampled through the world's light map
     // in the shader, exactly as the chunk shader does (so day/night, brightness, gamma and the warm block light colour
     // all match without baking them into the tint). `shade` stays as the brightness for the column mesher.
-    out.sky = static_cast<std::uint8_t>(std::clamp<int>(c.sky, 0, 15));
+    // Nothing solid stands over a column's top, so in the overworld it has the whole sky; a stored level read while the chunk's light was not
+    // yet settled drew whole trees black.
+    out.sky = static_cast<std::uint8_t>(dimension_ == 0 ? 15 : std::clamp<int>(c.sky, 0, 15));
     out.block = static_cast<std::uint8_t>(std::clamp<int>(c.block, 0, 15));
     const float sky = static_cast<float>(out.sky) / 15.0f;
     const float block = static_cast<float>(out.block) / 15.0f;
