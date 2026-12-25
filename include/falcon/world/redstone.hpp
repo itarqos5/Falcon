@@ -70,6 +70,7 @@ constexpr int explode = 15;
 // the piston case). A custom head with a note_block_sound of its own is not played either: that sound is the skull block entity's, and Falcon keeps no skull data.
 class Redstone {
 public:
+    [[nodiscard]] bool hasNeighborSignal(int x, int y, int z) const;
     // What the sky is like over a block: DaylightDetectorBlock.updateSignalStrength reads the sky light there, how many of the fifteen levels the night takes away
     // (Level.getSkyDarken) and the sun's angle in degrees (EnvironmentAttributes.SUN_ANGLE, 0 at noon).
     struct SkyState {
@@ -125,7 +126,7 @@ public:
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
 
 private:
-    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest };
+    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest };
 
     // The blocks a piston moves, in the order they are written (PistonStructureResolver): `move` is the structure in the order it is
     // written, `destroy` the blocks the move breaks on its way (a torch, a rail, water in front of the head).
@@ -142,7 +143,8 @@ private:
     [[nodiscard]] int emitted(Block b, int x, int y, int z, int dir, bool direct) const;
     [[nodiscard]] int signalAt(int x, int y, int z, int dir) const;
     [[nodiscard]] int directSignalTo(int x, int y, int z) const;
-    [[nodiscard]] bool hasNeighborSignal(int x, int y, int z) const;
+    // PoweredRailBlock.findPoweredRailSignal: a signal reaching a rail of the same kind within eight along the line.
+    [[nodiscard]] bool railSignal(int x, int y, int z, int way) const;
     [[nodiscard]] int wireTargetStrength(int x, int y, int z) const;
     [[nodiscard]] int connectingSide(int x, int y, int z, int dir, bool canConnectUp) const;  // 0 none, 1 side, 2 up
     [[nodiscard]] bool connectsTo(Block b, int dir) const;

@@ -1,6 +1,7 @@
 #include "falcon/world/redstone.hpp"
 
 #include "falcon/world/dispenser.hpp"
+#include "falcon/world/minecart.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -265,6 +266,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "tnt") k = kTnt;
         else if (n == "detector_rail") k = kDetectorRail;
         else if (n == "powered_rail" || n == "activator_rail") k = kRail;
+        else if (n == "rail") k = kPlainRail;
         else if (n == "note_block") k = kNoteBlock;
         else if (n == "dispenser" || n == "dropper") k = kDispenser;
         else if (n == "crafter") k = kCrafter;
@@ -435,6 +437,28 @@ int Redstone::bestNeighborSignal(int x, int y, int z) const {
     int best = 0;
     for (int d = 0; d < 6; ++d) best = std::max(best, signalAt(x + kDx[d], y + kDy[d], z + kDz[d], d));
     return best;
+}
+
+bool Redstone::railSignal(int x, int y, int z, int way) const {
+    const Block rail = block(x, y, z);
+    const std::string& name = registry_.type(rail).name;
+    std::optional<RailShape> shape = railShapeOf(registry_, rail);
+    for (int step = 0; step < 8 && shape; ++step) {
+        const bool alongZ = railShapeRunsAlongZ(*shape);
+        // (A slope climbs toward the end it is named for.)
+        const RailShape up = alongZ ? (way > 0 ? RailShape::AscendingSouth : RailShape::AscendingNorth) : (way > 0 ? RailShape::AscendingEast : RailShape::AscendingWest);
+        if (alongZ) z += way; else x += way;
+        if (*shape == up) ++y;
+        if (registry_.type(block(x, y, z)).name != name) {
+            if (registry_.type(block(x, y - 1, z)).name != name) return false;
+            --y;
+        }
+        const Block next = block(x, y, z);
+        shape = railShapeOf(registry_, next);
+        if (!shape || railShapeRunsAlongZ(*shape) != alongZ || registry_.get(next, "powered") != "true") return false;
+        if (hasNeighborSignal(x, y, z)) return true;
+    }
+    return false;
 }
 
 bool Redstone::hasNeighborSignal(int x, int y, int z) const {
@@ -1571,8 +1595,16 @@ void Redstone::evaluate(int x, int y, int z) {
             // PoweredRailBlock.neighborChanged: the rail is powered while a signal reaches it, and a cart standing on a powered rail is
             // pushed along it (the minecart code reads the same signal for the push; this is the state the model shows and the light of
             // a powered rail). An activator rail does the same for a cart that is ridden.
-            const bool on = hasNeighborSignal(x, y, z);
+            const bool on = hasNeighborSignal(x, y, z) || railSignal(x, y, z, 1) || railSignal(x, y, z, -1);
             if (on != isTrue(b, "powered")) host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            return;
+        }
+        case kPlainRail: {
+            // RailBlock.updateState: where three rails meet, a signal switches which way the corner turns.
+            const auto at = [this](int bx, int by, int bz) { return block(bx, by, bz); };
+            if (railNeighbourCount(registry_, x, y, z, at) == 3) {
+                connectRail(registry_, x, y, z, at, [this](int bx, int by, int bz, Block next) { host_.setBlock(bx, by, bz, next); }, hasNeighborSignal(x, y, z), false);
+            }
             return;
         }
         case kNoteBlock: {
