@@ -145,6 +145,22 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // SweetBerryBushBlock and CaveVines.use: ripe berries are picked by hand.
+    if (block == "sweet_berry_bush" && handFree && item != "bone_meal") {
+        const int age = std::atoi(std::string(registry_->get(clicked, "age")).c_str());
+        if (age >= 2) {
+            popItem("sweet_berries", 1 + randomInt(2) + (age == 3 ? 1 : 0), x, y, z);
+            setBlock(x, y, z, registry_->with(clicked, "age", "1"));
+            sound("block.sweet_berry_bush.pick_berries");
+            return true;
+        }
+    }
+    if (block.starts_with("cave_vines") && handFree && registry_->get(clicked, "berries") == "true") {
+        popItem("glow_berries", 1, x, y, z);
+        setBlock(x, y, z, registry_->with(clicked, "berries", "false"));
+        sound("block.cave_vines.pick_berries");
+        return true;
+    }
     return false;
 }
 
