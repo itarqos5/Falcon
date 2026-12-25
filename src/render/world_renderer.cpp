@@ -77,6 +77,18 @@ void resolveLodLayers(worldgen::LodChunkSummary& summary, const BlockModels& mod
     }
 }
 
+// A summary read back from the world's LOD folder carries the picture numbers of the session that wrote it, and pictures are numbered in the order a
+// session first uses them: in another session, or another build, those numbers are other blocks' pictures, or none. They are asked for again.
+std::shared_ptr<const worldgen::LodChunkSummary> withThisSessionsPictures(const worldgen::LodChunkSummary& stored, const BlockModels& models) {
+    auto summary = std::make_shared<worldgen::LodChunkSummary>(stored);
+    for (worldgen::LodRealColumn& column : summary->columns) {
+        column.topLayer = column.sideLayer = 0;
+        for (worldgen::LodRealBand& band : column.bands) band.layer = 0;
+    }
+    resolveLodLayers(*summary, models);
+    return summary;
+}
+
 // The world's shaders. The #version line and a few #define lines in front of them are added when they are built (worldShaderSource), so
 // the same text serves the variants that are compared with each other: LIGHT_LUT (the light map as a 16 x 16 picture instead of
 // arithmetic on every pixel) and FLAT_NORMAL (a face's direction from the vertex instead of from screen derivatives).
@@ -1686,7 +1698,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                     bool hadFile = false;
                     for (auto& stored : lodStore_.readRegionOf(pos, hadFile)) {
                         const ChunkPos at = stored->pos;
-                        lod_->submitRealChunk(at, std::move(stored));
+                        lod_->submitRealChunk(at, withThisSessionsPictures(*stored, models_));
                         ++lodFillRead_;
                         ++read;
                     }
@@ -1823,7 +1835,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                 bool hadFile = false;
                 for (auto& stored : lodStore_.readRegionOf(pos, hadFile)) {
                     const ChunkPos at = stored->pos;
-                    lod_->submitRealChunk(at, std::move(stored));
+                    lod_->submitRealChunk(at, withThisSessionsPictures(*stored, models_));
                     ++lodFillRead_;
                 }
                 if (lod_->hasRealChunk(pos)) { lodStructureAsked_.insert(pos); continue; }
