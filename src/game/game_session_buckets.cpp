@@ -26,6 +26,7 @@ int fl(double v) { return static_cast<int>(std::floor(v)); }
 void GameSession::fizzAt(int x, int y, int z) {
     const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
     playWorldSound("block.lava.extinguish", SoundSource::Blocks, 0.5f, 2.6f + (randomFloat() - randomFloat()) * 0.8f, &at);
+    levelEventParticles(1501, static_cast<int>(std::floor(at[0])), static_cast<int>(std::floor(at[1])), static_cast<int>(std::floor(at[2])), 0);
 }
 
 // What a change of a liquid block sets off: water in the Nether turns to steam at once; lava next to water becomes obsidian or cobblestone; water placed next to lava does the same to the lava.
