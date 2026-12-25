@@ -43,7 +43,10 @@ std::uint8_t classify(const BlockRegistry& registry, Block b) {
     const bool snow = has(name, "snow");
     const bool ice = has(name, "ice");
     std::uint8_t c = 0;
-    if (cube || info.has(kStateWater) || info.has(kStateLava) || leaves || snow || ice) c |= kClassSurface;
+    // What buildings are roofed, floored and paved with is a surface too, though it is not a whole cube: passed over, a house showed the block under its roof.
+    const bool built = has(name, "stairs") || has(name, "slab") || has(name, "dirt_path") || has(name, "farmland") || (has(name, "glass") && !has(name, "pane")) ||
+                       has(name, "_bed") || has(name, "composter") || has(name, "cauldron") || has(name, "chest") || has(name, "lectern");
+    if (cube || info.has(kStateWater) || info.has(kStateLava) || leaves || snow || ice || built) c |= kClassSurface;
     if (leaves) c |= kClassLeaves;
     if (has(name, "log") || has(name, "wood") || has(name, "vine")) c |= kClassWood;
     if (cube || has(name, "grass") || has(name, "dirt") || has(name, "sand") || snow || has(name, "gravel") || has(name, "stone")) c |= kClassEarth;
