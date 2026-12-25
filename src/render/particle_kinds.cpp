@@ -272,6 +272,16 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "underwater") {  // SuspendedParticle.UnderwaterProvider: hangs where it is
+        p.y = p.py = p.y - 0.125;
+        p.size *= r() * 0.6f + 0.6f;
+        p.lifetime = lifeOf(16.0);
+        p.drag = 1.0f;
+        p.collide = false;
+        p.color = {0.4f, 0.4f, 0.7f};
+        randomFrame();
+        return true;
+    }
     return false;
 }
 

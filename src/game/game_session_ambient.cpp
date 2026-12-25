@@ -17,7 +17,7 @@ constexpr double kHalfTurn = 3.14159265358979323846;
 enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
-    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire
+    kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -49,6 +49,7 @@ Ambient ambientOf(const std::string& n) {
     if (n == "enchanting_table") return kEnchantingTable;
     if (n == "lava") return kLava;
     if (n == "redstone_wire") return kRedstoneWire;
+    if (n == "water") return kWater;
     return kNone;
 }
 
@@ -261,6 +262,15 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
                 say("block.lava.pop", 0.2f + randomFloat() * 0.2f, 0.9f + randomFloat() * 0.15f);
             }
             if (randomInt(200) == 0) say("block.lava.ambient", 0.2f + randomFloat() * 0.2f, 0.9f + randomFloat() * 0.15f);
+            break;
+        }
+        case kWater: {  // WaterFluid.animateTick: flowing water murmurs, still water has motes hanging in it
+            const std::string_view level = registry_->get(block, "level");
+            if (level.empty() || level == "0" || level == "8") {
+                if (randomInt(10) == 0) put("underwater", x + r(), y + r(), z + r());
+            } else if (randomInt(64) == 0) {
+                say("block.water.ambient", randomFloat() * 0.25f + 0.75f, randomFloat() + 0.5f);
+            }
             break;
         }
         default: break;
