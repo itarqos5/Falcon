@@ -141,7 +141,7 @@ LodChunkSummary buildLodChunkSummary(const Chunk& chunk, ChunkPos pos, std::uint
                     if (registry.state(b).has(kStateAir)) continue;
                     const std::uint8_t c = blockClass(registry, b);
                     if ((c & (kClassLeaves | kClassWood)) != 0) continue;
-                    if ((c & kClassEarth) != 0) {
+                    if ((c & kClassEarth) != 0 && (c & kClassSurface) != 0) {
                         groundY = y;
                         ground = b;
                         break;
