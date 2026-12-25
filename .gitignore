@@ -75,3 +75,4 @@ launcher/ui/dist/
 
 # The release package tools/release_windows.ps1 makes
 /release/
+/Testing/
