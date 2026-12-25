@@ -620,6 +620,11 @@ private:
     // are then in the LOD store like any other.
     int lodFillRest_ = 0;  // frames before the LOD fill scans again
     const Structures* structures_ = nullptr;  // the buildings of the open dimension (null: none)
+    struct LodStructureScan {
+        std::vector<ChunkPos> chunks;  // written by the worker, read once done
+        std::atomic<bool> done{false};
+    };
+    std::shared_ptr<LodStructureScan> lodStructureScan_;  // the search for structures now running (null: none)
     std::vector<ChunkPos> lodStructureQueue_;  // structure chunks still to make for the LODs, nearest first
     std::size_t lodStructureNext_ = 0;
     std::unordered_set<ChunkPos, ChunkPosHash> lodStructureAsked_;  // chunks already asked for or known empty

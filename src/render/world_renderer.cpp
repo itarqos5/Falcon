@@ -1817,13 +1817,24 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     // frame, nearest first, behind the chunks the player needs and ahead of the terrain fill.
     if (lod_ != nullptr && lodSettings_.enabled && lodRealWanted_.load() && !remote_ && structures_ != nullptr && lodSettings_.detail != kLodDetailLow) {
         const int scanRadius = std::min(lodSettings_.radiusChunks, 384);
-        if (lodStructureRadius_ != scanRadius || std::abs(pcx - lodStructureCenterX_) > 32 || std::abs(pcz - lodStructureCenterZ_) > 32) {
-            lodStructureQueue_ = structures_->lodChunks(pcx, pcz, scanRadius, 24, 768);
-            if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("lod structures: %zu chunks within %d chunks of (%d, %d)\n", lodStructureQueue_.size(), scanRadius, pcx, pcz);
+        // Looking for the buildings of a few hundred chunks round takes a third of a second (each asks the generator for its height and biome), so a
+        // worker looks and this thread takes the list when it is there.
+        if (lodStructureScan_ != nullptr && lodStructureScan_->done.load()) {
+            lodStructureQueue_ = std::move(lodStructureScan_->chunks);
             lodStructureNext_ = 0;
+            lodStructureScan_.reset();
+            if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("lod structures: %zu chunks within %d chunks of (%d, %d)\n", lodStructureQueue_.size(), scanRadius, lodStructureCenterX_, lodStructureCenterZ_);
+        }
+        if (lodStructureScan_ == nullptr &&
+            (lodStructureRadius_ != scanRadius || std::abs(pcx - lodStructureCenterX_) > 32 || std::abs(pcz - lodStructureCenterZ_) > 32)) {
             lodStructureCenterX_ = pcx;
             lodStructureCenterZ_ = pcz;
             lodStructureRadius_ = scanRadius;
+            lodStructureScan_ = std::make_shared<LodStructureScan>();
+            pool_.submit(5.0e5f, [scan = lodStructureScan_, structures = structures_, pcx, pcz, scanRadius] {
+                scan->chunks = structures->lodChunks(pcx, pcz, scanRadius, 24, 768);
+                scan->done.store(true);
+            });
         }
         int askedStructures = 0;
         bool regionRead = false;
@@ -1969,6 +1980,7 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
     lodFillTileJobs_ = 0;
     structures_ = world.structures;
     lodStructureQueue_.clear();
+    lodStructureScan_.reset();  // (a search of the other world that is still running is nobody's any more)
     lodStructureNext_ = 0;
     lodStructureAsked_.clear();
     lodStructureCenterX_ = lodStructureCenterZ_ = 1 << 30;
