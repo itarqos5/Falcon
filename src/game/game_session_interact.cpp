@@ -127,6 +127,24 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         setBlock(x, y, z, bites < 6 ? registry_->with(clicked, "bites", std::to_string(bites + 1)) : Block::Air);
         return true;
     }
+    // FlowerPotBlock: a plant goes into an empty pot, and comes out again to a free hand.
+    if (block == "flower_pot" && handFree && !item.empty()) {
+        const std::string potted = "potted_" + item + (item.ends_with("azalea") ? "_bush" : "");
+        if (const auto full = registry_->find(potted)) {
+            setBlock(x, y, z, *full);
+            useUpOne(stack);
+            return true;
+        }
+    }
+    if (block.starts_with("potted_") && handFree) {
+        std::string plant = block.substr(7);
+        if (plant.ends_with("azalea_bush")) plant.resize(plant.size() - 5);
+        if (const auto pot = registry_->find("flower_pot")) {
+            setBlock(x, y, z, *pot);
+            popItem(plant.c_str(), 1, x, y, z);
+            return true;
+        }
+    }
     return false;
 }
 
