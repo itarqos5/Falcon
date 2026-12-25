@@ -119,6 +119,14 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // CakeBlock: a slice by hand, the whole of it gone after the seventh.
+    if (block == "cake" && handFree && (creative() || vitals_.food < 20)) {
+        vitals_.food = std::min(20, vitals_.food + 2);
+        vitals_.saturation = std::min(vitals_.saturation + 0.4f, static_cast<float>(vitals_.food));
+        const int bites = std::atoi(std::string(registry_->get(clicked, "bites")).c_str());
+        setBlock(x, y, z, bites < 6 ? registry_->with(clicked, "bites", std::to_string(bites + 1)) : Block::Air);
+        return true;
+    }
     return false;
 }
 
