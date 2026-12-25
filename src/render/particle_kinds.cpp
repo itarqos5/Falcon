@@ -346,6 +346,28 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "wax_on" || name == "wax_off" || name == "scrape" || name == "electric_spark") {  // GlowParticle
+        p.size *= 0.75f;
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.collide = false;
+        p.lifeFrames = true;
+        p.fullBright = true;
+        if (name == "electric_spark") {
+            p.color = {1.0f, 0.9f, 1.0f};
+            p.vx = xs * 0.25;
+            p.vy = ys * 0.25;
+            p.vz = zs * 0.25;
+            p.lifetime = static_cast<double>(2 + randomInt(2));
+        } else {
+            p.color = name == "wax_on" ? std::array<float, 3>{0.91f, 0.55f, 0.08f} : name == "scrape" ? std::array<float, 3>{0.29f, 0.58f, 0.53f} : std::array<float, 3>{1.0f, 0.9f, 1.0f};
+            p.vx = xs * 0.01 / 2.0;
+            p.vy = ys * 0.01;
+            p.vz = zs * 0.01 / 2.0;
+            p.lifetime = static_cast<double>(10 + randomInt(30));
+        }
+        return true;
+    }
     return false;
 }
 

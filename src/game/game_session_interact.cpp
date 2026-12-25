@@ -85,7 +85,29 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // HoneycombItem.useOn: waxing copper keeps it from weathering further.
+    if (item == "honeycomb" && block.find("copper") != std::string::npos && !block.starts_with("waxed_")) {
+        if (const auto waxed = registry_->find("waxed_" + block)) {
+            setBlock(x, y, z, sameShape(clicked, *waxed));
+            sparkleFaces("wax_on", x, y, z);
+            sound("item.honeycomb.wax_on");
+            useUpOne(stack);
+            return true;
+        }
+    }
     return false;
+}
+
+// ParticleUtils.spawnParticlesOnBlockFaces: three to five on each face of the block, drifting.
+void GameSession::sparkleFaces(const char* particle, int x, int y, int z) {
+    for (int face = 0; face < 6; ++face) {
+        const int axis = face / 2, side = face % 2 == 0 ? -1 : 1;
+        for (int i = 0; i < 3 + randomInt(3); ++i) {
+            double at[3] = {x + static_cast<double>(randomFloat()), y + static_cast<double>(randomFloat()), z + static_cast<double>(randomFloat())};
+            at[axis] = (axis == 0 ? x : axis == 1 ? y : z) + 0.5 + 0.55 * side;
+            particles_.spawnNamed(particle, at[0], at[1], at[2], randomFloat() - 0.5, randomFloat() - 0.5, randomFloat() - 0.5);
+        }
+    }
 }
 
 }  // namespace falcon

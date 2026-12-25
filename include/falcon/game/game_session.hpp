@@ -508,6 +508,7 @@ private:
     void useUpOne(ItemStack& stack);
     void wearTool(ItemStack& tool, int amount);
     void popItem(const char* name, int count, int x, int y, int z);
+    void sparkleFaces(const char* particle, int x, int y, int z);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
