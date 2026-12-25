@@ -490,4 +490,10 @@ void GameSession::dripThrough(Block block, int x, int y, int z) {
     particles_.spawnNamed(name == "water" ? "dripping_water" : "dripping_lava", x + randomFloat(), y - 0.05, z + randomFloat(), 0.0, 0.0, 0.0);
 }
 
+void GameSession::effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient) {
+    if (randomInt((invisible ? 15 : 4) * (ambient ? 5 : 1)) != 0) return;
+    particles_.spawnTinted("entity_effect", x + (randomFloat() - 0.5) * width, y + randomFloat() * height, z + (randomFloat() - 0.5) * width, 1.0, 1.0, 1.0,
+                           {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f, static_cast<float>(colour & 0xFFu) / 255.0f});
+}
+
 }  // namespace falcon

@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/potions.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/effect_rules.hpp"
@@ -134,6 +135,10 @@ float GameSession::lootLuck() const {
 void GameSession::tickEffects() {
     if (effects_.empty()) return;
     ++effectTicks_;
+    if (!dead_) {
+        const ActiveEffect& shown = effects_[static_cast<std::size_t>(randomInt(static_cast<int>(effects_.size())))];
+        effectSwirl(player_.x, player_.y, player_.z, 0.6, 1.8, static_cast<std::uint32_t>(mobEffectColor(shown.id)), hasEffect("invisibility"), shown.ambient);
+    }
     bool changed = false;
     for (auto it = effects_.begin(); it != effects_.end();) {
         const std::string id = it->id;

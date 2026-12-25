@@ -510,6 +510,8 @@ private:
     void popItem(const char* name, int count, int x, int y, int z);
     void sparkleFaces(const char* particle, int x, int y, int z);
     void growthParticles(int x, int y, int z, int count);
+    // LivingEntity.tickEffects: now and then a swirl of an effect's colour about whoever has it.
+    void effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient);
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
