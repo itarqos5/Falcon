@@ -70,6 +70,7 @@ struct LodColumn {
     std::uint8_t canopyCover = 0;  // 0..255: how much of a coarse cell's ground the canopy covers (surface stays in floor/height)
     std::int16_t canopyLow = 0;  // lowest leaf block of the crown above the ground (3D canopy: air below it, trunk only at the trunk column)
     bool trunk = false;          // this column stands on the tree's trunk
+    bool structure = false;      // a building put on the predicted ground (a chunk made of its structure alone); `canopy` is its height above it
     std::uint8_t bamboo = 0;     // predicted bamboo stalk above the ground (blocks), 0 none
     // The hybrid real-chunk columns (worldgen/lod_real.hpp). `topBlock` and `topLayer` are 0 for a predicted column,
     // which then uses `ground`/`tree` and LodTextures as before; `real` also says that a sea uses its own height

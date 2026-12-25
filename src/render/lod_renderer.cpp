@@ -325,6 +325,19 @@ const worldgen::LodChunkSummary* snapshotAt(const worldgen::LodSummaryPtr* chunk
     return chunks[static_cast<std::size_t>(dx + side * dz)].get();
 }
 
+// A building's column set on the predicted ground under it: the chunk was never made, so its summary has the structure and nothing else.
+// What the structure has below that ground (a mineshaft, a cellar) stays hidden in it.
+void standOnGround(worldgen::LodColumn& slot, const worldgen::LodColumn& building) {
+    const int ground = slot.height - slot.canopy;  // (over water: the surface, which a dock or a path stands on)
+    if (building.height < ground - 1) return;
+    const worldgen::LodColumn under = slot;
+    slot = building;
+    slot.structure = true;
+    slot.ground = under.ground;
+    slot.floor = static_cast<std::int16_t>(std::min<int>(ground, building.height));
+    slot.canopy = static_cast<std::uint8_t>(std::clamp(building.height - ground, 0, 255));
+}
+
 // The hand-over from real to predicted columns: a column within two cells of the other kind moves its height part of
 // the way to the nearest column of that kind, so the tile's edge is a short ramp instead of a step. Only the height is
 // blended; a material or a colour that changes at the edge changes at a wall, where it is supposed to.
@@ -344,7 +357,7 @@ void blendHybridGrid(worldgen::LodGrid& grid) {
     for (int j = kLow; j <= kHigh; ++j) {
         for (int i = kLow; i <= kHigh; ++i) {
             worldgen::LodColumn& c = grid.at(i, j);
-            if (c.empty) continue;
+            if (c.empty || c.structure) continue;  // (a building keeps its shape)
             int nearestReal = 1 << 30, nearestPredicted = 1 << 30;
             const worldgen::LodColumn* realColumn = nullptr;
             const worldgen::LodColumn* predictedColumn = nullptr;
@@ -353,7 +366,7 @@ void blendHybridGrid(worldgen::LodGrid& grid) {
                     const int ni = i + dx, nj = j + dz;
                     if (ni < kLow || ni > kHigh || nj < kLow || nj > kHigh) continue;
                     const worldgen::LodColumn& n = grid.at(ni, nj);
-                    if (n.empty) continue;
+                    if (n.empty || n.structure) continue;
                     const int d = dx * dx + dz * dz;
                     if (n.real) {
                         if (d < nearestReal) nearestReal = d, realColumn = &n;
@@ -1356,8 +1369,10 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                             const worldgen::LodChunkSummary* summary = snapshotAt(build->real.data(), build->realSide, build->baseChunkX, build->baseChunkZ, wx >> 4, wz >> 4);
                             if (summary == nullptr) continue;
                             worldgen::LodColumn real;
-                            if (surface->realColumn(*summary, wx, wz, real))
-                                build->grid.columns[static_cast<std::size_t>(gj) * static_cast<std::size_t>(gridSide) + static_cast<std::size_t>(gi)] = real;
+                            if (!surface->realColumn(*summary, wx, wz, real)) continue;
+                            worldgen::LodColumn& slot = build->grid.columns[static_cast<std::size_t>(gj) * static_cast<std::size_t>(gridSide) + static_cast<std::size_t>(gi)];
+                            if (textures.stone != textures.endStone && worldgen::structureOnly(*summary)) standOnGround(slot, real);
+                            else slot = real;
                         }
                     }
                 }
@@ -1437,6 +1452,8 @@ bool LodRenderer::snapshotReal(const TileKey& key, std::vector<worldgen::LodSumm
         }
     }
     full = any && all;
+    // (A building alone needs the predicted ground under it.)
+    if (full && dimension_ != 2) full = std::none_of(out.begin(), out.end(), [](const worldgen::LodSummaryPtr& s) { return s && worldgen::structureOnly(*s); });
     return any;
 }
 

@@ -80,6 +80,15 @@ struct LodChunkSummary {
 
 using LodSummaryPtr = std::shared_ptr<const LodChunkSummary>;
 
+// A summary of a chunk that was never generated, only its structure (a village seen from far off): it has columns with nothing in them,
+// which a chunk with its ground never has outside the End.
+[[nodiscard]] inline bool structureOnly(const LodChunkSummary& summary) {
+    for (const LodRealColumn& c : summary.columns) {
+        if (c.topBlock == 0) return true;
+    }
+    return false;
+}
+
 // The summaries a finest/middle LOD tile can touch: a level-0 tile is 32 x 32 blocks (2 x 2 chunks) and a level-1 tile
 // 64 x 64 (4 x 4), and the mesher also reads a one-cell ring, so it can reach the chunks one before the tile's corner
 // to one after it (4 x 4 and 6 x 6). The renderer keeps a 6 x 6 array so one type covers both.
