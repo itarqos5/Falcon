@@ -115,8 +115,8 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
         if (wear > 0 && bow.isDamageable()) {
             bow.damage += wear;
             if (bow.damage >= bow.maxDamage()) {  // worn out: it breaks, with its sound
+                breakItem(bow.type());  // worn out
                 bow = ItemStack();
-                playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
             }
         }
     }
@@ -152,8 +152,8 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
         if (!wearSkipped(crossbow) && crossbow.isDamageable()) {
             ++crossbow.damage;
             if (crossbow.damage >= crossbow.maxDamage()) {
+                breakItem(crossbow.type());  // worn out
                 crossbow = ItemStack();
-                playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
             }
         }
     }

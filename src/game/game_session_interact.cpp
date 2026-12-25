@@ -51,8 +51,7 @@ void GameSession::wearTool(ItemStack& tool, int amount) {
     if (creative() || tool.maxDamage() <= 0) return;
     tool.damage += amount;
     if (tool.damage < tool.maxDamage()) return;
-    spawnEatingCrumbs(tool.type(), 5);  // (LivingEntity.breakItem: bits of the broken thing)
-    playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
+    breakItem(tool.type());
     tool = ItemStack();
 }
 

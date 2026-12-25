@@ -205,8 +205,8 @@ void GameSession::damageHeldTool(int amount) {
     if (wear == 0) return;
     tool.damage += wear;
     if (tool.damage >= tool.maxDamage()) {  // worn out: it breaks, with its sound
+        breakItem(tool.type());  // worn out
         tool = ItemStack();
-        playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
     }
 }
 

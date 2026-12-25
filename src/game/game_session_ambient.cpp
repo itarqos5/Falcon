@@ -565,4 +565,9 @@ void GameSession::tickBlasts() {
     std::erase_if(blasts_, [](const Blast& b) { return b.age >= 8; });
 }
 
+void GameSession::breakItem(const ItemType& item) {
+    spawnEatingCrumbs(item, 5);
+    playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
+}
+
 }  // namespace falcon

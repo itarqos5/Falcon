@@ -532,6 +532,7 @@ private:
     void explosionParticles(double x, double y, double z, float power);
     void tickBlasts();
     void crackParticle(Block block, int x, int y, int z, int face);
+    void breakItem(const ItemType& item);  // LivingEntity.breakItem: the bits and the crack of a worn-out thing
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();

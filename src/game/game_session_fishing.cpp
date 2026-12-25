@@ -128,8 +128,8 @@ void GameSession::reelInFishingRod(ItemStack& stack) {
     if (!creative() && wear > 0 && !stack.isEmpty() && stack.isDamageable()) {
         stack.damage += wear;
         if (stack.damage >= stack.maxDamage()) {  // worn out: it breaks, with its sound
+            breakItem(stack.type());  // worn out
             stack = ItemStack();
-            playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
         }
     }
 }
