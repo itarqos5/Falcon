@@ -78,11 +78,28 @@ void GameSession::renderThrown(const std::array<double, 3>& camPos) {
 // The trail of an eye of ender the server threw: its client makes it, a mote of portal behind the eye each tick.
 void GameSession::tickRemoteThrownTrails() {
     if (!remote_) return;
+    std::map<int, std::pair<int, std::array<double, 3>>> flying;
     for (const auto& [id, thing] : remote_->players()) {
         const auto item = thrownItems_.find(thing.type);
-        if (item == thrownItems_.end() || itemRegistry().item(item->second).name != "ender_eye") continue;
-        eyeTrail(thing.x, thing.y, thing.z, thing.x - thing.xo, thing.y - thing.yo, thing.z - thing.zo);
+        if (item == thrownItems_.end()) continue;
+        flying[id] = {thing.type, {thing.x, thing.y, thing.z}};
+        if (itemRegistry().item(item->second).name == "ender_eye") eyeTrail(thing.x, thing.y, thing.z, thing.x - thing.xo, thing.y - thing.yo, thing.z - thing.zo);
     }
+    // One that the server has taken away has hit something (ThrownEnderpearl.onHit, Snowball and ThrownEgg's entity event 3).
+    for (const auto& [id, was] : remoteThrown_) {
+        if (flying.contains(id)) continue;
+        const auto item = thrownItems_.find(was.first);
+        if (item == thrownItems_.end()) continue;
+        const std::string& name = itemRegistry().item(item->second).name;
+        const auto& [x, y, z] = was.second;
+        if (name == "ender_pearl") {
+            for (int i = 0; i < 32; ++i) particles_.spawnNamed("portal", x, y + randomFloat() * 2.0, z, gaussian(), 0.0, gaussian());
+        } else if (name == "snowball" || name == "egg") {
+            const int layer = static_cast<int>(models_.layerFor("item/" + name));
+            for (int i = 0; i < 8; ++i) particles_.spawnItemBit(x, y, z, 0.0, 0.0, 0.0, layer);
+        }
+    }
+    remoteThrown_ = std::move(flying);
 }
 
 // EyeOfEnder.spawnParticles.

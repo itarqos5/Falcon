@@ -525,6 +525,7 @@ private:
     // The thrown things (game_session_thrown.cpp).
     void renderThrown(const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
+    std::map<int, std::pair<int, std::array<double, 3>>> remoteThrown_;  // the server's thrown things a tick ago: entity id to type and place
     void eyeTrail(double x, double y, double z, double vx, double vy, double vz);
     // ---- the player's body ----
     void tickBody();
