@@ -27,6 +27,9 @@ void main() {
     float dist = length(p);
     int bits = int(aColor.a * 255.0 + 0.5);
     int face = bits & 7;
+    // The sea (bit 5) at the height of the chunks' own water, 8/9 of its block. A whole block high, a row of pixels of the LOD stood clear
+    // of the chunks' water at the far edge of the circle and drew a dark line round it.
+    p.y -= float((bits >> 5) & 1) / 9.0;
     int corner = (bits >> 3) & 3;
     float grow = min(0.04, 0.005 + 0.00002 * dist);
     float alongX = corner >= 2 ? 1.0 : -1.0;

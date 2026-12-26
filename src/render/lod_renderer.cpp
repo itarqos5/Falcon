@@ -37,6 +37,9 @@ void main() {
     float dist = length(p);
     int bits = int(aColor.a * 255.0 + 0.5);
     int face = bits & 7;
+    // The sea (bit 5) at the height of the chunks' own water, 8/9 of its block. A whole block high, a row of pixels of the LOD stood clear
+    // of the chunks' water at the far edge of the circle and drew a dark line round it.
+    p.y -= float((bits >> 5) & 1) / 9.0;
     int corner = (bits >> 3) & 3;
     // Sub-pixel quad growth to seal T-junction cracks without inflating or deforming distant mountains:
     float grow = min(0.04, 0.005 + 0.00002 * dist);
@@ -99,8 +102,7 @@ void main() {
     vec2 inChunk = (vXZ - uHoleOrigin) * (1.0 / 16.0);
     vec2 chunk = floor(inChunk);
     bool underChunks = dot(chunk, chunk) <= uHoleRadius2;
-    bool atTheEdge = false;
-    if (underChunks) {
+    if (underChunks && vFlat < 0.5) {  // (the sea stays under the chunks anyway: a margin of its own drew a dark line round them)
         // Where the circle ends, a pixel or two of the LOD stays under the edge of the chunks: the LOD's cut and the chunks' edge are rasterized separately, and a pixel that neither had showed
         // as a dotted line (flickering as the camera moves). The chunks are drawn over it.
         vec2 edge = (inChunk - chunk) * 16.0;
@@ -108,7 +110,6 @@ void main() {
         if ((edge.x < margin && dot(chunk - vec2(1.0, 0.0), chunk - vec2(1.0, 0.0)) > uHoleRadius2) || (edge.x > 16.0 - margin && dot(chunk + vec2(1.0, 0.0), chunk + vec2(1.0, 0.0)) > uHoleRadius2) ||
             (edge.y < margin && dot(chunk - vec2(0.0, 1.0), chunk - vec2(0.0, 1.0)) > uHoleRadius2) || (edge.y > 16.0 - margin && dot(chunk + vec2(0.0, 1.0), chunk + vec2(0.0, 1.0)) > uHoleRadius2)) {
             underChunks = false;
-            atTheEdge = true;
         }
     }
     if (underChunks && vFlat < 0.5) discard;
@@ -143,7 +144,6 @@ void main() {
     vec3 col = rgb * vColorSky.rgb;
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);
-    else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)
     frag = vec4(mix(lit, uFogColor, fog), 1.0);
 }
 )";

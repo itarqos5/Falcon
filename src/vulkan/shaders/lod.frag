@@ -40,14 +40,12 @@ void main() {
     vec2 inChunk = (vXZ - u.uHoleOrigin) * (1.0 / 16.0);
     vec2 chunk = floor(inChunk);
     bool underChunks = dot(chunk, chunk) <= u.uHoleRadius2;
-    bool atTheEdge = false;
-    if (underChunks) {
+    if (underChunks && vFlat < 0.5) {  // (the sea stays under the chunks anyway: a margin of its own drew a dark line round them)
         vec2 edge = (inChunk - chunk) * 16.0;
         float margin = 1.5 * max(fwidth(vXZ.x), fwidth(vXZ.y));
         if ((edge.x < margin && dot(chunk - vec2(1.0, 0.0), chunk - vec2(1.0, 0.0)) > u.uHoleRadius2) || (edge.x > 16.0 - margin && dot(chunk + vec2(1.0, 0.0), chunk + vec2(1.0, 0.0)) > u.uHoleRadius2) ||
             (edge.y < margin && dot(chunk - vec2(0.0, 1.0), chunk - vec2(0.0, 1.0)) > u.uHoleRadius2) || (edge.y > 16.0 - margin && dot(chunk + vec2(0.0, 1.0), chunk + vec2(0.0, 1.0)) > u.uHoleRadius2)) {
             underChunks = false;
-            atTheEdge = true;
         }
     }
     if (underChunks && vFlat < 0.5) discard;
@@ -71,6 +69,5 @@ void main() {
     vec3 col = rgb * vColorSky.rgb;
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);
-    else if (atTheEdge && vFlat > 0.5) lit *= 0.45;  // (seen through the chunks' water: at full strength it drew a light line round them)
     frag = vec4(mix(lit, u.uFogColor, fog), 1.0);
 }
