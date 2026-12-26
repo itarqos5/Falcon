@@ -5,6 +5,7 @@
 #include "falcon/world/block_position.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -230,6 +231,24 @@ struct MaskValue {
     bool operator==(const MaskValue&) const = default;
 };
 
+// The greedy mask runs along Z for east/west faces and X for all others.
+// Keep both row orders so culling 16 faces at once preserves the original draw order.
+struct FaceRows {
+    unsigned alongX[kPad][kPad]{};
+    unsigned alongZ[kPad][kPad]{};
+
+    void set(int x, int y, int z) {
+        alongX[y + 1][z + 1] |= 1u << (x + 1);
+        alongZ[y + 1][x + 1] |= 1u << (z + 1);
+    }
+
+    [[nodiscard]] unsigned row(int axis, int slice, int b) const {
+        if (axis == 0) return alongZ[b + 1][slice + 1] >> 1;
+        if (axis == 1) return alongX[slice + 1][b + 1] >> 1;
+        return alongX[b + 1][slice + 1] >> 1;
+    }
+};
+
 struct Mesher {
     const BlockRenderProvider& models;
     const BlockRegistry& registry;
@@ -357,24 +376,31 @@ struct Mesher {
         c.block = static_cast<int>((packed >> 10) & 63);
         return c;
     }
-    void cubeFaces() {
-        // Empty between slices without being cleared: greedy() takes out every value that was put in.
+    void cubeFaces(const FaceRows& cubes) {
+        FaceRows opaque;
+        for (int y = -1; y <= 16; ++y) {
+            for (int z = -1; z <= 16; ++z) {
+                for (int x = -1; x <= 16; ++x) {
+                    if (padded.opaque(x, y, z)) opaque.set(x, y, z);
+                }
+            }
+        }
         thread_local std::array<MaskValue, 256> mask;
-        // Where a step along x, y and z leads, in the section's own array and in the padded one.
+        // Where a step along x, y and z leads, in the section's own array.
         constexpr int kOwnStride[3] = {1, 256, 16};
-        constexpr int kPadStride[3] = {1, kPad * kPad, kPad};
         for (int face = 0; face < kFaceCount; ++face) {
             const FaceSetup& f = kFaces[face];
             const int* step = kStep[face];
             const int ownA = kOwnStride[f.a], ownB = kOwnStride[f.b];
-            const int toNeighbour = f.normal * kPadStride[f.n];
             for (int slice = 0; slice < 16; ++slice) {
+                unsigned rows[16]{};
                 bool any = false;
                 for (int b = 0; b < 16; ++b) {
                     const int rowStart = slice * kOwnStride[f.n] + b * ownB;
-                    for (int a = 0; a < 16; ++a) {
+                    unsigned visible = cubes.row(f.n, slice, b) & ~opaque.row(f.n, slice + f.normal, b);
+                    for (; visible; visible &= visible - 1) {
+                        const int a = std::countr_zero(visible);
                         const StateRender* s = state[static_cast<std::size_t>(rowStart + a * ownA)];
-                        if (s == nullptr) continue;
                         const bool variant = mergeVariants && (s->mergeFaces >> face & 1) != 0;
                         if (!variant && s->kind != RenderKind::Cube) continue;
                         const auto fi = static_cast<std::size_t>(face);
@@ -383,7 +409,6 @@ struct Mesher {
                         p[f.a] = a;
                         p[f.b] = b;
                         const int nx = p[0] + step[0], ny = p[1] + step[1], nz = p[2] + step[2];
-                        if ((padded.flags[static_cast<std::size_t>(Padded::idx(p[0], p[1], p[2]) + toNeighbour)] & kStateOpaqueCube) != 0) continue;  // hidden by its neighbour
                         // A face between two of the same see-through block is not drawn: the second leaf of a pair (or of a
                         // glass, ice, slime... pair) hides it, and it is the bulk of a forest's geometry - a solid blob of
                         // leaves is then its outer shell only. Two different kinds of leaf hide each other's face the same
@@ -445,26 +470,26 @@ struct Mesher {
                             value.look |= packLight(c[0]);
                         }
                         mask[static_cast<std::size_t>(b * 16 + a)] = value;
+                        rows[b] |= 1u << a;
                         any = true;
                     }
                 }
-                if (any) greedy(mask, face, f, slice);
+                if (any) greedy(mask, rows, face, f, slice);
             }
         }
     }
 
-    void greedy(std::array<MaskValue, 256>& mask, int face, const FaceSetup& f, int slice) {
+    void greedy(const std::array<MaskValue, 256>& mask, unsigned (&rows)[16], int face, const FaceSetup& f, int slice) {
         for (int b = 0; b < 16; ++b) {
-            for (int a = 0; a < 16;) {
+            while (rows[b]) {
+                const int a = std::countr_zero(rows[b]);
                 const MaskValue value = mask[static_cast<std::size_t>(b * 16 + a)];
-                if (value.look == 0) {
-                    ++a;
-                    continue;
-                }
+                const int run = std::countr_one(rows[b] >> a);
                 int w = 1;
-                while (mergeFaces && value.varies != 2 && a + w < 16 && mask[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                while (mergeFaces && value.varies != 2 && w < run && mask[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                const unsigned span = ((1u << w) - 1) << a;
                 int h = 1;
-                for (; mergeFaces && value.varies != 1 && b + h < 16; ++h) {
+                for (; mergeFaces && value.varies != 1 && b + h < 16 && (rows[b + h] & span) == span; ++h) {
                     bool rowMatches = true;
                     for (int k = 0; k < w; ++k) {
                         if (mask[static_cast<std::size_t>((b + h) * 16 + a + k)] != value) {
@@ -474,9 +499,7 @@ struct Mesher {
                     }
                     if (!rowMatches) break;
                 }
-                for (int dy = 0; dy < h; ++dy) {
-                    for (int dx = 0; dx < w; ++dx) mask[static_cast<std::size_t>((b + dy) * 16 + a + dx)] = {};
-                }
+                for (int dy = 0; dy < h; ++dy) rows[b + dy] &= ~span;
                 const Corner low = unpackLight(value.look);
                 const Corner high = value.varies == 0 ? low : unpackLight(value.high);
                 Corner corners[4];
@@ -485,7 +508,6 @@ struct Mesher {
                     corners[i] = (value.varies == 1 && sel[f.b]) || (value.varies == 2 && sel[f.a]) ? high : low;
                 }
                 emitFace(face, f, slice, a, b, w, h, value, corners);
-                a += w;
             }
         }
     }
@@ -1030,6 +1052,7 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     m.mergeVariants = mergeVariants;
     m.mergeFaces = mergeFaces;
     m.leavesCache_.fill(-1);
+    FaceRows cubes;
     bool anyShape = false;
     for (int i = 0; i < kSectionVolume; ++i) {
         const int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
@@ -1042,6 +1065,7 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
         const StateRender* s = &models.render(b);
         if (s->kind == RenderKind::Nothing && (flags & kStateWater) == 0) s = nullptr;
         m.state[static_cast<std::size_t>(i)] = s;
+        if (s && (s->kind == RenderKind::Cube || (mergeVariants && s->mergeFaces))) cubes.set(x, y, z);
         if (s != nullptr && s->kind != RenderKind::Cube) anyShape = true;
         if (s == nullptr && (flags & kStateWater) != 0) anyShape = true;
     }
@@ -1049,7 +1073,7 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     // surfaces of a fluid are one plane and are merged (fluidSurfaces); its sides are per block (their heights differ).
     if (anyShape) m.fluidSurfaces();
     if (anyShape) m.shapes();
-    m.cubeFaces();
+    m.cubeFaces(cubes);
     return mesh;
 }
 

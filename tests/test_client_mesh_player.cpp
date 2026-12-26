@@ -106,6 +106,30 @@ void test_mesher() {
     withWall.sections[static_cast<std::size_t>(falcon::SectionNeighborhood::slot(-1, 0, 0))] = wall.build();  // solid next door on -X
     CHECK(falcon::quadCount(mesh(withWall).opaque.size()) == 5);                                              // the -X face is hidden
 
+    // Leave opposite corners open on each side to exercise both ends of each mask and the gap between them.
+    {
+        const auto solid = wall.build();
+        auto enclosed = around(solid);
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int sign : {-1, 1}) {
+                int offset[3]{};
+                offset[axis] = sign;
+                falcon::SectionBuilder neighbour;
+                neighbour.load(solid);
+                for (int edge : {0, 15}) {
+                    int hole[3] = {edge, edge, edge};
+                    hole[axis] = sign > 0 ? 0 : 15;
+                    neighbour.set(hole[0], hole[1], hole[2], Block::Air);
+                }
+                const int slot = falcon::SectionNeighborhood::slot(offset[0], offset[1], offset[2]);
+                enclosed.sections[static_cast<std::size_t>(slot)] = neighbour.build();
+            }
+        }
+        const auto shell = mesh(enclosed);
+        CHECK(falcon::quadCount(shell.opaque.size()) == 12);
+        for (int face = 0; face < 6; ++face) CHECK(std::count(shell.opaqueFace.begin(), shell.opaqueFace.end(), face) == 2);
+    }
+
     // The ambient occlusion along the foot of a wall changes across the strip but not along it, so the strip is one quad. Its two end cells change both ways: the top is the strip, the two ends and the open rest.
     {
         falcon::SectionBuilder step;
