@@ -22,6 +22,8 @@ std::vector<ProgramSpec> allPrograms() {
     std::vector<ProgramSpec> programs;
     programs.push_back({"setup", false, true});
     programs.push_back({"begin", false, true});
+    programs.push_back({"prepare", false, true});
+    for (int i = 1; i <= 24; ++i) programs.push_back({"prepare" + std::to_string(i), false, true});
     for (const char* name : {"shadow", "shadow_solid", "shadow_cutout", "shadow_water", "shadow_entities",
                              "shadow_block", "shadow_lightning", "shadow_glint"}) {
         programs.push_back({name, true, false});
@@ -71,6 +73,11 @@ std::map<std::string, std::string> environment(const ProgramSpec& spec, bool ver
     macros["IRIS_VERSION_MINOR"] = "11";
     macros["IRIS_VERSION_PATCH"] = "5";
     macros["OVERWORLD"] = "1";
+    macros["MC_HAND_DEPTH"] = "0.125";
+    macros["MC_NORMAL_MAP"] = "1";  // (Iris always says so; without a resource pack's maps they are flat and dull)
+    macros["MC_SPECULAR_MAP"] = "1";
+    macros["MC_RENDER_QUALITY"] = "1.0";
+    macros["MC_SHADOW_QUALITY"] = "1.0";
 #ifdef _WIN32
     macros["MC_OS_WINDOWS"] = "1";
 #elif defined(__APPLE__)
@@ -157,67 +164,72 @@ bool identChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
 }
 
-// The names the program declares itself at the top level (uniform, in, out, attribute, varying).
-// Iris supplies a name only when the pack has not: a pack like Complementary declares its whole
-// set, and a second declaration of one is a compile error.
-std::set<std::string> declaredNames(const std::string& source) {
-    std::set<std::string> names;
-    int depth = 0;
+// The names the program declares itself at the top level: uniforms, stage inputs and outputs, and plain globals ("float aspectRatio =
+// viewWidth / viewHeight;"), each with its type. Iris supplies a name only when the pack has not: a second declaration is a compile error.
+std::map<std::string, std::string> declaredNames(const std::string& source) {
+    static const std::set<std::string> kTypes = {"float", "int", "uint", "bool", "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4", "uvec2",
+                                                 "uvec3", "uvec4", "bvec2", "bvec3", "bvec4", "mat2", "mat3", "mat4", "mat3x4", "mat4x3",
+                                                 "sampler1D", "sampler2D", "sampler3D", "samplerCube", "sampler2DShadow", "isampler2D",
+                                                 "usampler2D", "isampler3D", "usampler3D", "sampler2DArray"};
+    std::map<std::string, std::string> names;
+    int braces = 0;
+    int parens = 0;
     std::size_t i = 0;
+    const auto skipSpace = [&source](std::size_t at) {
+        while (at < source.size() && std::isspace(static_cast<unsigned char>(source[at])) != 0) ++at;
+        return at;
+    };
     while (i < source.size()) {
         const char c = source[i];
-        if (c == '{') {
-            ++depth;
-            ++i;
-            continue;
-        }
-        if (c == '}') {
-            if (depth > 0) --depth;
-            ++i;
-            continue;
-        }
+        braces += c == '{' ? 1 : (c == '}' && braces > 0 ? -1 : 0);
+        parens += c == '(' ? 1 : (c == ')' && parens > 0 ? -1 : 0);
         if (!identStart(c)) {
             ++i;
             continue;
         }
         std::size_t end = i;
         while (end < source.size() && identChar(source[end])) ++end;
-        const std::string word = source.substr(i, end - i);
+        const std::string type = source.substr(i, end - i);
         i = end;
-        if (depth != 0) continue;
-        if (word != "uniform" && word != "in" && word != "out" && word != "attribute" && word != "varying") continue;
-        // The names of the declaration, up to its ';'.
-        while (i < source.size()) {
-            const char d = source[i];
-            if (d == ';') {
-                ++i;
-                break;
+        if (braces != 0 || parens != 0 || !kTypes.contains(type)) continue;
+        // "type name [array] [= value] [, name ...];" (a '(' after the name is a function, not a variable)
+        std::size_t at = skipSpace(i);
+        while (at < source.size() && identStart(source[at])) {
+            std::size_t nameEnd = at;
+            while (nameEnd < source.size() && identChar(source[nameEnd])) ++nameEnd;
+            const std::string name = source.substr(at, nameEnd - at);
+            at = skipSpace(nameEnd);
+            if (at < source.size() && source[at] == '(') break;
+            names.emplace(name, type);
+            int depth = 0;
+            while (at < source.size() && (depth > 0 || (source[at] != ',' && source[at] != ';'))) {
+                depth += source[at] == '(' || source[at] == '[' ? 1 : (source[at] == ')' || source[at] == ']' ? -1 : 0);
+                ++at;
             }
-            if (d == '{') {  // (an interface block: its members are not names Iris supplies)
-                ++depth;
-                break;
-            }
-            if (d == '[') {
-                while (i < source.size() && source[i] != ']') ++i;
-                if (i < source.size()) ++i;
-                continue;
-            }
-            if (d == '=') {  // (a default value: the names before it are already in)
-                while (i < source.size() && source[i] != ';') ++i;
-                if (i < source.size()) ++i;
-                break;
-            }
-            if (identStart(d)) {
-                std::size_t nameEnd = i;
-                while (nameEnd < source.size() && identChar(source[nameEnd])) ++nameEnd;
-                names.insert(source.substr(i, nameEnd - i));
-                i = nameEnd;
-                continue;
-            }
-            ++i;
+            if (at >= source.size() || source[at] == ';') break;
+            at = skipSpace(at + 1);
         }
+        i = at;
     }
     return names;
+}
+
+bool mentions(const std::string& source, const std::string& name) {
+    for (std::size_t at = source.find(name); at != std::string::npos; at = source.find(name, at + 1)) {
+        if ((at == 0 || !identChar(source[at - 1])) && (at + name.size() >= source.size() || !identChar(source[at + name.size()]))) return true;
+    }
+    return false;
+}
+
+// Names a pack uses without writing them: the fixed-function words the environment turns into these.
+bool usedByEnvironment(const std::string& body, const std::string& name) {
+    if (name == "gbufferModelView") return mentions(body, "gl_NormalMatrix");
+    if (name == "modelViewMatrix" || name == "projectionMatrix") {
+        return mentions(body, "ftransform") || mentions(body, "gl_ModelViewMatrix") || mentions(body, "gl_ModelViewProjectionMatrix") ||
+               mentions(body, "gl_ProjectionMatrix");
+    }
+    if (name == "chunkOffset") return mentions(body, "gl_Vertex") || mentions(body, "ftransform");
+    return false;
 }
 
 struct Declaration {
@@ -325,12 +337,19 @@ const Declaration kUniforms[] = {
 };
 
 const char* const kIntroduce = R"GLSL(#version 330 core
+// (what packs written for a newer GLSL use; a card without one of these only warns)
+#extension GL_ARB_gpu_shader5 : enable
+#extension GL_ARB_arrays_of_arrays : enable
+#extension GL_ARB_shading_language_420pack : enable
+#extension GL_ARB_shader_image_load_store : enable
+#extension GL_ARB_shader_storage_buffer_object : enable
 
 // ---- Falcon's Iris/OptiFine environment ----
 // The shims for what GLSL 3.30 core took away from old shaders. The texture functions are the
 // pack's own replaced by wrappers of another name, not by `texture` itself: a pack like BSL
 // declares `uniform sampler2D texture;`, and that variable would hide the function of the name.
 vec4 irisTexture2D(sampler2D s, vec2 c) { return texture(s, c); }
+vec4 irisTexture2D(sampler2DShadow s, vec3 c) { return vec4(texture(s, c)); }
 vec4 irisTexture3D(sampler3D s, vec3 c) { return texture(s, c); }
 vec4 irisTextureCube(samplerCube s, vec3 c) { return texture(s, c); }
 vec4 irisTexture2DProj(sampler2D s, vec3 c) { return textureProj(s, c); }
@@ -349,6 +368,10 @@ vec4 irisShadow2D(sampler2D s, vec3 c) { return texture(s, c.xy); }
 vec4 irisShadow2DProj(sampler2DShadow s, vec4 c) { return vec4(textureProj(s, c)); }
 vec4 irisShadow2DProj(sampler2D s, vec4 c) { return textureProj(s, c); }
 #define attribute in
+#define texelFetch2D texelFetch
+#define texelFetch3D texelFetch
+#define textureSize2D textureSize
+#define gl_FogFragCoord irisFogFragCoord
 #define texture2D irisTexture2D
 #define texture3D irisTexture3D
 #define textureCube irisTextureCube
@@ -388,6 +411,8 @@ vec4 irisShadow2DProj(sampler2D s, vec4 c) { return textureProj(s, c); }
 #define MC_RENDER_STAGE_RAIN_SNOW 19
 #define MC_RENDER_STAGE_WORLD_BORDER 20
 #define MC_RENDER_STAGE_HAND_TRANSLUCENT 21
+#define MC_RENDER_STAGE_SUNSET 22
+#define MC_RENDER_STAGE_CUSTOM_SKY 23
 
 // gl_Fog of the fixed pipeline: a struct a pack reads start/end/scale/density from.
 struct IrisFogParameters {
@@ -445,10 +470,10 @@ const char* const kVertexDeclarations = R"GLSL(
 #define varying out
 // The game's vertex stream, at the locations its own layout uses: the position inside the section
 // (1/1024 of a block), the texture coordinates (likewise), the tint and shade, the light levels.
-layout(location = 0) in vec4 vaPosition;
-layout(location = 1) in vec2 vaUV0;
-layout(location = 2) in vec4 vaColor;
-layout(location = 3) in vec2 vaUV2;
+layout(location = 0) in vec4 falconPosition;
+layout(location = 1) in vec2 falconUv;
+layout(location = 2) in vec4 falconColor;
+layout(location = 3) in vec2 falconLight;
 layout(location = 5) in float falconFace;   // 1 + the face, as the light attribute's third byte
 layout(location = 6) in float falconMat;    // (the mesh's material byte, kept for the layout)
 layout(location = 7) in float falconBlockId;  // the block's mc_Entity id, from block.properties
@@ -462,9 +487,9 @@ const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat
 // wrap each quad back into 0..1 of its tile in the 2D atlas.
 uniform float falconAtlasRows;
 vec2 falconAtlasUv() {
-    vec2 tile = vec2(mod(vaPosition.w, 32.0), floor(vaPosition.w * (1.0 / 32.0)));
+    vec2 tile = vec2(mod(falconPosition.w, 32.0), floor(falconPosition.w * (1.0 / 32.0)));
     float rows = max(falconAtlasRows, 32.0);
-    vec2 uv = fract(vaUV0 * (1.0 / 1024.0));
+    vec2 uv = fract(falconUv * (1.0 / 1024.0));
     int corner = gl_VertexID & 3;
     if (uv.x == 0.0 && corner >= 2) uv.x = 1.0;
     if (uv.y == 0.0 && (corner == 1 || corner == 2)) uv.y = 1.0;
@@ -472,7 +497,7 @@ vec2 falconAtlasUv() {
                 (uv.y + tile.y) / rows);
 }
 vec2 falconMidUv() {
-    vec2 tile = vec2(mod(vaPosition.w, 32.0), floor(vaPosition.w * (1.0 / 32.0)));
+    vec2 tile = vec2(mod(falconPosition.w, 32.0), floor(falconPosition.w * (1.0 / 32.0)));
     float rows = max(falconAtlasRows, 32.0);
     return vec2((tile.x + 0.5) * (1.0 / 32.0), (tile.y + 0.5) / rows);
 }
@@ -490,14 +515,21 @@ vec4 falconFaceTangent() {
 // to know water and glass and to pick a material of their own (0: the pack names no id for it).
 float falconEntityId() { return falconBlockId; }
 
-#define gl_Vertex vec4(vaPosition.xyz * (1.0 / 1024.0) + chunkOffset, 1.0)
-#define gl_Color vaColor
+#define gl_Vertex vec4(falconPosition.xyz * (1.0 / 1024.0) + chunkOffset, 1.0)
+#define gl_Color falconColor
+#define vaColor falconColor
+#define vaPosition (falconPosition.xyz * (1.0 / 1024.0))
+#define vaUV0 falconAtlasUv()
+#define vaUV2 ivec2(falconLight.yx * 240.0)
+#define vaNormal falconFaceNormal()
+out float irisFogFragCoord;
 #define gl_Normal falconFaceNormal()
 #define gl_MultiTexCoord0 vec4(falconAtlasUv(), 0.0, 1.0)
-#define gl_MultiTexCoord1 vec4(vaUV2.y * 0.9375 + 0.03125, vaUV2.x * 0.9375 + 0.03125, 0.0, 1.0)
-#define mc_Entity vec4(falconEntityId(), 0.0, 0.0, 0.0)
-#define mc_midTexCoord vec4(falconMidUv(), 0.0, 1.0)
-#define at_tangent falconFaceTangent()
+#define gl_MultiTexCoord1 vec4(falconLight.y * 0.9375 + 0.03125, falconLight.x * 0.9375 + 0.03125, 0.0, 1.0)
+#define falconMcEntity vec4(falconEntityId(), 0.0, 0.0, 0.0)
+#define falconMcMidUv vec4(falconMidUv(), 0.0, 1.0)
+#define falconTangent falconFaceTangent()
+#define falconMidBlock vec4(0.0)
 #define gl_ModelViewMatrix modelViewMatrix
 #define gl_ModelViewMatrixInverse modelViewMatrixInverse
 #define gl_ProjectionMatrix projectionMatrix
@@ -524,12 +556,19 @@ const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat
 
 #define gl_Vertex vec4(at_pos, 1.0)
 #define gl_Color at_color
+#define vaPosition at_pos
+#define vaUV0 at_uv
+#define vaColor at_color
+#define vaNormal at_normal
+#define vaUV2 ivec2(at_light * 240.0)
+out float irisFogFragCoord;
 #define gl_Normal at_normal
 #define gl_MultiTexCoord0 vec4(at_uv, 0.0, 1.0)
 #define gl_MultiTexCoord1 vec4(at_light * 0.9375 + 0.03125, 0.0, 1.0)
-#define mc_Entity vec4(0.0)
-#define mc_midTexCoord vec4(at_uv, 0.0, 1.0)
-#define at_tangent vec4(1.0, 0.0, 0.0, 1.0)
+#define falconMcEntity vec4(0.0)
+#define falconMcMidUv vec4(at_uv, 0.0, 1.0)
+#define falconTangent vec4(1.0, 0.0, 0.0, 1.0)
+#define falconMidBlock vec4(0.0)
 #define gl_ModelViewMatrix modelViewMatrix
 #define gl_ModelViewMatrixInverse modelViewMatrixInverse
 #define gl_ProjectionMatrix projectionMatrix
@@ -541,11 +580,43 @@ const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat
 
 )GLSL";
 
-const char* const kFragmentDeclarations = R"GLSL(
+// (declared only for a program that writes through them: one with outputs of its own at those places would not compile beside this array)
+// The stream of a screen pass's own vertex shader: one triangle that covers the screen, its corners in 0..1 as Iris's quad gives them.
+// The pipeline hands these passes the matrices that take 0..1 to the screen.
+const char* const kScreenVertexDeclarations = R"GLSL(
+#define varying out
+const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));
+#define falconCorner vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2))
+#define gl_Vertex vec4(falconCorner, 0.0, 1.0)
+#define vaPosition vec3(falconCorner, 0.0)
+#define vaUV0 falconCorner
+#define gl_MultiTexCoord0 vec4(falconCorner, 0.0, 1.0)
+#define gl_MultiTexCoord1 vec4(falconCorner, 0.0, 1.0)
+#define gl_Color vec4(1.0)
+#define vaColor vec4(1.0)
+#define gl_Normal vec3(0.0, 0.0, 1.0)
+#define gl_ModelViewMatrix modelViewMatrix
+#define gl_ModelViewMatrixInverse modelViewMatrixInverse
+#define gl_ProjectionMatrix projectionMatrix
+#define gl_ProjectionMatrixInverse projectionMatrixInverse
+#define gl_ModelViewProjectionMatrix (projectionMatrix * modelViewMatrix)
+#define gl_TextureMatrix irisTextureMatrices
+#define gl_NormalMatrix mat3(gbufferModelView)
+#define ftransform() (projectionMatrix * modelViewMatrix * gl_Vertex)
+out float irisFogFragCoord;
+
+)GLSL";
+
+const char* const kFragmentOutputs = R"GLSL(
 #define gl_FragData irisFragData
 #define gl_FragColor irisFragData[0]
 layout(location = 0) out vec4 irisFragData[8];
+)GLSL";
+
+const char* const kFragmentDeclarations = R"GLSL(
 #define varying in
+in float irisFogFragCoord;
+vec4 irisTexture2D(sampler2D s, vec2 c, float bias) { return texture(s, c, bias); }
 
 )GLSL";
 
@@ -603,9 +674,57 @@ bool wantsSrgb(const std::string& source) {
 
 }  // namespace
 
+namespace {
+
+// shaders.properties as Iris reads it: the #if blocks chosen and the pack's own options (the #defines its
+// sources offer, at their defaults) put in. Every other "#" line is a comment.
+std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+    const std::optional<std::string> raw = packs.readShaderFile(pack, "shaders/shaders.properties");
+    if (!raw) return std::nullopt;
+    std::map<std::string, std::string> defines = environment(ProgramSpec{}, false);
+    // An option is a "#define NAME value // [choices]", or a bare "#define NAME" that #ifdef asks for.
+    for (const std::string& path : packs.shaderFiles(pack)) {
+        if (!path.ends_with(".glsl") && !path.ends_with(".fsh") && !path.ends_with(".vsh")) continue;
+        const auto text = packs.readShaderFile(pack, path);
+        if (!text) continue;
+        std::istringstream lines(*text);
+        for (std::string line; std::getline(lines, line);) {
+            std::istringstream words(line);
+            std::string directive, name, value;
+            words >> directive >> name;
+            if (directive != "#define" || name.empty() || name.find('(') != std::string::npos) continue;
+            words >> value;
+            const bool bare = value.empty() || value.starts_with("//");
+            if (bare) {
+                defines.try_emplace(name, "1");
+            } else if (line.find('[') != std::string::npos && line.find("//") != std::string::npos) {
+                defines.try_emplace(name, value.substr(0, value.find("//")));
+            }
+        }
+    }
+    static constexpr std::string_view kDirectives[] = {"if", "ifdef", "ifndef", "elif", "else", "endif", "define", "undef"};
+    std::string kept;
+    std::istringstream lines(*raw);
+    for (std::string line; std::getline(lines, line);) {
+        const std::string trimmed = trimText(line);
+        if (trimmed.starts_with("#")) {
+            std::istringstream words(trimmed.substr(1));
+            std::string word;
+            words >> word;
+            if (std::find(std::begin(kDirectives), std::end(kDirectives), word) == std::end(kDirectives)) line.clear();
+        }
+        kept += line;
+        kept += '\n';
+    }
+    GlslPreprocessor preprocessor([&kept](const std::string&) { return std::optional<std::string>(kept); }, defines);
+    return preprocessor.run("shaders.properties").source;
+}
+
+}  // namespace
+
 IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack) {
     IrisProperties props;
-    const std::optional<std::string> properties = packs.readShaderFile(pack, "shaders/shaders.properties");
+    const std::optional<std::string> properties = readPropertiesText(packs, pack);
     if (!properties) return props;
     std::size_t start = 0;
     while (start < properties->size()) {
@@ -629,7 +748,9 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
 
         if (key.rfind("program.", 0) == 0 && key.size() > 16 && key.compare(key.size() - 8, 8, ".enabled") == 0) {
             bool on = true;
-            if (readOnOff(value, on)) props.enabled[key.substr(8, key.size() - 16)] = on;
+            std::string program = key.substr(8, key.size() - 16);
+            if (program.rfind("world0/", 0) == 0) program.erase(0, 7);
+            if (readOnOff(value, on)) props.enabled[program] = on;
             continue;
         }
         if (key.rfind("blend.", 0) == 0) {
@@ -698,20 +819,21 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
         if (key.rfind("size.buffer.", 0) == 0) {
             const std::string name = key.substr(12);
             if (name.empty()) continue;
+            // Two numbers ("256 384", or with an x): whole numbers are pixels, decimals ("0.5 0.5") parts of the window.
             IrisBufferSize size;
-            const std::size_t cross = value.find('x');
-            char* stop = nullptr;
-            if (cross != std::string::npos) {
-                const int width = std::atoi(value.c_str());
-                const int height = std::atoi(value.c_str() + cross + 1);
-                if (width <= 0 || height <= 0) continue;
+            std::string both = value;
+            std::replace(both.begin(), both.end(), 'x', ' ');
+            std::istringstream words(both);
+            std::string first, second;
+            words >> first >> second;
+            const float x = std::strtof(first.c_str(), nullptr), y = std::strtof(second.c_str(), nullptr);
+            if (!(x > 0.0f)) continue;
+            if (y > 0.0f && first.find('.') == std::string::npos && second.find('.') == std::string::npos) {
                 size.absolute = true;
-                size.width = width;
-                size.height = height;
+                size.width = static_cast<int>(x);
+                size.height = static_cast<int>(y);
             } else {
-                const float scale = std::strtof(value.c_str(), &stop);
-                if (stop == value.c_str() || !(scale > 0.0f)) continue;
-                size.scale = std::clamp(scale, 0.05f, 8.0f);
+                size.scale = std::clamp(x, 0.05f, 8.0f);
             }
             props.sizes[name] = size;
             continue;
@@ -738,6 +860,15 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
     // pack expects when it asks for a switch this renderer does not implement.
     const IrisProperties properties = readIrisProperties(packs, pack);
 
+    // A pack may keep a dimension's programs in a folder of their own (world0 is the Overworld); Iris then reads that folder and not the root.
+    std::string folder;
+    for (const ProgramSpec& spec : allPrograms()) {
+        if (readFile("world0/" + spec.name + ".fsh") || readFile("world0/" + spec.name + ".vsh")) {
+            folder = "world0/";
+            break;
+        }
+    }
+
     std::vector<IrisProgram> programs;
     for (const ProgramSpec& spec : allPrograms()) {
         IrisProgram program;
@@ -757,8 +888,8 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         }
         // The current layout: one file for the program, each stage inside its own #ifdef (of
         // VERTEX_SHADER or VSH, and FRAGMENT_SHADER or FSH).
-        const std::string programFile = "program/" + spec.name + ".glsl";
-        if (const auto text = readFile(programFile)) {
+        const std::string programFile = folder.empty() ? "program/" + spec.name + ".glsl" : std::string();
+        if (const auto text = programFile.empty() ? std::nullopt : readFile(programFile)) {
             // (the pack's own //sRGB, from the file as it wrote it: the preprocessor turns comments
             // into spaces, so it is not in what comes out of the two runs below)
             program.srgb = wantsSrgb(*text);
@@ -784,7 +915,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         }
 
         // The older layout: shaders/<name>.vsh and shaders/<name>.fsh.
-        const std::string vertexFile = spec.name + ".vsh";
+        const std::string vertexFile = folder + spec.name + ".vsh";
         if (readFile(vertexFile)) {
             GlslPreprocessor preprocessor(readFile, environment(spec, true));
             auto result = preprocessor.run(vertexFile);
@@ -794,7 +925,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
                 program.vertexSource = std::move(result.source);
             }
         }
-        const std::string fragmentFile = spec.name + ".fsh";
+        const std::string fragmentFile = folder + spec.name + ".fsh";
         if (const auto text = readFile(fragmentFile)) {
             program.srgb = wantsSrgb(*text);  // (from the file, not from the preprocessed source)
             GlslPreprocessor preprocessor(readFile, environment(spec, false));
@@ -807,6 +938,30 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
             }
         }
         if (!program.vertexSource.empty() || !program.fragmentSource.empty()) programs.push_back(std::move(program));
+    }
+
+    // Iris draws geometry a pack has no program for with a plainer one of its programs, and the pack's later passes count on that: a
+    // pack without gbuffers_terrain gets its ground through gbuffers_textured_lit, textured or basic. In the order that lets a
+    // stand-in be stood in for in turn.
+    static constexpr std::pair<const char*, const char*> kFallbacks[] = {
+        {"shadow_solid", "shadow"}, {"gbuffers_textured", "gbuffers_basic"}, {"gbuffers_skybasic", "gbuffers_basic"},
+        {"gbuffers_line", "gbuffers_basic"}, {"gbuffers_textured_lit", "gbuffers_textured"}, {"gbuffers_skytextured", "gbuffers_textured"},
+        {"gbuffers_clouds", "gbuffers_textured"}, {"gbuffers_beaconbeam", "gbuffers_textured"}, {"gbuffers_terrain", "gbuffers_textured_lit"},
+        {"gbuffers_entities", "gbuffers_textured_lit"}, {"gbuffers_hand", "gbuffers_textured_lit"}, {"gbuffers_weather", "gbuffers_textured_lit"},
+        {"gbuffers_water", "gbuffers_terrain"}, {"gbuffers_block", "gbuffers_terrain"}, {"gbuffers_damagedblock", "gbuffers_terrain"},
+        {"gbuffers_hand_water", "gbuffers_hand"}, {"gbuffers_lightning", "gbuffers_entities"}};
+    const auto find = [&programs](const std::string& name) {
+        return std::find_if(programs.begin(), programs.end(), [&name](const IrisProgram& p) { return p.name == name; });
+    };
+    for (const auto& [missing, standIn] : kFallbacks) {
+        if (find(missing) != programs.end()) continue;  // (also one the pack switched off: that is its choice)
+        const auto from = find(standIn);
+        if (from == programs.end() || !from->enabled || from->fragmentSource.empty()) continue;
+        IrisProgram copy = *from;
+        copy.name = missing;
+        copy.shadow = std::string_view(missing).starts_with("shadow");
+        copy.sprite = !copy.shadow && copy.name != "gbuffers_water" && !copy.name.starts_with("gbuffers_terrain");
+        programs.push_back(std::move(copy));
     }
     return programs;
 }
@@ -834,29 +989,55 @@ std::string stripAttributeDeclaration(std::string source, const std::string& nam
 
 std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite) {
     std::string body = vertex ? program.vertexSource : program.fragmentSource;
+    std::map<std::string, std::string> attributeTypes;
     if (vertex) {
-        for (const char* name : {"mc_Entity", "mc_midTexCoord", "at_tangent", "vaPosition", "vaUV0", "vaColor", "vaUV2", "falconBlockId",
+        attributeTypes = declaredNames(body);
+        for (const char* name : {"vaNormal", "mc_Entity", "mc_midTexCoord", "at_tangent", "vaPosition", "vaUV0", "vaColor", "vaUV2", "falconBlockId",
                                  "at_pos", "at_uv", "at_color", "at_normal", "at_light", "at_midBlock"}) {
             body = stripAttributeDeclaration(body, name);
         }
     }
-    const std::set<std::string> declared = declaredNames(body);
-    // A uniform one stage declares is left to both: two stages of one program must agree on a name's
-    // type, so a declaration Falcon supplies to the other stage would fight the pack's (BSL declares
-    // `sampler2DShadow shadowtex0`, and a `sampler2D` of the name will not link with it).
-    const std::set<std::string> otherStage = declaredNames(vertex ? program.fragmentSource : program.vertexSource);
+    const std::map<std::string, std::string> declared = declaredNames(body);
+    // Both stages of a program must agree on a uniform's type (BSL declares `sampler2DShadow shadowtex0` in one only), so a name the other
+    // stage declares is given to this one with the other's type.
+    const std::map<std::string, std::string> otherStage = declaredNames(vertex ? program.fragmentSource : program.vertexSource);
 
     std::string source = kIntroduce;
     for (const Declaration& declaration : kUniforms) {
-        if (declared.contains(declaration.name) || otherStage.contains(declaration.name)) continue;
-        source += std::string(declaration.text) + "\n";
+        if (declared.contains(declaration.name)) continue;
+        const auto other = otherStage.find(declaration.name);
+        if (other == otherStage.end()) {
+            source += std::string(declaration.text) + "\n";
+        } else if (mentions(body, declaration.name) || usedByEnvironment(body, declaration.name)) {
+            source += "uniform " + other->second + " " + declaration.name + ";\n";
+        }
     }
-    if (vertex) {
+    if (vertex && program.fullscreen) {
+        source += kScreenVertexDeclarations;
+    } else if (vertex) {
         source += sprite ? kSpriteVertexDeclarations : kVertexDeclarations;
+        // each attribute in the type the pack declares for it (vec2 mc_midTexCoord, vec3 at_midBlock, ...)
+        for (const auto& [name, value] : {std::pair<const char*, const char*>{"mc_Entity", "falconMcEntity"}, {"mc_midTexCoord", "falconMcMidUv"},
+                                          {"at_tangent", "falconTangent"}, {"at_midBlock", "falconMidBlock"}}) {
+            const auto it = attributeTypes.find(name);
+            const std::string type = it == attributeTypes.end() ? std::string("vec4") : it->second;
+            source += std::string("#define ") + name + " " + type + "(" + value + ")\n";
+        }
     } else {
+        if (mentions(body, "gl_FragData") || mentions(body, "gl_FragColor")) source += kFragmentOutputs;
         source += kFragmentDeclarations;
     }
+    // The alpha test of the fixed pipeline, which core OpenGL dropped and old packs count on (a sleeve's or a leaf's empty pixels): as Iris
+    // does, it is put after the pack's own main for the geometry that has cutouts.
+    const bool cutout = !program.fullscreen && (program.shadow || program.name.starts_with("gbuffers_terrain") || program.name.starts_with("gbuffers_entities") ||
+                        program.name == "gbuffers_hand" || program.name == "gbuffers_block" || program.name == "gbuffers_textured" ||
+                        program.name == "gbuffers_textured_lit" || program.name == "gbuffers_weather" || program.name == "gbuffers_damagedblock");
+    const std::size_t mainAt = !vertex && cutout && (mentions(body, "gl_FragData") || mentions(body, "gl_FragColor")) ? body.find("void main") : std::string::npos;
+    if (mainAt != std::string::npos) body.replace(mainAt, 9, "void irisPackMain");
     source += body;
+    if (mainAt != std::string::npos) {
+        source += "\nuniform float falconAlphaRef;\nvoid main() {\n    irisPackMain();\n    if (!(irisFragData[0].a > falconAlphaRef)) discard;\n}\n";
+    }
     return source;
 }
 
@@ -885,7 +1066,7 @@ std::string irisFullscreenVertexSource(const std::string& fragmentSource) {
     texCoord = p;
     texcoord = p;
     upVec = normalize(mat3(gbufferModelView) * vec3(0.0, 1.0, 0.0));
-    sunVec = sunPosition;
+    sunVec = normalize(sunPosition);
     eastVec = normalize(mat3(gbufferModelView) * vec3(1.0, 0.0, 0.0));
     vlFactor = 1.0;
 }
@@ -895,7 +1076,7 @@ std::string irisFullscreenVertexSource(const std::string& fragmentSource) {
 
 std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const ShaderPackInfo& pack) {
     std::vector<IrisTexture> out;
-    const auto props = packs.readShaderFile(pack, "shaders.properties");
+    const auto props = readPropertiesText(packs, pack);
     if (!props) return out;
 
     const auto trim = [](std::string_view s) {
