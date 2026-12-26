@@ -225,11 +225,17 @@ std::vector<Image> generateMipLevels(Image base, int maxLevel, MipmapStrategy st
         for (std::size_t i = 3; i < base.rgba.size() && !transparent; i += 4) transparent = base.rgba[i] == 0;
         strategy = transparent ? MipmapStrategy::Cutout : MipmapStrategy::Mean;
     }
-    if (strategy == MipmapStrategy::Cutout || strategy == MipmapStrategy::StrictCutout || strategy == MipmapStrategy::Solid) {
-        solidify(base);
-        if (strategy == MipmapStrategy::Solid) {
-            for (std::size_t i = 3; i < base.rgba.size(); i += 4) base.rgba[i] = 255;  // an opaque leaf block: no alpha test sees a hole
+    if (strategy == MipmapStrategy::Solid) {
+        // Opaque leaves in the game are the very same pictures as the see-through ones, drawn in the layer that never looks at alpha: the dark colour the
+        // holes were filled with, and the darker small levels, are what is seen. So: the dark_cutout chain, with every texel made solid.
+        std::vector<Image> levels = generateMipLevels(std::move(base), maxLevel, MipmapStrategy::DarkCutout, alphaCutoffBias);
+        for (Image& level : levels) {
+            for (std::size_t i = 3; i < level.rgba.size(); i += 4) level.rgba[i] = 255;
         }
+        return levels;
+    }
+    if (strategy == MipmapStrategy::Cutout || strategy == MipmapStrategy::StrictCutout) {
+        solidify(base);
     } else if (strategy == MipmapStrategy::DarkCutout) {
         fillEmptyAreasWithDarkColor(base);
     }
