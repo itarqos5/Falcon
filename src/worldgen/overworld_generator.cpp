@@ -74,6 +74,12 @@ std::filesystem::path findParameterFile(const std::filesystem::path& worldgenDir
 
 }  // namespace
 
+void preloadGeneratorData(const std::filesystem::path& gameDataDir) {
+    const std::filesystem::path worldgen = resolveWorldgenDir(gameDataDir);
+    std::string ignored;
+    BiomeSource::preload(findParameterFile(worldgen, "minecraft:overworld"), BiomeRegistry::load(worldgen / "biome", ignored));
+}
+
 bool loadWorldPreset(const std::filesystem::path& gameDataDir, std::string_view preset, GeneratorOptions& out, std::string& error) {
     const std::filesystem::path worldgen = resolveWorldgenDir(gameDataDir);
     JsonValue js;

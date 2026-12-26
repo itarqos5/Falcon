@@ -52,6 +52,9 @@ struct GeneratorOptions {
 
 // Reads the overworld dimension of a world preset ("minecraft:normal", "minecraft:amplified", "minecraft:large_biomes",
 // "minecraft:single_biome_surface") into GeneratorOptions. False and `error` when the preset has no noise overworld.
+// Reads ahead the parts of the game's data that every seed shares (the biomes and their climate list), from any thread.
+void preloadGeneratorData(const std::filesystem::path& gameDataDir);
+
 [[nodiscard]] bool loadWorldPreset(const std::filesystem::path& gameDataDir, std::string_view preset, GeneratorOptions& out, std::string& error);
 
 // WORLD_SURFACE / OCEAN_FLOOR / MOTION_BLOCKING of a chunk. Each value is the y of the first free block above the

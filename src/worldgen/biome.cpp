@@ -1,5 +1,6 @@
 #include "falcon/worldgen/biome.hpp"
 
+#include <mutex>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -177,8 +178,13 @@ std::shared_ptr<const BiomeRegistry> BiomeRegistry::load(const std::filesystem::
         return nullptr;
     }
     std::vector<std::pair<std::string, fs::path>> files;
+    std::string stamp = biomeDir.generic_string();
+    std::uintmax_t bytes = 0;
+    fs::file_time_type newest{};
     for (fs::recursive_directory_iterator it(biomeDir, ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file() || it->path().extension() != ".json") continue;
+        bytes += it->file_size(ec);
+        newest = std::max(newest, it->last_write_time(ec));
         std::string rel = fs::relative(it->path(), biomeDir, ec).generic_string();
         rel.resize(rel.size() - 5);  // ".json"
         files.emplace_back("minecraft:" + rel, it->path());
@@ -192,6 +198,13 @@ std::shared_ptr<const BiomeRegistry> BiomeRegistry::load(const std::filesystem::
         return nullptr;
     }
     std::sort(files.begin(), files.end());
+    // Every dimension of every world reads the same files, so what was parsed last is kept for as long as they stay as they were.
+    stamp += '|' + std::to_string(files.size()) + '|' + std::to_string(bytes) + '|' + std::to_string(newest.time_since_epoch().count());
+    static std::mutex mutex;  // (held while parsing: a world opened while the menu is still reading ahead waits for that read)
+    static std::string cachedStamp;
+    static std::shared_ptr<const BiomeRegistry> cached;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (cached && cachedStamp == stamp) return cached;
     auto reg = std::shared_ptr<BiomeRegistry>(new BiomeRegistry());
     for (const auto& [name, path] : files) {
         JsonValue js;
@@ -205,6 +218,8 @@ std::shared_ptr<const BiomeRegistry> BiomeRegistry::load(const std::filesystem::
         reg->byName_.emplace_back(name, static_cast<BiomeId>(reg->biomes_.size()));
         reg->biomes_.push_back(std::move(info));
     }
+    cached = reg;
+    cachedStamp = std::move(stamp);
     return reg;
 }
 
@@ -669,6 +684,44 @@ BiomeSource::Context::Context(const BiomeSource& source) : sourceId_(source.id_)
     if (source.router_) sampler_ = std::make_unique<ClimateSampler>(*source.router_);
 }
 
+namespace {
+
+// The multi-noise parameter list and its search tree: a large file, the same for every seed. The last few are kept.
+struct ParameterData {
+    std::string stamp;
+    std::shared_ptr<const BiomeRegistry> registry;  // (held, so that its address stays the key of this entry alone)
+    climate::ParameterList list;
+    climate::RTree tree;
+};
+
+std::shared_ptr<const ParameterData> parameterData(const std::filesystem::path& file, const std::shared_ptr<const BiomeRegistry>& registry, std::string& error) {
+    std::error_code ec;
+    const std::uintmax_t bytes = std::filesystem::file_size(file, ec);
+    const auto written = std::filesystem::last_write_time(file, ec);
+    const std::string stamp = file.generic_string() + '|' + std::to_string(bytes) + '|' + std::to_string(written.time_since_epoch().count());
+    static std::mutex mutex;
+    static std::vector<std::shared_ptr<const ParameterData>> cache;
+    const std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& entry : cache) {
+        if (entry->stamp == stamp && entry->registry == registry) return entry;
+    }
+    auto data = std::make_shared<ParameterData>();
+    if (!climate::loadParameterList(file, *registry, data->list, error)) return nullptr;
+    data->tree = climate::RTree(data->list);
+    data->stamp = stamp;
+    data->registry = registry;
+    if (cache.size() >= 4) cache.erase(cache.begin());
+    cache.push_back(data);
+    return data;
+}
+
+}  // namespace
+
+void BiomeSource::preload(const std::filesystem::path& parameterFile, const std::shared_ptr<const BiomeRegistry>& registry) {
+    std::string ignored;
+    if (registry) parameterData(parameterFile, registry, ignored);
+}
+
 std::unique_ptr<BiomeSource> BiomeSource::create(const std::filesystem::path& parameterFile, std::shared_ptr<const BiomeRegistry> registry,
                                                  const NoiseRouter& router, std::int64_t seed, std::string& error) {
     if (!registry) {
@@ -678,8 +731,10 @@ std::unique_ptr<BiomeSource> BiomeSource::create(const std::filesystem::path& pa
     std::unique_ptr<BiomeSource> s(new BiomeSource());
     s->registry_ = std::move(registry);
     s->router_ = &router;
-    if (!climate::loadParameterList(parameterFile, *s->registry_, s->list_, error)) return nullptr;
-    s->tree_ = climate::RTree(s->list_);
+    const std::shared_ptr<const ParameterData> data = parameterData(parameterFile, s->registry_, error);
+    if (!data) return nullptr;
+    s->list_ = data->list;
+    s->tree_ = data->tree;
     s->seed_ = seed;
     s->zoomSeed_ = obfuscateSeed(seed);
     s->id_ = g_nextSourceId.fetch_add(1);
