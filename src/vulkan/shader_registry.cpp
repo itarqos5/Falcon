@@ -10,6 +10,8 @@ const SpirvBlob* findTwin(bool vertexStage, const std::string& source, std::uint
     specMask = 0;
     if (source.find("#define LIGHT_LUT") != std::string::npos) specMask |= kSpecLightLut;
     if (source.find("#define FLAT_NORMAL") != std::string::npos) specMask |= kSpecFlatNormal;
+    if (source.find("#define NO_ALPHA_TEST") != std::string::npos) specMask |= kSpecNoAlphaTest;
+    if (source.find("#define END_PORTAL") != std::string::npos) specMask |= kSpecEndPortal;
     const std::string tag = "// vk:";
     const std::size_t at = source.find(tag);
     if (at == std::string::npos) {

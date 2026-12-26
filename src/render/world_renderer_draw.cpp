@@ -486,7 +486,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // threshold for its cutout terrain, RenderPipelines ALPHA_CUTOUT_THRESHOLD_CUTOUT_TERRAIN, which the mip levels' alpha is made to agree
     // with) and then water and other see-through blocks, back to front, blended and without writing depth. Their faces are seen from both
     // sides (the underside of the sea surface): the mesher makes that surface a second, reversed quad, so back faces stay culled.
-    // The portal variant of the world shader only for a frame that shows a portal (OpenGL: Vulkan and Direct3D have their own shaders).
+    // The portal variant of the world shader only for a frame that shows a portal (Direct3D's own shaders have no portal in them).
     const bool endPortal = glApi_ && std::any_of(visible_.begin(), visible_.end(), [](const VisibleSection& v) { return v.section->hasEndPortal; });
     if (endPortal != portalBound_) {
         selectWorldPrograms(endPortal);

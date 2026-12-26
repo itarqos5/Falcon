@@ -3,16 +3,22 @@
 // chooses them with "#define LIGHT_LUT" and "#define FLAT_NORMAL" lines, which the shader registry turns into the values (constant_id 0 and 1).
 layout(constant_id = 0) const bool LIGHT_LUT = true;
 layout(constant_id = 1) const bool FLAT_NORMAL = true;
-layout(location = 0) in vec2 vUv;
-layout(location = 1) flat in float vLayer;
-layout(location = 2) flat in float vFace;
-layout(location = 3) in vec3 vTint;
-layout(location = 4) in vec2 vLight;
-layout(location = 5) in vec3 vPos;
-layout(location = 6) in float vDist;
-layout(location = 7) in float vFade;
-layout(location = 8) flat in float vAlphaCut;
-layout(location = 9) in vec4 vTexProj;
+layout(constant_id = 2) const bool NO_ALPHA_TEST = false;  // no discard, so the card may keep early-Z
+layout(constant_id = 3) const bool END_PORTAL = false;     // the portal's starfield, only for the frames that show one
+layout(location = 0) in vec4 vUvLight;       // packed by world.vert, see there
+layout(location = 1) flat in vec3 vFlat;
+layout(location = 2) in vec4 vTintFade;
+layout(location = 3) in vec4 vPosDist;
+layout(location = 4) in vec4 vTexProj;
+#define vUv vUvLight.xy
+#define vLight vUvLight.zw
+#define vLayer vFlat.x
+#define vFace vFlat.y
+#define vAlphaCut vFlat.z
+#define vTint vTintFade.rgb
+#define vFade vTintFade.a
+#define vPos vPosDist.xyz
+#define vDist vPosDist.w
 layout(std140, set = 0, binding = 0) uniform Block {
     mat4 uViewProj;
     vec3 uOffset;
@@ -93,7 +99,7 @@ vec3 endPortalColor(vec4 texProj, int layers) {
 }
 
 void main() {
-    if (u.uEndPortalLayer >= 0.0 && (abs(vLayer - u.uEndPortalLayer) < 0.5 || abs(vLayer - u.uEndGatewayLayer) < 0.5)) {
+    if (END_PORTAL && u.uEndPortalLayer >= 0.0 && (abs(vLayer - u.uEndPortalLayer) < 0.5 || abs(vLayer - u.uEndGatewayLayer) < 0.5)) {
         int layers = abs(vLayer - u.uEndPortalLayer) < 0.5 ? 15 : 16;
         vec3 starfield = endPortalColor(vTexProj, layers);
         float fog = max(clamp((vDist - u.uFogRange.x) * u.uFogRange.y, 0.0, 1.0), clamp((vDist - u.uEnvFog.x) * u.uEnvFog.y, 0.0, 1.0));
@@ -101,7 +107,9 @@ void main() {
         return;
     }
     vec4 c = texture(uTex, vec3(vUv, vLayer));
-    if (c.a < vAlphaCut) discard;
+    if (!NO_ALPHA_TEST) {
+        if (c.a < vAlphaCut) discard;
+    }
     float blockLight = vLight.y;
     if (u.uHeldOn > 0.5) {
         vec3 n;

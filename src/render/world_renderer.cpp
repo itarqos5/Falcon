@@ -504,7 +504,7 @@ WorldRenderer::TerrainUniforms WorldRenderer::queryUniforms(const ShaderProgram&
 // The world shader without its alpha test, made the first time a frame draws with it: the opaque pass uses it, so the card
 // may keep early-Z there (a shader with a discard loses it, even when the discard can never fire). Measured on a canopy scene,
 // 94 sections: the world pass 4.74 ms with the alpha-tested program, 3.56 ms with this one. A pack's programs replace all of
-// this; on Vulkan the twin is precompiled SPIR-V without the variant, so the alpha-tested program draws the opaque pass too.
+// this; Vulkan's precompiled twin has the variant as a specialization constant.
 void WorldRenderer::ensureVariantPrograms() {
     // Two switches, so each can be measured on its own: the discard-free program used by the opaque pass, and the depth
     // prepass of the cutout pass.

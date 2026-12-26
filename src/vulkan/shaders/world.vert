@@ -22,31 +22,26 @@ layout(std140, set = 0, binding = 0) uniform Block {
     float uEndPortalLayer;
     float uEndGatewayLayer;
 } u;
-layout(location = 0) out vec2 vUv;
-layout(location = 1) flat out float vLayer;
-layout(location = 2) flat out float vFace;
-layout(location = 3) out vec3 vTint;
-layout(location = 4) out vec2 vLight;
-layout(location = 5) out vec3 vPos;
-layout(location = 6) out float vDist;
-layout(location = 7) out float vFade;
-layout(location = 8) flat out float vAlphaCut;
-layout(location = 9) out vec4 vTexProj;
+// Packed into as few locations as they fit (world.frag reads them the same way): each location is one more thing to pass on per vertex, and AMD's Vulkan
+// compiler does not pack them itself as its OpenGL one does. That made the terrain's vertex work take almost twice as long as under OpenGL.
+layout(location = 0) out vec4 vUvLight;       // uv, light
+layout(location = 1) flat out vec3 vFlat;     // layer, face, alpha cut
+layout(location = 2) out vec4 vTintFade;      // tint, fade
+layout(location = 3) out vec4 vPosDist;       // position, distance
+layout(location = 4) out vec4 vTexProj;
+layout(constant_id = 3) const bool END_PORTAL = false;  // (as in world.frag: nothing is passed on for a starfield no pixel reads)
 void main() {
-    vFace = floor(aLight.z * 255.0 + 0.5);
     vec3 p = aPos.xyz * (1.0 / 1024.0) + (u.uInstanced > 0.5 ? aSectionOffset.xyz : u.uOffset);
     gl_Position = u.uViewProj * vec4(p, 1.0);
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
-    vec4 projection = gl_Position * 0.5;
-    projection.xy = vec2(projection.x + projection.w, projection.y + projection.w);
-    projection.zw = gl_Position.zw;
-    vTexProj = projection;
-    vUv = aUv * (1.0 / 1024.0);
-    vLayer = aPos.w;
-    vTint = aColor.rgb * aColor.a;
-    vLight = aLight.xy;
-    vPos = p;
-    vDist = length(p);
-    vFade = u.uInstanced > 0.5 ? aSectionOffset.w : u.uFade;
-    vAlphaCut = u.uInstanced > 0.5 ? aSectionAlphaCut : u.uAlphaCut;
+    if (END_PORTAL) {
+        vec4 projection = gl_Position * 0.5;
+        projection.xy = vec2(projection.x + projection.w, projection.y + projection.w);
+        projection.zw = gl_Position.zw;
+        vTexProj = projection;
+    }
+    vUvLight = vec4(aUv * (1.0 / 1024.0), aLight.xy);
+    vFlat = vec3(aPos.w, floor(aLight.z * 255.0 + 0.5), u.uInstanced > 0.5 ? aSectionAlphaCut : u.uAlphaCut);
+    vTintFade = vec4(aColor.rgb * aColor.a, u.uInstanced > 0.5 ? aSectionOffset.w : u.uFade);
+    vPosDist = vec4(p, length(p));
 }

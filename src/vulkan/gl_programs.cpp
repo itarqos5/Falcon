@@ -147,9 +147,14 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     const GlProgram& p = *r.program;
     const Target& target = *r.target;
 
-    VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
-    const VkBool32 spec[2] = {(p.specMask & kSpecLightLut) != 0 ? VK_TRUE : VK_FALSE, (p.specMask & kSpecFlatNormal) != 0 ? VK_TRUE : VK_FALSE};
-    VkSpecializationInfo specInfo{2, entries, sizeof spec, spec};
+    // (constant n is bit n of the mask)
+    VkSpecializationMapEntry entries[4];
+    VkBool32 spec[4];
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        entries[i] = {i, static_cast<std::uint32_t>(i * sizeof(VkBool32)), sizeof(VkBool32)};
+        spec[i] = (p.specMask & (1u << i)) != 0 ? VK_TRUE : VK_FALSE;
+    }
+    VkSpecializationInfo specInfo{4, entries, sizeof spec, spec};
 
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;

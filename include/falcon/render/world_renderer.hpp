@@ -259,12 +259,12 @@ public:
     void setMergeVariants(bool on);
     // Ground plants are drawn out to this many chunks only; 0: as far as everything else.
     void setPlantDistance(int chunks) { plantDistance_ = chunks; }
-    // Which graphics API this renderer draws with: the discard-free variants of the world shader (the opaque pass's early-Z work)
-    // are built on the APIs whose shader translators know the NO_ALPHA_TEST variant (OpenGL, Direct3D 11/12), not on Vulkan
-    // (whose twins are precompiled without it) or Direct3D 9 (its separate variants do not pick up the right uniforms). Direct3D 9
-    // also has no multi-draw: one section is drawn at a time, with opaque and cutout combined (see the one-section path).
+    // Which graphics API this renderer draws with: the variants of the world shader (the opaque pass without a discard, for early-Z; the
+    // End portal's) are built on the APIs that know them, which is all but Direct3D 9 (its separate variants do not pick up the right
+    // uniforms). Direct3D 9 also has no multi-draw: one section is drawn at a time, with opaque and cutout combined (see the one-section path).
     void setGraphicsApi(GraphicsApi api) {
-        glApi_ = api == GraphicsApi::OpenGL || api == GraphicsApi::OpenGL31 || api == GraphicsApi::Direct3D11 || api == GraphicsApi::Direct3D12 || api == GraphicsApi::Software;
+        glApi_ = api == GraphicsApi::OpenGL || api == GraphicsApi::OpenGL31 || api == GraphicsApi::Direct3D11 || api == GraphicsApi::Direct3D12 || api == GraphicsApi::Vulkan ||
+                 api == GraphicsApi::Software;
         combineOpaqueCutout_ = api == GraphicsApi::Direct3D9;
     }
     // The world's edits: every block changed through setBlock() is recorded in them, and every chunk made (again) has its edits put back before it is
@@ -493,7 +493,7 @@ private:
     // alpha-tested program as it always did.
     ShaderProgram worldSolid_;
     bool solidReady_ = false;
-    bool glApi_ = true;  // the graphics API this renderer draws with (setGraphicsApi): the variants above need OpenGL
+    bool glApi_ = true;  // whether the API this renderer draws with has the world shader's variants (setGraphicsApi)
     int plantDistance_ = 0;
     bool combineOpaqueCutout_ = false;  // (Direct3D 9: one alpha-tested draw per section for the solid and cutout blocks together)
     ShaderProgram sky_;

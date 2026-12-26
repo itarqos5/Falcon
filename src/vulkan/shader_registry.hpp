@@ -14,6 +14,8 @@ struct SpirvBlob;
 // Bits of the specialization mask.
 constexpr std::uint32_t kSpecLightLut = 1u;
 constexpr std::uint32_t kSpecFlatNormal = 2u;
+constexpr std::uint32_t kSpecNoAlphaTest = 4u;
+constexpr std::uint32_t kSpecEndPortal = 8u;
 
 // The twin of a shader source of `vertexStage` or fragment kind: its SPIR-V, or null with `why` saying what is wrong with the source.
 [[nodiscard]] const SpirvBlob* findTwin(bool vertexStage, const std::string& source, std::uint32_t& specMask, std::string& why);
