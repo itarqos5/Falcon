@@ -13,8 +13,6 @@
 #include <string>
 #include <vector>
 
-struct ICoreWebView2Controller;
-
 namespace launcher {
 
 struct WebHostOptions {
@@ -22,39 +20,36 @@ struct WebHostOptions {
     int clientWidth = 1100;   // in 96-dpi pixels: scaled for the monitor
     int clientHeight = 700;
     bool devtools = false;    // F12 / right click -> Inspect
-    std::wstring startPage;   // "settings" or "logs": the page opens there (for screenshots; the page reads it from the address)
+    std::wstring startPage;   // "settings" or "logs": the window opens there (for screenshots)
     bool offscreen = false;   // the window sits outside every screen and never takes focus: for --screenshot, so a test run disturbs nobody
-    bool frozen = false;      // native UI: animations held at their start (screenshots)
-    // The native UI's libraries, zipped. With them the window draws natively and the web view is only made for Microsoft's sign-in page;
-    // without them (--web-ui) the window shows the React page.
+    bool frozen = false;      // animations held at their start (screenshots)
+    // The libraries the window draws with, zipped.
     Blob skia, harfbuzz;
 };
 
-// The launcher's window and the web view in it.
+// The launcher's window, drawn by ui::Window, and the window of Microsoft's sign-in page.
 //
-// The web view is Microsoft Edge WebView2: the browser engine Windows already has (it is part of Windows 11 and of Windows 10 since 2022 and
-// updates itself), loaded through a 190 KB loader DLL carried in this exe. No browser is bundled. The UI page is a single html file
-// carried in the exe too and answered from memory to requests for https://falcon.launcher/, so there is nothing to read from disk.
-// JavaScript talks to C++ with window.chrome.webview.postMessage(string) and hears back through the "message" event.
+// Only the sign-in needs a browser: Microsoft Edge WebView2, the engine Windows already has, loaded through a 190 KB loader DLL carried in
+// this exe and started only when somebody signs in.
 //
 // Everything here runs on the thread that made it, except post(), setGameRunning() and close(), which any thread may call.
 class WebHost {
 public:
     struct Callbacks {
-        std::function<std::string(const std::string&)> onMessage;  // a string from the page; returns the answer (empty: none)
+        std::function<std::string(const std::string&)> onMessage;  // a request of the interface; returns the answer (empty: none)
         std::function<void()> onPageLoaded;
     };
 
-    WebHost(HINSTANCE instance, WebHostOptions options, Callbacks callbacks, Blob page, Blob loaderDll);
+    WebHost(HINSTANCE instance, WebHostOptions options, Callbacks callbacks, Blob loaderDll);
     ~WebHost();
     WebHost(const WebHost&) = delete;
     WebHost& operator=(const WebHost&) = delete;
 
-    // Makes the window at once (so there is something on screen while the web view starts) and the web view in the background.
+    // Makes the window and draws it.
     bool create();
     int run();  // the message loop; returns the exit code
 
-    void post(const std::string& message);  // to the page, any thread
+    void post(const std::string& message);  // to the interface, any thread
     void setGameRunning(bool running);       // any thread: the window minimises while the game runs, and comes back after
     void close();                            // any thread
     void minimize();                         // any thread
@@ -67,9 +62,9 @@ public:
     void cancelSignIn();                     // any thread: closes that window ("cancelled")
     // Runs `fn` on the UI thread after `milliseconds` (UI thread only).
     void after(unsigned milliseconds, std::function<void()> fn);
-    // The page as a PNG (UI thread). `done(true)` once written.
+    // The window as a PNG (UI thread). `done(true)` once written.
     void capture(const std::filesystem::path& file, std::function<void(bool)> done);
-    void script(const std::string& action);  // native UI: one step of a screenshot run
+    void script(const std::string& action);  // one step of a screenshot run
 
     [[nodiscard]] bool pageLoaded() const { return loaded_.load(); }
     [[nodiscard]] HWND window() const { return hwnd_; }
@@ -84,13 +79,11 @@ private:
     struct SignInRequest;
     void openSignIn(std::unique_ptr<SignInRequest> request);
     bool startWebView(std::function<void()> whenReady);  // the WebView2 environment, made once
-    long pageController(long result, ICoreWebView2Controller* controller);  // the React page in the main window
     void finishSignIn(const std::string& url, const std::string& error);
 
     HINSTANCE instance_;
     WebHostOptions options_;
     Callbacks callbacks_;
-    Blob page_;
     Blob loaderDll_;
     HWND hwnd_ = nullptr;
     std::atomic<bool> loaded_{false};

@@ -1,9 +1,9 @@
-# Falcon Launcher: a native app (C++20) whose UI is a React app shown by the system's web view (no browser is bundled): WebView2 on Windows, WebKitGTK on Linux,
-# WKWebView on a Mac.
+# Falcon Launcher: a native app (C++20). On Windows it draws its own interface (src/ui/); on Linux and a Mac the interface is a React app shown by the
+# system's web view (WebKitGTK, WKWebView). Windows uses its WebView2 only for Microsoft's sign-in page.
 #
-#   cmake --build --preset launcher        builds dist-launcher/FalconLauncher(.exe) (and the client and the UI it embeds)
+#   cmake --build --preset launcher        builds dist-launcher/FalconLauncher(.exe) (and the client, and off Windows the UI, it embeds)
 #
-# Not part of the ordinary build: it needs Node (for the React UI) and builds the game first. See launcher/README.md.
+# Not part of the ordinary build: it builds the game first, and off Windows needs Node (for the React UI). See launcher/README.md.
 if(NOT WIN32 AND NOT UNIX)
     return()
 endif()
@@ -93,7 +93,7 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# The React UI: built by Vite into ONE html file (script and styles inline), which the program carries and serves from memory.
+# The React UI (Linux and macOS): built by Vite into ONE html file (script and styles inline), which the program carries and serves from memory.
 # ---------------------------------------------------------------------------
 find_program(FALCON_NPM npm)
 set(UI_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/ui")
@@ -126,13 +126,12 @@ set(FALCON_LAUNCHER_DIST "${CMAKE_SOURCE_DIR}/dist-launcher" CACHE PATH "Where t
 
 if(WIN32)
     # -----------------------------------------------------------------------
-    # The executable. Its resources: the UI, the game client (always bundled, extracted by the first-run setup) and the WebView2 loader.
+    # The executable. Its resources: the drawing libraries, the game client (always bundled, extracted by the first-run setup) and the WebView2 loader.
     # -----------------------------------------------------------------------
     set(LAUNCHER_RC "${CMAKE_CURRENT_BINARY_DIR}/falcon_launcher.rc")
     file(GENERATE OUTPUT "${LAUNCHER_RC}" CONTENT
 "1 ICON \"${FALCON_ICO}\"
 1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/src/launcher.manifest\"
-LAUNCHER_UI RCDATA \"${UI_DIST}/index.html\"
 FALCON_CLIENT RCDATA \"$<TARGET_FILE:falcon_client_licensed>\"
 WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
 FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"
@@ -164,12 +163,12 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${UI_DIST}/index.html;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO}")
+        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO}")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
-    add_dependencies(falcon_launcher_rc falcon_launcher_ui falcon_client_licensed falcon_icon)
+    add_dependencies(falcon_launcher_rc falcon_client_licensed falcon_icon)
 
-    # The logo of the React UI (a data: address in logo.ts), for the native one: the same picture, so the same pixels.
+    # The logo, the same picture the React UI shows (a data: address in its logo.ts).
     file(READ "${UI_DIR}/src/logo.ts" logo_ts)
     string(REGEX MATCH "data:image/png;base64,[A-Za-z0-9+/=]+" logo_uri "${logo_ts}")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/logo_data.hpp" CONTENT "#pragma once\ninline constexpr const char* kFalconLogo = \"${logo_uri}\";\n" @ONLY)

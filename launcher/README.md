@@ -2,7 +2,7 @@
 
 A small native launcher for Falcon (Windows, Linux and macOS), written in C++20. On Windows it draws its own interface; on Linux and macOS it shows the React page in the system web view. This page describes the Windows one; what differs on Linux is in the section "Linux" below, and on a Mac in "macOS".
 
-- **A native interface, no browser.** The window is drawn by the launcher itself (`src/ui/`): the React page in `ui/` redrawn in C++ with Skia and HarfBuzz (SkiaSharp's builds, fetched from NuGet by SHA-256, carried zipped in the exe and unpacked once). The **WebView2 runtime Windows already has** is only used for Microsoft's sign-in page, and started only then. `--web-ui` shows the React page instead; it stays the reference the native one is compared with, so **change both together** (see "Changing the interface").
+- **A native interface, no browser.** The window is drawn by the launcher itself (`src/ui/`) with Skia and HarfBuzz (SkiaSharp's builds, fetched from NuGet by SHA-256, carried zipped in the exe and unpacked once). The **WebView2 runtime Windows already has** is only used for Microsoft's sign-in page, and started only then. Linux and macOS show the React page in `ui/` instead, so **change both together** (see "Changing the interface").
 - **Falcon is bundled.** `FalconLauncher.exe` carries `Falcon.exe` inside it and puts it in `%LOCALAPPDATA%\Falcon\client\` during setup. Nothing else to download for the client.
 - **One installation, kept up to date.** Started from anywhere (Downloads, the desktop, `dist-launcher`), the launcher compares itself with the installed copy at `%LOCALAPPDATA%\Falcon\FalconLauncher.exe`. When the installed copy is newer (by version, or a later build of the same version) it starts that one and leaves the launched file where it is; otherwise it updates the installed copy when this one is newer or different and carries on from the copy that was started — the file being run is never renamed or deleted, and the same copy is never handed over to itself just to open the window. There is one "Falcon Launcher" entry in the Start menu, pointing at the installed copy, and older ones are removed. At every start the installed copy asks GitHub for the latest release and, when it is newer, downloads its `FalconLauncher.exe`, checks the SHA-256 the release publishes, swaps itself for it and restarts. A check that fails (no network, no checksum, a download that does not match, an exception) is written to `logs\launcher.log` and the launch carries on with the version that is there. Development and tests are left alone: a launcher started with `FALCON_LAUNCHER_HOME`, with `--mock`, with a `--selftest-*` or with `--screenshot`, or one built without a version, never updates, moves or adds a shortcut.
 - **The client only plays for an account that owns Minecraft: Java Edition.** The client inside the launcher is built with the ownership check (`falcon_client_licensed`): when the launcher starts it, it hands over the signed-in account's Minecraft access token (in the environment of that one process, and removed from the launcher again at once), and the client asks Mojang's servers itself whether that account owns the game and is the profile it was started for. Started by hand, or with a token that is not a real one, it refuses and says why. The check is Mojang's answer, so it cannot be passed with a made-up one. It is a licence check, not copy protection: the source is open, and anyone who builds Falcon themselves (`cmake --build --preset release`, the `Falcon.exe` in `dist/`) gets a client without it, for development and tests.
@@ -30,23 +30,11 @@ Tests (no window, no network, a temporary folder): `build\launcher\falcon_launch
 
 ## Changing the interface
 
-`ui/src` (TSX and CSS) and `src/ui/views.cpp` describe the same pages; the class names match. After a change, compare them (off-screen, 22 states):
+`ui/src` (TSX and CSS, what Linux and macOS show) and `src/ui/views.cpp` (Windows) describe the same pages; the class names match. Make a change in both.
+To look at the Windows one without showing a window: `FalconLauncher.exe --mock [state] --screenshot out.png [--page settings] [--ui-script actions.json]`.
 
-```
-node launcher/tools/capture_web.mjs     build/launcher/FalconLauncher.exe build/launcher-shots/web
-node launcher/tools/compare_native.mjs  build/launcher/FalconLauncher.exe build/launcher-shots/web build/launcher-shots/native --boxes
-```
-
-At 100 % scaling on the PC the reference was taken on (an AMD card), 22 states differ visibly in 0 to 106 of 770,000 pixels, and by one level of colour in under 1.5 %: the graphics card rounds its blending a level differently here and there.
-
-Icons, rounded corners, dashed outlines, the logo and the Microsoft mark are the web view's own pixels, recorded into `src/ui/baked_data.hpp`. A new icon, size or radius is drawn by Skia until it is recorded:
-
-```
-FALCON_BAKE_LOG=D:/path/bake.txt node launcher/tools/compare_native.mjs <exe> <web-dir> <out-dir>
-node launcher/tools/bake_web.mjs <exe> D:/path/bake.txt <work-dir>      # then rebuild
-```
-
-At other scalings everything is drawn by Skia, so it matches in layout but not pixel for pixel.
+Icons, rounded corners, dashed outlines, the logo and the Microsoft mark are pixels stored in `src/ui/baked_data.hpp`, recorded once from a web view so that the
+native window matched the React page at 100 % scaling. A new icon, size or radius is not in there and is drawn by Skia, as everything is at other scalings.
 
 ## Releases
 
@@ -153,7 +141,7 @@ The same launcher and the same page, as a `FalconLauncher.app` bundle:
 Measured on a Ryzen 5 5600G, on Windows:
 
 - **Start-up:** the window and its interface are up in about 20 ms.
-- **Memory:** about **7 MB of private memory** (26 MB working set), one process. With `--web-ui` it is about 65 MB across the WebView2 processes. A frame takes 1.5 to 4 ms of processor time, and nothing is redrawn while nothing moves.
+- **Memory:** about **7 MB of private memory** (26 MB working set), one process. A frame takes 1.5 to 4 ms of processor time, and nothing is redrawn while nothing moves.
 
 ## Known gaps
 
