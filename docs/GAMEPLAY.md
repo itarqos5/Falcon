@@ -111,8 +111,8 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
     `ruined_portals` at material `nether`.
   - **The end city and its ship** on `end_cities` (spacing 20, separation 11, triangular spread, salt 10387313) on the outer islands (`end_highlands`/`end_midlands`). The pieces are the game's
     own templates (`structure/end_city/*.nbt`: base_floor, tower_base/piece/floor/top, second_floor_1/2, fat_tower_*, bridge_*, ship, the roofs) applied with the jigsaw port's own rotation
-    rules, so the blocks are the game's; the ASSEMBLY (which tower, how many floors, the bridges out of it and the one ship at the end of a bridge) is this client's reading of EndCityPieces.
-    A city has one ship, as the game's do; its chests are empty because the loot tables are not read.
+    rules, put together by a port of EndCityStructure and EndCityPieces (the start chunk's random, the 5 x 5 ground test at y 60, every tower, bridge and the one ship by the game's draws).
+    Its chests are empty (the loot tables are not read), and its shulkers and the elytra in its frame are not made. No reference world with a city was at hand to compare block for block.
 - Portals: fire in a frame of obsidian (4x5 up to 21x21) lights a Nether portal (`PortalShape`), a broken frame puts it out; four seconds inside (none in creative) travel with coordinates times
   or over eight, the portal that is near is used or one is made (a frame, a platform). An eye of ender in an end portal frame opens the End portal when the ring of twelve is filled.
 - **Strongholds** (`world/structure_stronghold.cpp`): 128 per world, on the game's own rings (`ConcentricRingsStructurePlacement`, read from `structure_set/strongholds.json`: count 128,

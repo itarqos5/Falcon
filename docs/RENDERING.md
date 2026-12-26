@@ -131,8 +131,9 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
   clearings and its density stay at a distance without a walk over forty crown columns a cell. `falcon_worldgen_chunk_tests` holds the two together: every leaf column of 9 decorated
   chunks (1879) is under a crown the LODs draw, and 98% of the LODs' crown centres stand on the decoration's leaves.
 * **The Nether and the End.** `LodSurface` reads the dimension's own noise router (`final_density`) instead of the Overworld's aquifers: the Nether's ground is netherrack, soul sand,
-  basalt and the crimson/warped nylium with the lava sea at y 32, and the End's is end stone over the void (an empty column of the End draws nothing, and its wall only follows the edge
-  down 8 blocks). A Nether or End column's height is a gallop from y 64 in the density (a handful of probes for open void or lava, instead of one per block from the top). The LOD
+  basalt and the crimson/warped nylium with the lava sea at y 32, and the End's is end stone over the void. An End column is read from cached columns of the noise grid (`endHeight`: top and
+  underside, so islands float), and the chorus plants and small end islands come from the features' own random streams over that ground (`lodChorus`, `lodEndIslands`), with no chunk made.
+  A Nether column's height is a gallop from y 64 in the density (a handful of probes for open void or lava, instead of one per block from the top). The LOD
   renderer keeps its own LOD store per dimension (`lod`, `nether/lod`, `end/lod`), and the Residual correction is blended a row at a time with an AVX2 native assembly kernel
   (`lodBlendRowAvx2`, selected at run time, scalar fallback on machines without AVX2), the same two multiplies and add as the scalar path so heights are bit-identical. The coarse
   far cells use one seeded tree hash per cell (`cell > 2`) and the fine cells a per-tile tree hash cache; the exact-height nodes are spaced on the cell width (8/16 columns). On the
