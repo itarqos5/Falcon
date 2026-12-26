@@ -53,8 +53,6 @@ public:
     bool frozen = false;
     // One scripted step of a screenshot run: {"click"|"hover": selector, "index"}, {"scroll": y}, {"type": text}.
     void script(const nlohmann::json& action);
-    // The layout as capture_web.mjs writes the page's: every element's box and every line of text.
-    [[nodiscard]] std::string dump() const;
 
 private:
     friend struct Views;

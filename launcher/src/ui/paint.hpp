@@ -93,7 +93,7 @@ public:
     bool recorded(const char* what, const Box& box, float radius);
 
 private:
-    // The pixels the browser drew for something (baked_data.hpp), or nothing: then Skia draws it, and the key is noted for bake_web.mjs.
+    // The pixels the browser drew for something (baked_data.hpp), or nothing: then Skia draws it.
     const Baked* baked(const std::string& key) const;
     void composite(const Baked& mask, int x, int y, Color color, bool flipX = false, bool flipY = false);
     bool bakedRound(const Box& box, Color color, float radius, float border);

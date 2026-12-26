@@ -298,9 +298,6 @@ bool Window::capture(const std::filesystem::path& file) {
     std::string png;
     const auto append = [](void* out, void* data, int size) { static_cast<std::string*>(out)->append(static_cast<const char*>(data), static_cast<std::size_t>(size)); };
     if (stbi_write_png_to_func(append, &png, w.width, w.height, 3, rgb.data(), w.width * 3) == 0) return false;
-    std::filesystem::path layout = file;
-    layout.replace_extension(".json");
-    writeFileAtomic(layout, w.ui->dump());
     return writeFileAtomic(file, png);
 }
 

@@ -27,7 +27,7 @@ public:
     void receive(const std::string& message);
 
     void script(const std::string& action);  // one step of a screenshot run (JSON)
-    // The window's contents as a PNG, and the layout beside it as <name>.json.
+    // The window's contents as a PNG.
     bool capture(const std::filesystem::path& file);
 
 private:

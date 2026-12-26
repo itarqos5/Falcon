@@ -7,8 +7,6 @@
 #include <cstring>
 #include <map>
 #include <tuple>
-#include <fstream>
-#include <set>
 
 #include <windows.h>
 
@@ -594,8 +592,6 @@ const Baked* Painter::baked(const std::string& key) const {
     for (const Baked& b : kBaked) {
         if (key == b.key) return &b;
     }
-    static std::set<std::string> noted;
-    if (const char* list = std::getenv("FALCON_BAKE_LOG"); list != nullptr && noted.insert(key).second) std::ofstream(list, std::ios::app) << key << '\n';
     return nullptr;
 }
 

@@ -424,7 +424,7 @@ void NativeUi::key(Key key, bool shiftHeld, bool control) {
 
 namespace {
 
-// ".search input", ".btn.play", ".nav-btn": the nodes a selector of scenarios.mjs names, in document order.
+// ".search input", ".btn.play", ".nav-btn": the nodes a --ui-script selector names, in document order.
 bool matches(const Node& node, const std::string& compound) {
     if (compound.empty()) return false;
     if (compound[0] != '.') return node.cls.substr(0, node.cls.find('.')) == compound;
@@ -443,23 +443,6 @@ void find(const Node& node, const std::vector<std::string>& selector, std::size_
     const bool here = matches(node, selector[std::min(depth, selector.size() - 1)]);
     if (here && depth + 1 >= selector.size()) out.push_back(&node);
     for (const auto& child : node.children) find(*child, selector, here && depth + 1 < selector.size() ? depth + 1 : depth, out);
-}
-
-void dumpNode(const Node& node, json& out) {
-    const auto round2 = [](float v) { return std::round(v * 100) / 100; };
-    const auto rect = [&](float x, float y, float w, float h) { return json::array({round2(x), round2(y), round2(w), round2(h)}); };
-    if (!node.cls.empty()) {
-        json entry{{"el", node.cls}, {"rect", rect(node.box.x, node.box.y, node.box.w, node.box.h)}};
-        if (!node.pieces.empty()) {
-            json lines = json::array();
-            for (const auto& piece : node.pieces) lines.push_back({{"text", piece.text}, {"rects", json::array({rect(piece.x, piece.top, piece.width, piece.height)})}});
-            entry["text"] = lines;
-        }
-        out.push_back(std::move(entry));
-    } else if (!node.pieces.empty() && !out.empty()) {  // a bare run of text belongs to the element round it
-        for (const auto& piece : node.pieces) out.back()["text"].push_back({{"text", piece.text}, {"rects", json::array({rect(piece.x, piece.top, piece.width, piece.height)})}});
-    }
-    for (const auto& child : node.children) dumpNode(*child, out);
 }
 
 }  // namespace
@@ -491,13 +474,6 @@ void NativeUi::script(const json& action) {
     } else if (action.contains("type")) {
         character(action.value("type", ""));
     }
-}
-
-std::string NativeUi::dump() const {
-    json out = json::array();
-    if (root_) dumpNode(*root_, out);
-    if (overlay_) dumpNode(*overlay_, out);
-    return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 }  // namespace launcher::ui
