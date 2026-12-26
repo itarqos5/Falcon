@@ -1,6 +1,8 @@
 #include "falcon/world/chunk.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cstring>
 #include <mutex>
 
 namespace falcon {
@@ -30,9 +32,10 @@ void SectionData::decode(Block* dst) const {
             for (int i = 0; i < kSectionVolume; ++i) dst[i] = palette[data[static_cast<std::size_t>(i)]];
             break;
         case Packing::Wide:
-            for (int i = 0; i < kSectionVolume; ++i) {
-                const std::size_t o = static_cast<std::size_t>(i) * 2;
-                dst[i] = static_cast<Block>(data[o] | (data[o + 1] << 8));
+            if constexpr (std::endian::native == std::endian::little) {
+                std::memcpy(dst, data.get(), kSectionVolume * sizeof(Block));
+            } else {
+                for (int i = 0; i < kSectionVolume; ++i) dst[i] = atIndex(i);
             }
             break;
     }
@@ -62,6 +65,26 @@ void SectionBuilder::load(const SectionPtr& section) {
     }
     section->decode(blocks_.data());
 }
+
+namespace {
+
+void writeWide(std::uint8_t* data, int index, Block block) {
+    const auto offset = static_cast<std::size_t>(index) * 2;
+    data[offset] = static_cast<std::uint8_t>(stateId(block));
+    data[offset + 1] = static_cast<std::uint8_t>(stateId(block) >> 8);
+}
+
+void fillWide(SectionData& section, const Block* blocks) {
+    section.packing = Packing::Wide;
+    section.data = std::make_unique_for_overwrite<std::uint8_t[]>(2 * kSectionVolume);
+    if constexpr (std::endian::native == std::endian::little) {
+        std::memcpy(section.data.get(), blocks, kSectionVolume * sizeof(Block));
+    } else {
+        for (int i = 0; i < kSectionVolume; ++i) writeWide(section.data.get(), i, blocks[i]);
+    }
+}
+
+}  // namespace
 
 SectionPtr SectionBuilder::build() const {
     const Block first = blocks_[0];
@@ -98,13 +121,7 @@ SectionPtr SectionBuilder::build() const {
             for (const Block b : palette) (*lookup)[stateId(b)] = 0xFFFF;
             // Rare: every block's own id is stored.
             for (const Block b : blocks_) (*lookup)[stateId(b)] = 0xFFFF;
-            section->packing = Packing::Wide;
-            section->data = std::make_unique<std::uint8_t[]>(8192);
-            for (int i = 0; i < kSectionVolume; ++i) {
-                const std::uint16_t id = stateId(blocks_[static_cast<std::size_t>(i)]);
-                section->data[static_cast<std::size_t>(i) * 2] = static_cast<std::uint8_t>(id & 0xFF);
-                section->data[static_cast<std::size_t>(i) * 2 + 1] = static_cast<std::uint8_t>(id >> 8);
-            }
+            fillWide(*section, blocks_.data());
             return section;
         }
         if (palette.size() <= 16) {
@@ -157,6 +174,14 @@ Block Chunk::at(int x, int y, int z) const {
     return s ? s->at(x, (y - kMinY) & 15, z) : Block::Air;
 }
 
+SectionPtr Chunk::snapshotSection(std::size_t index) const {
+    const SectionPtr& section = sections[index];
+    if (!section || !section->batchPrivate) return section;
+    SectionBuilder builder;
+    builder.load(section);
+    return builder.build();
+}
+
 std::size_t Chunk::memoryBytes() const {
     std::size_t bytes = sizeof(Chunk);
     for (const SectionPtr& s : sections) {
@@ -182,6 +207,11 @@ Chunk* Level::chunk(ChunkPos pos) { return lookupChunk(pos); }
 
 const Chunk* Level::chunk(ChunkPos pos) const { return lookupChunk(pos); }
 
+const Chunk* Level::chunkForSnapshot(ChunkPos pos) const {
+    const auto it = chunks_.find(pos);
+    return it == chunks_.end() ? nullptr : it->second.get();
+}
+
 bool Level::isLoaded(int blockX, int blockZ) const { return chunk({chunkOf(blockX), chunkOf(blockZ)}) != nullptr; }
 
 Block Level::block(int x, int y, int z) const {
@@ -189,13 +219,35 @@ Block Level::block(int x, int y, int z) const {
     return c != nullptr ? c->at(x & 15, y, z & 15) : Block::Air;
 }
 
-bool Level::setBlock(int x, int y, int z, Block b) {
+bool Level::setBlock(int x, int y, int z, Block b, bool batched) {
     if (y < kMinY || y >= kMaxY) return false;
     Chunk* c = chunk({chunkOf(x), chunkOf(z)});
     if (c == nullptr) return false;
     SectionPtr& s = c->sections[static_cast<std::size_t>(sectionOf(y))];
-    s = sectionWithBlock(s, x & 15, (y - kMinY) & 15, z & 15, b);
+    const int ly = (y - kMinY) & 15;
+    if (!batched) {
+        s = sectionWithBlock(s, x & 15, ly, z & 15, b);
+        return true;
+    }
+    // Workers never get batch storage. The count protects copies retained on the main thread.
+    if (!s || !s->batchPrivate || s.use_count() != 1) {
+        SectionBuilder builder;
+        builder.load(s);
+        auto wide = std::make_shared<SectionData>();
+        fillWide(*wide, builder.raw().data());
+        wide->batchPrivate = true;
+        s = std::move(wide);
+    }
+    writeWide(s->data.get(), SectionData::index(x & 15, ly, z & 15), b);
     return true;
+}
+
+void Level::compactSection(ChunkPos pos, int section) {
+    if (section < 0 || section >= kSectionCount) return;
+    Chunk* c = chunk(pos);
+    if (!c) return;
+    const auto index = static_cast<std::size_t>(section);
+    c->sections[index] = c->snapshotSection(index);
 }
 
 std::size_t Level::memoryBytes() const {

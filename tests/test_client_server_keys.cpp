@@ -629,6 +629,42 @@ void test_world_storage() {
     const Block gravel = blockNamed("gravel");
     CHECK(level.setBlock(-1, -60, 32, gravel) && level.block(-1, -60, 32) == gravel);
     CHECK(!level.setBlock(0, -60, 0, gravel) && !level.setBlock(-1, 400, 32, gravel));
+
+    // A batch is readable immediately. Snapshots taken before or during it keep their own blocks.
+    const auto before = chunk->sections[0];
+    CHECK(level.setBlock(-1, -60, 32, cb.dirt, true));
+    CHECK(chunk->at(15, -60, 0) == cb.dirt && before->at(15, 4, 0) == gravel);
+    const auto during = chunk->sections[0];
+    CHECK(level.setBlock(-1, -60, 32, cb.stone, true));
+    CHECK(level.setBlock(-16, -48, 47, cb.dirt, true));
+    CHECK(level.setBlock(-1, -33, 47, static_cast<Block>(0x1234), true));
+    CHECK(level.block(-1, -60, 32) == cb.stone && during->at(15, 4, 0) == cb.dirt);
+    level.compactSection({-1, 2}, 0);
+    level.compactSection({-1, 2}, 1);
+    CHECK(chunk->sections[0] == stone);
+    CHECK(chunk->sections[1]->packing == falcon::Packing::Nibble && level.block(-16, -48, 47) == cb.dirt);
+    CHECK(level.block(-1, -33, 47) == static_cast<Block>(0x1234));
+    CHECK(level.setBlock(-1, -33, 47, Block::Air, true));
+    CHECK(level.setBlock(-16, -48, 47, Block::Air, true));
+    level.compactSection({-1, 2}, 1);
+    CHECK(!chunk->sections[1]);
+
+    // Even a wide section with no remaining readers must be copied on the first edit.
+    falcon::SectionBuilder wide;
+    for (int i = 0; i < 300; ++i) wide.raw()[static_cast<std::size_t>(i)] = static_cast<Block>(i);
+    chunk->sections[0] = wide.build();
+    std::weak_ptr<const falcon::SectionData> published = chunk->sections[0];
+    CHECK(level.setBlock(-15, falcon::kMinY, 32, cb.dirt, true));
+    CHECK(published.expired());
+
+    // Workers get the current blocks while the batch keeps editing its own storage.
+    const auto* batch = chunk->sections[0].get();
+    const auto light = falcon::snapshotLightInput(level, -1, 2);
+    const auto mesh = falcon::snapshotNeighborhood(level, -1, 0, 2);
+    CHECK(level.setBlock(-15, falcon::kMinY, 32, cb.stone, true));
+    CHECK(chunk->sections[0].get() == batch && level.block(-15, falcon::kMinY, 32) == cb.stone);
+    CHECK(light.chunks[4][0]->atIndex(1) == cb.dirt);
+    CHECK(mesh.sections[falcon::SectionNeighborhood::slot(0, 0, 0)]->atIndex(1) == cb.dirt);
 }
 
 void test_terrain() {

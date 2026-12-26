@@ -69,7 +69,7 @@ void WorldRenderer::retryEditRemesh(const SectionKey& key, std::uint32_t gen) {
 
 bool WorldRenderer::setBlock(int x, int y, int z, Block block) {
     const Block previous = level_.block(x, y, z);
-    if (!level_.setBlock(x, y, z, block)) return false;
+    if (!level_.setBlock(x, y, z, block, batchDepth_ > 0)) return false;
     // The light is the fixed point of "one level less a block, more where the block dims it, plus what
     // blocks give off". Two blocks that dim and give off the same leave it exactly as it was - stone for
     // dirt, a redstone part that only changed its powered state, most furniture - so nothing is relit.
@@ -128,6 +128,7 @@ void WorldRenderer::endBatch() {
     batchDepth_ = 0;
     std::vector<SectionKey> touched = std::move(batchTouched_);
     batchTouched_.clear();
+    for (const SectionKey& k : touched) level_.compactSection({k.x, k.z}, k.y);
     // A few sections are made at once, so that an edit shows in the frame it was made in. A great many (a crater, a fill, a chain of TNT) are made by the
     // worker threads, the nearest to the player first: the frame no longer waits for dozens of meshes, and the old ones are drawn for a frame or two.
     constexpr std::size_t kMeshNowMax = 4;
