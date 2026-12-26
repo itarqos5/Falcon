@@ -1,8 +1,8 @@
 # Falcon Launcher
 
-A small native launcher for Falcon (Windows, Linux and macOS), written in C++20 with a React interface. This page describes the Windows one; what differs on Linux is in the section "Linux" below, and on a Mac in "macOS".
+A small native launcher for Falcon (Windows, Linux and macOS), written in C++20. On Windows it draws its own interface; on Linux and macOS it shows the React page in the system web view. This page describes the Windows one; what differs on Linux is in the section "Linux" below, and on a Mac in "macOS".
 
-- **No browser is bundled.** The interface is a React + TypeScript page, built into one HTML file, embedded in the exe and shown by the **WebView2 runtime that Windows already has** (it ships with Windows 11 and with Microsoft Edge on Windows 10). If it is missing, the first-run setup offers to install it.
+- **A native interface, no browser.** The window is drawn by the launcher itself (`src/ui/`): the React page in `ui/` redrawn in C++ with Skia and HarfBuzz (SkiaSharp's builds, fetched from NuGet by SHA-256, carried zipped in the exe and unpacked once). The **WebView2 runtime Windows already has** is only used for Microsoft's sign-in page, and started only then. `--web-ui` shows the React page instead; it stays the reference the native one is compared with, so **change both together** (see "Changing the interface").
 - **Falcon is bundled.** `FalconLauncher.exe` carries `Falcon.exe` inside it and puts it in `%LOCALAPPDATA%\Falcon\client\` during setup. Nothing else to download for the client.
 - **One installation, kept up to date.** Started from anywhere (Downloads, the desktop, `dist-launcher`), the launcher compares itself with the installed copy at `%LOCALAPPDATA%\Falcon\FalconLauncher.exe`. When the installed copy is newer (by version, or a later build of the same version) it starts that one and leaves the launched file where it is; otherwise it updates the installed copy when this one is newer or different and carries on from the copy that was started — the file being run is never renamed or deleted, and the same copy is never handed over to itself just to open the window. There is one "Falcon Launcher" entry in the Start menu, pointing at the installed copy, and older ones are removed. At every start the installed copy asks GitHub for the latest release and, when it is newer, downloads its `FalconLauncher.exe`, checks the SHA-256 the release publishes, swaps itself for it and restarts. A check that fails (no network, no checksum, a download that does not match, an exception) is written to `logs\launcher.log` and the launch carries on with the version that is there. Development and tests are left alone: a launcher started with `FALCON_LAUNCHER_HOME`, with `--mock`, with a `--selftest-*` or with `--screenshot`, or one built without a version, never updates, moves or adds a shortcut.
 - **The client only plays for an account that owns Minecraft: Java Edition.** The client inside the launcher is built with the ownership check (`falcon_client_licensed`): when the launcher starts it, it hands over the signed-in account's Minecraft access token (in the environment of that one process, and removed from the launcher again at once), and the client asks Mojang's servers itself whether that account owns the game and is the profile it was started for. Started by hand, or with a token that is not a real one, it refuses and says why. The check is Mojang's answer, so it cannot be passed with a made-up one. It is a licence check, not copy protection: the source is open, and anyone who builds Falcon themselves (`cmake --build --preset release`, the `Falcon.exe` in `dist/`) gets a client without it, for development and tests.
@@ -22,11 +22,31 @@ cmake --preset release
 cmake --build --preset launcher -j 3
 ```
 
-The result is `dist-launcher\FalconLauncher.exe` (about 7 MB, statically linked). The first configure downloads the WebView2 SDK headers and loader from NuGet (`Microsoft.Web.WebView2` 1.0.4314.35, checked against a SHA-256 in `launcher/CMakeLists.txt`). The launcher builds the game first, because it embeds it.
+The result is `dist-launcher\FalconLauncher.exe` (about 27 MB, statically linked). The first configure downloads Skia and HarfBuzz and the WebView2 SDK headers and loader from NuGet (`Microsoft.Web.WebView2` 1.0.4314.35, checked against a SHA-256 in `launcher/CMakeLists.txt`). The launcher builds the game first, because it embeds it.
 
 Tests (no window, no network, a temporary folder): `build\launcher\falcon_launcher_tests.exe`. They cover the hashing and encodings, the sign-in address and the redirect it ends at, the Microsoft/Xbox/Minecraft chain against a fake server (including every Xbox error), every way the sign-in window can end, the skin-to-avatar cutting, the game-file install against a fake Mojang (including tampered downloads), the secure token store, the message API, and a whole first-run → sign-in → launch flow.
 
 `FalconLauncher.exe --selftest-signin` checks the real sign-in window without showing it and without any network: it opens it on the redirect address, checks that the window catches it and closes, then opens another and cancels it. Exit code 0 when both work.
+
+## Changing the interface
+
+`ui/src` (TSX and CSS) and `src/ui/views.cpp` describe the same pages; the class names match. After a change, compare them (off-screen, 22 states):
+
+```
+node launcher/tools/capture_web.mjs     build/launcher/FalconLauncher.exe build/launcher-shots/web
+node launcher/tools/compare_native.mjs  build/launcher/FalconLauncher.exe build/launcher-shots/web build/launcher-shots/native --boxes
+```
+
+At 100 % scaling on the PC the reference was taken on (an AMD card), 22 states differ visibly in 0 to 106 of 770,000 pixels, and by one level of colour in under 1.5 %: the graphics card rounds its blending a level differently here and there.
+
+Icons, rounded corners, dashed outlines, the logo and the Microsoft mark are the web view's own pixels, recorded into `src/ui/baked_data.hpp`. A new icon, size or radius is drawn by Skia until it is recorded:
+
+```
+FALCON_BAKE_LOG=D:/path/bake.txt node launcher/tools/compare_native.mjs <exe> <web-dir> <out-dir>
+node launcher/tools/bake_web.mjs <exe> D:/path/bake.txt <work-dir>      # then rebuild
+```
+
+At other scalings everything is drawn by Skia, so it matches in layout but not pixel for pixel.
 
 ## Releases
 
@@ -132,8 +152,8 @@ The same launcher and the same page, as a `FalconLauncher.app` bundle:
 
 Measured on a Ryzen 5 5600G, on Windows:
 
-- **Start-up:** the window and its splash are up in about 20 ms; the page is interactive about 0.3 s after launch.
-- **Memory:** about **65 MB of private memory in total**: 2.7 MB for the launcher's own process, the rest in the six processes WebView2 needs (browser, renderer, utility). It is not as small as a fully native window would be. That is the price of using web code without shipping a browser. When minimised, the page is suspended and asked to give memory back.
+- **Start-up:** the window and its interface are up in about 20 ms.
+- **Memory:** about **7 MB of private memory** (26 MB working set), one process. With `--web-ui` it is about 65 MB across the WebView2 processes. A frame takes 1.5 to 4 ms of processor time, and nothing is redrawn while nothing moves.
 
 ## Known gaps
 
@@ -141,3 +161,8 @@ Measured on a Ryzen 5 5600G, on Windows:
 - Falcon is given the account's name, UUID and access token (`FALCON_MC_TOKEN`), and the licensed client asks Mojang about
   ownership with it before it starts, so online servers see the account. The plain `dist/Falcon.exe` used for development has no
   such check.
+
+## Third-party libraries in the Windows launcher
+
+- [Skia](https://skia.org) (BSD 3-Clause, Copyright (c) 2011 Google Inc.) and [HarfBuzz](https://github.com/harfbuzz/harfbuzz) (Old MIT, Copyright (c) the HarfBuzz authors), as built by [SkiaSharp](https://github.com/mono/SkiaSharp) (MIT, Copyright (c) Microsoft Corporation).
+- Microsoft WebView2 loader (BSD 3-Clause, Copyright (c) Microsoft Corporation).
