@@ -160,6 +160,9 @@ bool placeEndSpike(Context& context, int x, int z) {
                 }
             }
         }
+        // The crystal's block: bedrock under it and the fire it stands in (EndSpikeFeature.placeSpike; the crystal itself is the dragon fight's here).
+        context.world.set(spike.centerX, spike.height, spike.centerZ, blockNamed(context, "minecraft:bedrock"));
+        context.world.set(spike.centerX, spike.height + 1, spike.centerZ, blockNamed(context, "minecraft:fire"));
         if (!spike.guarded || bars == Block::Air) continue;
         // EndSpikeFeature.placeSpike's cage: an iron bar ring with a roof, its arms shaped like the bars they meet.
         for (int dx = -2; dx <= 2; ++dx) {
