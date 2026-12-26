@@ -739,7 +739,15 @@ int Client::run() {
             if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack), pack->name, error)) {
                 // (after load(): the pack's switches, const values and buffer sizes belong to that pack)
                 shaderPipeline.setIrisProperties(readIrisProperties(shaderPacks, *pack));
-                shaderPipeline.setIrisTextures(readIrisTextures(shaderPacks, *pack));
+                std::vector<IrisTexture> textures = readIrisTextures(shaderPacks, *pack);
+                for (IrisTexture& t : textures) {  // "minecraft:textures/environment/clouds.png": a picture of the game's
+                    const std::size_t colon = t.resource.find(':');
+                    if (colon == std::string::npos || t.resource.find("dynamic/") != std::string::npos || t.resource.find("atlas/") != std::string::npos) continue;
+                    if (const auto bytes = resources.readBytes(ResourceLocation(t.resource.substr(0, colon), t.resource.substr(colon + 1)))) {
+                        if (std::optional<Image> picture = decodePng(*bytes)) t.image = std::move(*picture);
+                    }
+                }
+                shaderPipeline.setIrisTextures(textures);
                 shaderPipeline.setIrisComputedValues(readIrisComputedValues(shaderPacks, *pack));
                 installIrisBlockIds(readIrisBlockIds(shaderPacks, *pack));
                 if (!error.empty()) falcon::log::line("shaders: '%s': %s\n", pack->name.c_str(), error.c_str());
@@ -1018,6 +1026,7 @@ int Client::run() {
     bool recording = false;
     long long recordWritten = 0;
     double recordSettledAt = -1.0;  // (real milliseconds when the world was first ready: --record-after waits from there)
+    std::uint32_t irisFrames = 0;  // frames drawn with a shader pack
     while (!window.shouldClose()) {
         ++frameCount;
         // The Highest FPS Test counts the frames the game makes, not the frames the display takes, so it stands above everything
@@ -1632,7 +1641,7 @@ int Client::run() {
             // What the pack's uniforms are given: the camera it is drawn with, and the time of the world.
             if (session != nullptr) session->setIrisPipeline(shaderPipeline.active() && shaderPipeline.isIris() ? shaderPipeline.iris() : nullptr);
             if (shaderPipeline.isIris()) {
-                shaderPipeline.setIrisFrame(session->irisFrame(fbW, fbH, static_cast<float>(millis / 1000.0), static_cast<int>(millis / 16.0)));
+                shaderPipeline.setIrisFrame(session->irisFrame(fbW, fbH, static_cast<float>(millis / 1000.0), static_cast<int>(irisFrames++ % 720720)));  // (Iris: one more each frame drawn, wrapping at 720720; a pack's TAA steps its jitter by it)
             }
             shaderPipeline.beginScene(fbW, fbH);
         }

@@ -403,6 +403,10 @@ std::vector<std::array<double, 4>> evaluateIrisVectors(const std::vector<IrisCom
     set("eyeBrightnessSmooth.x", frame.eyeBlockLight * 16.0);
     set("eyeBrightnessSmooth.y", frame.eyeSkyLight * 16.0);
     set("heldBlockLightValue", 0.0);
+    for (const IrisStateValue& state : irisStateValues(frame, frame.camera)) {
+        if (state.size == 1) set(state.name, state.value[0]);
+        else variables.put(state.name, {state.value[0], state.value[1], state.value[2], 0.0}, 3);
+    }
     set("biome", 0.0);  // (Falcon's levels are not divided into biomes the game publishes ids for)
     set("viewWidth", frame.viewWidth);
     set("viewHeight", frame.viewHeight);

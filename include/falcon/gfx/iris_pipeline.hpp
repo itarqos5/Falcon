@@ -6,6 +6,7 @@
 #include "falcon/shaderpacks/iris_uniforms.hpp"
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <set>
@@ -38,7 +39,55 @@ struct IrisFrame {
     int eyeSkyLight = 15;
     int eyeBlockLight = 0;
     bool eyeInWater = false;
+    // The player, as Iris tells the packs: health, hunger, air and armour are fractions of their most, -1 where the game mode has no bars.
+    float health = -1.0f, maxHealth = 20.0f;
+    float hunger = -1.0f, air = -1.0f, armor = -1.0f;
+    bool sneaking = false;
+    bool sprinting = false;
+    bool onGround = true;
+    bool hideGui = false;
+    bool firstPerson = true;
 };
+
+// What Iris publishes about the player and the level that a pack reads by name (in its programs and in the expressions of shaders.properties).
+// One that is left out reads as 0, which some packs take for "about to die" or "under bedrock", so each one whose rest value is not 0 is here.
+struct IrisStateValue {
+    const char* name;
+    int size;      // 1 or 3 numbers
+    bool integer;  // an int or a bool in the program
+    float value[3];
+};
+inline std::vector<IrisStateValue> irisStateValues(const IrisFrame& f, const std::array<float, 3>& previousCamera) {
+    const auto number = [](const char* name, float v) { return IrisStateValue{name, 1, false, {v, 0.0f, 0.0f}}; };
+    const auto whole = [](const char* name, int v) { return IrisStateValue{name, 1, true, {static_cast<float>(v), 0.0f, 0.0f}}; };
+    const auto three = [](const char* name, float x, float y, float z) { return IrisStateValue{name, 3, false, {x, y, z}}; };
+    const auto fract = [](float v) { return v - std::floor(v); };
+    const float* m = f.view.m.data();  // (the view matrix's third row is the way back from the eye)
+    return {number("currentPlayerHealth", f.health),
+            number("maxPlayerHealth", f.maxHealth),
+            number("currentPlayerHunger", f.hunger),
+            number("maxPlayerHunger", 20.0f),
+            number("currentPlayerAir", f.air),
+            number("maxPlayerAir", 300.0f),
+            number("currentPlayerArmor", f.armor),
+            number("maxPlayerArmor", 50.0f),
+            whole("is_sneaking", f.sneaking ? 1 : 0),
+            whole("is_sprinting", f.sprinting ? 1 : 0),
+            whole("is_on_ground", f.onGround ? 1 : 0),
+            whole("hideGUI", f.hideGui ? 1 : 0),
+            whole("isRightHanded", 1),
+            whole("firstPersonCamera", f.firstPerson ? 1 : 0),
+            whole("hasSkylight", 1),
+            whole("bedrockLevel", -64),
+            whole("heightLimit", 384),
+            whole("logicalHeightLimit", 384),
+            number("cloudHeight", 192.33f),
+            number("eyeAltitude", f.camera[1]),
+            three("eyePosition", f.camera[0], f.camera[1], f.camera[2]),
+            three("cameraPositionFract", fract(f.camera[0]), fract(f.camera[1]), fract(f.camera[2])),
+            three("previousCameraPositionFract", fract(previousCamera[0]), fract(previousCamera[1]), fract(previousCamera[2])),
+            three("playerLookVector", -m[2], -m[6], -m[10])};
+}
 
 // One quad vertex of a pack's non-chunk geometry (the clouds, the weather, the entities, the hand):
 // camera-relative, with the pack's standard attribute stream. (The hand is drawn with the hand's own
@@ -239,10 +288,20 @@ private:
     void ensureAlt(Target& target);
     void clearColortex(const std::array<bool, 16>& mask);
     void runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen);
+    void printPassStats(const Pass& pass, bool toScreen, int width, int height);
+    void printSceneStats(const char* when);
+    int statsFrame_ = 0;
+    int statsStep_ = 10;
+    unsigned int statsFbo_ = 0;
     void runSetupPasses();
     void runBeginPasses();
     bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false);
-    void bindTextures(const Pass& pass);
+    void bindTextures(Pass& pass);
+    // The samplers a pack named itself (customTexture.<name>, image.<name>), from texture unit `unit` on.
+    void bindNamedTextures(Pass& pass, int unit);
+    // The target a texture of the pack's was made for (a few are 3D).
+    [[nodiscard]] gl::GLenum targetOf(gl::GLuint texture) const { return volumes_.contains(texture) ? gl::TEXTURE_3D : gl::TEXTURE_2D; }
+    std::set<gl::GLuint> volumes_;
     void setUniforms(Pass& pass, const IrisFrame& frame, bool shadow = false);
     void setChunkOffsetOf(const Pass& pass);
     void ensureAtlas(const BlockAtlasLayers& atlas);
@@ -267,6 +326,7 @@ private:
         std::string stage;
         std::string sampler;
         gl::GLuint texture = 0;
+        int game = 0;  // or a picture of the game's: 1 the light map, 2 the block atlas
     };
 
     // The per-object programs, in the order of IrisObject.

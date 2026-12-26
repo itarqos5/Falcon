@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace falcon {
 namespace {
@@ -1092,26 +1093,76 @@ std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const Shader
         const std::string_view line = trim(std::string_view(*props).substr(pos, nl == std::string::npos ? props->size() - pos : nl - pos));
         pos = nl == std::string::npos ? props->size() : nl + 1;
         if (line.empty() || line[0] == '#') continue;
-        if (line.rfind("texture.", 0) != 0) continue;
         const std::size_t eq = line.find('=');
         if (eq == std::string_view::npos) continue;
-        const std::string_view key = trim(line.substr(8, eq - 8));  // after "texture."
-        const std::string_view val = trim(line.substr(eq + 1));
-        if (key.empty() || val.empty()) continue;
+        std::vector<std::string> words;
+        {
+            std::istringstream in{std::string(line.substr(eq + 1))};
+            for (std::string word; in >> word;) words.push_back(std::move(word));
+        }
+        if (words.empty()) continue;
+        const auto number = [&words](std::size_t i) { return std::atoi(words[i].c_str()); };
 
-        std::string stage;
-        std::string sampler;
-        const std::size_t dot = key.find('.');
-        if (dot == std::string_view::npos) {
-            sampler = std::string(key);
+        // image.<name> = <sampler> <format> <internal format> <type> <clear> <relative> <width> <height> [<depth>]: an image the pack's
+        // programs write and read. Writing them is not supported; the sampler still has to be a texture of the right shape (all zero),
+        // or a 3D sampler shares a unit with a flat one and every draw of the program fails.
+        if (line.rfind("image.", 0) == 0) {
+            if (words.size() < 8 || words[0] == "none") continue;
+            IrisTexture t;
+            t.sampler = words[0];
+            t.internalFormat = words[2];
+            t.pixelFormat = "RGBA";
+            t.pixelType = "UNSIGNED_BYTE";
+            t.width = t.height = 1;
+            t.depth = words.size() >= 9 ? 1 : 0;
+            t.raw.assign(16, 0);
+            out.push_back(std::move(t));
+            continue;
+        }
+
+        IrisTexture t;
+        if (line.rfind("customTexture.", 0) == 0) {
+            t.sampler = std::string(trim(line.substr(14, eq - 14)));
+        } else if (line.rfind("texture.", 0) == 0) {
+            const std::string_view key = trim(line.substr(8, eq - 8));  // after "texture."
+            const std::size_t dot = key.find('.');
+            if (dot == std::string_view::npos) {
+                t.sampler = std::string(key);
+            } else {
+                t.stage = std::string(key.substr(0, dot));
+                t.sampler = std::string(key.substr(dot + 1));
+            }
+            if (t.sampler == "noise") t.sampler = "noisetex";
         } else {
-            stage = std::string(key.substr(0, dot));
-            sampler = std::string(key.substr(dot + 1));
+            continue;
         }
-        if (sampler == "noise") sampler = "noisetex";
-        if (auto img = packs.readShaderImage(pack, std::string(val))) {
-            out.push_back(IrisTexture{std::move(stage), std::move(sampler), std::move(*img)});
+        if (t.sampler.empty()) continue;
+
+        const std::string& file = words[0];
+        if (file.find(':') != std::string::npos) {
+            t.resource = file;
+        } else if (words.size() >= 6 && words[1].rfind("TEXTURE_", 0) == 0) {
+            const bool volume = words[1] == "TEXTURE_3D";
+            const std::size_t sizes = volume ? 3 : words[1] == "TEXTURE_1D" ? 1 : 2;
+            if (words.size() < 3 + sizes + 2) continue;
+            t.internalFormat = words[2];
+            t.width = number(3);
+            t.height = sizes >= 2 ? number(4) : 1;
+            t.depth = volume ? number(5) : 0;
+            t.pixelFormat = words[3 + sizes];
+            t.pixelType = words[4 + sizes];
+            std::string path = file;
+            while (!path.empty() && path.front() == '/') path.erase(path.begin());
+            auto bytes = packs.readShaderFile(pack, "shaders/" + path);
+            if (!bytes) bytes = packs.readShaderFile(pack, path);
+            if (!bytes) continue;
+            t.raw.assign(bytes->begin(), bytes->end());
+        } else {
+            auto img = packs.readShaderImage(pack, file);
+            if (!img) continue;
+            t.image = std::move(*img);
         }
+        out.push_back(std::move(t));
     }
     return out;
 }

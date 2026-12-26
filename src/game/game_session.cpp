@@ -878,6 +878,18 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.eyeInWater = ready_ && player_.isUnderWater();
     frame.rainStrength = weather_.rainLevel;
     frame.wetness = frame.rainStrength;
+    frame.maxHealth = vitals_.maxHealth;
+    if (survivalBars()) {
+        frame.health = vitals_.maxHealth > 0.0f ? vitals_.health / vitals_.maxHealth : 1.0f;
+        frame.hunger = static_cast<float>(vitals_.food) / 20.0f;
+        frame.air = static_cast<float>(airSupply_) / 300.0f;
+        frame.armor = 0.0f;
+    }
+    frame.sneaking = player_.sneaking;
+    frame.sprinting = player_.sprinting;
+    frame.onGround = player_.onGround;
+    frame.hideGui = hudHidden_;
+    frame.firstPerson = perspective_ == 0;
     return frame;
 }
 
