@@ -55,6 +55,7 @@ struct LodBand {
 struct LodColumn {
     std::int16_t height = 0;  // the top of the column: the tree tops, the ground, or the sea surface over water
     std::int16_t floor = 0;   // the ground (under water: the sea floor)
+    std::int16_t bottom = 0;  // the underside (the End's floating islands; nothing else reads it)
     std::uint8_t r = 0, g = 0, b = 0;  // the tint of the top: what the texture of the top is multiplied by (the biome's grass, foliage or water colour; white where nothing tints it)
     bool water = false;
     bool ice = false;         // the sea is frozen over
@@ -119,6 +120,7 @@ public:
     // One column of a real chunk summary as the renderer's LodColumn (worldgen/lod_real.hpp): the same fields the
     // predicted columns have, with the real block, height, water/ice/snow/tree, biome tint and light. False for an
     // all-air column, which the caller leaves predicted.
+    [[nodiscard]] int endHeight(int x, int z, int* bottom = nullptr) const;  // the End's top (and underside), from cached columns of its noise grid
     [[nodiscard]] bool realColumn(const LodChunkSummary& summary, int worldX, int worldZ, LodColumn& out) const;
 
     // A band of those columns: rows `firstRow` .. `firstRow + rows - 1` of the grid (row 0 is the first row of the ring, so the rows of the square itself are 1 ..

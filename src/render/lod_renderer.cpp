@@ -853,8 +853,9 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
                a.sky == b.sky && a.block == b.block;
     };
     // How far a tile's edge wall hangs: the next tile is sampled at its own cells, and between spikes its ground can be far lower than the ring here says.
-    // (The End's islands float over nothing, so theirs stay short.)
-    const int skirt = textures.stone == textures.endStone ? std::min(2 * cell + 4, 48) : std::min(2 * cell + 64, 320);
+    // (The End's islands float over nothing: theirs end at the island's underside.)
+    const bool islands = textures.stone == textures.endStone;
+    const int skirt = islands ? std::min(2 * cell + 4, 48) : std::min(2 * cell + 64, 320);
     // The shade of each way a face looks, as the game gives its blocks: up 1, north and south 0.8, east and west 0.6.
     const auto shaded = [](const Colour& rgb, float shade) {
         const auto channel = [&](std::uint8_t c) { return static_cast<std::uint8_t>(std::min(255.0f, std::floor(static_cast<float>(c) * shade + 0.5f))); };
@@ -981,12 +982,16 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
         const int ni = i + kDi[facing], nj = j + kDj[facing];
         const bool onEdge = (facing == 0 && i == 0) || (facing == 1 && i == kCells - 1) || (facing == 2 && j == 0) || (facing == 3 && j == kCells - 1);
         if (isEmpty(ni, nj)) {  // (the End's void: an island's edge shows a short face, and the tile's edge a skirt)
+            if (islands) return {true, std::min<int>(grid.at(i, j).bottom, h - 1), h};
             return {true, std::max(h - (onEdge ? skirt : 8), -64), h};
         }
         // (Beside a tree the solid wall of ground reaches only to the tree's own ground: what stands above it is cut out below.)
         const int neighbour = floating(ni, nj) ? groundTopOf(ni, nj) : top(ni, nj);
         // (Sea against sea needs no edge wall: one showed as a dark line along every tile.)
-        if (onEdge && !(grid.at(i, j).water && grid.at(ni, nj).water)) return {true, std::min(neighbour, h) - skirt, h};
+        if (onEdge && !(grid.at(i, j).water && grid.at(ni, nj).water)) {
+            const int low = std::min(neighbour, h) - skirt;
+            return {true, islands ? std::max<int>(low, grid.at(i, j).bottom) : low, h};
+        }
         return {neighbour < h, neighbour, h};
     };
     static constexpr std::uint8_t kFaceOfFacing[4] = {kFaceWest, kFaceEast, kFaceNorth, kFaceSouth};
@@ -1132,6 +1137,47 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
                     }
                 }
                 t = e;
+            }
+        }
+    }
+    // The underside of every island of the End: flat runs at each column's bottom, and the steps between them where a neighbour's underside is higher.
+    if (islands) {
+        const Colour under{150, 150, 150};
+        const Colour side{170, 170, 170};
+        const std::uint16_t stone = textures.endStone;
+        for (int j = 0; j < kCells; ++j) {
+            for (int i = 0; i < kCells;) {
+                if (isEmpty(i, j)) {
+                    ++i;
+                    continue;
+                }
+                const int y = grid.at(i, j).bottom;
+                int e = i + 1;
+                while (e < kCells && !isEmpty(e, j) && grid.at(e, j).bottom == y) ++e;
+                corner(i, y, j, stone, under, kFaceTop);
+                corner(i, y, j + 1, stone, under, kFaceTop);
+                corner(e, y, j + 1, stone, under, kFaceTop);
+                corner(e, y, j, stone, under, kFaceTop);
+                i = e;
+            }
+        }
+        for (int j = 0; j < kCells; ++j) {
+            for (int i = 0; i < kCells; ++i) {
+                if (isEmpty(i, j)) continue;
+                const int low = grid.at(i, j).bottom;
+                const auto step = [&](int ni, int nj, int x0, int z0, int x1, int z1, std::uint8_t face) {
+                    if (isEmpty(ni, nj)) return;  // (the wall above goes down to the underside already)
+                    const int high = std::min<int>(grid.at(ni, nj).bottom, top(i, j));
+                    if (high <= low) return;
+                    corner(x0, low, z0, stone, side, face);
+                    corner(x0, high, z0, stone, side, face);
+                    corner(x1, high, z1, stone, side, face);
+                    corner(x1, low, z1, stone, side, face);
+                };
+                step(i - 1, j, i, j, i, j + 1, kFaceWest);
+                step(i + 1, j, i + 1, j, i + 1, j + 1, kFaceEast);
+                step(i, j - 1, i, j, i + 1, j, kFaceNorth);
+                step(i, j + 1, i, j + 1, i + 1, j + 1, kFaceSouth);
             }
         }
     }
@@ -1742,10 +1788,19 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                             const worldgen::LodChunkSummary* summary = snapshotAt(build->real.data(), build->realSide, build->baseChunkX, build->baseChunkZ, wx >> 4, wz >> 4);
                             if (summary == nullptr) continue;
                             worldgen::LodColumn real;
-                            if (!surface->realColumn(*summary, wx, wz, real)) continue;
                             worldgen::LodColumn& slot = build->grid.columns[static_cast<std::size_t>(gj) * static_cast<std::size_t>(gridSide) + static_cast<std::size_t>(gi)];
+                            if (!surface->realColumn(*summary, wx, wz, real)) {
+                                // All air. In the End that is the void: nothing is there, and a tile made only from real chunks has no predicted column under it.
+                                if (textures.stone == textures.endStone) slot = worldgen::LodColumn{}, slot.empty = true;
+                                continue;
+                            }
                             if (textures.stone != textures.endStone && worldgen::structureOnly(*summary)) standOnGround(slot, real);
                             else slot = real;
+                            if (textures.stone == textures.endStone) {
+                                int bottom = 0;
+                                surface->endHeight(wx, wz, &bottom);
+                                slot.bottom = static_cast<std::int16_t>(std::clamp(bottom, 0, std::max(0, slot.height - 1)));
+                            }
                         }
                     }
                 }
@@ -2110,17 +2165,21 @@ void LodRenderer::upload(Result&& result) {
     const auto count = static_cast<std::uint32_t>(result.vertices.size());
     int buffer = -1;
     std::uint32_t first = 0;
-    if (!allocate(count, buffer, first)) {
+    // (A tile with nothing to draw, open void in the End, is finished like any other. Let go of, it was asked for again on the next frame, and thousands of
+    // them held every job there is while the islands behind them waited.)
+    if (count > 0 && !allocate(count, buffer, first)) {
         tile.building = false;
-        if (!wasUploaded) {  // nothing to draw (or too big for a buffer, which a tile cannot be)
+        if (!wasUploaded) {  // too big for a buffer, which a tile cannot be
             tiles_.erase(it);
             invalidateLists();
         }
         return;
     }
-    gl::BindBuffer(gl::ARRAY_BUFFER, buffers_[static_cast<std::size_t>(buffer)].id);
-    gl::BufferSubData(gl::ARRAY_BUFFER, static_cast<gl::GLintptr>(static_cast<std::size_t>(first) * sizeof(Vertex)), static_cast<gl::GLsizeiptr>(count * sizeof(Vertex)),
-                      result.vertices.data());
+    if (count > 0) {
+        gl::BindBuffer(gl::ARRAY_BUFFER, buffers_[static_cast<std::size_t>(buffer)].id);
+        gl::BufferSubData(gl::ARRAY_BUFFER, static_cast<gl::GLintptr>(static_cast<std::size_t>(first) * sizeof(Vertex)), static_cast<gl::GLsizeiptr>(count * sizeof(Vertex)),
+                          result.vertices.data());
+    }
     // The new vertices are in the buffer: the old range can go now, and a rebuild replaces the tile in place without
     // ever leaving a gap in the terrain.
     if (wasUploaded && oldCount > 0) release(tile.buffer, tile.first, oldCount);
@@ -2171,7 +2230,7 @@ void LodRenderer::evict() {
     for (const auto& [used, key] : old) {
         if (tiles_.size() <= kKeepTiles && uploadedVertices_ <= kKeepVertices) break;
         const Tile& tile = tiles_.at(key);
-        release(tile.buffer, tile.first, tile.count);
+        if (tile.count > 0) release(tile.buffer, tile.first, tile.count);
         uploadedVertices_ -= tile.count;
         --uploadedTiles_;
         tiles_.erase(key);
@@ -2528,6 +2587,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         // (Also the finer tiles that stand in for a leaf this frame, which are not in the wanted list: they are on the
         // screen, so they must not be let go while the list is only rebuilt when something changes.)
         touch(*d.tile);
+        if (d.tile->count == 0) return;  // (open void)
         const float size = static_cast<float>(tileSize(d.key.level));
         const double ox = static_cast<double>(d.key.tx) * static_cast<double>(size), oz = static_cast<double>(d.key.tz) * static_cast<double>(size);
         const float rx = static_cast<float>(ox - camX), rz = static_cast<float>(oz - camZ);

@@ -3,6 +3,7 @@
 #include "falcon/worldgen/lod_trees.hpp"
 
 #include <algorithm>
+#include <vector>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -166,6 +167,73 @@ LodSurface::LodSurface(std::shared_ptr<const OverworldGenerator> generator, std:
     }
 }
 
+// The End's ground. Its density is interpolated between points 8 blocks apart across and 4 up, and an island lies anywhere below y 76 (above it the top
+// slide has taken everything). Each column of those points is read once and kept: the height of a block column is where the blend of its four turns
+// solid, which is the chunk's own surface, and a column of open void is known from the four at once.
+int LodSurface::endHeight(int x, int z, int* bottom) const {
+    constexpr int kLevels = 20;  // y 0, 4, .. 76
+    struct Points {
+        const LodSurface* owner = nullptr;
+        int x = 0, z = 0;
+        bool solid = false;  // any of them above zero
+        std::array<float, kLevels> value{};
+    };
+    constexpr std::size_t kSlots = 1u << 13;
+    thread_local std::vector<Points> cache(kSlots);
+    const worldgen::DensityFunction& density = generator_->router().finalDensity();
+    const auto points = [&](int px, int pz) -> const Points& {
+        Points& p = cache[(static_cast<std::uint32_t>(px >> 3) * 73856093u ^ static_cast<std::uint32_t>(pz >> 3) * 19349663u) & (kSlots - 1)];
+        if (p.owner != this || p.x != px || p.z != pz) {
+            p.owner = this;
+            p.x = px;
+            p.z = pz;
+            p.solid = false;
+            for (int i = 0; i < kLevels; ++i) {
+                p.value[static_cast<std::size_t>(i)] = density.compute(px, i * 4, pz);
+                p.solid = p.solid || p.value[static_cast<std::size_t>(i)] > 0.0f;
+            }
+        }
+        return p;
+    };
+    const int x0 = x & ~7, z0 = z & ~7;
+    const float fx = static_cast<float>(x - x0) / 8.0f, fz = static_cast<float>(z - z0) / 8.0f;
+    // (copies: two of the four may share a slot of the cache)
+    const Points a = points(x0, z0);
+    const Points b = fx > 0.0f ? points(x0 + 8, z0) : a;
+    const Points c = fz > 0.0f ? points(x0, z0 + 8) : a;
+    const Points d = fx > 0.0f && fz > 0.0f ? points(x0 + 8, z0 + 8) : (fx > 0.0f ? b : c);
+    if (!a.solid && !b.solid && !c.solid && !d.solid) return minY_;
+    const auto at = [&](int level) {
+        const auto i = static_cast<std::size_t>(level);
+        const float north = a.value[i] + (b.value[i] - a.value[i]) * fx;
+        const float south = c.value[i] + (d.value[i] - c.value[i]) * fx;
+        return north + (south - north) * fz;
+    };
+    if (bottom != nullptr) {
+        float below = -1.0f;
+        for (int level = 0; level < kLevels; ++level) {
+            const float here = at(level);
+            if (here > 0.0f) {
+                const int down = level == 0 ? 0 : static_cast<int>(std::floor(4.0f * -below / (here - below))) + 1;
+                *bottom = level == 0 ? 0 : (level - 1) * 4 + std::clamp(down, 1, 4);
+                break;
+            }
+            below = here;
+        }
+    }
+    float above = -1.0f;
+    for (int level = kLevels - 1; level >= 0; --level) {
+        const float here = at(level);
+        if (here > 0.0f) {
+            // the blocks between this level and the one above are a straight line from one to the other
+            const int up = above < 0.0f ? static_cast<int>(std::ceil(4.0f * here / (here - above))) - 1 : 3;
+            return level * 4 + std::clamp(up, 0, 3);
+        }
+        above = here;
+    }
+    return minY_;
+}
+
 int LodSurface::surfaceHeight(int x, int z) const {
     // The Nether and the End have no aquifers to give a predicted height, so the ground is the top of the density below the Nether's roof (or the End's sky).
     // A gallop from the middle of the terrain's range: a column of open void (most of the End) or open lava sea halving its way down takes a handful of
@@ -173,6 +241,7 @@ int LodSurface::surfaceHeight(int x, int z) const {
     const worldgen::DensityFunction& density = generator_->router().finalDensity();
     const int top = dimension_ == 1 ? 100 : 120;
     const auto solid = [&](int y) { return density.compute(x, y, z) > 0.0f; };
+    if (dimension_ == 2) return endHeight(x, z);
     const int start = 64;
     if (solid(start)) {
         int lastSolid = start, step = 1, firstAir = top + 1;
@@ -351,6 +420,11 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
         out.ground = LodGround::EndStone;
         out.r = out.g = out.b = 255;
         out.empty = floor <= minY_ + 1;
+        if (!out.empty) {
+            int bottom = 0;
+            endHeight(x, z, &bottom);
+            out.bottom = static_cast<std::int16_t>(std::min(bottom, floor - 1));
+        }
         return out;
     }
 
@@ -609,9 +683,10 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
     // The chunk's own sky and block light levels travel to the LOD vertex and are sampled through the world's light map
     // in the shader, exactly as the chunk shader does (so day/night, brightness, gamma and the warm block light colour
     // all match without baking them into the tint). `shade` stays as the brightness for the column mesher.
-    // Nothing solid stands over a column's top, so in the overworld it has the whole sky; a stored level read while the chunk's light was not
-    // yet settled drew whole trees black.
-    out.sky = static_cast<std::uint8_t>(dimension_ == 0 ? 15 : std::clamp<int>(c.sky, 0, 15));
+    // Nothing solid stands over a column's top, so it has the whole sky, as a predicted column does: a stored level read while the chunk's light was not
+    // yet settled drew whole trees black, and the Nether and the End store no sky light at all, which drew every chunk that had been visited black.
+    // (Each dimension's own light map turns this into its ambient light.)
+    out.sky = 15;
     out.block = static_cast<std::uint8_t>(std::clamp<int>(c.block, 0, 15));
     const float sky = static_cast<float>(out.sky) / 15.0f;
     const float block = static_cast<float>(out.block) / 15.0f;
@@ -649,6 +724,9 @@ LodSurface::Workspace& LodSurface::workspace() {
 }
 
 void LodSurface::gridRows(int originX, int originZ, int cell, int cells, LodMode mode, LodGrid& out, int firstRow, int rows) const {
+    // (The End is islands over a void: a height spread between a sparse grid's points slopes from an island down to nothing, which drew every far
+    // island as a striped ramp and lost the small ones. Every column is read there, from the cached points of endHeight.)
+    if (dimension_ == 2) mode = LodMode::Direct;
     const int side = cells + 3;
     const auto count = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     if (out.side != side || out.columns.size() != count) {  // (a tile made by several threads at once is given one grid, already this size)
