@@ -131,7 +131,9 @@ public:
     // Air above and below the world and where nothing is loaded.
     [[nodiscard]] Block block(int x, int y, int z) const;
     // False if the block is outside the world or its chunk is not loaded.
-    bool setBlock(int x, int y, int z, Block b);
+    bool setBlock(int x, int y, int z, Block b, bool batched = false);
+    // Batched writes stay readable in wide storage until the renderer finishes the batch.
+    void compactSection(ChunkPos pos, int section);
     [[nodiscard]] const std::unordered_map<ChunkPos, std::shared_ptr<Chunk>, ChunkPosHash>& chunks() const { return chunks_; }
     [[nodiscard]] std::size_t memoryBytes() const;
 

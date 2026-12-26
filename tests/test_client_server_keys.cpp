@@ -629,6 +629,25 @@ void test_world_storage() {
     const Block gravel = blockNamed("gravel");
     CHECK(level.setBlock(-1, -60, 32, gravel) && level.block(-1, -60, 32) == gravel);
     CHECK(!level.setBlock(0, -60, 0, gravel) && !level.setBlock(-1, 400, 32, gravel));
+
+    // A batch is readable immediately. Snapshots taken before or during it keep their own blocks.
+    const auto before = chunk->sections[0];
+    CHECK(level.setBlock(-1, -60, 32, cb.dirt, true));
+    CHECK(chunk->at(15, -60, 0) == cb.dirt && before->at(15, 4, 0) == gravel);
+    const auto during = chunk->sections[0];
+    CHECK(level.setBlock(-1, -60, 32, cb.stone, true));
+    CHECK(level.setBlock(-16, -48, 47, cb.dirt, true));
+    CHECK(level.setBlock(-1, -33, 47, static_cast<Block>(0x1234), true));
+    CHECK(level.block(-1, -60, 32) == cb.stone && during->at(15, 4, 0) == cb.dirt);
+    level.compactSection({-1, 2}, 0);
+    level.compactSection({-1, 2}, 1);
+    CHECK(chunk->sections[0] == stone);
+    CHECK(chunk->sections[1]->packing == falcon::Packing::Nibble && level.block(-16, -48, 47) == cb.dirt);
+    CHECK(level.block(-1, -33, 47) == static_cast<Block>(0x1234));
+    CHECK(level.setBlock(-1, -33, 47, Block::Air, true));
+    CHECK(level.setBlock(-16, -48, 47, Block::Air, true));
+    level.compactSection({-1, 2}, 1);
+    CHECK(!chunk->sections[1]);
 }
 
 void test_terrain() {
