@@ -40,6 +40,7 @@ struct ModQuery {
 
 // The file a mod's newest fitting version offers, and what to check it against.
 struct ModFile {
+    std::string extension = ".jar";  // what the file must end in: ".zip" for a shader pack
     std::string projectId, versionId, versionNumber, loader, filename, url, sha1;
     std::uint64_t size = 0;
     std::vector<std::string> requiredProjects;  // the projects (ids) this version says it needs
@@ -85,7 +86,7 @@ public:
     // The pictures as "data:image/...;base64,..." addresses (the page may not load anything from the network itself), in the order of `urls`; "" where there is none. Fetched side by side, remembered.
     [[nodiscard]] std::vector<std::string> icons(const std::vector<std::string>& urls);
     // The newest release (else the newest version) of the project for the game version, with its .jar (the one marked primary when there are several).
-    [[nodiscard]] Result<ModFile> chooseFile(const std::string& projectId, const std::string& gameVersion, const std::string& loader);
+    [[nodiscard]] Result<ModFile> chooseFile(const std::string& projectId, const std::string& gameVersion, const std::string& loader, std::string_view extension = ".jar");
     // The check that keeps optimization mods out (they are asked again here, not only marked in the search: a message to the launcher cannot get one through). A project is one when it is a
     // known one, when Modrinth files it under Optimization, or (vetDependencies) when the version needs one; the jar that was downloaded is looked at once more by install(). A failure to ask
     // is a failure to install: nothing is installed that was not checked.
@@ -100,15 +101,15 @@ public:
     [[nodiscard]] std::string versionsUrl(const std::string& projectId, const std::string& gameVersion, const std::string& loader) const;
     [[nodiscard]] static Result<ModSearchPage> parseSearch(const std::string& json);
     [[nodiscard]] static Result<ShaderSearchPage> parseShaderSearch(const std::string& json);
-    [[nodiscard]] static Result<ModFile> pickFile(const std::string& versionsJson, const std::string& projectId);
+    [[nodiscard]] static Result<ModFile> pickFile(const std::string& versionsJson, const std::string& projectId, std::string_view extension = ".jar");
     // One project (GET /v2/project/{id}) or a list of them (GET /v2/projects?ids=[...]).
     [[nodiscard]] static Result<std::vector<ModProject>> parseProjects(const std::string& json);
     // https on Modrinth's file servers (cdn.modrinth.com), nothing else: no other host, no port, no login part.
     [[nodiscard]] static bool isModrinthFileUrl(std::string_view url);
     // A project id ("AANobbMI") or slug ("sodium"): letters, digits, "-" and "_".
     [[nodiscard]] static bool isProjectId(std::string_view id);
-    // The name to write a file under: plain characters only, ending in ".jar"; empty when nothing usable is left.
-    [[nodiscard]] static std::string safeFileName(std::string_view name);
+    // The name to write a file under: plain characters only, ending in the extension; empty when nothing usable is left.
+    [[nodiscard]] static std::string safeFileName(std::string_view name, std::string_view extension = ".jar");
     // "image/png", "image/webp" ... from the first bytes; empty when it is not a picture a page may show.
     [[nodiscard]] static std::string imageMime(std::string_view bytes);
 

@@ -26,8 +26,9 @@ bool isHex40(std::string_view text) {
     return text.size() == 40 && std::all_of(text.begin(), text.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 }
 
-bool endsWithJar(std::string_view name) {
-    return name.size() > 4 && lowerCase(std::string(name.substr(name.size() - 4))) == ".jar";
+// Whether a file name ends in the given dot and three letters (".jar" for a mod, ".zip" for a shader pack), in any case.
+bool endsWith(std::string_view name, std::string_view extension) {
+    return name.size() > extension.size() && lowerCase(std::string(name.substr(name.size() - extension.size()))) == extension;
 }
 
 bool isLoader(std::string_view loader) { return loader == "fabric" || loader == "forge" || loader == "neoforge" || loader == "quilt"; }
@@ -83,7 +84,7 @@ bool Modrinth::isModrinthFileUrl(std::string_view url) {
     return host == "cdn.modrinth.com" || host == "cdn-raw.modrinth.com";
 }
 
-std::string Modrinth::safeFileName(std::string_view name) {
+std::string Modrinth::safeFileName(std::string_view name, std::string_view extension) {
     // Only the last part of a path counts, whichever slash was used.
     const std::size_t slash = name.find_last_of("/\\");
     if (slash != std::string_view::npos) name = name.substr(slash + 1);
@@ -94,9 +95,9 @@ std::string Modrinth::safeFileName(std::string_view name) {
         out.push_back(u < 0x80 && plain ? c : '_');  // (a name in another script becomes underscores: the file is still told apart by its version)
     }
     while (!out.empty() && (out.front() == '.' || out.front() == ' ')) out.erase(out.begin());
-    while (!out.empty() && (out.back() == ' ' || out.back() == '.') && !endsWithJar(out)) out.pop_back();
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.') && !endsWith(out, extension)) out.pop_back();
     if (out.size() > 150) out = out.substr(out.size() - 150);
-    if (!endsWithJar(out)) return {};
+    if (!endsWith(out, extension)) return {};
     // Windows keeps a few names for devices.
     std::string stem = lowerCase(out.substr(0, out.find('.')));
     static const char* const reserved[] = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"};
@@ -173,7 +174,7 @@ Result<ModSearchPage> Modrinth::parseSearch(const std::string& text) {
     return Result<ModSearchPage>::success(std::move(page));
 }
 
-Result<ModFile> Modrinth::pickFile(const std::string& text, const std::string& projectId) {
+Result<ModFile> Modrinth::pickFile(const std::string& text, const std::string& projectId, std::string_view extension) {
     const json versions = json::parse(text, nullptr, false);
     if (!versions.is_array()) return Result<ModFile>::fail("bad_reply", "Modrinth's answer was not a list of versions.");
     // The newest release first (the list is newest first); when the project has no release for this game version, the newest version of any kind.
@@ -183,7 +184,7 @@ Result<ModFile> Modrinth::pickFile(const std::string& text, const std::string& p
             if (releasesOnly && stringOf(version, "version_type") != "release") continue;
             const json* best = nullptr;
             for (const json& file : version["files"]) {
-                if (!file.is_object() || !endsWithJar(stringOf(file, "filename")) || !isModrinthFileUrl(stringOf(file, "url"))) continue;
+                if (!file.is_object() || !endsWith(stringOf(file, "filename"), extension) || !isModrinthFileUrl(stringOf(file, "url"))) continue;
                 if (!file.contains("hashes") || !isHex40(stringOf(file["hashes"], "sha1"))) continue;
                 if (file.contains("size") && file["size"].is_number_unsigned() && file["size"].get<std::uint64_t>() > kMaxModBytes) continue;
                 if (best == nullptr || (file.value("primary", false) && !best->value("primary", false))) best = &file;
@@ -191,6 +192,7 @@ Result<ModFile> Modrinth::pickFile(const std::string& text, const std::string& p
             if (best == nullptr) continue;
             ModFile out;
             out.projectId = projectId;
+            out.extension = std::string(extension);
             out.versionId = stringOf(version, "id");
             out.versionNumber = stringOf(version, "version_number");
             if (version.contains("loaders") && version["loaders"].is_array() && !version["loaders"].empty() && version["loaders"][0].is_string()) out.loader = version["loaders"][0].get<std::string>();
@@ -207,7 +209,7 @@ Result<ModFile> Modrinth::pickFile(const std::string& text, const std::string& p
             return Result<ModFile>::success(std::move(out));
         }
     }
-    return Result<ModFile>::fail("no_file", "This mod has no .jar file for this version of Minecraft.");
+    return Result<ModFile>::fail("no_file", extension == ".jar" ? "This mod has no .jar file for this version of Minecraft." : "This shader pack has no .zip file to download.");
 }
 
 Result<std::vector<ModProject>> Modrinth::parseProjects(const std::string& text) {
@@ -320,11 +322,11 @@ std::vector<std::string> Modrinth::icons(const std::vector<std::string>& urls) {
     return out;
 }
 
-Result<ModFile> Modrinth::chooseFile(const std::string& projectId, const std::string& gameVersion, const std::string& loader) {
+Result<ModFile> Modrinth::chooseFile(const std::string& projectId, const std::string& gameVersion, const std::string& loader, std::string_view extension) {
     if (!isProjectId(projectId)) return Result<ModFile>::fail("bad_project", "That is not a Modrinth project.");
     const HttpResponse r = http_.get(versionsUrl(projectId, gameVersion, loader), {{"Accept", "application/json"}});
     if (!r.ok()) return httpFailure<ModFile>(r, "the versions of the mod");
-    return pickFile(r.body, projectId);
+    return pickFile(r.body, projectId, extension);
 }
 
 Result<falcon::OptimizationVerdict> Modrinth::vetProject(const std::string& projectId) {
@@ -364,7 +366,7 @@ Result<falcon::OptimizationVerdict> Modrinth::vetDependencies(const ModFile& fil
 Result<InstalledMod> Modrinth::install(const ModFile& file, const std::string& title, const fs::path& modsDir, const std::atomic<bool>& cancel) {
     using R = Result<InstalledMod>;
     if (!isModrinthFileUrl(file.url) || !isHex40(file.sha1)) return R::fail("bad_file", "Modrinth named a file this launcher will not download.");
-    const std::string name = safeFileName(file.filename);
+    const std::string name = safeFileName(file.filename, file.extension);
     if (name.empty()) return R::fail("bad_file", "The file's name is not one this launcher will write.");
     std::error_code ec;
     fs::create_directories(modsDir, ec);

@@ -1454,7 +1454,9 @@ void App::installShaderTask(const json& id, std::string projectId, std::string t
         return finish(json::object(), &error);
     }
     // Shader packs are not blocked like optimization mods
-    const auto file = modrinth_.chooseFile(projectId, options_.gameVersion, "");
+    // Shader packs are .zip files. They seldom care about the game version and are often not listed under the newest one: then the newest pack of any version.
+    auto file = modrinth_.chooseFile(projectId, options_.gameVersion, "", ".zip");
+    if (!file && file.error.code == "no_file") file = modrinth_.chooseFile(projectId, "", "", ".zip");
     if (!file) {
         const Error error = file.error;
         return finish(json::object(), &error);

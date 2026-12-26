@@ -1115,6 +1115,8 @@ void test_mods_parts() {
     CHECK(Modrinth::safeFileName(".jar").empty() && Modrinth::safeFileName("").empty() && Modrinth::safeFileName("..").empty());
     CHECK(Modrinth::safeFileName("a<b>:c|d?.jar") == "a_b__c_d_.jar");
     CHECK(Modrinth::safeFileName("CON.jar") == "_CON.jar");
+    CHECK(Modrinth::safeFileName("../BSL_v10.zip", ".zip") == "BSL_v10.zip");  // a shader pack
+    CHECK(Modrinth::safeFileName("mod.jar", ".zip").empty());
     CHECK(Modrinth::safeFileName("mod.jar ") == "mod.jar");
     CHECK(Modrinth::safeFileName(std::string(300, 'a') + ".jar").size() <= 150);
 
