@@ -597,7 +597,8 @@ void testNormalNoise(const std::filesystem::path& worldgen) {
     // All 62 noise files exist and instantiate; the derived parameters match the real objects.
     const RandomState rs(12345, worldgen);
     // 62 overworld/cave/surface noises + noise/nether/temperature and vegetation (the game builds those two differently)
-    CHECK(rs.noiseKeys().size() == 64);
+    // (26.4 adds one, ice_cave_gradient; the tables below are 26.3's and are all still there)
+    CHECK(rs.noiseKeys().size() == 64 || (rs.noiseKeys().size() == 65 && std::filesystem::exists(worldgen / "noise" / "ice_cave_gradient.json")));
     std::string err;
     CHECK(rs.createAllNoises(err));
     if (!err.empty()) std::fprintf(stderr, "createAllNoises: %s\n", err.c_str());
