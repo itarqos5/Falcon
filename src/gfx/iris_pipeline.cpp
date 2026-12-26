@@ -130,6 +130,16 @@ constexpr BufferFormat kFormats[] = {
     {"RG32F", kRG32F, gl::RG, kFLOAT},
     {"R11F_G11F_B10F", kR11F_G11F_B10F, kRGB, kFLOAT},
     {"RGB10_A2", kRGB10_A2, gl::RGBA, kUNSIGNED_INT_10_10_10_2},
+    {"RGB10", 0x8052, kRGB, kUNSIGNED_SHORT},
+    {"R16", 0x822A, gl::RED, kUNSIGNED_SHORT},
+    {"RG16", 0x822C, gl::RG, kUNSIGNED_SHORT},
+    {"R8_SNORM", 0x8F94, gl::RED, kBYTE},
+    {"RG8_SNORM", 0x8F95, gl::RG, kBYTE},
+    {"R16_SNORM", 0x8F98, gl::RED, kSHORT},
+    {"RG16_SNORM", 0x8F99, gl::RG, kSHORT},
+    {"RGB16_SNORM", 0x8F9A, kRGB, kSHORT},
+    {"RGBA16_SNORM", 0x8F9B, gl::RGBA, kSHORT},
+    {"RGB9_E5", 0x8C3D, kRGB, kFLOAT},
 };
 
 const BufferFormat* formatNamed(const std::string& name) {
@@ -140,9 +150,11 @@ const BufferFormat* formatNamed(const std::string& name) {
 }
 
 // "const int colortex3Format = RGBA8;" anywhere in the program (packs keep them in a lib).
+constexpr const char* kOldNames[] = {"gcolor", "gdepth", "gnormal", "composite", "gaux1", "gaux2", "gaux3", "gaux4"};
+
 std::string formatOf(const std::string& source, int index) {
-    const std::string key = "colortex" + std::to_string(index) + "Format";
-    std::size_t pos = source.find(key);
+    std::size_t pos = source.find("colortex" + std::to_string(index) + "Format");
+    if (pos == std::string::npos && index < 8) pos = source.find(std::string(kOldNames[index]) + "Format");
     if (pos == std::string::npos) return {};
     pos = source.find('=', pos);
     if (pos == std::string::npos) return {};
@@ -155,8 +167,8 @@ std::string formatOf(const std::string& source, int index) {
 
 // "const bool colortex2Clear = false;" (Iris clears every colortex by default unless told false.)
 bool clearOf(const std::string& source, int index) {
-    const std::string key = "colortex" + std::to_string(index) + "Clear";
-    std::size_t pos = source.find(key);
+    std::size_t pos = source.find("colortex" + std::to_string(index) + "Clear");
+    if (pos == std::string::npos && index < 8) pos = source.find(std::string(kOldNames[index]) + "Clear");  // (gaux3Clear is colortex6's)
     if (pos == std::string::npos) return true;
     pos = source.find('=', pos);
     if (pos == std::string::npos) return true;
@@ -315,17 +327,25 @@ void IrisPipeline::setFrame(const IrisFrame& frame) {
     previousProjection_ = frame_.projection;
     previousCamera_ = frame_.camera;
     frame_ = frame;
+    written_ = 0;
+    {  // centerDepthSmooth: the depth value the middle of the screen has, eased over about a second as Iris does
+        const float d = std::max(frame.centerDistance, frame.nearPlane);
+        const float now = std::clamp(0.5f * ((frame.projection.m[14] - frame.projection.m[10] * d) / d) + 0.5f, 0.0f, 1.0f);
+        centerDepth_ = centerDepth_ < 0.0f ? now : centerDepth_ + (now - centerDepth_) * std::min(1.0f, frame.frameTime * 3.0f);
+    }
+    frame_.viewWidth = static_cast<float>(width_ > 0 ? width_ : 1280);
+    frame_.viewHeight = static_cast<float>(height_ > 0 ? height_ : 720);
     // (the hand's own view is set by the hand renderer each frame, and forgotten here)
     objectViewSet_ = false;
     // The matrices a pass is given as inverses, made once a frame rather than once a pass.
     viewInverse_ = inverse(frame_.view);
     projectionInverse_ = inverse(frame_.projection);
-    computedNow_ = evaluateIrisValues(computed_, frame_);
+    computedNow_ = evaluateIrisVectors(computed_, frame_);
 }
 
 void IrisPipeline::setComputedValues(const std::vector<IrisComputedValue>& values) {
     computed_ = values;
-    computedNow_ = evaluateIrisValues(computed_, frame_);
+    computedNow_ = evaluateIrisVectors(computed_, frame_);
 }
 
 gl::GLint IrisPipeline::uniform(const Pass& pass, const std::string& name) const {
@@ -343,7 +363,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     pass.srgb = program.srgb;
 
     const std::string fragment = irisProgramSource(program, false);
-    const std::string vertex = fullscreen ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite);
+    // (a screen pass runs the pack's own vertex shader, which is where packs work out their exposure and light colours)
+    const std::string vertex = fullscreen && program.vertexSource.empty() ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite);
     if (vertex.find("void main") == std::string::npos) {
         error = program.name + ": the pack has no vertex shader for it";
         return false;
@@ -367,6 +388,24 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
         }
         return shader;
     };
+
+    for (const std::string* source : {&vertex, &fragment}) {
+        for (int i = 0; i < 16; ++i) {
+            std::size_t at = source->find("colortex" + std::to_string(i) + "MipmapEnabled");
+            if (at == std::string::npos && i < 8) at = source->find(std::string(kOldNames[i]) + "MipmapEnabled");
+            const std::size_t end = at == std::string::npos ? at : source->find(';', at);
+            if (end != std::string::npos && source->substr(at, end - at).find("true") != std::string::npos) pass.mipmaps |= 1u << i;
+        }
+    }
+    for (const std::string* source : {&vertex, &fragment}) {
+        for (std::size_t at = source->find("sampler2DShadow"); at != std::string::npos; at = source->find("sampler2DShadow", at + 1)) {
+            std::size_t start = at + 15;
+            while (start < source->size() && std::isspace(static_cast<unsigned char>((*source)[start])) != 0) ++start;
+            std::size_t end = start;
+            while (end < source->size() && (std::isalnum(static_cast<unsigned char>((*source)[end])) != 0 || (*source)[end] == '_')) ++end;
+            pass.compared.insert(source->substr(start, end - start));
+        }
+    }
 
     const gl::GLuint vertexShader = compile(gl::VERTEX_SHADER, vertex);
     if (vertexShader == 0) return false;
@@ -403,7 +442,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
         "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15",
         "depthtex0", "depthtex1", "depthtex2", "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1", "noisetex",
         "gtexture", "textureAtlas", "texture", "tex", "lightmap", "normals", "specular",
-        "gaux1", "gaux2", "gaux3", "gaux4", "gcolor", "gdepth", "gnormal"};
+        "gaux1", "gaux2", "gaux3", "gaux4", "gcolor", "gdepth", "gnormal",
+        "composite", "gdepthtex", "shadow", "watershadow", "shadowcolor"};
     for (const char* name : kSamplerNames) pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
     for (const char* name : {"gbufferModelView", "gbufferModelViewInverse", "gbufferProjection", "gbufferProjectionInverse",
                              "gbufferPreviousModelView", "gbufferPreviousProjection", "shadowModelView", "shadowModelViewInverse",
@@ -417,7 +457,7 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                              "centerDepthSmooth", "frameCounter", "isEyeInWater", "heldItemId", "heldItemId2",
                              "heldBlockLightValue", "heldBlockLightValue2", "worldTime", "worldDay", "moonPhase",
                              "entityId", "blockEntityId", "currentRenderedItemId", "texelSize", "renderStage",
-                             "falconAtlasRows", "atlasSize"}) {
+                             "falconAtlasRows", "atlasSize", "falconAlphaRef", "fogStart", "fogEnd"}) {
         pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
     }
     return true;
@@ -440,7 +480,7 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         bool srgbWanted = false;
         for (const IrisProgram& program : programs) {
             if (name.empty()) name = formatOf(program.fragmentSource, i);
-            if (!clearOf(program.fragmentSource, i)) shouldClear = false;
+            if (!clearOf(program.fragmentSource, i) || !clearOf(program.vertexSource, i)) shouldClear = false;
             if (std::find(program.drawBuffers.begin(), program.drawBuffers.end(), i) != program.drawBuffers.end()) {
                 colortexWritten_[static_cast<std::size_t>(i)] = true;
                 if (program.srgb) srgbWanted = true;
@@ -854,6 +894,15 @@ void IrisPipeline::ensureTargets(int width, int height) {
         gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, 0, 0);
     }
 
+    for (const auto& [name, texel] : {std::pair<const char*, std::array<unsigned char, 4>>{"normals", {128, 128, 255, 255}}, {"specular", {0, 0, 0, 0}}}) {
+        Target& target = targets_[name];
+        if (target.texture == 0) gl::GenTextures(1, &target.texture);
+        gl::BindTexture(gl::TEXTURE_2D, target.texture);
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA8), 1, 1, 0, gl::RGBA, gl::UNSIGNED_BYTE, texel.data());
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kNEAREST));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kNEAREST));
+    }
+
     // The noise a pack dithers and samples with: its own, made once.
     {
         Target& target = targets_["noisetex"];
@@ -974,8 +1023,12 @@ gl::GLuint IrisPipeline::textureOf(const std::string& sampler) const {
     }
     if (sampler == "depthtex1" || sampler == "depthtex2") return opaqueDepth_ != 0 ? opaqueDepth_ : sceneDepth_;
     if (sampler.rfind("depthtex", 0) == 0) return sceneDepth_;
-    if (sampler == "gcolor") return colortex_[0].texture;
-    if (sampler == "gdepth") return sceneDepth_;
+    for (std::size_t i = 0; i < 4; ++i) {  // (gcolor, gdepth, gnormal, composite: the old names of colortex0..3)
+        if (sampler == kOldNames[i]) return colortex_[i].texture;
+    }
+    if (sampler == "gdepthtex") return sceneDepth_;
+    if (sampler == "shadow" || sampler == "watershadow") return textureOf("shadowtex0");
+    if (sampler == "shadowcolor") return textureOf("shadowcolor0");
     if (sampler == "gaux1") return colortex_[4].texture;
     if (sampler == "gaux2") return colortex_[5].texture;
     if (sampler == "gaux3") return colortex_[6].texture;
@@ -1030,20 +1083,36 @@ void IrisPipeline::bindTextures(const Pass& pass) {
         "colortex0", "colortex1", "colortex2", "colortex3", "colortex4", "colortex5", "colortex6", "colortex7",
         "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15",
         "depthtex0", "depthtex1", "depthtex2", "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1", "noisetex",
-        "gtexture", "lightmap", "normals", "specular", "gaux1", "gaux2", "gaux3", "gaux4", "gnormal"};
+        "gtexture", "lightmap", "normals", "specular", "gaux1", "gaux2", "gaux3", "gaux4", "gnormal",
+        "gcolor", "gdepth", "composite", "gdepthtex", "shadow", "watershadow", "shadowcolor", "tex", "texture"};
     for (const char* name : kSamplers) {
         const gl::GLint location = uniform(pass, name);  // (looked up once, in buildPass)
         if (location < 0) continue;
-        gl::GLuint texture = customTextureOf(pass.name, name);
+        // (a pack picture standing in for colortexN is dropped once a screen pass has written that buffer, as Iris does)
+        int buffer = -1;
+        if (std::strncmp(name, "colortex", 8) == 0) buffer = std::atoi(name + 8);
+        if (std::strncmp(name, "gaux", 4) == 0) buffer = std::atoi(name + 4) + 3;
+        const bool rewritten = !pass.geometry && buffer >= 0 && (written_ & (1u << buffer)) != 0;
+        gl::GLuint texture = rewritten ? 0 : customTextureOf(pass.name, name);
         if (texture == 0) texture = textureOf(name);
         // gtexture in a screen pass is the block atlas (what it was when the gbuffers sampled it).
-        if (texture == 0 && (std::strcmp(name, "gtexture") == 0 || std::strcmp(name, "textureAtlas") == 0)) texture = atlas_;
+        if (texture == 0 && (std::strcmp(name, "gtexture") == 0 || std::strcmp(name, "textureAtlas") == 0 || std::strcmp(name, "tex") == 0 ||
+                             std::strcmp(name, "texture") == 0)) texture = atlas_;
         if (texture == 0) texture = colortex_[0].texture;  // (a name this stage never uses)
         gl::Uniform1i(location, unit);
         gl::ActiveTexture(static_cast<gl::GLenum>(kTEXTURE0 + static_cast<gl::GLenum>(unit)));
         gl::BindTexture(gl::TEXTURE_2D, texture);
+        setCompare(pass, name);
         ++unit;
     }
+}
+
+// A shadow map compares depths for a program that declares it as a sampler2DShadow and hands out the depth itself to one that
+// declares a sampler2D; the setting is the texture's, so it is put right each time it is bound.
+void IrisPipeline::setCompare(const Pass& pass, const char* name) const {
+    if (std::strncmp(name, "shadow", 6) != 0 && std::strcmp(name, "watershadow") != 0) return;
+    if (std::strncmp(name, "shadowcolor", 11) == 0) return;
+    gl::TexParameteri(gl::TEXTURE_2D, kTEXTURE_COMPARE_MODE, pass.compared.contains(name) ? static_cast<gl::GLint>(kCOMPARE_REF_TO_TEXTURE) : 0);
 }
 
 void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) {
@@ -1080,10 +1149,14 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     matrix("shadowModelViewInverse", shadowViewInverse_);
     matrix("shadowProjection", shadowProjection_);
     matrix("shadowProjectionInverse", shadowProjectionInverse_);
-    matrix("modelViewMatrix", cameraView);
-    matrix("modelViewMatrixInverse", viewInverse);
-    matrix("projectionMatrix", cameraProjection);
-    matrix("projectionMatrixInverse", projectionInverse);
+    // A screen pass's "model view" and "projection" are the ones that put its 0..1 quad on the screen.
+    Matrix4f screen = Matrix4f::identity();
+    screen.m[0] = screen.m[5] = 2.0f;
+    screen.m[12] = screen.m[13] = -1.0f;
+    matrix("modelViewMatrix", pass.geometry ? cameraView : Matrix4f::identity());
+    matrix("modelViewMatrixInverse", pass.geometry ? viewInverse : Matrix4f::identity());
+    matrix("projectionMatrix", pass.geometry ? cameraProjection : screen);
+    matrix("projectionMatrixInverse", pass.geometry ? projectionInverse : inverse(screen));
     matrix("textureMatrix", Matrix4f::identity());
 
     vec3("cameraPosition", frame.camera[0], frame.camera[1], frame.camera[2]);
@@ -1097,8 +1170,9 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
         const float* v = cameraView.m.data();
         return std::array<float, 3>{v[0] * x + v[4] * y + v[8] * z, v[1] * x + v[5] * y + v[9] * z, v[2] * x + v[6] * y + v[10] * z};
     };
-    const auto sun = toView(cosine, sine, 0.0f);
-    const auto up = toView(0.0f, 1.0f, 0.0f);
+    // (100 long, as the game gives them: many packs write sunPosition * 0.01 for the direction)
+    const auto sun = toView(100.0f * cosine, 100.0f * sine, 0.0f);
+    const auto up = toView(0.0f, 100.0f, 0.0f);
     const bool day = sine >= 0.0f;
     vec3("sunPosition", sun[0], sun[1], sun[2]);
     vec3("moonPosition", -sun[0], -sun[1], -sun[2]);
@@ -1123,13 +1197,17 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("viewHeight", static_cast<float>(height_));
     scalar("near", frame.nearPlane);
     scalar("far", frame.farPlane);
+    // (the game's render-distance fog: it starts a tenth of the distance before its end, between 4 and 64 blocks of it)
+    scalar("fogStart", frame.farPlane - std::clamp(frame.farPlane / 10.0f, 4.0f, 64.0f));
+    scalar("fogEnd", frame.farPlane);
     scalar("alphaTestRef", pass.alphaTestOff ? 0.0f : pass.alphaTest);
+    scalar("falconAlphaRef", pass.alphaTestOff ? -1.0f : pass.alphaTest);
     scalar("blindness", 0.0f);
     scalar("nightVision", 0.0f);
     scalar("screenBrightness", 1.0f);
     scalar("darknessFactor", 0.0f);
     scalar("darknessLightFactor", 0.0f);
-    scalar("centerDepthSmooth", 1.0f);
+    scalar("centerDepthSmooth", centerDepth_ < 0.0f ? 1.0f : centerDepth_);
     const gl::GLint texel = uniform(pass, "texelSize");
     if (texel >= 0) gl::Uniform2f(texel, 1.0f / static_cast<float>(std::max(1, width_)), 1.0f / static_cast<float>(std::max(1, height_)));
     integer("frameCounter", frame.frameCounter);
@@ -1162,11 +1240,14 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
             found = pass.uniforms.emplace(computed_[i].name, gl::GetUniformLocation(pass.program, computed_[i].name.c_str())).first;
         }
         if (found->second < 0) continue;
-        const double value = i < computedNow_.size() ? computedNow_[i] : 0.0;
-        if (computed_[i].type == IrisComputedValue::Type::Float) {
-            gl::Uniform1f(found->second, static_cast<float>(value));
-        } else {
-            gl::Uniform1i(found->second, static_cast<int>(value));
+        const std::array<double, 4> value = i < computedNow_.size() ? computedNow_[i] : std::array<double, 4>{};
+        const auto component = [&value](int c) { return static_cast<float>(value[static_cast<std::size_t>(c)]); };
+        switch (computed_[i].type) {
+            case IrisComputedValue::Type::Float: gl::Uniform1f(found->second, component(0)); break;
+            case IrisComputedValue::Type::Vec2: gl::Uniform2f(found->second, component(0), component(1)); break;
+            case IrisComputedValue::Type::Vec3: gl::Uniform3f(found->second, component(0), component(1), component(2)); break;
+            case IrisComputedValue::Type::Vec4: gl::Uniform4f(found->second, component(0), component(1), component(2), component(3)); break;
+            default: gl::Uniform1i(found->second, static_cast<int>(value[0])); break;
         }
     }
 
@@ -1278,6 +1359,14 @@ void IrisPipeline::beginScene(int width, int height) {
     // own colortex0 is drawn over: a begin that fills colortex0 must not wipe the sky).
     runSetupPasses();
     runBeginPasses();
+    for (Pass& pass : passes_) {  // (prepare: the pack's sky tables and the like; Iris runs it after the shadow pass)
+        if (pass.name.rfind("prepare", 0) != 0) continue;
+        gl::Disable(gl::DEPTH_TEST);
+        gl::Disable(gl::CULL_FACE);
+        gl::Disable(gl::BLEND);
+        gl::DepthMask(gl::FALSE_);
+        runFullscreenPass(pass, frame_, false);
+    }
 
     // they drew into the ping-pong framebuffer: the frame goes on into the scene's own.
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
@@ -1324,13 +1413,23 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
     gl::Viewport(0, 0, targetWidth, targetHeight);
     gl::UseProgram(pass.program);
     setUniforms(pass, frame);
-    bindTextures(pass);
     // (the pack's //sRGB: GL encodes what this program writes; the window is not an sRGB framebuffer,
     // so a final that asks for it writes the display-ready colour it computes either way)
     setSrgb(pass.srgb);
+    const auto mipmaps = [this, &pass](bool on) {
+        for (int i = 0; i < 16; ++i) {
+            if ((pass.mipmaps & (1u << i)) == 0 || colortex_[static_cast<std::size_t>(i)].texture == 0) continue;
+            gl::BindTexture(gl::TEXTURE_2D, colortex_[static_cast<std::size_t>(i)].texture);
+            if (on) gl::GenerateMipmap(gl::TEXTURE_2D);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, on ? 0x2703 /* LINEAR_MIPMAP_LINEAR */ : static_cast<gl::GLint>(kLINEAR));
+        }
+    };
+    mipmaps(true);
+    bindTextures(pass);  // (after the mipmaps: making them binds each buffer to whichever unit is current)
     beginTiming(pass.timing);
     drawFullscreen();
     endTiming(pass.timing);
+    mipmaps(false);
     setSrgb(false);
     if (!toScreen) {
         // A pass that writes the same buffer under two of its outputs swaps it once, not twice (a
@@ -1341,6 +1440,7 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
             swapped[static_cast<std::size_t>(index)] = true;
             Target& target = colortex_[static_cast<std::size_t>(index)];
             std::swap(target.texture, target.altTexture);
+            written_ |= 1u << index;
         }
     }
 }
@@ -1482,7 +1582,7 @@ void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
     bool presented = false;
     for (Pass& pass : passes_) {
         if (pass.program == 0) continue;
-        if (pass.name == "setup" || pass.name == "begin") continue;
+        if (pass.name == "setup" || pass.name == "begin" || pass.name.rfind("prepare", 0) == 0) continue;
         if (deferredAlreadyRun && pass.name.rfind("deferred", 0) == 0) continue;
         const bool toScreen = pass.name == "final";
         runFullscreenPass(pass, frame, toScreen);
@@ -1736,12 +1836,12 @@ void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture
         skytextured_.texture0 = texture;
         skytextured_.stage = stage;  // (MC_RENDER_STAGE_SUN / MC_RENDER_STAGE_MOON)
         if (!use(skytextured_, false)) return;
-        bool blend = false;
+        bool blend = true;
         if (const auto it = skytextured_.blend.find(0); it != skytextured_.blend.end()) blend = it->second;
         else if (const auto all = skytextured_.blend.find(-1); all != skytextured_.blend.end()) blend = all->second;
         if (blend) {
-            gl::Enable(gl::BLEND);
-            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+            for (gl::GLuint slot = 0; slot < 8; ++slot) gl::Enablei(gl::BLEND, slot);
+            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE, gl::ZERO, gl::ONE);
         } else {
             gl::Disable(gl::BLEND);
         }
@@ -1935,6 +2035,7 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
             "noisetex", "depthtex0", "depthtex1", "depthtex2",
             "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1",
             "gaux1", "gaux2", "gaux3", "gaux4",
+            "normals", "specular", "shadow", "watershadow", "shadowcolor", "gdepthtex", "gcolor", "gdepth", "gnormal", "composite",
             "colortex0", "colortex1", "colortex2", "colortex3", "colortex4", "colortex5", "colortex6", "colortex7",
             "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15"};
         int unit = 2;
@@ -1947,6 +2048,7 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
             gl::Uniform1i(location, unit);
             gl::ActiveTexture(static_cast<gl::GLenum>(kTEXTURE0 + static_cast<gl::GLenum>(unit)));
             gl::BindTexture(gl::TEXTURE_2D, texture);
+            setCompare(pass, name);
             ++unit;
         }
     }

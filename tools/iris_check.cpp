@@ -179,7 +179,7 @@ int main(int argc, char** argv) {
 
         if (fragment != 0) {
             falcon::gl::GLuint fullscreen = 0;
-            if (vertex == 0 && program.vertexSource.empty()) {
+            if (vertex == 0) {
                 fullscreen = compileShader(falcon::gl::VERTEX_SHADER, falcon::irisFullscreenVertexSource(falcon::irisProgramSource(program, false)), vertexErrors);
             }
             std::string linkErrors;

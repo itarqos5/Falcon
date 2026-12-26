@@ -853,12 +853,17 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.projection = falcon::perspective(cam.fov, static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight)), 0.05f, renderer_.farPlane());
     frame.camera = {static_cast<float>(cam.x), static_cast<float>(cam.y), static_cast<float>(cam.z)};
     frame.nearPlane = 0.05f;
-    frame.farPlane = renderer_.farPlane();
+    frame.farPlane = static_cast<float>(renderDistance() * 16);  // (Iris's `far` is the render distance in blocks: packs put their fog by it)
     frame.time = seconds;
     frame.frameTime = 1.0f / 60.0f;
     frame.frameCounter = frameCounter;
     frame.worldTime = static_cast<int>(((dayTime_ % 24000) + 24000) % 24000);
     frame.worldDay = static_cast<int>(dayTime_ / 24000);
+    {
+        const float* m = frame.view.m.data();  // (the view matrix's third row is the way back from the eye)
+        const auto hit = raycastBlocks(renderer_.level(), {cam.x, cam.y, cam.z}, {-m[2], -m[6], -m[10]}, renderDistance() * 16.0);
+        frame.centerDistance = hit ? static_cast<float>(hit->distance) : 1.0e9f;
+    }
     frame.sunAngle = 6.2831853f * (static_cast<float>(frame.worldTime) / 24000.0f);
     frame.shadowAngle = frame.sunAngle;  // (the light that casts the shadows follows the moon through the night: 0.5 sunset, 1 sunrise)
     const double skyTime = static_cast<double>(dayTime_) + (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time") ? 0.0 : partialTick_ * timeRate_);

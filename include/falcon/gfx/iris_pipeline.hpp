@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,12 +21,15 @@ struct IrisFrame {
     std::array<float, 3> camera{};
     std::array<float, 3> fogColor{};
     std::array<float, 3> skyColor{};
+    float viewWidth = 0.0f;    // (filled in by the pipeline, for the values packs work out from them)
+    float viewHeight = 0.0f;
     float time = 0.0f;         // seconds the world has been open
     float frameTime = 0.02f;   // seconds the last frame took
     float sunAngle = 0.0f;     // radians: 0 at sunrise, pi/2 at noon
     float shadowAngle = 0.0f;
     float rainStrength = 0.0f;
     float wetness = 0.0f;
+    float centerDistance = 1.0e9f;  // blocks to what is in the middle of the screen (for depth of field)
     float nearPlane = 0.05f;
     float farPlane = 512.0f;
     int frameCounter = 0;
@@ -207,6 +211,8 @@ private:
         int entityId = -1;          // what gbuffers_entities' `entityId` is for this run
         int stage = 0;              // the renderStage this pass is drawn with (MC_RENDER_STAGE_*)
         std::map<std::string, gl::GLint> uniforms;  // every uniform location, looked up once
+        unsigned mipmaps = 0;       // colortexNMipmapEnabled: the buffers this pass reads smaller levels of
+        std::set<std::string> compared;  // the shadow maps it declares as sampler2DShadow
         Timing timing;              // (FALCON_IRIS_PROFILE)
     };
 
@@ -229,6 +235,7 @@ private:
     void release();
     void ensureTargets(int width, int height);
     void ensureFbo(Pass& pass);
+    void setCompare(const Pass& pass, const char* name) const;
     void ensureAlt(Target& target);
     void clearColortex(const std::array<bool, 16>& mask);
     void runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen);
@@ -268,6 +275,7 @@ private:
 
     std::vector<Pass> passes_;
     std::vector<CustomTexture> customTextures_;
+    unsigned written_ = 0;  // colortex buffers a screen pass has drawn into this frame: they are no longer a pack picture
     std::array<Pass, kObjectCount> objects_{};
     IrisProperties properties_;
     // The hand's own view: modelView and projection for a gbuffers_hand program (see setObjectView).
@@ -324,7 +332,8 @@ private:
     Matrix4f shadowViewInverse_ = Matrix4f::identity();
     Matrix4f shadowProjectionInverse_ = Matrix4f::identity();
     std::vector<IrisComputedValue> computed_;
-    std::vector<double> computedNow_;
+    std::vector<std::array<double, 4>> computedNow_;
+    float centerDepth_ = -1.0f;  // centerDepthSmooth, eased from frame to frame
     Matrix4f shadowView_ = Matrix4f::identity();
     Matrix4f shadowProjection_ = Matrix4f::identity();
     gl::GLuint shadowFbo_ = 0;
