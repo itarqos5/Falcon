@@ -148,6 +148,25 @@ const ShaderPackInfo* ShaderPacks::find(const std::string& id) const {
     return nullptr;
 }
 
+std::vector<std::string> ShaderPacks::shaderFiles(const ShaderPackInfo& pack) const {
+    std::vector<std::string> out;
+    const std::string prefix = pack.root + "shaders/";
+    if (pack.isZip) {
+        if (const auto zip = ZipArchive::open(pack.path)) {
+            for (const std::string& name : zip->names()) {
+                if (name.starts_with(prefix) && !name.ends_with('/')) out.push_back(name.substr(pack.root.size()));
+            }
+        }
+    } else {
+        std::error_code ec;
+        for (auto it = std::filesystem::recursive_directory_iterator(pack.path / prefix, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (it->is_regular_file(ec)) out.push_back("shaders/" + it->path().lexically_relative(pack.path / prefix).generic_string());
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 bool ShaderPacks::has(const ShaderPackInfo& pack, const std::string& entry) const {
     const std::string inside = pack.root + entry;
     std::error_code ec;

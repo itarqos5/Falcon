@@ -55,6 +55,8 @@ public:
 
     // One file of a pack, given its path inside the pack's shaders/ folder (nullopt when it has none).
     [[nodiscard]] std::optional<std::string> readShaderFile(const ShaderPackInfo& pack, const std::string& path) const;
+    // Every file of the pack, as readShaderFile takes them ("shaders/lib/settings.glsl").
+    [[nodiscard]] std::vector<std::string> shaderFiles(const ShaderPackInfo& pack) const;
     [[nodiscard]] std::optional<Image> readShaderImage(const ShaderPackInfo& pack, const std::string& path) const;
 
 private:

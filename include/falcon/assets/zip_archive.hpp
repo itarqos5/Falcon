@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <vector>
 
 namespace falcon {
 
@@ -25,6 +26,11 @@ public:
     [[nodiscard]] bool contains(const std::string& name) const { return entries_.contains(name); }
     [[nodiscard]] std::optional<std::vector<unsigned char>> read(const std::string& name) const;
     [[nodiscard]] std::optional<std::string> readText(const std::string& name) const;
+    [[nodiscard]] std::vector<std::string> names() const {
+        std::vector<std::string> out;
+        for (const auto& [name, entry] : entries_) out.push_back(name);
+        return out;
+    }
     [[nodiscard]] std::size_t entryCount() const { return entries_.size(); }
     [[nodiscard]] std::vector<std::string> entryNames() const;
 
