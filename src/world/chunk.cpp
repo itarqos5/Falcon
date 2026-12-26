@@ -216,12 +216,14 @@ bool Level::setBlock(int x, int y, int z, Block b, bool batched) {
         s = sectionWithBlock(s, x & 15, ly, z & 15, b);
         return true;
     }
-    // Only the level can hand out new snapshots. Copy first if a worker still holds this one.
-    if (!s || s->packing != Packing::Wide || s.use_count() != 1) {
+    // Only storage this batch made and never handed out is written in place. Anything else is copied first:
+    // checking use_count() alone does not synchronize with a worker that just let go of its snapshot.
+    if (!s || s->packing != Packing::Wide || !s->batchPrivate || s.use_count() != 1) {
         SectionBuilder builder;
         builder.load(s);
         auto wide = std::make_shared<SectionData>();
         fillWide(*wide, builder.raw().data());
+        wide->batchPrivate = true;
         s = std::move(wide);
     }
     writeWide(s->data.get(), SectionData::index(x & 15, ly, z & 15), b);

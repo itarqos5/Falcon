@@ -105,7 +105,13 @@ LightInput snapshotLightInput(const Level& level, int chunkX, int chunkZ) {
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
             const Chunk* c = level.chunk({chunkX + dx, chunkZ + dz});
-            if (c != nullptr) in.chunks[static_cast<std::size_t>((dx + 1) + 3 * (dz + 1))] = c->sections;
+            if (c != nullptr) {
+                auto& sections = in.chunks[static_cast<std::size_t>((dx + 1) + 3 * (dz + 1))];
+                sections = c->sections;
+                for (const SectionPtr& s : sections) {
+                    if (s) s->batchPrivate = false;
+                }
+            }
         }
     }
     return in;

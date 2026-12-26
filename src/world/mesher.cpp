@@ -1093,6 +1093,7 @@ SectionNeighborhood snapshotNeighborhood(const Level& level, int chunkX, int sec
                     s = uniformSection(commonBlocks().bedrock);  // the bottom of the world: its faces are never seen
                 } else if (sy < kSectionCount && chunk != nullptr) {
                     s = chunk->sections[static_cast<std::size_t>(sy)];
+                    if (s) s->batchPrivate = false;
                 }
                 around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(dx, dy, dz))] = std::move(s);
             }

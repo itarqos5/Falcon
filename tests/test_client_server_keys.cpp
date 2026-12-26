@@ -648,6 +648,26 @@ void test_world_storage() {
     CHECK(level.setBlock(-16, -48, 47, Block::Air, true));
     level.compactSection({-1, 2}, 1);
     CHECK(!chunk->sections[1]);
+
+    // A batch reuses only storage it made itself: a wide section a snapshot let go of is still copied before writing.
+    falcon::Level wideLevel;
+    auto wideChunk = std::make_shared<falcon::Chunk>();
+    falcon::SectionBuilder wideBuilder;
+    for (int i = 0; i < falcon::kSectionVolume; ++i) wideBuilder.raw()[static_cast<std::size_t>(i)] = static_cast<Block>(1 + i % 300);
+    wideChunk->sections[0] = wideBuilder.build();
+    wideLevel.putChunk({0, 0}, wideChunk);
+    std::weak_ptr<const falcon::SectionData> published = wideChunk->sections[0];
+    {
+        falcon::SectionPtr snapshot = wideChunk->sections[0];  // a worker's snapshot: gone before the edit
+        CHECK(snapshot->atIndex(1) == static_cast<Block>(2));
+    }
+    CHECK(wideLevel.setBlock(1, falcon::kMinY, 0, static_cast<Block>(500), true));
+    CHECK(published.expired());
+    CHECK(wideLevel.block(1, falcon::kMinY, 0) == static_cast<Block>(500));
+    const falcon::SectionData* own = wideChunk->sections[0].get();
+    CHECK(wideLevel.setBlock(2, falcon::kMinY, 0, static_cast<Block>(501), true));
+    CHECK(wideChunk->sections[0].get() == own);  // later edits of the batch reuse its copy
+    CHECK(wideLevel.block(2, falcon::kMinY, 0) == static_cast<Block>(501));
 }
 
 void test_terrain() {

@@ -26,10 +26,13 @@ inline constexpr int kSectionCount = kWorldHeight / kSectionSize;
 enum class Packing : std::uint8_t { Uniform, Nibble, Byte, Wide };
 
 // One 16x16x16 piece of a chunk. Sections are never changed once they are shared: an edit builds a new one
-// (sectionWithBlock), so another thread meshing the old one never sees a change.
+// (sectionWithBlock) or copies before writing, so another thread meshing the old one never sees a change.
 struct SectionData {
     Block uniform = Block::Air;
     Packing packing = Packing::Uniform;
+    // Set only on wide storage made by the open edit batch: it may be written in place once, while it is still
+    // private to the main thread. Taking a snapshot clears it, so no worker reads storage that is changed.
+    mutable bool batchPrivate = false;
     std::vector<Block> palette;             // Nibble and Byte: index -> block
     std::unique_ptr<std::uint8_t[]> data;   // Nibble 2048 bytes, Byte 4096, Wide 8192 (little-endian 16-bit ids)
 
