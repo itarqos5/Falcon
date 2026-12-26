@@ -8,6 +8,7 @@
 #include "falcon/world/nether_decoration.hpp"
 
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 
@@ -81,6 +82,115 @@ void chorusGrow(Context& context, int x, int y, int z, int originX, int originZ,
 }
 
 }  // namespace
+
+}  // namespace features
+}  // namespace falcon
+
+namespace falcon {
+
+void lodEndIslands(std::int64_t seed, int chunkX, int chunkZ, const std::function<bool(int, int, int)>& grows, std::vector<LodIslandColumn>& out) {
+    features::DecorationRandom random(0);
+    const std::int64_t decoration = random.setDecorationSeed(seed, chunkX * 16, chunkZ * 16);
+    random.setFeatureSeed(decoration, 0, 0);  // (end_island_decorated: raw generation, the only one there)
+    if (random.nextFloat() >= 1.0f / 14.0f) return;
+    const int count = random.nextInt(4) < 3 ? 1 : 2;
+    for (int i = 0; i < count; ++i) {
+        const int x = chunkX * 16 + random.nextInt(16);
+        const int z = chunkZ * 16 + random.nextInt(16);
+        const int y = 55 + random.nextInt(16);
+        if (!grows(x, y, z)) continue;
+        float size = static_cast<float>(random.nextInt(3)) + 4.0f;
+        const std::size_t first = out.size();
+        for (int layer = 0; size > 0.5f; --layer) {
+            for (int dx = features::mthFloorF(-size); dx <= features::mthCeilF(size); ++dx) {
+                for (int dz = features::mthFloorF(-size); dz <= features::mthCeilF(size); ++dz) {
+                    if (static_cast<float>(dx * dx + dz * dz) > (size + 1.0f) * (size + 1.0f)) continue;
+                    if (layer == 0) out.push_back({x + dx, z + dz, y, y});
+                    for (std::size_t k = first; k < out.size(); ++k) {
+                        if (out[k].x == x + dx && out[k].z == z + dz) out[k].bottom = y + layer;
+                    }
+                }
+            }
+            size -= static_cast<float>(random.nextInt(2)) + 0.5f;
+        }
+    }
+}
+
+void lodChorus(std::int64_t seed, int chunkX, int chunkZ, const std::function<int(int, int, int&)>& ground, const std::function<bool(int, int, int)>& grows,
+               std::vector<LodPlantBlock>& out) {
+    static constexpr int kHorizontal[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};  // (the plane's order: north, east, south, west)
+    constexpr int kVegetalDecoration = 9;
+    features::DecorationRandom random(0);
+    const std::int64_t decoration = random.setDecorationSeed(seed, chunkX * 16, chunkZ * 16);
+    random.setFeatureSeed(decoration, 0, kVegetalDecoration);  // (chorus_plant is the only feature of its step in the End)
+    const std::size_t first = out.size();
+    const auto written = [&](int x, int y, int z) -> LodPlantBlock* {
+        for (std::size_t i = first; i < out.size(); ++i) {
+            if (out[i].x == x && out[i].y == y && out[i].z == z) return &out[i];
+        }
+        return nullptr;
+    };
+    const auto air = [&](int x, int y, int z) {
+        if (written(x, y, z) != nullptr) return false;
+        int bottom = 0;
+        const int top = ground(x, z, bottom);
+        return top == INT_MIN || y > top || y < bottom;
+    };
+    const auto set = [&](int x, int y, int z, bool flower) {
+        if (LodPlantBlock* block = written(x, y, z)) block->flower = flower;
+        else out.push_back({x, y, z, flower});
+    };
+    const auto clear = [&](int x, int y, int z, int except) {  // ChorusFlowerBlock.allNeighborsEmpty
+        for (int d = 0; d < 4; ++d) {
+            if (d != except && !air(x + kHorizontal[d][0], y, z + kHorizontal[d][1])) return false;
+        }
+        return true;
+    };
+    const auto grow = [&](const auto& self, int x, int y, int z, int originX, int originZ, int depth) -> void {
+        int height = random.nextInt(4) + 1;
+        if (depth == 0) ++height;
+        for (int i = 0; i < height; ++i) {
+            const int top = y + i + 1;
+            if (!clear(x, top, z, -1)) return;
+            set(x, top, z, false);
+            set(x, top - 1, z, false);
+        }
+        bool grew = false;
+        if (depth < 4) {
+            int arms = random.nextInt(4);
+            if (depth == 0) ++arms;
+            for (int i = 0; i < arms; ++i) {
+                const int dir = random.nextInt(4);
+                const int sx = x + kHorizontal[dir][0], sz = z + kHorizontal[dir][1], sy = y + height;
+                if (std::abs(sx - originX) >= 8 || std::abs(sz - originZ) >= 8) continue;
+                if (!air(sx, sy, sz) || !air(sx, sy - 1, sz)) continue;
+                if (!clear(sx, sy, sz, dir < 2 ? dir + 2 : dir - 2)) continue;
+                grew = true;
+                set(sx, sy, sz, false);
+                set(x, sy, z, false);
+                self(self, sx, sy, sz, originX, originZ, depth + 1);
+            }
+        }
+        if (!grew) set(x, y + height, z, true);
+    };
+    const int count = random.nextInt(5);
+    for (int i = 0; i < count; ++i) {
+        const int x = chunkX * 16 + random.nextInt(16);
+        const int z = chunkZ * 16 + random.nextInt(16);
+        int bottom = 0;
+        const int top = ground(x, z, bottom);
+        if (top == INT_MIN) continue;
+        const int y = top + 1;
+        if (!grows(x, y, z) || !air(x, y, z)) continue;
+        set(x, y, z, false);
+        grow(grow, x, y, z, x, z, 0);
+    }
+}
+
+}  // namespace falcon
+
+namespace falcon {
+namespace features {
 
 bool placeChorusPlant(Context& context, int x, int y, int z) {
     const Block plant = blockNamed(context, "minecraft:chorus_plant");

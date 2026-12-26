@@ -1,8 +1,12 @@
 #include "falcon/worldgen/lod_surface.hpp"
 
+#include "falcon/world/nether_decoration.hpp"
+
 #include "falcon/worldgen/lod_trees.hpp"
 
 #include <algorithm>
+#include <climits>
+#include <string_view>
 #include <vector>
 #include <array>
 #include <bit>
@@ -232,6 +236,91 @@ int LodSurface::endHeight(int x, int z, int* bottom) const {
         above = here;
     }
     return minY_;
+}
+
+void LodSurface::addChorus(LodGrid& grid, int originX, int originZ, int cell, int cells, std::uint16_t plantLayer, std::uint16_t flowerLayer) const {
+    if (dimension_ != 2 || cell > 4) return;
+    const BiomeRegistry& biomes = generator_->biomes();
+    const auto ground = [&](int x, int z, int& bottom) {
+        const int top = endHeight(x, z, &bottom);
+        return top <= minY_ ? INT_MIN : top;
+    };
+    const auto grows = [&](int x, int y, int z) {
+        const BiomeId id = generator_->biomeAt(x, y, z);
+        return id < biomes.size() && std::string_view(biomes.info(id).name).ends_with("end_highlands");
+    };
+    const auto biomeIs = [&](int x, int y, int z, std::string_view ending) {
+        const BiomeId id = generator_->biomeAt(x, y, z);
+        return id < biomes.size() && std::string_view(biomes.info(id).name).ends_with(ending);
+    };
+    // The plants and islands of every chunk that can reach the tile (an arm goes at most 8 blocks from its root).
+    const int low = -cell, high = (cells + 1) * cell;
+    const auto cellIndex = [&](int v) { return (v + cell) / cell - 1; };  // (-1 .. cells)
+    thread_local std::vector<LodIslandColumn> islands;
+    islands.clear();
+    thread_local std::vector<LodPlantBlock> plants;
+    plants.clear();
+    for (int cz = (originZ + low - 8) >> 4; cz <= (originZ + high + 8) >> 4; ++cz) {
+        for (int cx = (originX + low - 8) >> 4; cx <= (originX + high + 8) >> 4; ++cx) {
+            if (static_cast<long long>(cx) * cx + static_cast<long long>(cz) * cz <= 4096LL) continue;  // (the main island's circle has none)
+            lodChorus(generator_->seed(), cx, cz, ground, grows, plants);
+            lodEndIslands(generator_->seed(), cx, cz, [&](int x, int y, int z) { return biomeIs(x, y, z, "small_end_islands"); }, islands);
+        }
+    }
+    // The small islands, over the void (one over ground is part of the ground to the eye at these distances).
+    for (const LodIslandColumn& island : islands) {
+        const int lx = island.x - originX, lz = island.z - originZ;
+        if (lx < low || lx >= high || lz < low || lz >= high) continue;
+        LodColumn& c = grid.at(cellIndex(lx), cellIndex(lz));
+        if (!c.empty) continue;
+        c.empty = false;
+        c.ground = LodGround::EndStone;
+        c.r = c.g = c.b = 255;
+        c.height = c.floor = static_cast<std::int16_t>(island.top + 1);
+        c.bottom = static_cast<std::int16_t>(island.bottom);
+    }
+    if (plants.empty()) return;
+    // By column, the highest first.
+    std::sort(plants.begin(), plants.end(), [](const LodPlantBlock& a, const LodPlantBlock& b) {
+        return a.z != b.z ? a.z < b.z : (a.x != b.x ? a.x < b.x : a.y > b.y);
+    });
+    for (std::size_t first = 0; first < plants.size();) {
+        std::size_t end = first + 1;
+        while (end < plants.size() && plants[end].x == plants[first].x && plants[end].z == plants[first].z) ++end;
+        const int lx = plants[first].x - originX, lz = plants[first].z - originZ;
+        if (lx >= low && lx < high && lz >= low && lz < high) {
+            LodColumn& c = grid.at(cellIndex(lx), cellIndex(lz));
+            const int stone = c.height - c.canopy;
+            const int top = plants[first].y + 1;
+            if (!c.empty && !c.real && !c.structure && top > c.height && top - stone < 255 && plants[end - 1].y >= stone) {
+                c.bandCount = 0;
+                int y = top;
+                const auto band = [&](std::uint16_t layer, int thickness) {
+                    if (thickness <= 0 || c.bandCount >= kLodBands) return;
+                    LodBand& b = c.bands[c.bandCount++];
+                    b = LodBand{};
+                    b.layer = layer;
+                    b.thickness = static_cast<std::uint8_t>(std::min(thickness, 255));
+                };
+                for (std::size_t i = first; i < end;) {
+                    const bool flower = plants[i].flower;
+                    const int runTop = plants[i].y + 1;
+                    int runLow = plants[i].y;
+                    for (++i; i < end && plants[i].flower == flower && plants[i].y == runLow - 1; ++i) --runLow;
+                    band(0, y - runTop);  // (air between)
+                    band(flower ? flowerLayer : plantLayer, runTop - runLow);
+                    y = runLow;
+                }
+                band(0, y - stone);
+                c.height = static_cast<std::int16_t>(top);
+                c.canopy = static_cast<std::uint8_t>(top - stone);
+                c.topLayer = plants[first].flower ? flowerLayer : plantLayer;
+                c.sideLayer = plantLayer;
+                c.real = true;  // (its runs are its own, as a chunk's column's are)
+            }
+        }
+        first = end;
+    }
 }
 
 int LodSurface::surfaceHeight(int x, int z) const {

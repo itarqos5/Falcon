@@ -121,6 +121,8 @@ public:
     // predicted columns have, with the real block, height, water/ice/snow/tree, biome tint and light. False for an
     // all-air column, which the caller leaves predicted.
     [[nodiscard]] int endHeight(int x, int z, int* bottom = nullptr) const;  // the End's top (and underside), from cached columns of its noise grid
+    // The End's chorus plants over a grid just made (the nearer cells only): each cell takes the tallest plant standing in it, as the runs of its column.
+    void addChorus(LodGrid& grid, int originX, int originZ, int cell, int cells, std::uint16_t plantLayer, std::uint16_t flowerLayer) const;
     [[nodiscard]] bool realColumn(const LodChunkSummary& summary, int worldX, int worldZ, LodColumn& out) const;
 
     // A band of those columns: rows `firstRow` .. `firstRow + rows - 1` of the grid (row 0 is the first row of the ring, so the rows of the square itself are 1 ..

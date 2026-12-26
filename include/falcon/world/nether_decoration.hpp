@@ -17,6 +17,8 @@
 #include "falcon/worldgen/overworld_generator.hpp"
 
 #include <array>
+#include <functional>
+#include <vector>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -30,6 +32,23 @@ struct EndSpike {
     bool guarded = false;
 };
 [[nodiscard]] std::array<EndSpike, 10> endSpikes(std::int64_t seed);
+
+// The chorus plants one chunk of the End highlands grows, for the LODs: the chunk feature's own random stream and growth (ChorusPlantFeature,
+// ChorusFlowerBlock.generatePlant) over a predicted ground, with no chunk made. ground(x, z, bottom) gives the top block's y and sets the underside's,
+// or returns INT_MIN over the void; grows(x, y, z) says whether the biome there has chorus. Plants of other chunks are not seen, so where two would
+// touch this differs from the chunks.
+struct LodPlantBlock {
+    int x = 0, y = 0, z = 0;
+    bool flower = false;
+};
+// The little round islands of the small_end_islands biome (EndIslandFeature), the same way: each column of them, with its top and bottom block.
+struct LodIslandColumn {
+    int x = 0, z = 0;
+    int top = 0, bottom = 0;
+};
+void lodEndIslands(std::int64_t seed, int chunkX, int chunkZ, const std::function<bool(int, int, int)>& grows, std::vector<LodIslandColumn>& out);
+void lodChorus(std::int64_t seed, int chunkX, int chunkZ, const std::function<int(int, int, int&)>& ground, const std::function<bool(int, int, int)>& grows,
+               std::vector<LodPlantBlock>& out);
 
 class NetherDecorator {
 public:

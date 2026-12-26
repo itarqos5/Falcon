@@ -498,6 +498,8 @@ LodTextures resolveTextures(const BlockModels& models, int dimension) {
     t.warpedNylium = layer("warped_nylium");
     t.warpedNyliumSide = layer("warped_nylium_side");
     t.endStone = layer("end_stone");
+    t.chorus = layer("chorus_plant");
+    t.chorusFlower = layer("chorus_flower_dead");
     t.bamboo = layer("bamboo_stalk");
     if (dimension == 1) t.stone = t.deepslate = t.netherrack;  // (what lies below the sampled depth in the Nether)
     else if (dimension == 2) t.stone = t.deepslate = t.endStone;
@@ -992,6 +994,8 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
             const int low = std::min(neighbour, h) - skirt;
             return {true, islands ? std::max<int>(low, grid.at(i, j).bottom) : low, h};
         }
+        // (An island over lower ground, or over another island, has air under it: its own wall stops at its underside.)
+        if (islands) return {neighbour < h, std::max<int>(neighbour, grid.at(i, j).bottom), h};
         return {neighbour < h, neighbour, h};
     };
     static constexpr std::uint8_t kFaceOfFacing[4] = {kFaceWest, kFaceEast, kFaceNorth, kFaceSouth};
@@ -1777,6 +1781,9 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                 // A tile wholly covered by real chunks needs no predicted columns at all: the real surface fills every
                 // column (and that skips the Direct/Residual probe work, which is the expensive part of a near tile).
                 if (!build->fullReal) surface->gridRows(build->originX, build->originZ, build->cell, kCells, mode, build->grid, first, last - first);
+                if (!build->fullReal && textures.stone == textures.endStone) {
+                    surface->addChorus(build->grid, build->originX, build->originZ, build->cell, kCells, textures.chorus, textures.chorusFlower);
+                }
                 // A column whose chunk really exists is replaced by its real surface (height, block, water, tree,
                 // light). A missing summary leaves the predicted column in place, so nothing is ever a hole.
                 if (build->hybrid) {
@@ -1791,14 +1798,23 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                             worldgen::LodColumn& slot = build->grid.columns[static_cast<std::size_t>(gj) * static_cast<std::size_t>(gridSide) + static_cast<std::size_t>(gi)];
                             if (!surface->realColumn(*summary, wx, wz, real)) {
                                 // All air. In the End that is the void: nothing is there, and a tile made only from real chunks has no predicted column under it.
-                                if (textures.stone == textures.endStone) slot = worldgen::LodColumn{}, slot.empty = true;
+                                if (textures.stone == textures.endStone && !worldgen::structureOnly(*summary)) slot = worldgen::LodColumn{}, slot.empty = true;
                                 continue;
                             }
                             if (textures.stone != textures.endStone && worldgen::structureOnly(*summary)) standOnGround(slot, real);
                             else slot = real;
                             if (textures.stone == textures.endStone) {
                                 int bottom = 0;
-                                surface->endHeight(wx, wz, &bottom);
+                                // (A small island or a building over the void, or above the terrain, is not held by the terrain under it: its own runs say how deep it goes.)
+                                const int ground = surface->endHeight(wx, wz, &bottom);
+                                int depth = 0;
+                                for (int b = 0; b < slot.bandCount; ++b) {
+                                    const worldgen::LodBand& band = slot.bands[static_cast<std::size_t>(b)];
+                                    if (band.layer == 0 || band.thickness == 255) break;
+                                    depth += band.thickness;
+                                }
+                                if (ground <= 0) bottom = slot.height - std::max(depth, 1);
+                                else if (slot.canopy == 0 && depth > 0 && slot.height - depth > ground + 2) bottom = slot.height - depth;
                                 slot.bottom = static_cast<std::int16_t>(std::clamp(bottom, 0, std::max(0, slot.height - 1)));
                             }
                         }
@@ -2611,6 +2627,8 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         // A wall is seen only from the side it looks to: a north wall from further north (-z) than it stands, and every wall of this tile stands between its edges.
         // So a tile wholly to one side of the camera needs one of the two ways along that axis, not both. (kFaceTop, North, South, West, East.)
         const bool seen[5] = {true, rz + size > -1.0f, rz < 1.0f, rx + size > -1.0f, rx < 1.0f};
+        // (An island of the End is seen through from its edges and from below: with only the walls turned to the camera its cliffs showed slits of sky, so
+        // every wall of it is drawn. There is little enough of it that the saving is not missed.)
         static const bool allFaces = std::getenv("FALCON_LOD_ALL_FACES") != nullptr;  // (to compare: draw every wall)
         std::uint32_t quads = 0;
         const auto drawRange = [&](std::uint32_t firstVertex, std::uint32_t vertexCount) {
@@ -2630,7 +2648,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         std::uint32_t start = d.tile->first, run = 0, next = d.tile->first;
         for (std::size_t f = 0; f < 5; ++f) {
             const std::uint32_t n = d.tile->faces[f];
-            if (n != 0 && (seen[f] || allFaces)) {
+            if (n != 0 && (seen[f] || (allFaces || dimension_ == 2))) {
                 if (run == 0) start = next;
                 run += n;
             } else if (n != 0 && run != 0) {
