@@ -174,6 +174,14 @@ Block Chunk::at(int x, int y, int z) const {
     return s ? s->at(x, (y - kMinY) & 15, z) : Block::Air;
 }
 
+SectionPtr Chunk::snapshotSection(std::size_t index) const {
+    const SectionPtr& section = sections[index];
+    if (!section || !section->batchPrivate) return section;
+    SectionBuilder builder;
+    builder.load(section);
+    return builder.build();
+}
+
 std::size_t Chunk::memoryBytes() const {
     std::size_t bytes = sizeof(Chunk);
     for (const SectionPtr& s : sections) {
@@ -199,6 +207,11 @@ Chunk* Level::chunk(ChunkPos pos) { return lookupChunk(pos); }
 
 const Chunk* Level::chunk(ChunkPos pos) const { return lookupChunk(pos); }
 
+const Chunk* Level::chunkForSnapshot(ChunkPos pos) const {
+    const auto it = chunks_.find(pos);
+    return it == chunks_.end() ? nullptr : it->second.get();
+}
+
 bool Level::isLoaded(int blockX, int blockZ) const { return chunk({chunkOf(blockX), chunkOf(blockZ)}) != nullptr; }
 
 Block Level::block(int x, int y, int z) const {
@@ -216,9 +229,8 @@ bool Level::setBlock(int x, int y, int z, Block b, bool batched) {
         s = sectionWithBlock(s, x & 15, ly, z & 15, b);
         return true;
     }
-    // Only storage this batch made and never handed out is written in place. Anything else is copied first:
-    // checking use_count() alone does not synchronize with a worker that just let go of its snapshot.
-    if (!s || s->packing != Packing::Wide || !s->batchPrivate || s.use_count() != 1) {
+    // Workers never get batch storage. The count protects copies retained on the main thread.
+    if (!s || !s->batchPrivate || s.use_count() != 1) {
         SectionBuilder builder;
         builder.load(s);
         auto wide = std::make_shared<SectionData>();
@@ -234,11 +246,8 @@ void Level::compactSection(ChunkPos pos, int section) {
     if (section < 0 || section >= kSectionCount) return;
     Chunk* c = chunk(pos);
     if (!c) return;
-    SectionPtr& s = c->sections[static_cast<std::size_t>(section)];
-    if (!s || s->packing != Packing::Wide) return;
-    SectionBuilder builder;
-    builder.load(s);
-    s = builder.build();
+    const auto index = static_cast<std::size_t>(section);
+    c->sections[index] = c->snapshotSection(index);
 }
 
 std::size_t Level::memoryBytes() const {

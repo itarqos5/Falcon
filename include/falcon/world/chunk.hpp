@@ -30,9 +30,7 @@ enum class Packing : std::uint8_t { Uniform, Nibble, Byte, Wide };
 struct SectionData {
     Block uniform = Block::Air;
     Packing packing = Packing::Uniform;
-    // Set only on wide storage made by the open edit batch: it may be written in place once, while it is still
-    // private to the main thread. Taking a snapshot clears it, so no worker reads storage that is changed.
-    mutable bool batchPrivate = false;
+    bool batchPrivate = false;  // Only the open batch edits this storage. Worker snapshots get a compact copy.
     std::vector<Block> palette;             // Nibble and Byte: index -> block
     std::unique_ptr<std::uint8_t[]> data;   // Nibble 2048 bytes, Byte 4096, Wide 8192 (little-endian 16-bit ids)
 
@@ -103,6 +101,7 @@ struct Chunk {
     std::shared_ptr<const BiomeGrid> biomes;  // null for chunks that have no biome data (Superflat)
     std::shared_ptr<const ChunkLight> light;  // null until the light engine has done this chunk
     [[nodiscard]] Block at(int x, int y, int z) const;  // x, z in 0..15, y a world height
+    [[nodiscard]] SectionPtr snapshotSection(std::size_t index) const;
     [[nodiscard]] std::size_t memoryBytes() const;
 };
 
@@ -130,6 +129,8 @@ public:
     }
     [[nodiscard]] Chunk* chunk(ChunkPos pos);
     [[nodiscard]] const Chunk* chunk(ChunkPos pos) const;
+    // Parallel snapshots of a read-only level must bypass the main thread's lookup cache.
+    [[nodiscard]] const Chunk* chunkForSnapshot(ChunkPos pos) const;
     [[nodiscard]] bool isLoaded(int blockX, int blockZ) const;
     // Air above and below the world and where nothing is loaded.
     [[nodiscard]] Block block(int x, int y, int z) const;

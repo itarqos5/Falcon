@@ -1081,7 +1081,7 @@ SectionNeighborhood snapshotNeighborhood(const Level& level, int chunkX, int sec
     SectionNeighborhood around;
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
-            const Chunk* chunk = level.chunk({chunkX + dx, chunkZ + dz});
+            const Chunk* chunk = level.chunkForSnapshot({chunkX + dx, chunkZ + dz});
             if (chunk != nullptr) {
                 around.biomes[static_cast<std::size_t>((dx + 1) + 3 * (dz + 1))] = chunk->biomes;
                 around.lights[static_cast<std::size_t>((dx + 1) + 3 * (dz + 1))] = chunk->light;
@@ -1092,8 +1092,7 @@ SectionNeighborhood snapshotNeighborhood(const Level& level, int chunkX, int sec
                 if (sy < 0) {
                     s = uniformSection(commonBlocks().bedrock);  // the bottom of the world: its faces are never seen
                 } else if (sy < kSectionCount && chunk != nullptr) {
-                    s = chunk->sections[static_cast<std::size_t>(sy)];
-                    if (s) s->batchPrivate = false;
+                    s = chunk->snapshotSection(static_cast<std::size_t>(sy));
                 }
                 around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(dx, dy, dz))] = std::move(s);
             }
