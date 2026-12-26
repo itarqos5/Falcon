@@ -189,6 +189,24 @@ bool WebHost::create() {
                 (!caption && outer.right - outer.left == inner.right && outer.bottom - outer.top == inner.bottom ? " (no system frame or title bar)" : " (the system draws a frame or title bar)"));
     }
 
+    if (!options_.skia.empty()) {
+        native_ = ui::Window::create(hwnd_, options_.skia, options_.harfbuzz, dataRoot() / "bin", narrow(options_.startPage),
+                                     [this](const std::string& message) { return callbacks_.onMessage ? callbacks_.onMessage(message) : std::string(); }, options_.frozen);
+        if (native_) {
+            loaded_ = true;
+            if (callbacks_.onPageLoaded) callbacks_.onPageLoaded();
+            return true;
+        }
+        logLine("the native UI could not start: showing the web one");
+    }
+    return startWebView([this] {
+        auto onController = makeHandler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>(
+            [this](HRESULT controllerResult, ICoreWebView2Controller* controller) -> HRESULT { return pageController(controllerResult, controller); });
+        impl_->environment->CreateCoreWebView2Controller(hwnd_, onController.get());
+    });
+}
+
+bool WebHost::startWebView(std::function<void()> whenReady) {
     // The web view: the loader DLL is carried in this exe and put in the data folder once.
     fs::path dll = dataRoot() / "bin" / "WebView2Loader.dll";
     if (!loaderDll_.empty()) {
@@ -225,7 +243,7 @@ bool WebHost::create() {
     fs::create_directories(profile, ec);
 
     auto onEnvironment = makeHandler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
-        [this](HRESULT result, ICoreWebView2Environment* environment) -> HRESULT {
+        [this, whenReady](HRESULT result, ICoreWebView2Environment* environment) -> HRESULT {
             if (FAILED(result) || environment == nullptr) {
                 logLine("the WebView2 environment could not be created: " + std::to_string(static_cast<unsigned long>(result)));
                 MessageBoxW(hwnd_, L"The Microsoft Edge WebView2 runtime could not be started.", L"Falcon Launcher", MB_ICONERROR);
@@ -234,159 +252,7 @@ bool WebHost::create() {
             }
             impl_->environment.set(environment);
             logLine("web view environment ready after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
-            auto onController = makeHandler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>(
-                [this](HRESULT controllerResult, ICoreWebView2Controller* controller) -> HRESULT {
-                    if (FAILED(controllerResult) || controller == nullptr) {
-                        logLine("the WebView2 controller could not be created: " + std::to_string(static_cast<unsigned long>(controllerResult)));
-                        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-                        return S_OK;
-                    }
-                    impl_->controller.set(controller);
-                    logLine("web view controller ready after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
-                    controller->get_CoreWebView2(impl_->view.put());
-                    ICoreWebView2* view = impl_->view.get();
-
-                    UINT32 pid = 0;
-                    ComPtr<ICoreWebView2_2> view2 = impl_->view.as<ICoreWebView2_2>();
-                    if (view2) {
-                        // (the browser process id is on the view in newer SDKs; the environment is asked below)
-                    }
-                    (void)pid;
-
-                    ComPtr<ICoreWebView2Settings> settings;
-                    view->get_Settings(settings.put());
-                    if (settings) {
-                        settings->put_IsScriptEnabled(TRUE);
-                        settings->put_IsWebMessageEnabled(TRUE);
-                        settings->put_AreDefaultScriptDialogsEnabled(FALSE);
-                        settings->put_IsStatusBarEnabled(FALSE);
-                        settings->put_IsZoomControlEnabled(FALSE);
-                        settings->put_IsBuiltInErrorPageEnabled(FALSE);
-                        settings->put_AreDevToolsEnabled(options_.devtools ? TRUE : FALSE);
-                        settings->put_AreDefaultContextMenusEnabled(options_.devtools ? TRUE : FALSE);
-                        if (auto settings3 = settings.as<ICoreWebView2Settings3>()) settings3->put_AreBrowserAcceleratorKeysEnabled(options_.devtools ? TRUE : FALSE);
-                        if (auto settings9 = settings.as<ICoreWebView2Settings9>()) settings9->put_IsNonClientRegionSupportEnabled(TRUE);
-                    }
-                    if (auto controller2 = impl_->controller.as<ICoreWebView2Controller2>()) controller2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 13, 17, 23});
-                    RECT bounds{};
-                    GetClientRect(hwnd_, &bounds);
-                    controller->put_Bounds(bounds);
-                    controller->put_IsVisible(TRUE);
-
-                    EventRegistrationToken token{};
-                    // The page is answered from memory.
-                    view->AddWebResourceRequestedFilter(L"https://falcon.launcher/*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
-                    view->add_WebResourceRequested(
-                        makeHandler<ICoreWebView2WebResourceRequestedEventHandler, ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs*>(
-                            [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
-                                ComPtr<ICoreWebView2WebResourceRequest> request;
-                                args->get_Request(request.put());
-                                LPWSTR uri = nullptr;
-                                if (request) request->get_Uri(&uri);
-                                std::wstring path = uri != nullptr ? uri : L"";
-                                CoTaskMemFree(uri);
-                                path = path.size() >= std::wcslen(kOrigin) ? path.substr(std::wcslen(kOrigin) - 1) : L"/";
-                                path = path.substr(0, path.find_first_of(L"?#"));
-                                ComPtr<ICoreWebView2WebResourceResponse> response;
-                                if ((path == L"/" || path == L"/index.html") && !page_.empty()) {
-                                    logLine("the page was asked for after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
-                                    IStream* stream = SHCreateMemStream(page_.data, static_cast<UINT>(page_.size));
-                                    impl_->environment->CreateWebResourceResponse(
-                                        stream, 200, L"OK",
-                                        L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-                                        L"Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
-                                        response.put());
-                                    if (stream != nullptr) stream->Release();
-                                } else {
-                                    impl_->environment->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", response.put());
-                                }
-                                if (response) args->put_Response(response.get());
-                                return S_OK;
-                            })
-                            .get(),
-                        &token);
-
-                    // Messages from the page.
-                    view->add_WebMessageReceived(
-                        makeHandler<ICoreWebView2WebMessageReceivedEventHandler, ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs*>(
-                            [this](ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
-                                LPWSTR source = nullptr;
-                                args->get_Source(&source);
-                                const bool ours = source != nullptr && std::wcsncmp(source, kOrigin, std::wcslen(kOrigin)) == 0;
-                                CoTaskMemFree(source);
-                                if (!ours) return S_OK;  // only the launcher's own page may give orders
-                                LPWSTR message = nullptr;
-                                if (FAILED(args->TryGetWebMessageAsString(&message)) || message == nullptr) return S_OK;
-                                const std::string request = narrow(message);
-                                CoTaskMemFree(message);
-                                if (!callbacks_.onMessage) return S_OK;
-                                const std::string answer = callbacks_.onMessage(request);
-                                if (!answer.empty()) sender->PostWebMessageAsString(widen(answer).c_str());
-                                return S_OK;
-                            })
-                            .get(),
-                        &token);
-
-                    // Nothing but the launcher's own page: links go to the system browser.
-                    view->add_NavigationStarting(
-                        makeHandler<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*>(
-                            [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
-                                LPWSTR uri = nullptr;
-                                args->get_Uri(&uri);
-                                if (uri != nullptr && std::wcsncmp(uri, kOrigin, std::wcslen(kOrigin)) != 0) {
-                                    args->put_Cancel(TRUE);
-                                    openInBrowser(narrow(uri));
-                                }
-                                CoTaskMemFree(uri);
-                                return S_OK;
-                            })
-                            .get(),
-                        &token);
-                    view->add_NewWindowRequested(
-                        makeHandler<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs*>(
-                            [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
-                                args->put_Handled(TRUE);
-                                LPWSTR uri = nullptr;
-                                args->get_Uri(&uri);
-                                if (uri != nullptr) openInBrowser(narrow(uri));
-                                CoTaskMemFree(uri);
-                                return S_OK;
-                            })
-                            .get(),
-                        &token);
-                    view->add_NavigationCompleted(
-                        makeHandler<ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*>(
-                            [this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-                                if (!loaded_.exchange(true)) {
-                                    logLine("the page was loaded after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
-                                    InvalidateRect(hwnd_, nullptr, TRUE);
-                                    if (callbacks_.onPageLoaded) callbacks_.onPageLoaded();
-                                }
-                                return S_OK;
-                            })
-                            .get(),
-                        &token);
-                    // If the renderer dies the page is simply loaded again.
-                    view->add_ProcessFailed(
-                        makeHandler<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>(
-                            [this](ICoreWebView2* sender, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
-                                COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
-                                args->get_ProcessFailedKind(&kind);
-                                logLine("a web view process failed, kind " + std::to_string(static_cast<int>(kind)));
-                                if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE) {
-                                    loaded_ = false;
-                                    sender->Reload();
-                                }
-                                return S_OK;
-                            })
-                            .get(),
-                        &token);
-
-                    logLine("navigating after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
-                    view->Navigate((std::wstring(L"https://falcon.launcher/index.html") + (options_.startPage.empty() ? L"" : L"#" + options_.startPage)).c_str());
-                    return S_OK;
-                });
-            environment->CreateCoreWebView2Controller(hwnd_, onController.get());
+            whenReady();
             return S_OK;
         });
     const HRESULT started = createEnvironment(nullptr, profile.c_str(), envOptions.get(), onEnvironment.get());
@@ -396,6 +262,158 @@ bool WebHost::create() {
         return false;
     }
     return true;
+}
+
+long WebHost::pageController(long controllerResult, ICoreWebView2Controller* controller) {
+    if (FAILED(controllerResult) || controller == nullptr) {
+        logLine("the WebView2 controller could not be created: " + std::to_string(static_cast<unsigned long>(controllerResult)));
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        return S_OK;
+    }
+    impl_->controller.set(controller);
+    logLine("web view controller ready after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
+    controller->get_CoreWebView2(impl_->view.put());
+    ICoreWebView2* view = impl_->view.get();
+
+    UINT32 pid = 0;
+    ComPtr<ICoreWebView2_2> view2 = impl_->view.as<ICoreWebView2_2>();
+    if (view2) {
+        // (the browser process id is on the view in newer SDKs; the environment is asked below)
+    }
+    (void)pid;
+
+    ComPtr<ICoreWebView2Settings> settings;
+    view->get_Settings(settings.put());
+    if (settings) {
+        settings->put_IsScriptEnabled(TRUE);
+        settings->put_IsWebMessageEnabled(TRUE);
+        settings->put_AreDefaultScriptDialogsEnabled(FALSE);
+        settings->put_IsStatusBarEnabled(FALSE);
+        settings->put_IsZoomControlEnabled(FALSE);
+        settings->put_IsBuiltInErrorPageEnabled(FALSE);
+        settings->put_AreDevToolsEnabled(options_.devtools ? TRUE : FALSE);
+        settings->put_AreDefaultContextMenusEnabled(options_.devtools ? TRUE : FALSE);
+        if (auto settings3 = settings.as<ICoreWebView2Settings3>()) settings3->put_AreBrowserAcceleratorKeysEnabled(options_.devtools ? TRUE : FALSE);
+        if (auto settings9 = settings.as<ICoreWebView2Settings9>()) settings9->put_IsNonClientRegionSupportEnabled(TRUE);
+    }
+    if (auto controller2 = impl_->controller.as<ICoreWebView2Controller2>()) controller2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 13, 17, 23});
+    RECT bounds{};
+    GetClientRect(hwnd_, &bounds);
+    controller->put_Bounds(bounds);
+    controller->put_IsVisible(TRUE);
+
+    EventRegistrationToken token{};
+    // The page is answered from memory.
+    view->AddWebResourceRequestedFilter(L"https://falcon.launcher/*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    view->add_WebResourceRequested(
+        makeHandler<ICoreWebView2WebResourceRequestedEventHandler, ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs*>(
+            [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+                ComPtr<ICoreWebView2WebResourceRequest> request;
+                args->get_Request(request.put());
+                LPWSTR uri = nullptr;
+                if (request) request->get_Uri(&uri);
+                std::wstring path = uri != nullptr ? uri : L"";
+                CoTaskMemFree(uri);
+                path = path.size() >= std::wcslen(kOrigin) ? path.substr(std::wcslen(kOrigin) - 1) : L"/";
+                path = path.substr(0, path.find_first_of(L"?#"));
+                ComPtr<ICoreWebView2WebResourceResponse> response;
+                if ((path == L"/" || path == L"/index.html") && !page_.empty()) {
+                    logLine("the page was asked for after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
+                    IStream* stream = SHCreateMemStream(page_.data, static_cast<UINT>(page_.size));
+                    impl_->environment->CreateWebResourceResponse(
+                        stream, 200, L"OK",
+                        L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                        L"Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
+                        response.put());
+                    if (stream != nullptr) stream->Release();
+                } else {
+                    impl_->environment->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", response.put());
+                }
+                if (response) args->put_Response(response.get());
+                return S_OK;
+            })
+            .get(),
+        &token);
+
+    // Messages from the page.
+    view->add_WebMessageReceived(
+        makeHandler<ICoreWebView2WebMessageReceivedEventHandler, ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs*>(
+            [this](ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                LPWSTR source = nullptr;
+                args->get_Source(&source);
+                const bool ours = source != nullptr && std::wcsncmp(source, kOrigin, std::wcslen(kOrigin)) == 0;
+                CoTaskMemFree(source);
+                if (!ours) return S_OK;  // only the launcher's own page may give orders
+                LPWSTR message = nullptr;
+                if (FAILED(args->TryGetWebMessageAsString(&message)) || message == nullptr) return S_OK;
+                const std::string request = narrow(message);
+                CoTaskMemFree(message);
+                if (!callbacks_.onMessage) return S_OK;
+                const std::string answer = callbacks_.onMessage(request);
+                if (!answer.empty()) sender->PostWebMessageAsString(widen(answer).c_str());
+                return S_OK;
+            })
+            .get(),
+        &token);
+
+    // Nothing but the launcher's own page: links go to the system browser.
+    view->add_NavigationStarting(
+        makeHandler<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*>(
+            [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                LPWSTR uri = nullptr;
+                args->get_Uri(&uri);
+                if (uri != nullptr && std::wcsncmp(uri, kOrigin, std::wcslen(kOrigin)) != 0) {
+                    args->put_Cancel(TRUE);
+                    openInBrowser(narrow(uri));
+                }
+                CoTaskMemFree(uri);
+                return S_OK;
+            })
+            .get(),
+        &token);
+    view->add_NewWindowRequested(
+        makeHandler<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs*>(
+            [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                args->put_Handled(TRUE);
+                LPWSTR uri = nullptr;
+                args->get_Uri(&uri);
+                if (uri != nullptr) openInBrowser(narrow(uri));
+                CoTaskMemFree(uri);
+                return S_OK;
+            })
+            .get(),
+        &token);
+    view->add_NavigationCompleted(
+        makeHandler<ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*>(
+            [this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                if (!loaded_.exchange(true)) {
+                    logLine("the page was loaded after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
+                    InvalidateRect(hwnd_, nullptr, TRUE);
+                    if (callbacks_.onPageLoaded) callbacks_.onPageLoaded();
+                }
+                return S_OK;
+            })
+            .get(),
+        &token);
+    // If the renderer dies the page is simply loaded again.
+    view->add_ProcessFailed(
+        makeHandler<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>(
+            [this](ICoreWebView2* sender, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+                COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                args->get_ProcessFailedKind(&kind);
+                logLine("a web view process failed, kind " + std::to_string(static_cast<int>(kind)));
+                if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE) {
+                    loaded_ = false;
+                    sender->Reload();
+                }
+                return S_OK;
+            })
+            .get(),
+        &token);
+
+    logLine("navigating after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
+    view->Navigate((std::wstring(L"https://falcon.launcher/index.html") + (options_.startPage.empty() ? L"" : L"#" + options_.startPage)).c_str());
+    return S_OK;
 }
 
 int WebHost::run() {
@@ -438,7 +456,15 @@ void WebHost::after(unsigned milliseconds, std::function<void()> fn) {
     SetTimer(hwnd_, id, milliseconds, nullptr);
 }
 
+void WebHost::script(const std::string& action) {
+    if (native_) native_->script(action);
+}
+
 void WebHost::capture(const fs::path& file, std::function<void(bool)> done) {
+    if (native_) {
+        done(native_->capture(file));
+        return;
+    }
     if (!impl_->view) {
         done(false);
         return;
@@ -497,7 +523,13 @@ LRESULT CALLBACK WebHost::signInProc(HWND hwnd, UINT message, WPARAM wParam, LPA
 void WebHost::openSignIn(std::unique_ptr<SignInRequest> request) {
     if (impl_->signIn) finishSignIn("", "cancelled");  // (one at a time: an older window is dismissed)
     if (!impl_->environment) {
-        if (request->done) request->done("", "the web view is not ready yet");
+        if (!native_) {
+            if (request->done) request->done("", "the web view is not ready yet");
+            return;
+        }
+        // The native UI needs no web view until now: make it, then come back.
+        auto held = std::make_shared<std::unique_ptr<SignInRequest>>(std::move(request));
+        if (!startWebView([this, held] { openSignIn(std::move(*held)); }) && *held && (*held)->done) (*held)->done("", "the web view could not be started");
         return;
     }
     auto win = std::make_unique<Impl::SignIn>();
@@ -639,6 +671,9 @@ LRESULT CALLBACK WebHost::windowProc(HWND hwnd, UINT message, WPARAM wParam, LPA
 }
 
 LRESULT WebHost::handle(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (native_) {
+        if (const auto answer = native_->handle(message, wParam, lParam)) return *answer;
+    }
     switch (message) {
         case WM_NCCALCSIZE:
             if (wParam == TRUE) return 0;
@@ -700,7 +735,8 @@ LRESULT WebHost::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         }
         case WM_POST: {  // (not gated on the page having finished loading: its script announces itself with uiReady, which is before NavigationCompleted)
             std::unique_ptr<std::string> text(reinterpret_cast<std::string*>(lParam));
-            if (impl_->view && text) impl_->view->PostWebMessageAsString(widen(*text).c_str());
+            if (native_ && text) native_->receive(*text);
+            else if (impl_->view && text) impl_->view->PostWebMessageAsString(widen(*text).c_str());
             return 0;
         }
         case WM_TIMER: {

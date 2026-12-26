@@ -31,6 +31,22 @@ if(WIN32)
     FetchContent_MakeAvailable(webview2)
     set(WV2_INCLUDE "${webview2_SOURCE_DIR}/build/native/include")
     set(WV2_LOADER  "${webview2_SOURCE_DIR}/build/native/x64/WebView2Loader.dll")
+
+    # The native UI draws with Skia and shapes text with HarfBuzz: SkiaSharp's builds of them (MIT; the libraries themselves BSD and MIT), Skia
+    # milestone 159, which is what the Chromium of today's WebView2 draws with. Carried zipped in the exe and unpacked on the player's PC.
+    function(falcon_fetch_native name package version hash dll)
+        FetchContent_Declare(${name}
+            URL           https://api.nuget.org/v3-flatcontainer/${package}/${version}/${package}.${version}.nupkg
+            URL_HASH      SHA256=${hash}
+            DOWNLOAD_NAME ${package}.${version}.zip)
+        FetchContent_MakeAvailable(${name})
+        set(zip "${CMAKE_CURRENT_BINARY_DIR}/${dll}.zip")
+        if(NOT EXISTS "${zip}")
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip ${dll} WORKING_DIRECTORY "${${name}_SOURCE_DIR}/runtimes/win-x64/native" COMMAND_ERROR_IS_FATAL ANY)
+        endif()
+    endfunction()
+    falcon_fetch_native(skiasharp skiasharp.nativeassets.win32 4.159.0 a0cdf3230afccac5200eb4a982c9dfb203b599606e07a307f5554f98cc876b74 libSkiaSharp.dll)
+    falcon_fetch_native(harfbuzzsharp harfbuzzsharp.nativeassets.win32 15.0.0.100 e50fc6fba69db07dcea3ae33939a03709a0a0c7f4693184c3d4ad9071a6c8027 libHarfBuzzSharp.dll)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -119,6 +135,8 @@ if(WIN32)
 LAUNCHER_UI RCDATA \"${UI_DIST}/index.html\"
 FALCON_CLIENT RCDATA \"$<TARGET_FILE:falcon_client_licensed>\"
 WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
+FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"
+FALCON_HARFBUZZ RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip\"
 
 1 VERSIONINFO
 FILEVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0
@@ -146,16 +164,28 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${UI_DIST}/index.html;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO}")
+        OBJECT_DEPENDS "${UI_DIST}/index.html;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO}")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
     add_dependencies(falcon_launcher_rc falcon_launcher_ui falcon_client_licensed falcon_icon)
 
+    # The logo of the React UI (a data: address in logo.ts), for the native one: the same picture, so the same pixels.
+    file(READ "${UI_DIR}/src/logo.ts" logo_ts)
+    string(REGEX MATCH "data:image/png;base64,[A-Za-z0-9+/=]+" logo_uri "${logo_ts}")
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/logo_data.hpp" CONTENT "#pragma once\ninline constexpr const char* kFalconLogo = \"${logo_uri}\";\n" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_DIR}/src/logo.ts")
+
     add_executable(falcon_launcher WIN32 EXCLUDE_FROM_ALL
         src/main.cpp
         src/webview_host.cpp
+        src/ui/paint.cpp
+        src/ui/layout.cpp
+        src/ui/views.cpp
+        src/ui/native_ui.cpp
+        src/ui/window.cpp
         $<TARGET_OBJECTS:falcon_launcher_rc>)
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")
+    target_include_directories(falcon_launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32)
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
     if(MINGW)

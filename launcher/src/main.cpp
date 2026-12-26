@@ -8,6 +8,8 @@
 //                                  --selftest-install <dir>  download the game's files and Falcon's data tables into <dir>/26.4 like the installation does (real network, a few hundred MB), write <dir>/selftest-install.txt, exit code 0 when it worked
 //                                  --selftest-mods <dir>     search Modrinth for mods of 26.4, fetch their icons and install the first one that has a .jar into <dir>/mods (real network), write <dir>/selftest-mods.txt, exit code 0 when it worked
 //                                  --selftest-update <dir>   ask GitHub for the latest release, download its launcher into <dir> and check its SHA-256: nothing is installed and nothing running is touched (real network), write <dir>/selftest-update.txt, exit code 0 when the download verified
+//                                  --web-ui               (Windows) show the React page instead of the native drawing of it
+//                                  --ui-script <file>     with --screenshot and the native UI: a JSON list of clicks, hovers, scrolls and typing to do first
 //                                  --devtools             F12 and the page's context menu
 //                                  --verify-signature <file>  make the check the launch path makes of the client (verifyFileSignature, with the publisher this launcher was built naming): the answer goes to the log, exit 0 signed and accepted, 2 unsigned, 1 refused
 //
@@ -64,6 +66,8 @@ struct Args {
     std::wstring selfTestMods;     // --selftest-mods <dir>
     std::wstring selfTestUpdate;   // --selftest-update <dir>
     std::string page;  // --page settings|logs: open the page there (for screenshots)
+    bool webUi = false;       // --web-ui
+    std::wstring uiScript;    // --ui-script <file>
 };
 
 #ifdef _WIN32
@@ -96,6 +100,10 @@ Args parseArgs(int, char**) {
             args.verifySignature = argv[++i];
         } else if (a == L"--devtools") {
             args.devtools = true;
+        } else if (a == L"--web-ui") {
+            args.webUi = true;
+        } else if (a == L"--ui-script" && i + 1 < argc) {
+            args.uiScript = argv[++i];
         }
     }
     if (argv != nullptr) LocalFree(argv);
@@ -417,6 +425,13 @@ int launcherMain(Instance instance, const Args& args) {
     hostOptions.devtools = args.devtools;
     hostOptions.startPage = widen(args.page);
     hostOptions.offscreen = !args.screenshot.empty() || args.selfTestSignIn;
+#ifdef _WIN32
+    if (!args.webUi) {
+        hostOptions.skia = embeddedResource(L"FALCON_SKIA");
+        hostOptions.harfbuzz = embeddedResource(L"FALCON_HARFBUZZ");
+        hostOptions.frozen = !args.screenshot.empty();
+    }
+#endif
     WebHost::Callbacks callbacks;
     callbacks.onMessage = [&appPointer](const std::string& message) { return appPointer != nullptr ? appPointer->handleMessage(message) : std::string(); };
 #ifdef _WIN32
@@ -458,6 +473,18 @@ int launcherMain(Instance instance, const Args& args) {
                 });
             }
         };
+#ifdef _WIN32
+        // --ui-script: the actions one after the other, each given its own time, before the wait for the picture begins.
+        if (std::string script; !args.uiScript.empty() && readFile(args.uiScript, script)) {
+            const nlohmann::json actions = nlohmann::json::parse(script, nullptr, false);
+            unsigned at = 700;
+            for (const nlohmann::json& action : actions.is_array() ? actions : nlohmann::json::array()) {
+                host.after(at, [&host, text = action.dump()] { host.script(text); });
+                at += static_cast<unsigned>(action.value("wait", 700));
+            }
+            host.after(at, Poll{&host, file, wait});
+        } else
+#endif
         host.after(100, Poll{&host, file, wait});
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "setup.hpp"
+#include "ui/window.hpp"
 
 #include <windows.h>
 
@@ -12,6 +13,8 @@
 #include <string>
 #include <vector>
 
+struct ICoreWebView2Controller;
+
 namespace launcher {
 
 struct WebHostOptions {
@@ -21,6 +24,10 @@ struct WebHostOptions {
     bool devtools = false;    // F12 / right click -> Inspect
     std::wstring startPage;   // "settings" or "logs": the page opens there (for screenshots; the page reads it from the address)
     bool offscreen = false;   // the window sits outside every screen and never takes focus: for --screenshot, so a test run disturbs nobody
+    bool frozen = false;      // native UI: animations held at their start (screenshots)
+    // The native UI's libraries, zipped. With them the window draws natively and the web view is only made for Microsoft's sign-in page;
+    // without them (--web-ui) the window shows the React page.
+    Blob skia, harfbuzz;
 };
 
 // The launcher's window and the web view in it.
@@ -62,6 +69,7 @@ public:
     void after(unsigned milliseconds, std::function<void()> fn);
     // The page as a PNG (UI thread). `done(true)` once written.
     void capture(const std::filesystem::path& file, std::function<void(bool)> done);
+    void script(const std::string& action);  // native UI: one step of a screenshot run
 
     [[nodiscard]] bool pageLoaded() const { return loaded_.load(); }
     [[nodiscard]] HWND window() const { return hwnd_; }
@@ -75,6 +83,8 @@ private:
     static LRESULT CALLBACK signInProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     struct SignInRequest;
     void openSignIn(std::unique_ptr<SignInRequest> request);
+    bool startWebView(std::function<void()> whenReady);  // the WebView2 environment, made once
+    long pageController(long result, ICoreWebView2Controller* controller);  // the React page in the main window
     void finishSignIn(const std::string& url, const std::string& error);
 
     HINSTANCE instance_;
@@ -86,6 +96,7 @@ private:
     std::atomic<bool> loaded_{false};
     std::atomic<unsigned long> browserPid_{0};
     std::unique_ptr<Impl> impl_;
+    std::unique_ptr<ui::Window> native_;
     std::unordered_map<UINT_PTR, std::function<void()>> timers_;
     UINT_PTR nextTimer_ = 1;
 };
