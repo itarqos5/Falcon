@@ -97,6 +97,10 @@ namespace falcon {
 // second (see Player); between ticks the camera shows the interpolated position. A paused game does not tick.
 struct DeferredLoads;
 
+// Reads ahead, from a thread of its own, what opening any world needs (the block tables and their caches, the biomes), so that
+// the first join does not wait for it.
+void preloadWorldData(const std::filesystem::path& dataRoot, const std::filesystem::path& cacheDir);
+
 class GameSession {
     friend struct CommandRunner;
     friend class ModPlayer;

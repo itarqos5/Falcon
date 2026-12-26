@@ -408,6 +408,8 @@ int Client::run() {
     for (unsigned face = 0; face < faceLoad.size(); ++face) {
         faceLoad[face] = loader.submit([&resources, face] { return PanoramaRenderer::decodeFace(resources, face); });
     }
+    // What every world needs, read while the menu is up (joined when the client closes).
+    const std::jthread worldDataAhead([&resources, gameDir] { preloadWorldData(resources.dataRoot(), gameDir / "falcon_cache"); });
     auto languageLoad = loader.submit([&]() -> LoadedLanguage {
         try {
             return {Language::load(resources, gameOptions.language), gameOptions.language, {}};

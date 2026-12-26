@@ -73,7 +73,10 @@ struct HeldSends {
 
 
 // The block registry, read from the game's data on first use and then shared by every world this run opens.
+std::mutex gDataCacheMutex;  // (the cache files of the game's tables are written by one thread at a time)
+
 std::shared_ptr<const BlockRegistry> loadRegistry(const ScreenServices& services, const ResourceManager& resources) {
+    const std::lock_guard<std::mutex> lock(gDataCacheMutex);
     std::shared_ptr<const BlockRegistry> registry = currentBlockRegistry();
     const bool firstLoad = !registry || !registry->isFromGameData();  // (the mods' blocks are added to the game's once)
     if (firstLoad) {
@@ -224,6 +227,22 @@ std::filesystem::path worldDataRoot(const ScreenServices& services, const Resour
     const std::filesystem::path worldDir = services.gameDir / "saves" / pathFromUtf8(info.folder);
     const std::vector<DataPack> available = findDataPacks(services.gameDir, worldDir);
     return dataRootWithPacks(resources.dataRoot(), enabledDataPacks(available, info.dataPacks), services.gameDir / "falcon_cache");
+}
+
+void preloadWorldData(const std::filesystem::path& dataRoot, const std::filesystem::path& cacheDir) {
+    try {
+        {   // the first time on a PC (or after new game data) these are built from the game's JSON, which takes seconds
+            const std::lock_guard<std::mutex> lock(gDataCacheMutex);
+            std::string error;
+            if (const auto registry = BlockRegistry::loadFromGameData(dataRoot, cacheDir, error)) {
+                static_cast<void>(CollisionShapes::loadFromGameData(dataRoot, cacheDir, *registry, error));
+                static_cast<void>(BlockOutlines::loadFromGameData(dataRoot, cacheDir, *registry, error));
+            }
+        }
+        worldgen::preloadGeneratorData(dataRoot);
+    } catch (const std::exception& e) {  // (nothing is lost: opening a world reads the same files and says what is wrong)
+        falcon::log::line("reading ahead: %s\n", e.what());
+    }
 }
 
 GameSession::GameSession(ScreenServices& services, const ResourceManager& resources, Window& window, const LevelInfo& info)
