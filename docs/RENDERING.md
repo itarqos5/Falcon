@@ -414,3 +414,13 @@ colortex clears are batched, the ping-pong textures are made only for buffers a 
 layer and every screen pass, and logs `[iris] '<pack>' GPU: shadow X ms, gbuffers Y ms, …` every 240 frames; `tools/benchmark.ps1 -ShaderPack <id>` runs `--bench` hidden on a
 selected pack and prints those lines (it writes `shaderPack:<id>` into the scratch game's `falcon_options.txt`). `tools/iris_check.cpp` compiles every program of a pack and prints
 its outputs, blend flags and alpha test without opening a window.
+
+### What was tried, and what still does not draw
+
+Fourteen popular packs were compiled and captured (2026-12-26). All fourteen compile and link. BSL, Complementary Reimagined and Unbound,
+rethinking voxels, Sildur's Vibrant and superDuperVanilla draw as expected, and photon draws its terrain but a black band over the distance.
+Bliss, Kappa, MakeUp Ultra Fast, Mellow, Nostalgia, Solas and Sundial Lite still draw wrongly (too dark, too red or washed out). Known gaps
+that some of them lean on: compute shaders (`.csh`), 3D and raw custom textures, `flip.` directives. Packs need the OpenGL renderer: the
+Vulkan one cannot compile a pack's GLSL at run time.
+
+`tools/iris_check.cpp` (target `falcon_iris_check`) compiles every program of the packs it is given in a hidden window.
