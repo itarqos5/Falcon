@@ -245,7 +245,7 @@ daycycle::Sky GameSession::dimensionSky(const Camera& cam) const {
     } else {
         sky.horizon = {0.094f, 0.075f, 0.094f};  // #181318
         sky.zenith = {0.0f, 0.0f, 0.0f};
-        sky.stars = 0.5f;  // (the End's sky is a picture of stars and a purple haze: this is a dark sky with the stars of the night)
+        sky.endSky = true;
         sky.sunDir = {0.0f, 0.0f, 0.0f};
         sky.skyLightFactor = 0.0f;
         sky.skyLightColor = {0.675f, 0.376f, 0.804f};  // #ac60cd

@@ -30,6 +30,7 @@ struct Sky {
     std::array<float, 3> sunDir{0.0f, 1.0f, 0.0f};       // towards the sun (the moon is opposite); (0, 0, 0): there is no sun or moon (under water, the Nether)
     float sinAngle = 0.0f, cosAngle = 1.0f;              // of the stars' angle: they turn with the sun
     float stars = 0.0f;                                  // how bright the stars are, 0 to 0.5
+    bool endSky = false;                                 // the End: its sky picture instead of gradient, sun, moon and stars
     std::array<float, 4> glow{0.0f, 0.0f, 0.0f, 0.0f};   // the colour and strength of the sunrise or the sunset at the horizon (strength 0: none)
     float moonPhase = 0.0f;                              // 0 full ... 4 new, in eighths of a month
     float darkSteps = 0.0f;                              // how many levels of sky light the night takes away for the rules of the game (spawning, sleeping): 0 by day, 11 at midnight

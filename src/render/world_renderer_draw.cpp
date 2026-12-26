@@ -115,7 +115,14 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Uniform4f(skyGlow_, skyState_.glow[0], skyState_.glow[1], skyState_.glow[2], skyState_.glow[3]);
         gl::Uniform1f(skyMoon_, skyState_.moonPhase);
     }
-    celestial_.bind(0);  // the sun and the moon
+    // (stars below nothing marks the End: the shader draws the game's sky picture, which stands where the sun and moon's does elsewhere)
+    if (skyState_.endSky && !underwater_ && endSky_.id() != 0) {
+        gl::Uniform1f(skyStars_, -1.0f);
+        gl::ActiveTexture(gl::TEXTURE0);
+        gl::BindTexture(gl::TEXTURE_2D, endSky_.id());
+    } else {
+        celestial_.bind(0);  // the sun and the moon
+    }
     gl::Uniform1i(skyCelestial_, 0);
     gl::BindVertexArray(emptyVao_);
     gl::DrawArrays(gl::TRIANGLES, 0, 3);

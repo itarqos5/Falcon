@@ -316,6 +316,12 @@ float hash13(vec3 p) {
 }
 void main() {
     vec3 d = normalize(uForward + uRight * (vNdc.x * uTan.x) + uUp * (vNdc.y * uTan.y));
+    if (uStars < 0.0) {  // the End: its sky picture, 16 times over each side of a cube round the eye, at the game's dim grey (SkyRenderer's end sky)
+        vec3 a = abs(d);
+        vec2 uv = a.x > a.y && a.x > a.z ? d.zy / a.x : (a.y > a.z ? d.xz / a.y : d.xy / a.z);
+        frag = vec4(textureLod(uCelestial, fract((uv * 0.5 + 0.5) * 16.0), 0.0).rgb * (40.0 / 255.0), 1.0);
+        return;
+    }
     float t = clamp(d.y, 0.0, 1.0);
     vec3 color = mix(uHorizon, uZenith, sqrt(t));
     // Most pixels are the plain gradient: no stars, no sunrise, and well away from the sun and the moon.
