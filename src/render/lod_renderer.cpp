@@ -688,7 +688,7 @@ void LodRenderer::split(const TileKey& key, double camX, double camZ, double nea
         const double half = viewHalf_ + 0.06;  // (what the zoomed view shows, and a little over)
         if (length <= reach || std::acos(std::clamp((mx * lookX_ + mz * lookZ_) / length, -1.0, 1.0)) - std::asin(reach / length) < half) zoom = splitZoom_;
     }
-    if (key.level > 0 && static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * distance * hysteresis && wanted_.size() < 8000) {
+    if (key.level > 0 && static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * splitScale_ * distance * hysteresis && wanted_.size() < 40000) {  // (the last: only a guard, select() keeps under its budget)
         splitNow_.insert(key);
         for (int b = 0; b < 2; ++b) {
             for (int a = 0; a < 2; ++a) split({key.level - 1, key.tx * 2 + a, key.tz * 2 + b}, camX, camZ, nearBlocks, maxBlocks);
@@ -702,6 +702,7 @@ void LodRenderer::select(double camX, double camZ, double nearBlocks, double max
     // (Under the number of tiles the store keeps, LodRenderer::evict: a deep zoom over a far radius refines a little less rather than leaving part of the view coarse.)
     constexpr std::size_t kWantedBudget = 11000;
     splitZoom_ = std::clamp(zoom_, 1.0, 16.0);
+    splitScale_ = 1.0;
     const double size = tileSize(topLevel_);
     const auto first = [&](double v) { return static_cast<int>(std::floor((v - maxBlocks) / size)); };
     const auto last = [&](double v) { return static_cast<int>(std::floor((v + maxBlocks) / size)); };
@@ -711,8 +712,11 @@ void LodRenderer::select(double camX, double camZ, double nearBlocks, double max
         for (int tz = first(camZ); tz <= last(camZ); ++tz) {
             for (int tx = first(camX); tx <= last(camX); ++tx) split({topLevel_, tx, tz}, camX, camZ, nearBlocks, maxBlocks);
         }
-        if (wanted_.size() <= kWantedBudget || splitZoom_ <= 1.01) break;
-        splitZoom_ = std::max(1.0, splitZoom_ * 0.7);
+        // Too many for the store: less magnification first, then less detail everywhere. (Never by stopping part way through the scan: whatever
+        // came last stayed unsplit, a slab hundreds of blocks wide standing in the middle of a zoomed view.)
+        if (wanted_.size() <= kWantedBudget || splitScale_ > 8.0) break;
+        if (splitZoom_ > 1.01) splitZoom_ = std::max(1.0, splitZoom_ * 0.7);
+        else splitScale_ *= 1.25;
     }
     splitWas_.swap(splitNow_);
 }

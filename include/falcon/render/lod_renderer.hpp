@@ -354,6 +354,7 @@ private:
     double viewHalf_ = 1.0;   // half the width of the view, in radians
     bool smooth_ = true;
     double splitZoom_ = 1.0;  // the zoom the selection under way refines for (select)
+    double splitScale_ = 1.0;  // above 1 when the whole selection would not fit: a cell may then be that much wider for its distance
     std::vector<Wanted> wanted_;  // the leaves of the quadtree this frame
     // The store entries of `wanted_`, resolved once (nullptr: wanted but not there). Kept while the wanted set and the
     // store are unchanged, so a still camera needs no hash lookups at all. (`loopComplete_`: every wanted tile was
