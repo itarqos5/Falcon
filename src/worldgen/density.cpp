@@ -135,6 +135,46 @@ float DensityEvaluator::evalAt(int id, int x, int y, int z) {
     return v;
 }
 
+// The outer islands' height at a spot (in units of 8 blocks). It tests the 625 cells round the spot, each with a noise lookup, and is asked for the same spot
+// at every height of a column and for spots that share nearly all their cells, so both the answers and the cells are kept (they never change for a world).
+float endOuterIslands(const SimplexNoise& noise, const void* world, int x, int z) {
+    struct Entry {
+        const void* world = nullptr;
+        long long a = 0, b = 0;
+        float value = 0.0f;
+    };
+    constexpr std::size_t kResults = 1u << 14, kCells = 1u << 17;
+    thread_local std::vector<Entry> results(kResults), cells(kCells);
+    const auto slot = [](long long a, long long b) {
+        return static_cast<std::size_t>(static_cast<std::uint32_t>(a) * 73856093u ^ static_cast<std::uint32_t>(b) * 19349663u);
+    };
+    Entry& result = results[slot(x, z) & (kResults - 1)];
+    if (result.world == world && result.a == x && result.b == z) return result.value;
+    const int i = x / 2, j = z / 2, k = x % 2, l = z % 2;
+    float f = -100.0f;
+    for (int m = -12; m <= 12; ++m) {
+        for (int q = -12; q <= 12; ++q) {
+            const long long o = static_cast<long long>(i) + m, p = static_cast<long long>(j) + q;
+            if (o * o + p * p <= 4096LL) continue;
+            Entry& cell = cells[(static_cast<std::size_t>(static_cast<std::uint32_t>(o) & 511u) << 8 | (static_cast<std::uint32_t>(p) & 255u)) & (kCells - 1)];
+            if (cell.world != world || cell.a != o || cell.b != p) {
+                cell.world = world;
+                cell.a = o;
+                cell.b = p;
+                cell.value = static_cast<float>(noise.getValue(static_cast<double>(o), static_cast<double>(p))) < -0.9f
+                                 ? std::fmod(std::fabs(static_cast<float>(o)) * 3439.0f + std::fabs(static_cast<float>(p)) * 147.0f, 13.0f) + 9.0f
+                                 : 0.0f;  // (no island in this cell)
+            }
+            if (cell.value == 0.0f) continue;
+            const float h = static_cast<float>(k - m * 2), r2 = static_cast<float>(l - q * 2);
+            const float r = std::clamp(100.0f - std::sqrt(h * h + r2 * r2) * cell.value, -100.0f, 80.0f);
+            f = std::max(f, r);
+        }
+    }
+    result = {world, x, z, static_cast<float>((static_cast<double>(f) - 8.0) / 128.0)};
+    return result.value;
+}
+
 float DensityEvaluator::compute(const Node& n) {
     switch (n.op) {
         case Op::Constant: return n.f0;
@@ -249,21 +289,7 @@ float DensityEvaluator::compute(const Node& n) {
             // EndIslandDensityFunction.getHeightValue without the main island (the distance function has it now): the best of the small islands round this spot.
             const SimplexNoise& noise = *g_->simplex[static_cast<std::size_t>(n.i0)];
             const int x = x_ / 8, z = z_ / 8;  // (Java's division: towards zero)
-            const int i = x / 2, j = z / 2, k = x % 2, l = z % 2;
-            float f = -100.0f;
-            for (int m = -12; m <= 12; ++m) {
-                for (int q = -12; q <= 12; ++q) {
-                    const long long o = static_cast<long long>(i) + m, p = static_cast<long long>(j) + q;
-                    if (o * o + p * p > 4096LL && static_cast<float>(noise.getValue(static_cast<double>(o), static_cast<double>(p))) < -0.9f) {
-                        const float g = std::fmod(std::fabs(static_cast<float>(o)) * 3439.0f + std::fabs(static_cast<float>(p)) * 147.0f, 13.0f) + 9.0f;
-                        const float h = static_cast<float>(k - m * 2), r2 = static_cast<float>(l - q * 2);
-                        float r = 100.0f - std::sqrt(h * h + r2 * r2) * g;
-                        r = std::clamp(r, -100.0f, 80.0f);
-                        f = std::max(f, r);
-                    }
-                }
-            }
-            return static_cast<float>((static_cast<double>(f) - 8.0) / 128.0);
+            return endOuterIslands(noise, g_, x, z);
         }
         case Op::Spline: {
             auto coord = [this](int node) { return eval(node); };
