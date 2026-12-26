@@ -53,6 +53,7 @@ private:
     // The body of a function-like macro with its arguments in place.
     [[nodiscard]] std::string substitute(const Macro& macro, const std::vector<std::string>& args,
                                         const std::vector<std::string>& hide);
+    [[nodiscard]] bool openMacroCall(const std::string& text) const;  // a macro call whose closing bracket is on a later line
     [[nodiscard]] bool isParam(const Macro& macro, const std::string& name) const;
     [[nodiscard]] std::string argFor(const Macro& macro, const std::vector<std::string>& args,
                                      const std::string& param) const;

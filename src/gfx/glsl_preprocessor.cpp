@@ -16,9 +16,9 @@ bool identChar(char c) {
 }
 
 std::string trim(const std::string& text) {
-    const std::size_t first = text.find_first_not_of(" \t\r");
+    const std::size_t first = text.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) return {};
-    const std::size_t last = text.find_last_not_of(" \t\r");
+    const std::size_t last = text.find_last_not_of(" \t\r\n");
     return text.substr(first, last - first + 1);
 }
 
@@ -76,8 +76,12 @@ std::string stripComments(const std::string& text) {
             const std::size_t close = text.find("*/", i + 2);
             if (close != std::string::npos) {
                 const std::string comment = text.substr(i, close + 2 - i);
+                // (the output list, and the buffers' formats: packs declare those inside a comment, since RGBA16F is no GLSL)
                 if (comment.find("DRAWBUFFERS:") != std::string::npos ||
-                    comment.find("RENDERTARGETS:") != std::string::npos) {
+                    comment.find("RENDERTARGETS:") != std::string::npos ||
+                    (comment.find("const ") != std::string::npos && (comment.find("Format") != std::string::npos ||
+                                                                     comment.find("Clear") != std::string::npos ||
+                                                                     comment.find("MipmapEnabled") != std::string::npos))) {
                     for (std::size_t k = i; k < close + 2; ++k) out[k] = text[k];
                     i = close + 1;
                     continue;
@@ -400,6 +404,17 @@ void GlslPreprocessor::processFile(const std::string& path, int depth) {
 
         if (line[first] != '#') {
             if (active) {
+                // A call of a macro may run over several lines: they are read as one.
+                while (end < source.size() && openMacroCall(line)) {
+                    std::size_t next = source.find('\n', start);
+                    if (next == std::string::npos) next = source.size();
+                    const std::string more = source.substr(start, next - start);
+                    if (const std::size_t at = more.find_first_not_of(" \t\r"); at != std::string::npos && more[at] == '#') break;
+                    line += '\n' + more;
+                    end = next;
+                    start = end + 1;
+                    ++lineNumber;
+                }
                 result_.source += expand(line, {}, 0);
                 result_.source.push_back('\n');
             }
@@ -493,6 +508,30 @@ void GlslPreprocessor::processFile(const std::string& path, int depth) {
 
     if (!stack.empty()) error(path, "an #if is never closed with #endif");
     including_.pop_back();
+}
+
+bool GlslPreprocessor::openMacroCall(const std::string& text) const {
+    for (std::size_t i = 0; i < text.size();) {
+        if (!identStart(text[i])) {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < text.size() && identChar(text[end])) ++end;
+        const auto it = macros_.find(text.substr(i, end - i));
+        i = end;
+        if (it == macros_.end() || !it->second.functionLike) continue;
+        std::size_t at = end;
+        while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at])) != 0) ++at;
+        if (at >= text.size() || text[at] != '(') continue;
+        int nesting = 0;
+        for (; at < text.size(); ++at) {
+            nesting += text[at] == '(' ? 1 : (text[at] == ')' ? -1 : 0);
+            if (nesting == 0) break;
+        }
+        if (nesting != 0) return true;
+    }
+    return false;
 }
 
 void GlslPreprocessor::define(const std::string& rest) {
@@ -680,7 +719,8 @@ std::string GlslPreprocessor::expand(const std::string& text, const std::vector<
         i = pos;
         std::vector<std::string> next = hide;
         next.push_back(name);
-        out += expand(substitute(macro, args, next), next, depth + 1);
+        // (the arguments are expanded before this macro is hidden, so clamp01(clamp01(x) * y) works, as in C)
+        out += expand(substitute(macro, args, hide), next, depth + 1);
     }
     return out;
 }
