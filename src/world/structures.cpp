@@ -135,7 +135,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
     };
     // The End's: the city stands on the ground of an outer island, a tower plus the bridges out of it (and the ship at the end of one).
     const Entry end[] = {
-        {"end_city", "end_cities", kEndIsland, 64},
+        {"end_city", "end_cities", kEndIsland, 128},
     };
     std::vector<Entry> entries;
     if (dimension_ == 1) entries.assign(std::begin(nether), std::end(nether));

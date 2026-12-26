@@ -259,7 +259,7 @@ private:
     void endCity(Placer& at) const;
     // One of the game's templates, its corner at (dx, dy, dz) from the middle of the building, turned `rotation` quarter turns,
     // with the air the template lists cleared as well. Its size is left in `size`. False when the data set has no such file.
-    bool placeTemplate(Placer& at, const char* name, int dx, int dy, int dz, int rotation, std::array<int, 3>& size) const;
+    bool placeTemplate(Placer& at, const char* name, int dx, int dy, int dz, int rotation, std::array<int, 3>& size, bool air = true) const;
 
     [[nodiscard]] std::vector<std::string> readBiomes(const std::string& structure) const;
     [[nodiscard]] bool readSet(Group& group) const;    // The stronghold's rings, read from `structure_set/strongholds.json`; false when there is no such file or it is not a ring.
