@@ -243,6 +243,8 @@ struct Mesher {
     bool smooth = true;  // the Smooth Lighting option: per-corner light and ambient occlusion, or flat per-face light
     bool cutoutLeaves = true;  // the Leaves option: see-through (Cutout) leaves, or solid (Opaque) ones
     bool mergeVariants = false;  // the Merge Block Variants option (StateRender::mergeFaces)
+    // Off under a shader pack: its programs read the block pictures out of an atlas, where a quad over several blocks has no tiling and stretches one picture.
+    bool mergeFaces = true;
 
     // The tint colour a face of this state has in column (x, z) of the section: from the biomes, made on first use.
     [[nodiscard]] std::uint32_t tint(const StateRender& s, int x, int z) {
@@ -460,9 +462,9 @@ struct Mesher {
                     continue;
                 }
                 int w = 1;
-                while (value.varies != 2 && a + w < 16 && mask[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                while (mergeFaces && value.varies != 2 && a + w < 16 && mask[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
                 int h = 1;
-                for (; value.varies != 1 && b + h < 16; ++h) {
+                for (; mergeFaces && value.varies != 1 && b + h < 16; ++h) {
                     bool rowMatches = true;
                     for (int k = 0; k < w; ++k) {
                         if (mask[static_cast<std::size_t>((b + h) * 16 + a + k)] != value) {
@@ -815,9 +817,9 @@ struct Mesher {
                         }
                         const Cell value = first;
                         int w = 1;
-                        while (a + w < 16 && cells[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                        while (mergeFaces && a + w < 16 && cells[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
                         int hgt = 1;
-                        for (; b + hgt < 16; ++hgt) {
+                        for (; mergeFaces && b + hgt < 16; ++hgt) {
                             bool rowMatches = true;
                             for (int k = 0; k < w; ++k) {
                                 if (cells[static_cast<std::size_t>((b + hgt) * 16 + a + k)] != value) {
@@ -999,7 +1001,7 @@ void findMergeableFaces(StateRender& state) {
 }
 
 SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProvider& models, int originX, int originY, int originZ,
-                        bool smoothLighting, bool cutoutLeaves, bool mergeVariants) {
+                        bool smoothLighting, bool cutoutLeaves, bool mergeVariants, bool mergeFaces) {
     SectionMesh mesh;
     const BlockRegistry& registry = blockRegistry();
     const SectionPtr& middle = around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(0, 0, 0))];
@@ -1026,6 +1028,7 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     m.smooth = smoothLighting;
     m.cutoutLeaves = cutoutLeaves;
     m.mergeVariants = mergeVariants;
+    m.mergeFaces = mergeFaces;
     m.leavesCache_.fill(-1);
     bool anyShape = false;
     for (int i = 0; i < kSectionVolume; ++i) {

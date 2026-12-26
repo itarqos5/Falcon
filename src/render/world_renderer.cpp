@@ -757,7 +757,8 @@ void WorldRenderer::setIris(IrisPipeline* pipeline) {
     packSun_ = Texture2D();
     packMoon_ = Texture2D();
     packMoonSlot_ = -1;
-    if (pipeline != nullptr) remeshAll();  // the pack's mc_Entity ids are baked with each mesh: build them again with the pack
+    // Built again either way: a pack's mc_Entity ids are baked into each mesh, and merged quads are only for the game's own shaders.
+    remeshAll();
 }
 
 // The two pictures a pack's gbuffers_skytextured samples as its `texture`: the sun, and the face the
@@ -1197,14 +1198,14 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
     const std::uint32_t gen = ++meshGen_[key];
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
-    auto job = [this, key, gen, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
+    auto job = [this, key, gen, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
         MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}};
         const int ddx = key.x - playerChunkX_.load();
         const int ddz = key.z - playerChunkZ_.load();
         const int far = wantedRadius_.load() + 3;
         if (ddx * ddx + ddz * ddz <= far * far || inZoom({key.x, key.z}, true)) {
             auto started = std::chrono::steady_clock::now();
-            SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, mergeVariants_);
+            SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, mergeVariants_, merge);
             addStageTime(kStageMesh, started);
             result.visibility = mesh.visibility;
             started = std::chrono::steady_clock::now();
