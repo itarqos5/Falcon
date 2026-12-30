@@ -5,6 +5,7 @@
 #include "falcon/game/fps_test.hpp"
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/key_binds_screen.hpp"
+#include "falcon/gfx/gfx_backend.hpp"
 #include "falcon/platform/dialog.hpp"
 #include "falcon/platform/memory.hpp"
 #include "falcon/render/lod_renderer.hpp"
@@ -293,6 +294,59 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
             tip += graphicsApiTooltip(api);
         }
         b.cycle(0, 1, tr("options.graphicsApi"), tip + "\n\n" + tr("options.graphicsApi.restart"), Impact::None, std::move(labels), &GameOptions::graphicsApi, false);
+    }
+
+    // ---- Video: upscaling, frame generation and the experimental DLSS 5 mode (gfx/post_process.hpp) ----
+    {
+        // The internal resolution the world is rendered at; the HUD and menus always stay native.
+        Option& upscaling = b.cycle(0, 2, "Upscaling",
+                                    "Renders the world below the window's resolution and upscales it to the window with a Catmull-Rom filter and RCAS-style sharpening. HUD and menus "
+                                    "stay at native resolution.\nQuality: 77%, Balanced: 67%, Performance: 58%, Ultra Performance: 50%, Off: 100%. Needs the OpenGL renderer.",
+                                    Impact::Medium, {"Off", "Quality", "Balanced", "Performance", "Ultra Performance"}, &GameOptions::upscalingMode, false);
+        upscaling.set = [](GameOptions& g, int v) {
+            g.upscalingMode = static_cast<UpscalingMode>(std::clamp(v, 0, kUpscalingModeCount - 1));
+            if (g.upscalingMode == UpscalingMode::Off) g.dlss5Experimental = false;  // DLSS 5 needs upscaling
+        };
+        Option& sharpness = b.range(0, 2, "Upscaling Sharpness",
+                                    "Contrast-adaptive sharpening applied after upscaling: 0% soft, 50% balanced, 100% crispest. The enhancement is clamped to the neighbourhood so edges do "
+                                    "not ring.",
+                                    Impact::Low, 0, 100, [](const GameOptions& g) { return std::clamp(g.upscalingSharpness, 0, 100); },
+                                    [](GameOptions& g, int v) { g.upscalingSharpness = std::clamp(v, 0, 100); }, [](int v) { return std::to_string(v) + "%"; }, false);
+        sharpness.enabled = [](const GameOptions& g) { return g.upscalingMode != UpscalingMode::Off || g.dlss5Experimental; };
+        Option& frameGen = b.toggle(0, 2, "Frame Generation",
+                                    "Generates additional world frames between the last two rendered frames (camera-reprojected or optical-flow-like blending) and shows them before the real "
+                                    "frame; Frame Generation Multiplier sets how many (2.0x = 1 generated frame per rendered frame, 12x = 11). The HUD and menus stay on every frame. Costs GPU "
+                                    "time; expect artifacts on fast motion.",
+                                    Impact::Medium, &GameOptions::frameGeneration, false);
+        frameGen.set = [](GameOptions& g, int v) {
+            g.frameGeneration = v != 0;
+            if (!g.frameGeneration) g.dlss5Experimental = false;  // DLSS 5 includes frame generation
+        };
+        Option& frameGenMultiplier = b.range(0, 2, "Frame Generation Multiplier",
+                                             "How many frames are shown for each rendered frame, from 1.5x to 12.0x in steps of 0.5x. 1.5x shows one generated frame every other frame; "
+                                             "2.0x shows 1 generated frame per rendered frame; 12.0x shows 11. Higher multipliers cost GPU time and repeat the same two source frames.",
+                                             Impact::Medium, 3, 24,
+                                             [](const GameOptions& g) { return static_cast<int>(std::lround(clampFrameGenerationMultiplier(g.frameGenerationMultiplier) * 2.0f)); },
+                                             [](GameOptions& g, int v) { g.frameGenerationMultiplier = static_cast<float>(std::clamp(v, 3, 24)) / 2.0f; },
+                                             [](int v) {
+                                                 char label[16] = {};
+                                                 std::snprintf(label, sizeof(label), "%.1fx", static_cast<float>(std::clamp(v, 3, 24)) / 2.0f);
+                                                 return std::string(label);
+                                             },
+                                             false);
+        frameGenMultiplier.enabled = [](const GameOptions& g) { return g.frameGeneration || g.dlss5Experimental; };
+        Option& dlss = b.toggle(0, 2, "DLSS 5 (Experimental)",
+                                "Falcon's own experimental approximation of DLSS 5, built from Falcon's OpenGL passes (not the NVIDIA DLSS SDK): temporal accumulation of the upscaled picture "
+                                "with camera-delta reprojection, sub-pixel jitter compensation and depth-aware history rejection, plus generated in-between frames. Turns on Upscaling (with the "
+                                "preset above; Quality if Off) and Frame Generation. Expect some ghosting on fast motion; OpenGL only.",
+                                Impact::High, &GameOptions::dlss5Experimental, false);
+        dlss.set = [](GameOptions& g, int v) {
+            g.dlss5Experimental = v != 0;
+            if (g.dlss5Experimental) {
+                if (g.upscalingMode == UpscalingMode::Off) g.upscalingMode = UpscalingMode::Quality;
+                g.frameGeneration = true;
+            }
+        };
     }
 
     // ---- Graphics: the preset, then what it sets ----
@@ -826,8 +880,8 @@ void VideoSettingsScreen::refreshShaderPacks() {
 }
 
 void VideoSettingsScreen::applyShaderPack(const std::string& id) {
-    if (services_.graphicsApi != GraphicsApi::OpenGL) {
-        shaderNote_ = "Shader packs need the OpenGL renderer (Video Settings > Video > Graphics API).";
+    if (!gfxCaps().shaderPacks) {
+        shaderNote_ = "This renderer cannot run shader packs (use OpenGL or Vulkan in Video Settings > Video > Graphics API).";
         return;
     }
     // The empty id is "no pack": it must be handled before the lookup, or turning packs off would say
@@ -851,8 +905,7 @@ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
             return;
         }
     }
-    // A pack can compile and still not draw (the Vulkan renderer has no packs; a pack with no usable
-    // passes is cleared): say that instead of claiming it shapes the world.
+    // A pack can compile and still not draw (a pack with no usable passes is cleared): say that instead of claiming it shapes the world.
     if (services_.shaderActive != nullptr && !services_.shaderActive()) {
         shaderNote_ = name + " is not drawing the world (this renderer cannot run it).";
         return;
@@ -893,9 +946,9 @@ const Texture2D* VideoSettingsScreen::listingImage(const std::string& url) {
 
 void VideoSettingsScreen::filesDropped(const std::vector<std::filesystem::path>& paths) {
     if (model_->searching() || model_->page != kShadersPage) return;  // (the page has to be open)
-    if (services_.graphicsApi != GraphicsApi::OpenGL) {  // (installing is fine, but say why it would not run)
+    if (!gfxCaps().shaderPacks) {  // (installing is fine, but say why it would not run)
         for (const std::filesystem::path& path : paths) installShaderPack(path);
-        shaderNote_ = "Installed; shader packs need the OpenGL renderer to run.";
+        shaderNote_ = "Installed; this renderer cannot run shader packs.";
         return;
     }
     for (const std::filesystem::path& path : paths) installShaderPack(path);
@@ -905,16 +958,16 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
     const Layout& l = layout_;
     shaderCards_.clear();
 
-    // A shader pack is GLSL compiled while the game runs, and only the OpenGL renderer does that: the
-    // Vulkan renderer runs its own precompiled shaders (src/vulkan/shader_registry.hpp) and has no
-    // compiler for a pack's. The page says what to switch instead of listing packs that cannot run.
-    if (services_.graphicsApi != GraphicsApi::OpenGL) {
-        const std::string title = "Shaders need the OpenGL renderer";
+    // A shader pack is GLSL compiled while the game runs: the OpenGL renderer and the Vulkan runtime
+    // compiler (src/vulkan/glsl_compiler.cpp) do that, the other backends only run their own compiled
+    // shaders. The page says what to switch instead of listing packs that cannot run.
+    if (!gfxCaps().shaderPacks) {
+        const std::string title = "Shaders are not available with this renderer";
         int y = l.listY + l.listHeight / 2 - 20;
         g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
         y += 18;
-        for (const char* line : {"Vulkan only runs Falcon's own compiled shaders.",
-                                 "Switch Graphics API to OpenGL (Video Settings > Video),",
+        for (const char* line : {"This renderer cannot compile shader packs.",
+                                 "Switch Graphics API to OpenGL or Vulkan (Video Settings > Video),",
                                  "then come back here to choose or install a pack."}) {
             g.text(line, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
             y += 12;

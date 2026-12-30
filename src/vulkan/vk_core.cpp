@@ -669,7 +669,7 @@ VkDescriptorSet uniformSetFor(VkBuffer buffer) {
     return set;
 }
 
-VkDescriptorSet samplerSetFor(const SamplerSetKey& key, std::uint32_t usedMask) {
+VkDescriptorSet samplerSetFor(const SamplerSetKey& key, std::uint64_t usedMask) {
     Frame& f = frame();
     const auto it = f.samplerSets.find(key);
     if (it != f.samplerSets.end()) return it->second;
@@ -678,7 +678,7 @@ VkDescriptorSet samplerSetFor(const SamplerSetKey& key, std::uint32_t usedMask) 
     VkWriteDescriptorSet writes[kMaxSamplers]{};
     std::uint32_t n = 0;
     for (int i = 0; i < kMaxSamplers; ++i) {
-        if ((usedMask & (1u << i)) == 0) continue;
+        if ((usedMask & (1ULL << i)) == 0) continue;
         images[n] = VkDescriptorImageInfo{key.samplers[i], key.views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         writes[n].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[n].dstSet = set;
@@ -693,11 +693,13 @@ VkDescriptorSet samplerSetFor(const SamplerSetKey& key, std::uint32_t usedMask) 
     return set;
 }
 
-VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod) {
+VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod,
+                     bool compareEnable, VkCompareOp compareOp) {
     std::uint32_t lodBits = 0;
     std::memcpy(&lodBits, &maxLod, sizeof lodBits);
-    const std::uint64_t key = (static_cast<std::uint64_t>(minFilter) << 60) | (static_cast<std::uint64_t>(magFilter) << 56) | (static_cast<std::uint64_t>(mipmap) << 52) |
-                              (static_cast<std::uint64_t>(u) << 44) | (static_cast<std::uint64_t>(v) << 36) | (static_cast<std::uint64_t>(w) << 28) | lodBits;
+    const std::uint64_t key = static_cast<std::uint64_t>(lodBits) | (static_cast<std::uint64_t>(compareOp) << 32) | (static_cast<std::uint64_t>(compareEnable ? 1u : 0u) << 35) |
+                              (static_cast<std::uint64_t>(minFilter) << 36) | (static_cast<std::uint64_t>(magFilter) << 39) | (static_cast<std::uint64_t>(mipmap) << 42) |
+                              (static_cast<std::uint64_t>(u) << 45) | (static_cast<std::uint64_t>(v) << 48) | (static_cast<std::uint64_t>(w) << 51);
     auto& cache = samplerCache();
     const auto it = cache.find(key);
     if (it != cache.end()) return it->second;
@@ -711,6 +713,8 @@ VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode
     info.addressModeW = w;
     info.minLod = 0.0f;
     info.maxLod = maxLod;
+    info.compareEnable = compareEnable ? VK_TRUE : VK_FALSE;
+    info.compareOp = compareOp;
     info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     VkSampler sampler = VK_NULL_HANDLE;
     check(api::vkCreateSampler(g_core.device, &info, nullptr, &sampler), "vkCreateSampler");

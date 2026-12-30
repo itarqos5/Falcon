@@ -99,6 +99,10 @@ struct ComponentIds {
     int damage = -1, repairCost = -1, maxStackSize = -1, maxDamage = -1, unbreakable = -1, customName = -1, itemName = -1, enchantments = -1, glintOverride = -1,
         tooltipDisplay = -1, customData = -1, itemModel = -1;
     std::unordered_map<int, ComponentKind> kinds;  // by the component type's number: every type of the game's registry that can be read
+    // For potion_contents: the potion and status-effect registries by protocol number (names without their namespace). A
+    // stack's potion, its liquid colour and the effects custom_effects adds all need the names; the numbers move between versions.
+    std::unordered_map<int, std::string> potionNames;
+    std::unordered_map<int, std::string> effectNames;
 };
 
 // An item stack as the network writes it: the count, the item's number, then the components that differ from the item's own.

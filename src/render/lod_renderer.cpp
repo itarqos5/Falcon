@@ -2590,7 +2590,8 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
 // ---- drawing ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, double camX, double camY, double camZ, int nearChunks, const std::array<float, 3>& fogColor,
-                         const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks, int holeChunkX, int holeChunkZ, int holeRadius2) {
+                         const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks, int holeChunkX, int holeChunkZ, int holeRadius2,
+                         float jitterX, float jitterY) {
     const auto drawStarted = std::chrono::steady_clock::now();
     stats_.tilesDrawn = 0;
     stats_.trianglesDrawn = 0;
@@ -2615,7 +2616,15 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     // Its own depth range: the nearest LOD is about where the chunks end, so the near plane can be far from the eyes, and the ratio stays small.
     const float nearPlane = std::max(2.0f, static_cast<float>(nearBlocks * 0.4));
     const float farPlane = static_cast<float>(maxBlocks * 1.5 + 4096.0);
-    const Matrix4f viewProj = pack_ != nullptr ? *pack_->viewProj : perspective(fovDegrees, aspect, nearPlane, farPlane) * view;
+    Matrix4f nativeProjection = perspective(fovDegrees, aspect, nearPlane, farPlane);
+    if (jitterX != 0.0f || jitterY != 0.0f) {  // the same clip-space shift as cameraProjection()
+        for (int col = 0; col < 4; ++col) {
+            const std::size_t c = static_cast<std::size_t>(col * 4);
+            nativeProjection.m[c + 0] += jitterX * nativeProjection.m[c + 3];
+            nativeProjection.m[c + 1] += jitterY * nativeProjection.m[c + 3];
+        }
+    }
+    const Matrix4f viewProj = pack_ != nullptr ? *pack_->viewProj : nativeProjection * view;
     const Frustum frustum = extractFrustum(viewProj);
 
     std::vector<Draw>& draws = draws_;  // (kept between frames: the draw list is filled without allocating)

@@ -1,5 +1,7 @@
 #include "falcon/game/creative_tabs.hpp"
 
+#include "falcon/world/potions.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -99,6 +101,13 @@ std::optional<ItemStack> parseStackText(const std::string& text, const ItemRegis
     if (!c.empty()) count = std::atoi(c.c_str());
     ItemStack stack(*item, count);
     stack.components = topLevelValue(text, "components");
+    if (!stack.components.empty()) {  // a bottle's potion is written only in its components; its colour and name come from it
+        const std::string potion = potionFromComponents(stack.components);
+        if (!potion.empty()) {
+            stack.potion = makePotionContents(potion);
+            if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+        }
+    }
     return stack;
 }
 

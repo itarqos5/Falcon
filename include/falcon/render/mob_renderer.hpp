@@ -43,6 +43,10 @@ struct MobPose {
     // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
     bool baby = false;
     int variant = 0;  // which of the type's pictures (an axolotl's colour, a frog's climate)
+    // A villager's job ("farmer", "nitwit", ...; "" for none) and level (1..5): VillagerProfessionLayer wears the profession's picture and the
+    // level's badge over the clothes of the biome kVillagerTypes[variant] names.
+    std::string profession;
+    int professionLevel = 0;
     float action = 0.0f;  // how far into the species' own pose it is (Mob::action)
     float scale = 1.0f;
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
@@ -144,6 +148,7 @@ private:
     struct Loaded {
         bool ok = false;
         EntityPart model;
+        std::optional<EntityPart> noHat;  // a villager's model with its head left out (VillagerProfessionLayer's type layer under a hat)
         std::optional<EntityPart> wool;  // a sheep's fleece, a second model on top
         std::optional<EntityPart> outer;  // a slime's see-through shell
         std::unique_ptr<Texture2D> outerTexture;  // its own picture, when it is not the body's (a breeze's wind)
@@ -168,6 +173,10 @@ private:
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
     // A picture under textures/entity/ by its path, read once; a foal's if it has one. Null when there is none.
     const Texture2D* entityPicture(const std::string& path, bool baby);
+    // The hat a villager picture declares in its .png.mcmeta ("villager": {"hat": "full" | "partial"}; absent: none), read once per picture;
+    // `path` is under textures/entity/ without the extension ("villager/profession/farmer").
+    enum class VillagerHat : std::uint8_t { None, Partial, Full };
+    [[nodiscard]] VillagerHat hatMetadata(const std::string& path);
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;
@@ -193,6 +202,7 @@ private:
     std::unique_ptr<Texture2D> orbTexture_;   // the game's textures/entity/experience/experience_orb.png: sixteen pictures of one orb
     bool orbTried_ = false;
     std::map<std::string, std::unique_ptr<Texture2D>> armorTextures_;  // "humanoid/iron" ...: the pictures of the armour pieces, by file
+    std::map<std::string, VillagerHat> hatMetadata_;                    // by picture path: the villager hat metadata
     ShaderProgram shader_;
     gl::GLint uProj_ = -1, uLight_ = -1, uSkin_ = -1, uTint_ = -1, uHurt_ = -1;
     gl::GLint uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1;

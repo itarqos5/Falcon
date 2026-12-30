@@ -84,7 +84,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // nothing that is visible; on the ground it stays 5 cm, so nothing that was drawn before is clipped now.
     const float nearPlane = camera.y > 256.0 ? std::clamp(farPlane / 4096.0f, 0.05f, 0.25f) : 0.05f;
     const Matrix4f view = cameraView(camera);
-    const Matrix4f viewProj = perspective(camera.fov, aspect, nearPlane, farPlane) * view;
+    const Matrix4f viewProj = cameraProjection(camera, aspect, nearPlane, farPlane) * view;
     lastViewProj_ = viewProj;
     lastFarPlane_ = farPlane;
     const auto checkWorldGl = [](const char* where) {
@@ -323,7 +323,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         if (lightmapStale()) updateLightmap();  // (the chunks below want it the same way)
         // (The chunks that are drawn: the circle of the render distance, and a ring round it while a zoom is up, see drawable(); the LODs are left out of as much of it as is really there.)
         lod_->render(view, camera.fov, aspect, camera.x, camera.y, camera.z, renderDistance, fogColor, envFog, lightmapTex_, drawRadius(renderDistance), playerChunkX_.load(), playerChunkZ_.load(),
-                     chunkCircleReady(zoomReach_ > 0 ? renderDistance + 2 : renderDistance));
+                     chunkCircleReady(zoomReach_ > 0 ? renderDistance + 2 : renderDistance), camera.jitterX, camera.jitterY);
         if (skyAfterLods) {
             gl::Enable(gl::DEPTH_TEST);
             gl::DepthFunc(gl::LEQUAL);
@@ -579,7 +579,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             const LodRenderer::PackDraw pack{&viewProj, [this](float x, float y, float z, float cell) { iris_->setLodTile(x, y, z, cell); }};
             lod_->setPackDraw(&pack);
             lod_->render(view, camera.fov, aspect, camera.x, camera.y, camera.z, renderDistance, skyState_.horizon, {envFogStart_, envFogEnd_}, lightmapTex_, drawRadius(renderDistance),
-                         playerChunkX_.load(), playerChunkZ_.load(), holeRadius2);
+                         playerChunkX_.load(), playerChunkZ_.load(), holeRadius2, camera.jitterX, camera.jitterY);
             lod_->setPackDraw(nullptr);
         };
         if (packLods) {
@@ -1276,7 +1276,7 @@ bool WorldRenderer::lightmapSkyChanged() const {
 void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, int framebufferHeight, int x, int y, int z) {
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
     const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
-    const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
+    const Matrix4f viewProj = cameraProjection(camera, aspect, 0.05f, farPlane) * cameraView(camera);
     // The lines round the block's OUTLINE shape (a torch's small post, a slab's half block, a fence's posts and rails), shifted the
     // way the block is drawn when it is a plant, and a hair bigger so the block's own faces do not hide them.
     const Block block = level_.block(x, y, z);
@@ -1353,7 +1353,7 @@ void WorldRenderer::drawDebugLines(const Camera& camera, int framebufferWidth, i
     if (lines.empty()) return;
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
     const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
-    const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
+    const Matrix4f viewProj = cameraProjection(camera, aspect, 0.05f, farPlane) * cameraView(camera);
     // The size of a pixel at one block from the eyes, for the lines that are more than a pixel wide.
     const float pixel = 2.0f * std::tan(camera.fov * 0.5f * 0.017453292f) / static_cast<float>(std::max(1, framebufferHeight));
     // Per kind: plain lines, strips, and each of those for the ones that are not hidden by the world and the ones that are.
@@ -1494,7 +1494,7 @@ void WorldRenderer::drawModGeometry(const Camera& camera, int framebufferWidth, 
     if (!triangles[0].empty() || !triangles[1].empty()) {
         const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
         const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
-        const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
+        const Matrix4f viewProj = cameraProjection(camera, aspect, 0.05f, farPlane) * cameraView(camera);
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
         gl::Disable(gl::CULL_FACE);  // (the mods' faces are drawn from either side)
@@ -1534,7 +1534,7 @@ void WorldRenderer::drawBreakOverlay(const Camera& camera, int framebufferWidth,
     if (outline.boxes.empty()) return;
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
     const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
-    const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
+    const Matrix4f viewProj = cameraProjection(camera, aspect, 0.05f, farPlane) * cameraView(camera);
     double offsetX = 0.0, offsetZ = 0.0;
     if (blockRegistry().state(block).has(kStateHasOffset)) {
         const std::array<double, 2> offset = blockOffset(x, z);

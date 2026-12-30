@@ -1,5 +1,6 @@
 // The Vulkan shader twins (src/vulkan/shaders/, compiled into spirv_data.cpp): every program the game has must be there, with the uniforms, samplers and vertex inputs the GLSL 330
 // shader of the game declares, and with the two stages' uniform blocks laid out alike. No graphics card is needed: the SPIR-V is only read.
+#include "../src/vulkan/glsl_compiler.hpp"
 #include "../src/vulkan/shader_registry.hpp"
 #include "../src/vulkan/spirv_data.hpp"
 #include "../src/vulkan/spirv_reflect.hpp"
@@ -131,6 +132,58 @@ void testProgram(const Expected& e) {
 }
 
 // std140 puts a float in the room a vec3 leaves, which is what lets the world's uniforms stay small, and the world shader's block is the one the CPU side fills in by name.
+// The post-processing programs (src/gfx/post_process.cpp) share one full-screen vertex twin and each have their own fragment twin.
+void testPostProcessPrograms() {
+    const SpirvBlob* vs = find("postfx_fullscreen.vert");
+    CHECK(vs != nullptr);
+    SpirvInfo v;
+    std::string error;
+    if (vs != nullptr) {
+        CHECK(falcon::vulkan::reflectSpirv(vs->words, vs->wordCount, v, error));
+        CHECK(v.samplers.empty());
+        CHECK(v.inputs.empty());
+    }
+    struct PostProcessExpected {
+        const char* fragment;
+        std::vector<const char*> uniforms;
+        std::vector<Sampler> samplers;
+    };
+    static const std::vector<PostProcessExpected> list = {
+        {"postfx_upscale.frag",
+         {"uSourceSize", "uHistoryValid", "uHistoryBlend", "uHistoryTransform", "uDepthValid", "uReprojection", "uJitter", "uDepthLinear",
+          "uReprojectionValid"},
+         {{"uSource", 0, 0}, {"uHistory", 0, 1}, {"uPrevDepth", 0, 2}, {"uCurDepth", 0, 3}}},
+        {"postfx_rcas.frag", {"uTargetSize", "uSharpness"}, {{"uSource", 0, 0}}},
+        {"postfx_copy.frag", {}, {{"uSource", 0, 0}}},
+        {"postfx_framegen.frag",
+         {"uDepthValid", "uAlpha", "uUseReproj", "uHistoryTransform", "uFrameSize", "uReprojection", "uJitter", "uDepthLinear",
+          "uReprojectionValid"},
+         {{"uCur", 0, 0}, {"uPrev", 0, 1}, {"uPrevDepth", 0, 2}, {"uCurDepth", 0, 3}}},
+    };
+    for (const PostProcessExpected& e : list) {
+        const SpirvBlob* fs = find(e.fragment);
+        CHECK(fs != nullptr);
+        if (fs == nullptr) continue;
+        SpirvInfo f;
+        CHECK(falcon::vulkan::reflectSpirv(fs->words, fs->wordCount, f, error));
+        std::set<std::string> want(e.uniforms.begin(), e.uniforms.end()), have;
+        for (const SpirvInfo::Member& m : f.block) have.insert(m.name);
+        CHECK(want == have);
+        CHECK(f.blockSize <= 1024u);
+        CHECK(f.samplers.size() == e.samplers.size());
+        for (const Sampler& s : e.samplers) {
+            bool found = false;
+            for (const SpirvInfo::Sampler& g : f.samplers) {
+                if (s.name == g.name) {
+                    found = true;
+                    CHECK(g.kind == s.kind && g.binding == s.binding);
+                }
+            }
+            CHECK(found);
+        }
+    }
+}
+
 void testWorldBlockLayout() {
     SpirvInfo v;
     std::string error;
@@ -153,16 +206,95 @@ void testTwinsAreFound() {
     CHECK(falcon::vulkan::findTwin(true, "#version 330 core\nvoid main() {}\n", spec, why) == nullptr && !why.empty());  // no tag
     CHECK(falcon::vulkan::findTwin(false, "// vk: gui.vert\n", spec, why) == nullptr);                                  // a vertex twin asked for as a fragment shader
     CHECK(falcon::vulkan::findTwin(true, "// vk: nonsense.vert\n", spec, why) == nullptr);
+    CHECK(falcon::vulkan::findTwin(true, "// vk: postfx_fullscreen.vert\n#version 330 core\n", spec, why) == find("postfx_fullscreen.vert"));
+    CHECK(falcon::vulkan::findTwin(false, "// vk: postfx_upscale.frag\n#version 330 core\n", spec, why) == find("postfx_upscale.frag"));
+}
+
+// The shader-pack path compiles GLSL 330 while the game runs. The compiler's output is ordinary SPIR-V: its nested uniform block members are flattened to the names
+// the pack's passes look up, a sampler2DShadow is marked for depth comparison, and the fragment output array covers every draw-buffer slot a pass may write.
+void testRuntimeGlslCompiler() {
+    const char* vertexSource = R"GLSL(#version 330 core
+layout(location = 0) in vec3 at_pos;
+uniform mat4 modelViewMatrix;
+out vec3 vPos;
+void main() {
+    vPos = at_pos;
+    gl_Position = modelViewMatrix * vec4(at_pos, 1.0);
+}
+)GLSL";
+    const char* fragmentSource = R"GLSL(#version 330 core
+struct Fog {
+    vec4 color;
+    float start;
+    float end;
+};
+uniform Fog irisFog;
+uniform float frameTimeCounter;
+uniform sampler2D colortex0;
+uniform sampler2DShadow shadowtex0;
+in vec3 vPos;
+layout(location = 0) out vec4 irisFragData[8];
+void main() {
+    irisFragData[0] = texture(colortex0, vPos.xy) * irisFog.color;
+    irisFragData[1] = vec4(irisFog.start, irisFog.end, frameTimeCounter, 1.0);
+    irisFragData[2] = vec4(texture(shadowtex0, vec3(vPos.xy, 0.5)));
+}
+)GLSL";
+    falcon::vulkan::GlslProgramResult compiled;
+    std::string error;
+    CHECK(falcon::vulkan::compileGlslProgram(vertexSource, fragmentSource, {}, compiled, error));
+    CHECK(!compiled.vertex.empty() && !compiled.fragment.empty());
+    if (compiled.vertex.empty() || compiled.fragment.empty()) {
+        std::fprintf(stderr, "  runtime compile log: %s\n", compiled.log.c_str());
+        return;
+    }
+
+    SpirvInfo v, f;
+    CHECK(falcon::vulkan::reflectSpirv(compiled.vertex.data(), compiled.vertex.size(), v, error));
+    CHECK(falcon::vulkan::reflectSpirv(compiled.fragment.data(), compiled.fragment.size(), f, error));
+    std::map<std::string, std::uint32_t> offsets;
+    for (const auto* info : {&v, &f}) {
+        for (const SpirvInfo::Member& m : info->block) offsets[m.name] = m.offset;
+    }
+    CHECK(offsets.count("modelViewMatrix") != 0);
+    CHECK(offsets.count("frameTimeCounter") != 0);
+    CHECK(offsets.count("irisFog.color") != 0);
+    CHECK(offsets.count("irisFog.start") != 0);
+    CHECK(offsets.count("irisFog.end") != 0);
+    if (offsets.count("irisFog.color") != 0 && offsets.count("irisFog.start") != 0) CHECK(offsets["irisFog.start"] == offsets["irisFog.color"] + 16);
+    CHECK(v.blockSize <= 4096u && f.blockSize <= 4096u);
+    CHECK(v.inputs.size() == 1 && v.inputs[0].location == 0 && v.inputs[0].components == 3);
+    CHECK(v.samplers.empty());
+
+    bool plainFound = false, shadowFound = false;
+    for (const SpirvInfo::Sampler& s : f.samplers) {
+        if (s.name == "colortex0") {
+            plainFound = true;
+            CHECK(s.kind == 0 && s.binding < 32u && !s.shadow);
+        } else if (s.name == "shadowtex0") {
+            shadowFound = true;
+            CHECK(s.kind == 0 && s.binding < 32u && s.shadow);
+        }
+    }
+    CHECK(plainFound && shadowFound);
+    CHECK(f.outputLocations >= 8u);
+
+    falcon::vulkan::GlslProgramResult broken;
+    std::string brokenError;
+    CHECK(!falcon::vulkan::compileGlslProgram("#version 330 core\nvoid main() { this is not glsl; }\n", fragmentSource, {}, broken, brokenError));
+    CHECK(!broken.log.empty());
 }
 
 }  // namespace
 
 int main() {
     std::printf("vulkan shader tests\n");
-    CHECK(falcon::vulkan::kSpirvBlobCount == 2 * programs().size());
+    CHECK(falcon::vulkan::kSpirvBlobCount == 2 * programs().size() + 5);  // + the 4 postfx fragment twins and their shared vertex twin
     for (const Expected& e : programs()) testProgram(e);
+    testPostProcessPrograms();
     testWorldBlockLayout();
     testTwinsAreFound();
+    testRuntimeGlslCompiler();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

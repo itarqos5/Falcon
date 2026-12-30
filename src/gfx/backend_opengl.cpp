@@ -24,6 +24,7 @@ GfxBackendCaps capsForImport() {
     caps.offscreenTargets = true;  // framebuffer objects, 3.0 core
     caps.depthTexture = true;   // depth attachments, 3.0 core
     caps.shaderPacks = true;    // GLSL is compiled by the driver while the game runs
+    caps.postProcess = true;
     caps.compute = gl::computeShadersAvailable();
     caps.gpuTimers = gl::BeginQuery != nullptr && gl::GetQueryObjectui64v != nullptr;  // 3.3 core (ARB_timer_query)
     caps.maxTextureSize = 16384;
@@ -81,6 +82,7 @@ void refreshOpenGlCaps() {
         caps.compute = false;
         caps.gpuTimers = false;
         caps.shaderPacks = false;  // (the pack pipeline compiles its own GLSL 330 programs with layout locations)
+        caps.postProcess = false;
         old->caps = caps;
     }
 }

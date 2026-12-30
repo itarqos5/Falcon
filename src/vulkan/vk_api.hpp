@@ -105,6 +105,7 @@ namespace falcon::vulkan::api {
     X(vkCmdDrawIndexedIndirect)                   \
     X(vkCmdCopyBuffer)                            \
     X(vkCmdCopyBufferToImage)                     \
+    X(vkCmdCopyImage)                             \
     X(vkCmdCopyImageToBuffer)                     \
     X(vkCmdBlitImage)                             \
     X(vkCmdPipelineBarrier2)                      \

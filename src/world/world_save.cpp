@@ -492,6 +492,12 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     if (const std::string potion = tag.getString("potion"); !potion.empty()) {
         stack.potion = makePotionContents(potion);
         if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+    } else if (!stack.components.empty()) {  // (a creative bottle keeps its potion in the component text only)
+        const std::string potion = potionFromComponents(stack.components);
+        if (!potion.empty()) {
+            stack.potion = makePotionContents(potion);
+            if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+        }
     }
     if (const std::string loaded = tag.getString("loaded"); !loaded.empty()) {
         if (const auto arrow = itemRegistry().find(loaded)) {

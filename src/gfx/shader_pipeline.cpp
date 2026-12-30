@@ -182,6 +182,13 @@ void ShaderPipeline::destroyAll() {
     if (mainTarget_.normalTex != 0) gl::DeleteTextures(1, &mainTarget_.normalTex);
     mainTarget_ = {};
 
+    if (finishFbo_ != 0) gl::DeleteFramebuffers(1, &finishFbo_);
+    if (finishTexture_ != 0) gl::DeleteTextures(1, &finishTexture_);
+    finishFbo_ = 0;
+    finishTexture_ = 0;
+    finishWidth_ = 0;
+    finishHeight_ = 0;
+
     for (auto& [name, target] : namedTargets_) {
         if (target.fbo != 0) gl::DeleteFramebuffers(1, &target.fbo);
         if (target.colorTex != 0) gl::DeleteTextures(1, &target.colorTex);
@@ -394,6 +401,45 @@ void ShaderPipeline::ensureTargets(int width, int height) {
     }
 }
 
+void ShaderPipeline::ensureFinishTarget(int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    if (finishFbo_ != 0 && finishTexture_ != 0 && finishWidth_ == width && finishHeight_ == height) return;
+    if (finishFbo_ != 0) {
+        gl::DeleteFramebuffers(1, &finishFbo_);
+        finishFbo_ = 0;
+    }
+    if (finishTexture_ != 0) {
+        gl::DeleteTextures(1, &finishTexture_);
+        finishTexture_ = 0;
+    }
+    finishWidth_ = width;
+    finishHeight_ = height;
+    gl::GenTextures(1, &finishTexture_);
+    gl::BindTexture(gl::TEXTURE_2D, finishTexture_);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(kRGBA8), width, height, 0, kRGBA, kUNSIGNED_BYTE, nullptr);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLinear));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLinear));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kClampToEdge));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kClampToEdge));
+    gl::GenFramebuffers(1, &finishFbo_);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, finishFbo_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, finishTexture_, 0);
+    const gl::GLenum drawBuffer = kCOLOR_ATTACHMENT0;
+    gl::DrawBuffers(1, &drawBuffer);
+    if (gl::CheckFramebufferStatus(gl::FRAMEBUFFER) != kFRAMEBUFFER_COMPLETE) {
+        falcon::log::warn("shaders", "finish target framebuffer incomplete");
+        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+        gl::DeleteFramebuffers(1, &finishFbo_);
+        gl::DeleteTextures(1, &finishTexture_);
+        finishFbo_ = 0;
+        finishTexture_ = 0;
+        finishWidth_ = 0;
+        finishHeight_ = 0;
+        return;
+    }
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+}
+
 ShaderPipeline::RenderTarget& ShaderPipeline::getOrCreateTarget(const std::string& name, int width, int height) {
     auto it = namedTargets_.find(name);
     if (it != namedTargets_.end()) {
@@ -569,6 +615,104 @@ void ShaderPipeline::finishScene(int width, int height, float timeSeconds) {
 
     gl::BindVertexArray(0);
     gl::UseProgram(0);
+}
+
+gl::GLuint ShaderPipeline::finishSceneToTexture(int width, int height, float timeSeconds) {
+    if (!active() || width <= 0 || height <= 0) return 0;
+    if (iris_.active()) return iris_.finishSceneToTexture(width, height, irisFrame_);
+    if (passes_.empty()) return 0;
+
+    ensureTargets(width, height);
+    ensureFinishTarget(width, height);
+    if (finishFbo_ == 0) return 0;
+
+    if (!isIris_) {
+        // Falcon native: the single pass draws into the off-screen picture instead of the window.
+        gl::BindFramebuffer(gl::FRAMEBUFFER, finishFbo_);
+        gl::Viewport(0, 0, width, height);
+        gl::Disable(gl::DEPTH_TEST);
+        gl::Disable(gl::CULL_FACE);
+        gl::Disable(gl::BLEND);
+        gl::Disable(gl::SCISSOR_TEST);
+
+        const Pass& pass = passes_[0];
+        gl::UseProgram(pass.program);
+        if (pass.sceneLoc >= 0) gl::Uniform1i(pass.sceneLoc, 0);
+        if (pass.resolutionLoc >= 0) gl::Uniform2f(pass.resolutionLoc, static_cast<float>(width), static_cast<float>(height));
+        if (pass.timeLoc >= 0) gl::Uniform1f(pass.timeLoc, timeSeconds);
+
+        gl::ActiveTexture(gl::TEXTURE0);
+        gl::BindTexture(gl::TEXTURE_2D, mainTarget_.colorTex);
+        drawFullscreenQuad();
+
+        gl::BindVertexArray(0);
+        gl::UseProgram(0);
+        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+        return finishTexture_;
+    }
+
+    // Iris multi-pass fallback (kept in step with finishScene): the last pass draws into the
+    // off-screen picture instead of the window.
+    gl::Disable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    gl::Disable(gl::SCISSOR_TEST);
+
+    gl::GLuint sceneTex = mainTarget_.colorTex;
+    for (std::size_t i = 0; i < passes_.size(); ++i) {
+        const Pass& pass = passes_[i];
+        const bool isLastPass = (i + 1 == passes_.size());
+
+        gl::GLuint destTex = 0;
+        if (isLastPass) {
+            gl::BindFramebuffer(gl::FRAMEBUFFER, finishFbo_);
+            gl::Viewport(0, 0, width, height);
+        } else {
+            RenderTarget& target = getOrCreateTarget(i % 2 == 0 ? "ping0" : "ping1", width, height);
+            gl::BindFramebuffer(gl::FRAMEBUFFER, target.fbo);
+            gl::Viewport(0, 0, width, height);
+            gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
+            destTex = target.colorTex;
+        }
+
+        gl::UseProgram(pass.program);
+
+        if (pass.resolutionLoc >= 0) gl::Uniform2f(pass.resolutionLoc, static_cast<float>(width), static_cast<float>(height));
+        if (pass.timeLoc >= 0) gl::Uniform1f(pass.timeLoc, timeSeconds);
+
+        int texUnit = 0;
+        const auto bindTex = [&](gl::GLint location, gl::GLuint texture) {
+            if (location < 0) return;
+            gl::Uniform1i(location, texUnit);
+            gl::ActiveTexture(gl::TEXTURE0 + texUnit);
+            gl::BindTexture(gl::TEXTURE_2D, texture);
+            ++texUnit;
+        };
+        bindTex(pass.sceneLoc, sceneTex);
+        for (const std::string name : {"uColor", "uNormal", "uDepth"}) {
+            const auto it = pass.inputLocs.find(name);
+            if (it == pass.inputLocs.end()) continue;
+            const gl::GLuint texture = name == "uNormal" ? mainTarget_.normalTex : name == "uDepth" ? mainTarget_.depthTex : sceneTex;
+            bindTex(it->second, texture);
+        }
+
+        for (const std::string& inputName : pass.inputNames) {
+            if (inputName == "color" || inputName == "depth" || inputName == "normal") continue;
+            const auto it = namedTargets_.find(inputName);
+            if (it == namedTargets_.end() || !it->second.valid) continue;
+            const auto locIt = pass.inputLocs.find("u" + inputName);
+            if (locIt != pass.inputLocs.end()) bindTex(locIt->second, it->second.colorTex);
+        }
+
+        drawFullscreenQuad();
+        if (!isLastPass) sceneTex = destTex;
+    }
+
+    gl::BindVertexArray(0);
+    gl::UseProgram(0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+    return finishTexture_;
 }
 
 }  // namespace falcon

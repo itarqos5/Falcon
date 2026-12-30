@@ -1,5 +1,6 @@
 #include "gl_state.hpp"
 
+#include "glsl_compiler.hpp"
 #include "shader_registry.hpp"
 #include "spirv_data.hpp"
 
@@ -161,12 +162,12 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     stages[0].module = p.vertex;
     stages[0].pName = "main";
-    stages[0].pSpecializationInfo = &specInfo;
+    stages[0].pSpecializationInfo = p.hasSpecConstants ? &specInfo : nullptr;
     stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = p.fragment;
     stages[1].pName = "main";
-    stages[1].pSpecializationInfo = &specInfo;
+    stages[1].pSpecializationInfo = p.hasSpecConstants ? &specInfo : nullptr;
 
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -203,19 +204,22 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     depth.depthWriteEnable = hasDepth && s.depthTest && s.depthMask ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = static_cast<VkCompareOp>(std::clamp<int>(static_cast<int>(s.depthFunc) - 0x0200, 0, 7));
 
-    VkPipelineColorBlendAttachmentState blend{};
-    blend.blendEnable = s.blend ? VK_TRUE : VK_FALSE;
-    blend.srcColorBlendFactor = blendFactorOf(s.blendSrcRgb);
-    blend.dstColorBlendFactor = blendFactorOf(s.blendDstRgb);
-    blend.colorBlendOp = VK_BLEND_OP_ADD;
-    blend.srcAlphaBlendFactor = blendFactorOf(s.blendSrcAlpha);
-    blend.dstAlphaBlendFactor = blendFactorOf(s.blendDstAlpha);
-    blend.alphaBlendOp = VK_BLEND_OP_ADD;
-    blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendAttachmentState blends[kMaxDrawBuffers]{};
+    for (int i = 0; i < target.colorCount && i < kMaxDrawBuffers; ++i) {
+        VkPipelineColorBlendAttachmentState& blend = blends[i];
+        blend.blendEnable = (s.blend && ((s.blendMask & (1u << i)) != 0) && target.color[i].image != VK_NULL_HANDLE) ? VK_TRUE : VK_FALSE;
+        blend.srcColorBlendFactor = blendFactorOf(s.blendSrcRgb);
+        blend.dstColorBlendFactor = blendFactorOf(s.blendDstRgb);
+        blend.colorBlendOp = VK_BLEND_OP_ADD;
+        blend.srcAlphaBlendFactor = blendFactorOf(s.blendSrcAlpha);
+        blend.dstAlphaBlendFactor = blendFactorOf(s.blendDstAlpha);
+        blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    }
     VkPipelineColorBlendStateCreateInfo blendState{};
     blendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blendState.attachmentCount = 1;
-    blendState.pAttachments = &blend;
+    blendState.attachmentCount = static_cast<std::uint32_t>(target.colorCount);
+    blendState.pAttachments = target.colorCount > 0 ? blends : nullptr;
 
     const VkDynamicState dynamic[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamicState{};
@@ -223,10 +227,12 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     dynamicState.dynamicStateCount = 2;
     dynamicState.pDynamicStates = dynamic;
 
+    VkFormat formats[kMaxDrawBuffers]{};
+    for (int i = 0; i < target.colorCount && i < kMaxDrawBuffers; ++i) formats[i] = target.color[i].format;
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &target.colorFormat;
+    rendering.colorAttachmentCount = static_cast<std::uint32_t>(target.colorCount);
+    rendering.pColorAttachmentFormats = target.colorCount > 0 ? formats : nullptr;
     rendering.depthAttachmentFormat = hasDepth ? target.depthFormat : VK_FORMAT_UNDEFINED;
 
     VkGraphicsPipelineCreateInfo info{};
@@ -249,15 +255,18 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     return pipeline;
 }
 
-VkShaderModule makeModule(const SpirvBlob& blob) {
+VkShaderModule makeModule(const std::uint32_t* words, std::size_t count) {
+    if (words == nullptr || count == 0) return VK_NULL_HANDLE;
     VkShaderModuleCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = blob.wordCount * 4;
-    info.pCode = blob.words;
+    info.codeSize = count * sizeof(std::uint32_t);
+    info.pCode = words;
     VkShaderModule module = VK_NULL_HANDLE;
     if (api::vkCreateShaderModule(core().device, &info, nullptr, &module) != VK_SUCCESS) return VK_NULL_HANDLE;
     return module;
 }
+
+VkShaderModule makeModule(const SpirvBlob& blob) { return makeModule(blob.words, blob.wordCount); }
 
 GlShader* shaderPtr(GLuint id) {
     auto& all = gls().shaders;
@@ -311,6 +320,7 @@ VkPipeline pipelineFor(const PipelineRequest& request, VertexBindings& bindings)
     std::string key = layout.signature;
     put(key, static_cast<std::uint32_t>(request.topology));
     put(key, static_cast<std::uint8_t>(s.blend));
+    put(key, static_cast<std::uint32_t>(s.blendMask));
     put(key, static_cast<std::uint32_t>(s.blendSrcRgb));
     put(key, static_cast<std::uint32_t>(s.blendDstRgb));
     put(key, static_cast<std::uint32_t>(s.blendSrcAlpha));
@@ -322,7 +332,8 @@ VkPipeline pipelineFor(const PipelineRequest& request, VertexBindings& bindings)
     put(key, static_cast<std::uint8_t>(s.cullFace));
     put(key, static_cast<std::uint32_t>(s.cullMode));
     put(key, static_cast<std::uint32_t>(s.frontFace));
-    put(key, static_cast<std::uint32_t>(request.target->colorFormat));
+    put(key, static_cast<std::uint32_t>(request.target->colorCount));
+    for (int i = 0; i < request.target->colorCount && i < kMaxDrawBuffers; ++i) put(key, static_cast<std::uint32_t>(request.target->color[i].format));
     put(key, static_cast<std::uint32_t>(hasDepth ? request.target->depthFormat : VK_FORMAT_UNDEFINED));
     auto& perProgram = pipelineCache()[programId];
     const auto it = perProgram.find(key);
@@ -378,7 +389,8 @@ void CompileShader(GLuint shader) {
     if (sh == nullptr) return;
     std::string why;
     sh->twin = findTwin(sh->type == gl::VERTEX_SHADER, sh->source, sh->specMask, why);
-    sh->compiled = sh->twin != nullptr;
+    // A shader with no precompiled twin is compiled from its source when the program is linked (glslang).
+    sh->compiled = sh->twin != nullptr || !sh->source.empty();
     sh->log = sh->compiled ? std::string() : why;
 }
 
@@ -418,21 +430,51 @@ void LinkProgram(GLuint program) {
     if (p == nullptr) return;
     p->linked = false;
     p->log.clear();
-    const SpirvBlob* vs = nullptr;
-    const SpirvBlob* fs = nullptr;
-    std::uint32_t spec = 0;
+    GlShader* vsh = nullptr;
+    GlShader* fsh = nullptr;
     for (const GLuint id : p->attached) {
         GlShader* sh = shaderPtr(id);
         if (sh == nullptr || !sh->compiled) continue;
-        (sh->type == gl::VERTEX_SHADER ? vs : fs) = sh->twin;
-        spec |= sh->specMask;
+        (sh->type == gl::VERTEX_SHADER ? vsh : fsh) = sh;
     }
-    if (vs == nullptr || fs == nullptr) {
+    if (vsh == nullptr || fsh == nullptr || !vsh->compiled || !fsh->compiled) {
         p->log = "a program needs a compiled vertex shader and a compiled fragment shader";
         return;
     }
+    // A program with a twin for both stages uses the twins and their specialization constants. Otherwise compile the GLSL pair while the game runs.
+    const bool runtime = vsh->twin == nullptr || fsh->twin == nullptr;
+    std::uint32_t spec = 0;
+    std::vector<std::uint32_t> runtimeVertex;
+    std::vector<std::uint32_t> runtimeFragment;
+    const std::uint32_t* vsWords = nullptr;
+    std::size_t vsCount = 0;
+    const std::uint32_t* fsWords = nullptr;
+    std::size_t fsCount = 0;
+    if (runtime) {
+        GlslProgramOptions options;
+        options.vertexLocations = p->attribLocations;
+        options.fragmentLocations = p->fragDataLocations;
+        GlslProgramResult result;
+        std::string error;
+        if (!compileGlslProgram(vsh->source, fsh->source, options, result, error)) {
+            p->log = result.log.empty() ? error : result.log;
+            return;
+        }
+        runtimeVertex = std::move(result.vertex);
+        runtimeFragment = std::move(result.fragment);
+        vsWords = runtimeVertex.data();
+        vsCount = runtimeVertex.size();
+        fsWords = runtimeFragment.data();
+        fsCount = runtimeFragment.size();
+    } else {
+        vsWords = vsh->twin->words;
+        vsCount = vsh->twin->wordCount;
+        fsWords = fsh->twin->words;
+        fsCount = fsh->twin->wordCount;
+        spec = vsh->specMask | fsh->specMask;
+    }
     std::string error;
-    if (!reflectSpirv(vs->words, vs->wordCount, p->vertexInfo, error) || !reflectSpirv(fs->words, fs->wordCount, p->fragmentInfo, error)) {
+    if (!reflectSpirv(vsWords, vsCount, p->vertexInfo, error) || !reflectSpirv(fsWords, fsCount, p->fragmentInfo, error)) {
         p->log = error;
         return;
     }
@@ -465,11 +507,21 @@ void LinkProgram(GLuint program) {
     }
     p->inputs = p->vertexInfo.inputs;
     p->specMask = spec;
+    p->hasSpecConstants = !runtime;
     p->block.assign(p->blockSize, 0);
     p->blockDirty = true;
     for (int& unit : p->samplerUnit) unit = 0;
-    p->vertex = makeModule(*vs);
-    p->fragment = makeModule(*fs);
+    const VkShaderModule oldVertex = p->vertex;
+    const VkShaderModule oldFragment = p->fragment;
+    if (oldVertex != VK_NULL_HANDLE || oldFragment != VK_NULL_HANDLE) {
+        defer([oldVertex, oldFragment] {
+            Core& c = core();
+            if (oldVertex != VK_NULL_HANDLE) api::vkDestroyShaderModule(c.device, oldVertex, nullptr);
+            if (oldFragment != VK_NULL_HANDLE) api::vkDestroyShaderModule(c.device, oldFragment, nullptr);
+        });
+    }
+    p->vertex = makeModule(vsWords, vsCount);
+    p->fragment = makeModule(fsWords, fsCount);
     if (p->vertex == VK_NULL_HANDLE || p->fragment == VK_NULL_HANDLE) {
         p->log = "the graphics card did not take the shader module";
         return;
@@ -501,18 +553,37 @@ void DeleteProgram(GLuint program) {
 
 void UseProgram(GLuint program) { gls().program = program; }
 
-// (Vulkan shaders name their inputs and outputs with locations of their own: the GL binding calls are for the OpenGL 3.1 path.)
-void BindAttribLocation(GLuint, GLuint, const GLchar*) {}
-void BindFragDataLocation(GLuint, GLuint, const GLchar*) {}
+void BindAttribLocation(GLuint program, GLuint index, const GLchar* name) {
+    GlProgram* p = programPtr(program);
+    if (p == nullptr || name == nullptr) return;
+    p->attribLocations[name] = index;
+}
+
+void BindFragDataLocation(GLuint program, GLuint color, const GLchar* name) {
+    GlProgram* p = programPtr(program);
+    if (p == nullptr || name == nullptr) return;
+    p->fragDataLocations[name] = color;
+}
+
+namespace {
+
+std::string withoutZeroIndex(const std::string& name) {
+    if (name.size() > 3 && name.compare(name.size() - 3, 3, "[0]") == 0) return name.substr(0, name.size() - 3);
+    return name;
+}
+
+}  // namespace
 
 GLint GetUniformLocation(GLuint program, const GLchar* name) {
     GlProgram* p = programPtr(program);
-    if (p == nullptr || !p->linked) return -1;
+    if (p == nullptr || !p->linked || name == nullptr) return -1;
+    const std::string wanted = name;
+    const std::string wantedBase = withoutZeroIndex(wanted);
     for (std::size_t i = 0; i < p->uniforms.size(); ++i) {
-        if (p->uniforms[i].name == name) return static_cast<GLint>(i);
+        if (p->uniforms[i].name == wanted || withoutZeroIndex(p->uniforms[i].name) == wantedBase) return static_cast<GLint>(i);
     }
     for (std::size_t i = 0; i < p->samplers.size(); ++i) {
-        if (p->samplers[i].name == name) return static_cast<GLint>(p->uniforms.size() + i);
+        if (p->samplers[i].name == wanted || withoutZeroIndex(p->samplers[i].name) == wantedBase) return static_cast<GLint>(p->uniforms.size() + i);
     }
     return -1;
 }

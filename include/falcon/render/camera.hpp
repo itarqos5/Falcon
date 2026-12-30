@@ -38,6 +38,23 @@ struct Look {
     }
 };
 
+// Where the player's eyes are and what they look at.
+struct Camera {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    Look look;
+    float fov = 70.0f;  // vertical, degrees
+    // View bobbing from walking (zero when the option is off): see bobTransform().
+    float bobX = 0.0f;
+    float bobY = 0.0f;
+    float bobRollDegrees = 0.0f;
+    float bobPitchDegrees = 0.0f;
+    // Sub-pixel projection jitter in NDC clip space (temporal upscaling): see cameraProjection(). Zero is off.
+    float jitterX = 0.0f;
+    float jitterY = 0.0f;
+};
+
 // A planar view frustum: a point is inside when it is on the positive side of all six planes.
 struct Frustum {
     std::array<std::array<float, 4>, 6> planes{};  // a, b, c, d with a*x + b*y + c*z + d >= 0 inside
@@ -62,6 +79,19 @@ struct Frustum {
     r.m[10] = (farPlane + nearPlane) / (nearPlane - farPlane);
     r.m[11] = -1.0f;
     r.m[14] = 2.0f * farPlane * nearPlane / (nearPlane - farPlane);
+    return r;
+}
+
+// Perspective projection with the camera's sub-pixel jitter applied in clip space: each column's row 0 and row 1
+// get jitterX/jitterY times row 3 (w), so NDC x and y shift by jitterX/jitterY. The view matrix is untouched, which
+// keeps culling and the world-to-world relation the same while image, entities and particles shift together.
+[[nodiscard]] inline Matrix4f cameraProjection(const Camera& camera, float aspect, float nearPlane, float farPlane) {
+    Matrix4f r = perspective(camera.fov, aspect, nearPlane, farPlane);
+    for (int col = 0; col < 4; ++col) {
+        const std::size_t c = static_cast<std::size_t>(col * 4);
+        r.m[c + 0] += camera.jitterX * r.m[c + 3];
+        r.m[c + 1] += camera.jitterY * r.m[c + 3];
+    }
     return r;
 }
 

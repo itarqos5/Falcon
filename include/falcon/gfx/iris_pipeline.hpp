@@ -182,6 +182,10 @@ public:
     void beginScene(int width, int height);
     // Runs the pack's programs in order over the frame, ending on the window.
     void finishScene(int width, int height, const IrisFrame& frame);
+    // Like finishScene, but draws the pack's final picture into an RGBA8 texture of width x height
+    // owned by the pipeline instead of the window (for an upscaler to sample). The returned texture
+    // stays valid until the next beginScene/finishScene/finishSceneToTexture/clear; 0 when inactive.
+    [[nodiscard]] gl::GLuint finishSceneToTexture(int width, int height, const IrisFrame& frame);
 
     // The camera and time the next frame's programs are given (the world renderer draws the chunks
     // through the pack's geometry programs between beginGeometry and finishScene).
@@ -322,6 +326,8 @@ private:
 
     void release();
     void ensureTargets(int width, int height);
+    void ensureFinishTarget(int width, int height);
+    void finishSceneTo(int width, int height, const IrisFrame& frame, gl::GLuint destinationFbo);
     void ensureFbo(Pass& pass);
     void setCompare(const Pass& pass, const char* name) const;
     void ensureAlt(Target& target);
@@ -404,6 +410,12 @@ private:
     gl::GLuint opaqueDepthFbo_ = 0;
     gl::GLuint targetsFbo_ = 0;  // (for clearing a map before it is first read)
     gl::GLuint compositeFbo_ = 0;  // (for ping-ponged fullscreen passes)
+    // Where a finish pass presents: the window (0), or finishFbo_ for finishSceneToTexture.
+    gl::GLuint presentFbo_ = 0;
+    gl::GLuint finishFbo_ = 0;
+    gl::GLuint finishTexture_ = 0;
+    int finishWidth_ = 0;
+    int finishHeight_ = 0;
     CopyPass copyPass_;
     gl::GLuint emptyVao_ = 0;
     gl::GLuint skyVao_ = 0;

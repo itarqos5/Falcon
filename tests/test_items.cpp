@@ -1,6 +1,8 @@
 // D:/Projects/Falcon/tests/items tests (the others are in D:/Projects/Falcon/tests/test_items_*.cpp).
 #include "test_items_support.hpp"
 
+#include "falcon/world/potions.hpp"
+
 void test_hotbar_highlight() {
     SelectedItemHighlight h;
     CHECK(h.alpha() == 0 && h.timer() == 0);
@@ -193,6 +195,10 @@ void test_creative_tab_parsing() {
     CHECK(stack && stack->type().name == "oak_log" && stack->count == 1 && stack->components.empty());
     const auto potion = parseStackText("{components:{\"minecraft:potion_contents\":{potion:\"minecraft:weaving\"}},count:3,id:\"minecraft:apple\"}", itemRegistry());
     CHECK(potion && potion->type().name == "apple" && potion->count == 3 && potion->components == "{\"minecraft:potion_contents\":{potion:\"minecraft:weaving\"}}");
+    // A bottle's potion is read from its components: its name, its effects and its liquid's colour (not the item model's default blue).
+    const auto healing = parseStackText("{components:{\"minecraft:potion_contents\":{potion:\"minecraft:healing\"}},count:1,id:\"minecraft:potion\"}", itemRegistry());
+    CHECK(healing && healing->type().name == "potion" && healing->potion.type == "healing" && potionType("healing") != nullptr &&
+          healing->potion.color == potionType("healing")->color && healing->tintColor == healing->potion.color && healing->tintColor != kWaterPotionColor);
     const auto stew = parseStackText("{components:{\"minecraft:suspicious_stew_effects\":[{duration:7,id:\"minecraft:saturation\"}]},count:1,id:\"minecraft:stone\"}", itemRegistry());
     CHECK(stew && stew->type().name == "stone");  // the id inside the components is not the item's
     CHECK(!parseStackText("{count:1,id:\"minecraft:not_an_item\"}", itemRegistry()) && !parseStackText("nonsense", itemRegistry()));
@@ -245,6 +251,19 @@ void test_creative_tabs_real(const std::filesystem::path& dataDir, const ItemReg
         if (!e.stack.components.empty() && e.stack.type().name == "potion" && e.stack.variantName == "Potion of Healing") potionNamed = true;
     }
     CHECK(potionNamed);
+    // Every stack the tabs list with a potion in its components holds the potion and the colour of its liquid (a potion, a splash or lingering
+    // potion, a tipped arrow): without it every bottle and arrow is drawn in the item model's default colour.
+    int potionStacks = 0;
+    for (const CreativeTab& tab : tabs->tabs()) {
+        for (const CreativeEntry& e : tab.entries) {
+            if (e.stack.components.find("potion_contents") == std::string::npos) continue;
+            const std::string potion = potionFromComponents(e.stack.components);
+            CHECK(!potion.empty() && potionType(potion) != nullptr);
+            CHECK(e.stack.potion.type == potion && e.stack.potion.color == e.stack.tintColor && e.stack.tintColor == potionType(potion)->color);
+            ++potionStacks;
+        }
+    }
+    CHECK(potionStacks > 0);
     CHECK(!tabs->tabsContaining(S("oak_planks")).empty() && tabs->tabsContaining(S("oak_planks"))[0]->id == "minecraft:building_blocks");
 }
 

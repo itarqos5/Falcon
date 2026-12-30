@@ -11,6 +11,7 @@ constexpr GLenum kCullFace = 0x0B44;
 constexpr GLenum kDepthTest = 0x0B71;
 constexpr GLenum kBlend = 0x0BE2;
 constexpr GLenum kScissorTest = 0x0C11;
+constexpr GLenum kFramebufferSrgb = 0x8DB9;
 constexpr GLenum kColorBufferBit = 0x4000;
 constexpr GLenum kDepthBufferBit = 0x0100;
 constexpr GLenum kLinesMode = 0x0001;
@@ -53,19 +54,23 @@ void forgetBoundState(GlState& s) {
 }
 
 void clearInPass(GlState& s, const Target& t, bool color, bool depth) {
-    VkClearAttachment attachments[2]{};
+    VkClearAttachment attachments[kMaxDrawBuffers + 1]{};
     std::uint32_t n = 0;
     if (color) {
-        attachments[n].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        attachments[n].colorAttachment = 0;
-        std::memcpy(attachments[n].clearValue.color.float32, s.clearColor, sizeof(float) * 4);
-        ++n;
+        for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+            if (t.color[i].image == VK_NULL_HANDLE) continue;
+            VkClearAttachment& a = attachments[n++];
+            a.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            a.colorAttachment = static_cast<std::uint32_t>(i);
+            std::memcpy(a.clearValue.color.float32, s.clearColor, sizeof(float) * 4);
+        }
     }
-    if (depth) {
-        attachments[n].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        attachments[n].clearValue.depthStencil = {1.0f, 0};
-        ++n;
+    if (depth && t.depthImage != VK_NULL_HANDLE) {
+        VkClearAttachment& a = attachments[n++];
+        a.aspectMask = core().depthAspect;
+        a.clearValue.depthStencil = {1.0f, 0};
     }
+    if (n == 0) return;
     VkClearRect rect{scissorRect(s, t), 0, 1};
     api::vkCmdClearAttachments(cmd(), n, attachments, 1, &rect);
 }
@@ -102,26 +107,49 @@ bool beginRendering() {
     }
     flushTransfers();
     VkCommandBuffer cb = cmd();
-    const bool hasDepth = t.depthImage != VK_NULL_HANDLE;
-    if (*t.colorLayout != VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
-        transitionImage(cb, t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, *t.colorValid ? *t.colorLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-        *t.colorLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+
+    // Every active color output and the depth go to the attachment layout before the pass.
+    for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+        TargetAttachment& a = t.color[i];
+        if (a.image == VK_NULL_HANDLE || a.layout == nullptr) continue;
+        if (*a.layout != VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
+            transitionImage(cb, a.image, VK_IMAGE_ASPECT_COLOR_BIT, *a.layout, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                            a.texture != nullptr ? a.texture->levels : 1, a.texture != nullptr ? a.texture->layers : 1);
+            *a.layout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+        }
     }
-    if (hasDepth && *t.depthLayout != VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
-        transitionImage(cb, t.depthImage, core().depthAspect, *t.depthValid ? *t.depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
+    const bool hasDepth = t.depthImage != VK_NULL_HANDLE;
+    if (hasDepth && t.depthLayout != nullptr && *t.depthLayout != VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
+        transitionImage(cb, t.depthImage, core().depthAspect, *t.depthLayout, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                        t.depthTexture != nullptr ? t.depthTexture->levels : 1, t.depthTexture != nullptr ? t.depthTexture->layers : 1);
         *t.depthLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
     }
 
-    VkRenderingAttachmentInfo color{};
-    color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color.imageView = t.colorView;
-    color.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (t.clear->color || !*t.colorValid) {
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        std::memcpy(color.clearValue.color.float32, t.clear->rgba, sizeof(float) * 4);
-    } else {
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    VkRenderingAttachmentInfo colors[kMaxDrawBuffers]{};
+    for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+        VkRenderingAttachmentInfo& c = colors[i];
+        c.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        TargetAttachment& a = t.color[i];
+        if (a.image != VK_NULL_HANDLE && a.view != VK_NULL_HANDLE) {
+            c.imageView = a.view;
+            c.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+            c.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            const bool clear = (a.clear != nullptr && a.clear->color) || (a.valid != nullptr && !*a.valid);
+            if (clear) {
+                c.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                if (a.clear != nullptr) std::memcpy(c.clearValue.color.float32, a.clear->rgba, sizeof(float) * 4);
+            } else {
+                c.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            }
+            if (a.clear != nullptr) a.clear->color = false;
+            if (a.valid != nullptr) *a.valid = true;
+        } else {
+            // (a draw buffer of GL_NONE, or one with no texture: unused, the pipeline format is undefined)
+            c.imageView = VK_NULL_HANDLE;
+            c.imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            c.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            c.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        }
     }
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -129,24 +157,23 @@ bool beginRendering() {
         depth.imageView = t.depthView;
         depth.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        if (t.clear->depth || !*t.depthValid) {
+        const bool clear = (t.depthClear != nullptr && t.depthClear->depth) || (t.depthValid != nullptr && !*t.depthValid);
+        if (clear) {
             depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             depth.clearValue.depthStencil = {1.0f, 0};
         } else {
             depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         }
+        if (t.depthClear != nullptr) t.depthClear->depth = false;
+        if (t.depthValid != nullptr) *t.depthValid = true;
     }
-    t.clear->color = false;
-    t.clear->depth = false;
-    *t.colorValid = true;
-    if (hasDepth) *t.depthValid = true;
 
     VkRenderingInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     info.renderArea = {{0, 0}, {t.width, t.height}};
     info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &color;
+    info.colorAttachmentCount = static_cast<std::uint32_t>(t.colorCount);
+    info.pColorAttachments = t.colorCount > 0 ? colors : nullptr;
     info.pDepthAttachment = hasDepth ? &depth : nullptr;
     api::vkCmdBeginRendering(cb, &info);
     s.rendering = true;
@@ -161,9 +188,22 @@ void endRendering() {
     api::vkCmdEndRendering(cmd());
     s.rendering = false;
     const Target& t = s.renderTarget;
-    if (!t.isBackbuffer && t.colorLayout != nullptr) {  // (a texture that was drawn on is read next)
-        transitionImage(cmd(), t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        *t.colorLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkCommandBuffer cb = cmd();
+    if (!t.isBackbuffer) {
+        const VkImageLayout from = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+        for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+            const TargetAttachment& a = t.color[i];
+            if (a.image == VK_NULL_HANDLE || a.layout == nullptr) continue;
+            if (*a.layout != from) continue;  // (the same texture may be in two slots)
+            transitionImage(cb, a.image, VK_IMAGE_ASPECT_COLOR_BIT, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            a.texture != nullptr ? a.texture->levels : 1, a.texture != nullptr ? a.texture->layers : 1);
+            *a.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        if (t.depthImage != VK_NULL_HANDLE && t.depthLayout != nullptr && *t.depthLayout == from) {
+            transitionImage(cb, t.depthImage, core().depthAspect, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            t.depthTexture != nullptr ? t.depthTexture->levels : 1, t.depthTexture != nullptr ? t.depthTexture->layers : 1);
+            *t.depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
     }
     s.renderTarget = Target{};
 }
@@ -180,10 +220,11 @@ bool prepareDraw(VkPrimitiveTopology topology, bool indexed, GLenum indexType, s
     // The textures the program reads. (First, since one that nothing has written yet is made readable, which cannot happen inside a pass.)
     VkImageView views[kMaxSamplers] = {};
     VkSampler samplers[kMaxSamplers] = {};
-    std::uint32_t usedMask = 0;
+    std::uint64_t usedMask = 0;
     for (const SpirvInfo::Sampler& smp : p->samplers) {
+        if (smp.binding < 0 || smp.binding >= kMaxSamplers) continue;
         samplerBinding(p->samplerUnit[smp.binding], smp.kind, views[smp.binding], samplers[smp.binding]);
-        if (views[smp.binding] != VK_NULL_HANDLE) usedMask |= 1u << smp.binding;
+        if (views[smp.binding] != VK_NULL_HANDLE) usedMask |= 1ULL << smp.binding;
     }
     if (!beginRendering()) return false;
     const Target& t = s.renderTarget;
@@ -238,8 +279,8 @@ bool prepareDraw(VkPrimitiveTopology topology, bool indexed, GLenum indexType, s
     if (usedMask != 0) {
         SamplerSetKey key;
         for (int i = 0; i < kMaxSamplers; ++i) {
-            key.views[i] = (usedMask & (1u << i)) != 0 ? views[i] : VK_NULL_HANDLE;
-            key.samplers[i] = (usedMask & (1u << i)) != 0 ? samplers[i] : VK_NULL_HANDLE;
+            key.views[i] = (usedMask & (1ULL << i)) != 0 ? views[i] : VK_NULL_HANDLE;
+            key.samplers[i] = (usedMask & (1ULL << i)) != 0 ? samplers[i] : VK_NULL_HANDLE;
         }
         samplerSet = samplerSetFor(key, usedMask);
     }
@@ -294,6 +335,7 @@ void Enable(GLenum cap) {
         case kCullFace: s.cullFace = true; break;
         case kBlend: s.blend = true; break;
         case kScissorTest: s.scissorTest = true; break;
+        case kFramebufferSrgb: s.framebufferSrgb = true; break;
         default: break;  // (cube map seams: Vulkan always blends them)
     }
 }
@@ -305,12 +347,22 @@ void Disable(GLenum cap) {
         case kCullFace: s.cullFace = false; break;
         case kBlend: s.blend = false; break;
         case kScissorTest: s.scissorTest = false; break;
+        case kFramebufferSrgb: s.framebufferSrgb = false; break;
         default: break;
     }
 }
 
-void Enablei(GLenum, GLuint) {}
-void Disablei(GLenum, GLuint) {}
+void Enablei(GLenum cap, GLuint index) {
+    if (cap != kBlend || index >= 32) return;
+    GlState& s = gls();
+    s.blendMask |= 1u << index;
+    if (index == 0) s.blend = true;
+}
+
+void Disablei(GLenum cap, GLuint index) {
+    if (cap != kBlend || index >= 32) return;
+    gls().blendMask &= ~(1u << index);
+}
 
 void BlendFuncSeparate(GLenum srcRgb, GLenum dstRgb, GLenum srcAlpha, GLenum dstAlpha) {
     GlState& s = gls();
@@ -339,7 +391,14 @@ void Clear(GLbitfield mask) {
     prepareFrame();
     Target t;
     if (!currentTarget(t)) return;
-    const bool color = (mask & kColorBufferBit) != 0;
+    const bool wantColor = (mask & kColorBufferBit) != 0;
+    bool anyColor = false;
+    if (wantColor) {
+        for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+            if (t.color[i].image != VK_NULL_HANDLE) anyColor = true;
+        }
+    }
+    const bool color = wantColor && anyColor;
     const bool depth = (mask & kDepthBufferBit) != 0 && t.depthImage != VK_NULL_HANDLE;
     if (!color && !depth) return;
     if (s.rendering && s.renderTarget.same(t)) {
@@ -349,10 +408,14 @@ void Clear(GLbitfield mask) {
         clearInPass(s, s.renderTarget, color, depth);
     } else {  // (the whole target: it becomes the first thing its next pass does)
         if (color) {
-            t.clear->color = true;
-            std::memcpy(t.clear->rgba, s.clearColor, sizeof(float) * 4);
+            for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+                TargetAttachment& a = t.color[i];
+                if (a.image == VK_NULL_HANDLE || a.clear == nullptr) continue;
+                a.clear->color = true;
+                std::memcpy(a.clear->rgba, s.clearColor, sizeof(float) * 4);
+            }
         }
-        if (depth) t.clear->depth = true;
+        if (depth && t.depthClear != nullptr) t.depthClear->depth = true;
     }
 }
 

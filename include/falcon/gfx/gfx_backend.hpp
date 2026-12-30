@@ -29,6 +29,7 @@ struct GfxBackendCaps {
     bool offscreenTargets = false;   // draw into a texture of its own (--record, shader packs)
     bool depthTexture = false;       // a texture carries depth (shadow maps, depth copies)
     bool shaderPacks = false;        // GLSL compiled while the game runs (Iris/OptiFine packs)
+    bool postProcess = false;        // off-screen targets with depth plus the postfx programs (upscaling, frame generation)
     bool compute = false;
     bool gpuTimers = true;           // GPU time for F3 and the benchmark
     int maxTextureSize = 0;

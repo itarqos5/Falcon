@@ -42,19 +42,7 @@ class ProtoWindow;  // world/proto_window.hpp: the chunk pipeline that finishes 
 class Features;     // world/features.hpp: the placed features the window runs
 struct EntitySheet; // render/hand_renderer.hpp: a block-entity picture (native 2D and padded array)
 
-// Where the player's eyes are and what they look at.
-struct Camera {
-    double x = 0.0;
-    double y = 0.0;
-    double z = 0.0;
-    Look look;
-    float fov = 70.0f;  // vertical, degrees
-    // View bobbing from walking (zero when the option is off): see bobTransform().
-    float bobX = 0.0f;
-    float bobY = 0.0f;
-    float bobRollDegrees = 0.0f;
-    float bobPitchDegrees = 0.0f;
-};
+// (Camera and its jitter-aware cameraProjection() live in camera.hpp, included above.)
 
 // The view matrix of a camera: its rotation, with the bobbing in front.
 [[nodiscard]] inline Matrix4f cameraView(const Camera& camera) {

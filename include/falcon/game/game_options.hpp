@@ -3,6 +3,7 @@
 #include "falcon/audio/sound_source.hpp"
 #include "falcon/game/key_mappings.hpp"
 #include "falcon/gfx/graphics_api.hpp"
+#include "falcon/gfx/post_process_config.hpp"
 #include "falcon/util/options_file.hpp"
 
 #include <algorithm>
@@ -121,6 +122,17 @@ struct GameOptions {
     int exclusiveFullscreenMode = -1;     // index into the monitor's video modes; -1 = the current one
     double gamma = 0.5;                   // "Brightness"
     GraphicsApi graphicsApi = GraphicsApi::OpenGL;  // "Graphics API"; kept as "graphicsBackend:opengl" (the old "graphicsApi" number is still read)
+
+    // ---- video: post-processing (upscaling, frame generation, experimental DLSS 5) ----
+    // See falcon/gfx/post_process.hpp and falcon/gfx/post_process_config.hpp. All off by default so
+    // nothing changes for a player who does not ask for them. Rendered by Falcon's own OpenGL
+    // passes (not NVIDIA's DLSS SDK); DLSS 5 is an experimental approximation that implies upscaling
+    // and frame generation (resolvePostProcessSettings).
+    UpscalingMode upscalingMode = UpscalingMode::Off;  // "Upscaling": Off, Quality (77%), Balanced (67%), Performance (58%), Ultra Performance (50%)
+    int upscalingSharpness = 50;          // 0..100 RCAS-style sharpening applied after upscaling
+    bool frameGeneration = false;         // "Frame Generation": generated in-between frames
+    float frameGenerationMultiplier = 2.0f;  // "Frame Generation Multiplier": presented frames per rendered frame, 1.5..12.0 (2.0 = one generated frame)
+    bool dlss5Experimental = false;       // "DLSS 5 (Experimental)": temporal accumulation + jitter-aware upscaling + frame generation
 
     // ---- video: quality and performance (the 17 options a graphics preset sets, then the preset) ----
     GraphicsPreset graphicsPreset = GraphicsPreset::Fancy;

@@ -75,6 +75,9 @@ public:
     void setFullscreen(bool fullscreen);
     // Waits for the display's refresh before showing a frame (background windows never wait).
     void setVsync(bool vsync);
+    // The refresh rate in Hz of the display the window is on (its fullscreen monitor, otherwise the
+    // primary monitor); 0 when no monitor/video mode is available.
+    [[nodiscard]] int refreshRate() const;
     // The primary monitor's video modes, e.g. "1920x1080@144 (24bit)"; empty without a monitor.
     [[nodiscard]] std::vector<std::string> videoModes() const;
     [[nodiscard]] bool shiftDown() const;

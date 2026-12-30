@@ -97,6 +97,11 @@ void GameOptions::save(OptionsFile& f) const {
     f.set("fullscreenMode", exclusiveFullscreenMode);
     f.set("gamma", gamma);
     f.set("graphicsBackend", std::string(graphicsApiId(graphicsApi)));
+    f.set("upscalingMode", static_cast<int>(upscalingMode));
+    f.set("upscalingSharpness", upscalingSharpness);
+    f.set("frameGeneration", frameGeneration);
+    f.set("frameGenerationMultiplier", frameGenerationMultiplier);
+    f.set("dlss5Experimental", dlss5Experimental);
     f.set("graphicsPreset", static_cast<int>(graphicsPreset));
     f.set("biomeBlendRadius", biomeBlendRadius);
     f.set("renderDistance", renderDistance);
@@ -238,6 +243,11 @@ void GameOptions::load(const OptionsFile& f) {
         const int number = f.getInt("graphicsApi", 0);
         graphicsApi = number == 2 ? GraphicsApi::Vulkan : number == 1 ? GraphicsApi::OpenGL : GraphicsApi::OpenGL;  // (0 was "Default", which is OpenGL)
     }
+    upscalingMode = readEnum(f, "upscalingMode", upscalingMode, kUpscalingModeCount);
+    upscalingSharpness = std::clamp(f.getInt("upscalingSharpness", upscalingSharpness), 0, 100);
+    frameGeneration = f.getBool("frameGeneration", frameGeneration);
+    frameGenerationMultiplier = clampFrameGenerationMultiplier(static_cast<float>(f.getDouble("frameGenerationMultiplier", frameGenerationMultiplier)));
+    dlss5Experimental = f.getBool("dlss5Experimental", dlss5Experimental);
     graphicsPreset = readEnum(f, "graphicsPreset", graphicsPreset, 4);
     biomeBlendRadius = std::clamp(f.getInt("biomeBlendRadius", biomeBlendRadius), 0, 7);
     renderDistance = std::clamp(f.getInt("renderDistance", renderDistance), 2, 32);

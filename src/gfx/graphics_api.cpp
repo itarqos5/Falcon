@@ -21,7 +21,7 @@ struct ApiRow {
 // The one table. The order is the order the Graphics API setting cycles through.
 constexpr ApiRow kApis[] = {
     {GraphicsApi::OpenGL, "opengl", "options.graphicsApi.opengl", "Prefer OpenGL", "OpenGL 3.3 core or newer", false,
-     "\n\nThe default, and the only renderer that runs shader packs (their GLSL is compiled while the game runs)."},
+     "\n\nThe default renderer. Runs shader packs (their GLSL is compiled while the game runs); Vulkan does too."},
     {GraphicsApi::OpenGL31, "opengl31", "options.graphicsApi.opengl31", "Prefer OpenGL 3.1", "OpenGL 3.1 core", false,
      "\n\nFor very old drivers that stop at OpenGL 3.1: no multi-draw (sections are drawn one by one), so slower than OpenGL on a modern driver."},
     {GraphicsApi::Vulkan, "vulkan", "options.graphicsApi.vulkan", "Prefer Vulkan (Experimental)", "Vulkan 1.3", false,

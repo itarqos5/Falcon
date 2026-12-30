@@ -78,6 +78,9 @@ int main() {
     test_player_physics();
     test_block_registry();
     test_light();
+    test_post_process_pipeline_helpers();
+    test_post_process_reprojection();
+    test_post_process_options();
     test_raycast();
     test_carried_light();
     test_camera_and_frustum();

@@ -140,6 +140,14 @@ public:
     // What a shader pack's uniforms are given for a frame: the camera it is drawn with, the far
     // plane of the world, and the time of day.
     [[nodiscard]] IrisFrame irisFrame(int framebufferWidth, int framebufferHeight, float seconds, int frameCounter) const;
+    // Sub-pixel projection jitter in NDC (DLSS 5 experimental): camera() copies it into
+    // Camera::jitterX/Y so the native world renderer shifts its projection; zero restores normal drawing.
+    void setProjectionJitter(float ndcX, float ndcY);
+    // Frame generation accounting: generated frames presented by the caller after this loop's real
+    // frame are counted in presentedFps() (the presented frame rate), while fps() stays the real
+    // game-loop rate.
+    void noteGeneratedFrames(int count);
+    [[nodiscard]] double presentedFps() const { return presentedFps_; }
     // The crosshair, hotbar, the survival bars (hearts, food, experience) and the (F3) debug screen.
     void renderHud(GuiGraphics& graphics, int guiWidth, int guiHeight, bool chatFocused = false);
     // The game's "Loading terrain..." screen (LevelLoadingScreen), drawn instead of the HUD until ready(): the blurred panorama,
@@ -1831,6 +1839,12 @@ private:
     double cpuMillis_ = 0.0;
     double fpsAccumulated_ = 0.0;
     int fpsFrames_ = 0;
+    double presentedFps_ = 0.0;
+    double generatedFps_ = 0.0;
+    int presentedFrames_ = 0;   // real + generated frames in the current fps window
+    int pendingGeneratedFrames_ = 0;  // generated frames the caller presented during the last loop
+    float projectionJitterX_ = 0.0f;
+    float projectionJitterY_ = 0.0f;
     FrameStats frameStats_;
     bool pinnedPose_ = false;  // teleported: the camera stays where it was put
     bool trimPending_ = false;  // a burst of loading happened: give the memory it used back once things are quiet

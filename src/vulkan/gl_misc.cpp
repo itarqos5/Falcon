@@ -1,6 +1,7 @@
 #include "gl_state.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -10,6 +11,20 @@ namespace {
 constexpr GLenum kAlreadySignaled = 0x911A;
 constexpr GLenum kTimeoutExpired = 0x911B;
 constexpr GLenum kConditionSatisfied = 0x911C;
+
+bool isFloatColorFormat(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_R16_SFLOAT:
+        case VK_FORMAT_R16G16_SFLOAT:
+        case VK_FORMAT_R16G16B16A16_SFLOAT:
+        case VK_FORMAT_R32_SFLOAT:
+        case VK_FORMAT_R32G32_SFLOAT:
+        case VK_FORMAT_R32G32B32A32_SFLOAT:
+            return true;
+        default:
+            return false;
+    }
+}
 }  // namespace
 
 GlState& gls() {
@@ -61,39 +76,85 @@ GLenum GetError() { return 0; }
 
 // The picture of the target in the order OpenGL gives it (the first row is the bottom), which is the order the targets are stored in.
 void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
-    if (pixels == nullptr || width <= 0 || height <= 0 || format != gl::RGBA || type != gl::UNSIGNED_BYTE) return;
+    const bool floatOut = type == gl::FLOAT;
+    const bool byteOut = type == gl::UNSIGNED_BYTE;
+    if (pixels == nullptr || width <= 0 || height <= 0 || format != gl::RGBA || (!floatOut && !byteOut)) return;
     GlState& s = gls();
     prepareFrame();
     Target t;
-    if (!currentTarget(t)) return;
+    if (!targetOf(s.readFramebuffer, t)) return;
+    // The first active color output is what ReadPixels reads (GL_COLOR_ATTACHMENT0, or the draw buffer that is on).
+    int slot = -1;
+    for (int i = 0; i < t.colorCount && i < kMaxDrawBuffers; ++i) {
+        if (t.color[i].image != VK_NULL_HANDLE) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) return;
+    TargetAttachment& a = t.color[slot];
     // What was asked to be cleared, and a target nothing was drawn on, are made real first.
     if (!s.rendering || !s.renderTarget.same(t)) {
         if (s.rendering) endRendering();
-        if (t.clear->color || t.clear->depth || !*t.colorValid) {
+        bool pending = false;
+        if (a.valid != nullptr && !*a.valid) pending = true;
+        if (a.clear != nullptr && a.clear->color) pending = true;
+        if (pending) {
             if (!beginRendering()) return;
         }
     }
     endRendering();
     flushTransfers();
     VkCommandBuffer cb = cmd();
-    transitionImage(cb, t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, *t.colorLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    *t.colorLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    const VkImageLayout oldLayout = *a.layout;
+    transitionImage(cb, a.image, VK_IMAGE_ASPECT_COLOR_BIT, oldLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    *a.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
-    const std::uint32_t w = static_cast<std::uint32_t>(std::min<GLsizei>(width, static_cast<GLsizei>(t.width) - x));
-    const std::uint32_t h = static_cast<std::uint32_t>(std::min<GLsizei>(height, static_cast<GLsizei>(t.height) - y));
+    const GLint copyX = std::max<GLint>(x, 0);
+    const GLint copyY = std::max<GLint>(y, 0);
+    const GLint copyRight = std::min<GLint>(x + width, static_cast<GLint>(t.width));
+    const GLint copyTop = std::min<GLint>(y + height, static_cast<GLint>(t.height));
+    const std::uint32_t w = static_cast<std::uint32_t>(std::max<GLint>(copyRight - copyX, 0));
+    const std::uint32_t h = static_cast<std::uint32_t>(std::max<GLint>(copyTop - copyY, 0));
+    if (w == 0 || h == 0) return;
+    const VkFormat srcFormat = a.format;
+    const std::uint32_t srcBpp = std::max<std::uint32_t>(textureFormatBytes(srcFormat), 1);
     DeviceBuffer readback;
-    if (!createBuffer(static_cast<VkDeviceSize>(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, readback)) throw std::runtime_error("Vulkan: no memory to read the picture back");
+    if (!createBuffer(static_cast<VkDeviceSize>(w) * h * srcBpp, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, readback)) throw std::runtime_error("Vulkan: no memory to read the picture back");
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageOffset = {x, y, 0};
+    region.imageOffset = {copyX, copyY, 0};
     region.imageExtent = {w, h, 1};
-    api::vkCmdCopyImageToBuffer(cb, t.colorImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
+    api::vkCmdCopyImageToBuffer(cb, a.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
     flushAndWait();
 
-    const std::size_t rowBytes = static_cast<std::size_t>(w) * 4;
-    const std::size_t stride = (static_cast<std::size_t>(width) * 4 + static_cast<std::size_t>(s.packAlignment) - 1) / static_cast<std::size_t>(s.packAlignment) * static_cast<std::size_t>(s.packAlignment);
+    const std::size_t outBpp = floatOut ? 16 : 4;
+    const std::size_t rowBytes = static_cast<std::size_t>(w) * outBpp;
+    const std::size_t alignment = static_cast<std::size_t>(std::max(s.packAlignment, 1));
+    const std::size_t stride = (static_cast<std::size_t>(width) * outBpp + alignment - 1) / alignment * alignment;
     auto* out = static_cast<unsigned char*>(pixels);
-    for (std::uint32_t row = 0; row < h; ++row) std::memcpy(out + row * stride, static_cast<const unsigned char*>(readback.memory.mapped) + row * rowBytes, rowBytes);
+    const auto* raw = static_cast<const unsigned char*>(readback.memory.mapped);
+    for (std::uint32_t row = 0; row < h; ++row) {
+        unsigned char* dstRow = out + static_cast<std::size_t>(copyY - y + static_cast<GLint>(row)) * stride + static_cast<std::size_t>(copyX - x) * outBpp;
+        const unsigned char* srcRow = raw + static_cast<std::size_t>(row) * static_cast<std::size_t>(w) * srcBpp;
+        for (std::uint32_t col = 0; col < w; ++col) {
+            float rgba[4];
+            decodeTexturePixel(srcFormat, srcRow + static_cast<std::size_t>(col) * srcBpp, rgba);
+            if (floatOut) {
+                // OpenGL's default GL_CLAMP_READ_COLOR is GL_FIXED_ONLY: a fixed-point (normalized) colour buffer reads back clamped to 0..1, while a floating-point one is not.
+                if (!isFloatColorFormat(srcFormat)) {
+                    for (float& value : rgba) value = std::clamp(std::isfinite(value) ? value : 0.0f, 0.0f, 1.0f);
+                }
+                std::memcpy(dstRow + static_cast<std::size_t>(col) * outBpp, rgba, sizeof rgba);
+            } else {
+                for (int c = 0; c < 4; ++c) {
+                    const float v = std::clamp(std::isfinite(rgba[c]) ? rgba[c] : 0.0f, 0.0f, 1.0f);
+                    dstRow[static_cast<std::size_t>(col) * outBpp + static_cast<std::size_t>(c)] = static_cast<unsigned char>(std::lround(v * 255.0f));
+                }
+            }
+        }
+    }
+    (void)rowBytes;
     destroyBuffer(readback);
 }
 
@@ -236,11 +297,21 @@ void ShadingRateSampleOrderCustomNV(GLenum order, GLuint count, const GLuint* lo
 }
 
 void DrawBuffers(GLsizei n, const GLenum* bufs) {
-    // In Vulkan, draw buffers are specified in the pipeline's color attachment configuration.
-    // This is a no-op in the emulation layer since the framebuffer configuration
-    // handles the draw buffer setup when the framebuffer is created.
-    (void)n;
-    (void)bufs;
+    GlState& s = gls();
+    if (s.framebuffer != 0 && (s.framebuffer >= s.framebuffers.size() || !s.framebuffers[s.framebuffer].exists)) return;
+    GlFramebuffer& fb = s.framebuffers[s.framebuffer];
+    const int count = std::clamp<int>(n, 0, kMaxDrawBuffers);
+    constexpr GLenum kBack = 0x0405;
+    for (int i = 0; i < kMaxDrawBuffers; ++i) {
+        GLenum entry = 0;
+        if (i < count && bufs != nullptr) {
+            const GLenum b = bufs[i];
+            if (b == 0 || b == kBack || (b >= gl::COLOR_ATTACHMENT0 && b < gl::COLOR_ATTACHMENT0 + kMaxDrawBuffers)) entry = b;
+        }
+        fb.drawBuffers[i] = entry;
+    }
+    fb.drawBufferCount = count;
+    if (count == 0) fb.drawBuffers[0] = 0;
 }
 
 }  // namespace glemu

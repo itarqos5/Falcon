@@ -172,6 +172,8 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
         }
         if (Mob* made = spawn(id, gx + 0.5, gy, gz + 0.5); made != nullptr) {
             ++placed;
+            // Villager.finalizeSpawn: the biome a villager comes into gives it its clothes (VillagerType.byBiome); the same for a zombie villager.
+            if (id == "villager" || id == "zombie_villager") made->variant = villagerTypeOfBiome(biome);
             // Zombie.finalizeSpawn and AbstractPiglin's: one in twenty is a baby, and stays one.
             if ((id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager" || id == "zombified_piglin" || id == "piglin") && randomInt(20) == 0) {
                 made->equipment = {};

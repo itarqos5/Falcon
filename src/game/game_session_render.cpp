@@ -138,6 +138,10 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.baby = m.baby();
         pose.scale = m.renderScale();
         pose.variant = m.variant;
+        if (m.trader) {  // (the clothes of the biome and the profession's layers: VillagerProfessionLayer)
+            pose.profession = m.trader->profession;
+            pose.professionLevel = m.trader->level;
+        }
         pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
         pose.sheared = m.sheared;
         pose.saddled = m.mount.saddled;
@@ -239,7 +243,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         const float aspect = framebufferWidth > 0 && framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : lastAspect_;
         const float farPlane = renderer_.sharedFarPlane(renderer_.drawRadius(renderDistance()), cam.y);
         const float nearPlane = cam.y > 256.0 ? std::clamp(farPlane / 4096.0f, 0.05f, 0.25f) : 0.05f;
-        const Matrix4f frameViewProj = falcon::perspective(cam.fov, aspect, nearPlane, farPlane) * cameraView(cam);
+        const Matrix4f frameViewProj = falcon::cameraProjection(cam, aspect, nearPlane, farPlane) * cameraView(cam);
         const std::array<double, 3> frameCamPos = {cam.x, cam.y, cam.z};
         beginEntityCull(frameViewProj, frameCamPos);
         particles_.beginFrame(frameViewProj, frameCamPos, static_cast<float>(partialTick_));
@@ -527,7 +531,13 @@ std::vector<std::string> GameSession::debugLines() const {
     const auto eye = player_.eye();
     std::vector<std::string> lines;
     lines.push_back(format("Falcon " FALCON_VERSION_STRING " (Minecraft 26.4) - %s", info_.name.c_str()));
-    lines.push_back(format("%.0f fps (%.1f ms)  cpu %.1f  gpu %.1f", fps_, frameMillis_, cpuMillis_, renderer_.gpuMillis()));
+    if (generatedFps_ > 0.5) {
+        const double presentedMillis = 1000.0 / std::max(presentedFps_, 1.0);
+        lines.push_back(format("%.0f fps (%.1f ms)  game %.0f fps (%.1f ms real + %.0f generated)  cpu %.1f  gpu %.1f", presentedFps_, presentedMillis, fps_, frameMillis_,
+                               generatedFps_, cpuMillis_, renderer_.gpuMillis()));
+    } else {
+        lines.push_back(format("%.0f fps (%.1f ms)  cpu %.1f  gpu %.1f", fps_, frameMillis_, cpuMillis_, renderer_.gpuMillis()));
+    }
     lines.push_back("");
     const int bx = static_cast<int>(std::floor(player_.x));
     const int by = static_cast<int>(std::floor(player_.y));

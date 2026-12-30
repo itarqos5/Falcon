@@ -16,6 +16,7 @@
 #include "falcon/net/skin_fetcher.hpp"
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/net/protocol_data.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -696,6 +697,85 @@ void test_item_components() {
         bool known = true;
         const ItemStack s = readItemStack(r, ids, known);
         CHECK(known && s.tintColor == 0x112233 && r.varint() == 99);
+    }
+    {  // a potion from a server: its registry number gives it its type, effects and liquid colour (there is no custom colour)
+        ComponentIds potionIds;
+        potionIds.kinds[12] = ComponentKind::PotionContents;
+        potionIds.potionNames[5] = "healing";
+        potionIds.effectNames[3] = "speed";
+        Writer w;
+        w.varint(1); w.varint(8);
+        w.varint(1); w.varint(0);
+        w.varint(12);
+        w.boolean(true); w.varint(5);  // the potion
+        w.boolean(false);              // no colour of its own
+        w.varint(0);                   // no custom effects
+        w.boolean(false);              // no name
+        w.varint(99);
+        Reader r(w.data);
+        bool known = true;
+        const ItemStack s = readItemStack(r, potionIds, known);
+        const PotionType* healing = potionType("healing");
+        CHECK(known && r.varint() == 99);
+        CHECK(healing != nullptr && s.potion.type == "healing" && s.potion.color == healing->color && s.tintColor == healing->color);
+        CHECK(s.potion.effects.size() == 1 && s.potion.effects[0].id == "instant_health" && s.potion.effects[0].duration == 1);
+    }
+    {  // custom effects are added to the potion's and their colours are averaged for the liquid's (no custom colour)
+        ComponentIds potionIds;
+        potionIds.kinds[12] = ComponentKind::PotionContents;
+        potionIds.potionNames[5] = "healing";
+        potionIds.effectNames[3] = "speed";
+        potionIds.effectNames[1] = "strength";
+        Writer w;
+        w.varint(1); w.varint(8);
+        w.varint(1); w.varint(0);
+        w.varint(12);
+        w.boolean(true); w.varint(5);
+        w.boolean(false);
+        w.varint(2);
+        // speed II for 200 ticks, shown; strength I for 100 ticks, not shown on the icon, with a hidden effect (ignored)
+        w.varint(3); w.varint(1); w.varint(200); w.boolean(true); w.boolean(true); w.boolean(true); w.boolean(false);
+        w.varint(1); w.varint(0); w.varint(100); w.boolean(false); w.boolean(true); w.boolean(false); w.boolean(true);
+        w.varint(7); w.varint(0); w.varint(20); w.boolean(false); w.boolean(false); w.boolean(true); w.boolean(false);
+        w.boolean(false);
+        w.varint(99);
+        Reader r(w.data);
+        bool known = true;
+        const ItemStack s = readItemStack(r, potionIds, known);
+        CHECK(known && r.varint() == 99);
+        const int speed = mobEffectColor("speed"), strength = mobEffectColor("strength");
+        const int expected = ((((speed >> 16) & 0xFF) + ((strength >> 16) & 0xFF)) / 2 << 16) |
+                             ((((speed >> 8) & 0xFF) + ((strength >> 8) & 0xFF)) / 2 << 8) |
+                             (((speed & 0xFF) + (strength & 0xFF)) / 2);
+        CHECK(s.potion.type == "healing" && s.potion.effects.size() == 3 && s.potion.color == expected && s.tintColor == expected);
+        if (s.potion.effects.size() == 3) {
+            CHECK(s.potion.effects[0].id == "instant_health");
+            CHECK(s.potion.effects[1].id == "speed" && s.potion.effects[1].amplifier == 1 && s.potion.effects[1].duration == 200 &&
+                  s.potion.effects[1].showIcon);
+            CHECK(s.potion.effects[2].id == "strength" && s.potion.effects[2].amplifier == 0 && s.potion.effects[2].duration == 100 &&
+                  !s.potion.effects[2].showIcon);
+        }
+    }
+    {  // a custom colour wins over both the potion's and its effects' colours
+        ComponentIds potionIds;
+        potionIds.kinds[12] = ComponentKind::PotionContents;
+        potionIds.potionNames[5] = "healing";
+        potionIds.effectNames[3] = "speed";
+        Writer w;
+        w.varint(1); w.varint(8);
+        w.varint(1); w.varint(0);
+        w.varint(12);
+        w.boolean(true); w.varint(5);
+        w.boolean(true); w.i32(0x112233);
+        w.varint(1);
+        w.varint(3); w.varint(0); w.varint(600); w.boolean(false); w.boolean(true); w.boolean(true); w.boolean(false);
+        w.boolean(false);
+        w.varint(99);
+        Reader r(w.data);
+        bool known = true;
+        const ItemStack s = readItemStack(r, potionIds, known);
+        CHECK(known && r.varint() == 99);
+        CHECK(s.tintColor == 0x112233 && s.potion.color == 0x112233 && s.potion.type == "healing" && s.potion.effects.size() == 2);
     }
     {  // items inside an item (a bundle's), a head with a profile, attribute modifiers, custom model data, a tool and an equippable piece
         Writer w;

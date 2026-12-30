@@ -63,13 +63,13 @@ struct ScreenServices {
     std::shared_ptr<jvm::ModHost> mods;
     // The shader packs of <game folder>/shaderpacks, and what to do when the chosen one changes: compile it and draw the world through it.
     ShaderPacks* shaders = nullptr;
-    // The renderer really in use: shader packs compile GLSL at run time, so they need the OpenGL one.
+    // The renderer really in use (shader packs compile GLSL at run time: OpenGL and Vulkan do, see gfxCaps().shaderPacks).
     GraphicsApi graphicsApi = GraphicsApi::OpenGL;
     std::function<void()> shadersChanged;
     // Why the chosen pack could not be compiled (empty when it runs, or when none is chosen).
     std::function<std::string()> shaderError;
     // Whether the chosen pack is actually drawing the world now (false when none is chosen, when it failed,
-    // or when the renderer cannot run packs at all, as on Vulkan).
+    // or when the renderer cannot run packs at all).
     std::function<bool()> shaderActive;
     // The on-screen controls, where there is a touch screen (null on a computer): Options then has HUD Settings.
     class TouchControls* touch = nullptr;

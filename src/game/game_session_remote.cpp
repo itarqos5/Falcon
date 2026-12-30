@@ -207,6 +207,27 @@ std::unordered_map<int, net::ParticleData> particleKinds(const std::filesystem::
     return kinds;
 }
 
+// A registry's names (without their namespace) by protocol number, from registries.json.
+std::unordered_map<int, std::string> registryNamesByNumber(const std::filesystem::path& dataRoot, const char* registryKey) {
+    std::unordered_map<int, std::string> names;
+    std::ifstream in(dataRoot / "registries.json", std::ios::binary);
+    if (!in) return names;
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (!doc.is_object()) return names;
+    const auto registry = doc.find(registryKey);
+    if (registry == doc.end()) return names;
+    const auto entries = registry->find("entries");
+    if (entries == registry->end()) return names;
+    for (auto it = entries->begin(); it != entries->end(); ++it) {
+        const int id = it.value().value("protocol_id", -1);
+        if (id < 0) continue;
+        std::string name = it.key();
+        if (name.compare(0, 10, "minecraft:") == 0) name.erase(0, 10);
+        names[id] = std::move(name);
+    }
+    return names;
+}
+
 // The numbers of the item components that can be read (the game's data component type registry).
 net::ComponentIds componentIds(const std::filesystem::path& dataRoot) {
     net::ComponentIds ids;
@@ -239,6 +260,10 @@ net::ComponentIds componentIds(const std::filesystem::path& dataRoot) {
         const net::ComponentKind kind = net::componentKindOf(name);
         if (number >= 0 && kind != net::ComponentKind::Unknown) ids.kinds[number] = kind;
     }
+    // A potion_contents component names its potion and custom effects by registry number: their names give the liquid's
+    // colour and what the bottle applies.
+    ids.potionNames = registryNamesByNumber(dataRoot, "minecraft:potion");
+    ids.effectNames = registryNamesByNumber(dataRoot, "minecraft:mob_effect");
     return ids;
 }
 

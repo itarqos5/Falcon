@@ -15,7 +15,10 @@
 #include "falcon/gfx/gfx_backend.hpp"
 #include "falcon/gfx/gui_renderer.hpp"
 #include "falcon/gfx/panorama_renderer.hpp"
+#include "falcon/gfx/post_process.hpp"
 #include "falcon/gfx/shader_pipeline.hpp"
+#include "falcon/render/camera.hpp"
+#include "falcon/render/world_renderer.hpp"
 #include "falcon/packs/mod_packs.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/shaderpacks/iris_programs.hpp"
@@ -723,6 +726,12 @@ int Client::run() {
     falcon::log::line("shader packs: %zu available\n", shaderPacks.packs().size());
     // The world's picture through the chosen pack: compiled once, then one pass per frame.
     ShaderPipeline shaderPipeline;
+    // Upscaling, frame generation and the experimental DLSS 5 approximation (falcon/gfx/post_process.hpp).
+    // Off unless the video options ask for it; a failed shader/target just leaves the direct path.
+    PostProcessPipeline postProcess;
+    falcon::Matrix4f postPrevViewProj{};
+    bool postHasPrevViewProj = false;
+    int postJitterIndex = 1;  // Halton(2,3) sub-pixel jitter step for the DLSS 5 native path (1-based, wraps every 64 frames)
     const auto applyShaderPack = [&] {
         const std::string& id = gameOptions.shaderPack;
         // (until a pack that names its own block ids is loaded: every block is 0)
@@ -731,11 +740,11 @@ int Client::run() {
             shaderPipeline.clear();
             return;
         }
-        // The Vulkan renderer takes only its own ahead-of-time shaders (see src/vulkan/shader_registry.hpp):
-        // a pack's GLSL cannot be compiled for it, so none is applied there (the Shaders page says so).
+        // Shader packs are GLSL compiled while the game runs: OpenGL and Vulkan can do that, the other
+        // backends only run their own compiled shaders (the Shaders page says so).
         if (!gfxCaps().shaderPacks) {
             shaderPipeline.clear();
-            falcon::log::line("shaders: '%s' needs the OpenGL 3.3 renderer; this graphics API cannot run it\n", id.c_str());
+            falcon::log::line("shaders: '%s' needs a renderer that compiles GLSL at run time; this graphics API cannot run it\n", id.c_str());
             return;
         }
         const ShaderPackInfo* pack = shaderPacks.find(id);
@@ -1106,6 +1115,15 @@ int Client::run() {
     bool audioReported = false;     // the output device opens in the background: say when it is ready
     bool memSteady = false;
     FrameQueue frameQueue;          // keeps an uncapped window from queueing frames far ahead of the graphics card
+    // FALCON_POSTFX_TRACE: once a second, log how many main-loop frames produced a generated frame and how many swaps were presented (visible-window frame-generation check).
+    const bool postfxTrace = std::getenv("FALCON_POSTFX_TRACE") != nullptr;
+    double postfxTraceLastMillis = -1.0e9;
+    std::uint64_t postfxTraceFrames = 0, postfxTraceGenerated = 0, postfxTraceSwaps = 0;
+    // Frame-generation presentation pacing (vsync off): each generated frame and the real frame
+    // that follows are spaced one display interval apart so the compositor samples them in order
+    // instead of catching a random frame of a back-to-back swap burst (temporal wobble).
+    bool havePacedSwap = false;
+    Clock::time_point lastPacedSwap{};
 
     bool lastFocused = window.focused();
     // The scripted keys: a tap (--key CODE@SECONDS) is let go of one frame after it is pressed, so that the tick of the frame it lands in
@@ -1773,60 +1791,190 @@ int Client::run() {
             }
             pendingEdits.clear();
         }
+        // Upscaling / frame generation / experimental DLSS 5 (falcon/gfx/post_process.hpp): the
+        // options decide whether this frame renders the world at the internal size below the window
+        // and upscales it, and whether generated in-between frames are shown.
+        const PostProcessSettings postSettings = resolvePostProcessSettings(
+            gameOptions.upscalingMode, gameOptions.upscalingSharpness, gameOptions.frameGeneration, gameOptions.dlss5Experimental,
+            gameOptions.frameGenerationMultiplier);
         // A shader pack draws the world into an off-screen picture (colour and depth) and puts that
         // picture on the window through its one full-screen pass; the HUD, the menus and every other
         // screen are drawn afterwards and are not touched by it (as with Iris).
         const bool shaderFrame = session != nullptr && shaderPipeline.active();
+        // beginFrame() runs for packs too: it sizes the upscaler and advances the post-process
+        // history; a pack's picture is fed to the upscaler through finishSceneToTexture().
+        const bool postfxFrame = session != nullptr && postProcess.beginFrame(fbW, fbH, postSettings);
+        if (session == nullptr) postProcess.discardHistory();  // (no stale world frames across a return to the menus)
+        // With post-processing on, the world (and a pack's passes) are drawn at the internal size;
+        // postfx upscales the result to the full output size.
+        const int worldW = postfxFrame ? postProcess.internalWidth() : fbW;
+        const int worldH = postfxFrame ? postProcess.internalHeight() : fbH;
+        // Sub-pixel jitter for the experimental DLSS 5 path: on the native (non-shader-pack)
+        // world path the camera projection is offset by a Halton(2,3) sequence in output pixels
+        // (+/-0.5 px), and the same offset is handed to the temporal upscale so history re-aligns.
+        // Shader packs draw through their own pipeline (irisFrame stays unjittered), so packs and
+        // every non-DLSS-5 frame keep the projection at zero.
+        if (session != nullptr) {
+            if (postfxFrame && !shaderFrame && postSettings.dlss5 && postSettings.jitterAware) {
+                float jitterPxX = 0.0f;
+                float jitterPxY = 0.0f;
+                haltonJitterPixels(postJitterIndex, jitterPxX, jitterPxY);
+                postJitterIndex = postJitterIndex % 64 + 1;
+                session->setProjectionJitter(outputPixelJitterToNdc(jitterPxX, fbW), outputPixelJitterToNdc(jitterPxY, fbH));
+                postProcess.setJitter(jitterPxX, jitterPxY);
+            } else {
+                postJitterIndex = 1;
+                session->setProjectionJitter(0.0f, 0.0f);
+                postProcess.setJitter(0.0f, 0.0f);
+            }
+        }
         if (shaderFrame) {
             // What the pack's uniforms are given: the camera it is drawn with, and the time of the world.
             if (session != nullptr) session->setIrisPipeline(shaderPipeline.active() && shaderPipeline.isIris() ? shaderPipeline.iris() : nullptr);
             if (shaderPipeline.isIris()) {
-                shaderPipeline.setIrisFrame(session->irisFrame(fbW, fbH, static_cast<float>(millis / 1000.0), static_cast<int>(irisFrames++ % 720720)));  // (Iris: one more each frame drawn, wrapping at 720720; a pack's TAA steps its jitter by it)
+                shaderPipeline.setIrisFrame(session->irisFrame(worldW, worldH, static_cast<float>(millis / 1000.0), static_cast<int>(irisFrames++ % 720720)));  // (Iris: one more each frame drawn, wrapping at 720720; a pack's TAA steps its jitter by it)
             }
-            shaderPipeline.beginScene(fbW, fbH);
+            shaderPipeline.beginScene(worldW, worldH);
         }
-        gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        if (recordFbo != 0) {
-            // --record: the frame is drawn into its own picture, not the window. The viewport is set here and not only
-            // after the GUI: the last frame put the window's viewport back for its swap, and the world would then be
-            // drawn into that window-sized box of the larger picture (a 1080x1920 frame came out with its top 45% black).
-            gl::BindFramebuffer(gl::FRAMEBUFFER, recordFbo);
-            gl::Viewport(0, 0, fbW, fbH);
-        }
-        gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
-        if (session != nullptr) session->renderWorld(fbW, fbH);
-        if (shaderFrame) shaderPipeline.finishScene(fbW, fbH, static_cast<float>(millis / 1000.0));
-        if (recordFbo != 0) {  // (a pack's finishScene puts its picture on the window: the HUD of the frame has to land in the same picture as the world)
-            gl::BindFramebuffer(gl::FRAMEBUFFER, recordFbo);
-            gl::Viewport(0, 0, fbW, fbH);
+        if (postfxFrame) {
+            // Camera delta for reprojecting the previous frame (temporal upscale and frame generation):
+            // the same view and projection the world is drawn with. irisFrame() is the public way to the
+            // session's camera matrices (rotation/bobbing and field of view; the world is drawn relative
+            // to the camera, so position does not enter it).
+            const IrisFrame postCamera = session->irisFrame(worldW, worldH, static_cast<float>(millis / 1000.0), 0);
+            const Matrix4f postViewProj = postCamera.projection * postCamera.view;
+            postProcess.setDepthProjection(postCamera.projection.m[10], postCamera.projection.m[14]);
+            if (postHasPrevViewProj) {
+                postProcess.setCameraMatrices(postPrevViewProj.m.data(), postViewProj.m.data());
+            } else {
+                postProcess.clearCameraMatrices();
+            }
+            postPrevViewProj = postViewProj;
+            postHasPrevViewProj = true;
+
+            const gl::GLuint postTarget = recordFbo != 0 ? recordFbo : 0;
+            if (shaderFrame) {
+                // The pack draws its world into its own targets at the internal size; then its
+                // final picture (at that size) goes through the same upscale/sharpen/frame-gen
+                // pass as an unmodded scene.
+                session->renderWorld(worldW, worldH);
+                const float postSeconds = static_cast<float>(millis / 1000.0);
+                const gl::GLuint packTexture = shaderPipeline.finishSceneToTexture(worldW, worldH, postSeconds);
+                if (packTexture != 0) {
+                    postProcess.upscaleSourceToOutput(packTexture, worldW, worldH, postTarget);
+                } else {  // (the pack could not hand over an off-screen picture: present it as before, skip the upscale this frame)
+                    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+                    gl::Viewport(0, 0, fbW, fbH);
+                    shaderPipeline.finishScene(fbW, fbH, postSeconds);
+                    if (postTarget != 0) {
+                        gl::BindFramebuffer(gl::FRAMEBUFFER, postTarget);
+                        gl::Viewport(0, 0, fbW, fbH);
+                    }
+                }
+            } else {
+                postProcess.bindSceneTarget();
+                gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+                gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+                session->renderWorld(worldW, worldH);
+                postProcess.resolveWorldToOutput(postTarget);
+            }
+        } else {
+            postHasPrevViewProj = false;
+            gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            if (recordFbo != 0) {
+                // --record: the frame is drawn into its own picture, not the window. The viewport is set here and not only
+                // after the GUI: the last frame put the window's viewport back for its swap, and the world would then be
+                // drawn into that window-sized box of the larger picture (a 1080x1920 frame came out with its top 45% black).
+                gl::BindFramebuffer(gl::FRAMEBUFFER, recordFbo);
+                gl::Viewport(0, 0, fbW, fbH);
+            }
+            gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+            if (session != nullptr) session->renderWorld(fbW, fbH);
+            if (shaderFrame) shaderPipeline.finishScene(fbW, fbH, static_cast<float>(millis / 1000.0));
+            if (recordFbo != 0) {  // (a pack's finishScene puts its picture on the window: the HUD of the frame has to land in the same picture as the world)
+                gl::BindFramebuffer(gl::FRAMEBUFFER, recordFbo);
+                gl::Viewport(0, 0, fbW, fbH);
+            }
         }
         markPhase(kFrameDraw);
-        guiRenderer.begin(fbW, fbH, guiScale);
-        graphics.beginFrame(guiWidth, guiHeight, fbW, fbH);
-        if (gameOptions.vignette && hasVignette && session != nullptr) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
-            graphics.blit(textures.get("falcon:vignette"), 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, vignetteWidth, vignetteHeight, vignetteWidth, vignetteHeight);
-        }
-        screens.back()->render(graphics, static_cast<int>(std::floor(mouseX)),
-                               static_cast<int>(std::floor(mouseY)),
-                               FrameTime{millis, deltaTicks});
-        if (touch != nullptr) {
-            if (session != nullptr && dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr) {
-                touch->render(graphics);
-            } else if (dynamic_cast<TouchLayoutScreen*>(screens.back().get()) == nullptr && screens.back()->shouldCloseOnEsc()) {
-                TouchControls::renderClose(graphics);
-                TouchControls::renderKeyboardButton(graphics);
+        // The HUD, menus, vignette and overlays at native resolution, over whatever picture the world
+        // path left bound (the window, --record's picture, or postfx's output target).
+        const auto drawGui = [&] {
+            guiRenderer.begin(fbW, fbH, guiScale);
+            graphics.beginFrame(guiWidth, guiHeight, fbW, fbH);
+            if (gameOptions.vignette && hasVignette && session != nullptr) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
+                graphics.blit(textures.get("falcon:vignette"), 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, vignetteWidth, vignetteHeight, vignetteWidth, vignetteHeight);
+            }
+            screens.back()->render(graphics, static_cast<int>(std::floor(mouseX)),
+                                   static_cast<int>(std::floor(mouseY)),
+                                   FrameTime{millis, deltaTicks});
+            if (touch != nullptr) {
+                if (session != nullptr && dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr) {
+                    touch->render(graphics);
+                } else if (dynamic_cast<TouchLayoutScreen*>(screens.back().get()) == nullptr && screens.back()->shouldCloseOnEsc()) {
+                    TouchControls::renderClose(graphics);
+                    TouchControls::renderKeyboardButton(graphics);
+                }
+            }
+            nowPlayingToast.render(graphics, millis);  // toasts draw above every screen
+            // (the Highest FPS Test draws its own frame and label above, in its own path: this one never runs while it is on)
+            if (!overlayMessage.empty() && millis < overlayUntilMillis) {  // the screenshot message (a stand-in for the chat line)
+                const int w = graphics.textWidth(overlayMessage);
+                const double left = overlayUntilMillis - millis;
+                const std::uint32_t fade = left < 1000.0 ? static_cast<std::uint32_t>(left / 1000.0 * 255.0) : 255u;
+                graphics.fill(1, guiHeight - 49, 2 + w + 1, guiHeight - 38, (fade * 128u / 255u) << 24);
+                graphics.text(overlayMessage, 2.0f, static_cast<float>(guiHeight - 47), (fade << 24) | 0xFFFFFFu);
+            }
+            guiRenderer.end();
+        };
+        // Frame generation: show K generated world frames before the real one (K from the
+        // Frame Generation Multiplier: 0..11 per rendered frame, scheduled fractionally), with the
+        // same HUD drawn over each so the HUD and menus do not flicker. Window only, and never
+        // while recording, capturing, benchmarking or hidden (those must see only real frames).
+        // Then the real world frame is put back once before the real HUD and all screenshot/record
+        // paths below. With vsync off the swaps are paced to the display interval (each generated
+        // frame and the real frame gets its own refresh); with vsync on swapBuffers paces itself.
+        const bool frameGenPresent = postfxFrame && postSettings.frameGeneration && recordFbo == 0 && !recording && !options_.capturePath && !options_.benchmark && !window.background();
+        const auto swapPaced = [&]() {
+            if (frameGenPresent && !gameOptions.enableVsync) {
+                const double interval = frameGenerationPresentIntervalSeconds(window.refreshRate());
+                if (havePacedSwap) {
+                    const double elapsed = std::chrono::duration<double>(Clock::now() - lastPacedSwap).count();
+                    const double wait = frameGenerationPresentWaitSeconds(elapsed, interval);
+                    if (wait > 0.0) {
+                        const auto deadline = lastPacedSwap + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(interval));
+                        // Sleep most of the wait, then spin the last stretch: missing a vblank by
+                        // a hair would show the frame one refresh late and break the cadence.
+                        constexpr double kSpinSeconds = 0.0015;
+                        if (wait > kSpinSeconds) std::this_thread::sleep_for(std::chrono::duration<double>(wait - kSpinSeconds));
+                        while (Clock::now() < deadline) std::this_thread::yield();
+                    }
+                }
+                window.swapBuffers();
+                lastPacedSwap = Clock::now();
+                havePacedSwap = true;
+                return;
+            }
+            window.swapBuffers();
+            havePacedSwap = false;
+        };
+        if (frameGenPresent) {
+            const int generatedCount = postProcess.takeGeneratedFrameCount();
+            int generatedShown = 0;
+            for (int i = 0; i < generatedCount; ++i) {
+                if (!postProcess.renderGeneratedFrame(0, generatedFrameAlpha(i, generatedCount))) break;
+                ++generatedShown;
+                ++postfxTraceGenerated;
+                drawGui();
+                swapPaced();
+                ++postfxTraceSwaps;
+            }
+            if (generatedShown > 0) {
+                postProcess.presentCapturedFrame(0);  // put the real world frame back once
+                if (session != nullptr) session->noteGeneratedFrames(generatedShown);
             }
         }
-        nowPlayingToast.render(graphics, millis);  // toasts draw above every screen
-        // (the Highest FPS Test draws its own frame and label above, in its own path: this one never runs while it is on)
-        if (!overlayMessage.empty() && millis < overlayUntilMillis) {  // the screenshot message (a stand-in for the chat line)
-            const int w = graphics.textWidth(overlayMessage);
-            const double left = overlayUntilMillis - millis;
-            const std::uint32_t fade = left < 1000.0 ? static_cast<std::uint32_t>(left / 1000.0 * 255.0) : 255u;
-            graphics.fill(1, guiHeight - 49, 2 + w + 1, guiHeight - 38, (fade * 128u / 255u) << 24);
-            graphics.text(overlayMessage, 2.0f, static_cast<float>(guiHeight - 47), (fade << 24) | 0xFFFFFFu);
-        }
-        guiRenderer.end();
+        drawGui();
         markPhase(kFrameGui);
         if (recording) {  // --record: the frame is complete (world, HUD, menu) and not yet swapped, which is what ReadPixels reads
             char name[32] = {};
@@ -1909,7 +2057,21 @@ int Client::run() {
             window.show();
         }
 #endif
-        window.swapBuffers();
+        swapPaced();
+        ++postfxTraceSwaps;
+        ++postfxTraceFrames;
+        if (postfxTrace && millis - postfxTraceLastMillis >= 1000.0) {
+            falcon::log::line("postfx trace: t=%.1fs frames=%llu generated=%llu swaps=%llu active=%d frameGen=%d mult=%.1f internal=%dx%d output=%dx%d "
+                              "refresh=%d maxFps=%d vsync=%d dlss5=%d\n",
+                              millis / 1000.0, static_cast<unsigned long long>(postfxTraceFrames),
+                              static_cast<unsigned long long>(postfxTraceGenerated), static_cast<unsigned long long>(postfxTraceSwaps),
+                              postProcess.active() ? 1 : 0, postProcess.frameGenerationActive() ? 1 : 0,
+                              static_cast<double>(postProcess.settings().frameGenerationMultiplier), postProcess.internalWidth(),
+                              postProcess.internalHeight(), postProcess.outputWidth(), postProcess.outputHeight(), window.refreshRate(),
+                              gameOptions.framerateLimit, gameOptions.enableVsync ? 1 : 0, postProcess.settings().dlss5 ? 1 : 0);
+            std::fflush(stdout);  // (the trace is read live from a redirected log, which is otherwise block-buffered)
+            postfxTraceLastMillis = millis;
+        }
         markPhase(kFramePresent);
         if (session != nullptr) {
             session->noteFrame(frameMillis, framePhases);

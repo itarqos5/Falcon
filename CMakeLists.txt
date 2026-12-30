@@ -181,24 +181,26 @@ if(FALCON_VULKAN)
     )
     FetchContent_MakeAvailable(vulkan_headers)
 
-    # Only for changing a Vulkan shader: -DFALCON_COMPILE_SHADERS=ON fetches glslang (its libraries only, built from source, no SPIRV-Tools and none of its Python) and adds the
-    # target falcon_vk_shaders, which compiles src/vulkan/shaders/ into src/vulkan/spirv_data.cpp. That file is committed, so building the game needs none of this.
-    option(FALCON_COMPILE_SHADERS "Build glslang and add the target falcon_vk_shaders (compiles the Vulkan shaders)" OFF)
+    # glslang (its libraries only, built from source, no SPIRV-Tools and none of its Python): the runtime compiles GLSL shader packs with it, and the optional
+    # FALCON_COMPILE_SHADERS target uses the same libraries to compile src/vulkan/shaders/ into src/vulkan/spirv_data.cpp at build time.
+    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+    set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+    set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glslang
+        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+        GIT_TAG        16.6.0
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(glslang)
+    # Only for changing the game's own Vulkan shaders: adds the target falcon_vk_shaders, which compiles src/vulkan/shaders/ into src/vulkan/spirv_data.cpp. That file
+    # is committed, so building the game does not need to run it.
+    option(FALCON_COMPILE_SHADERS "Add the target falcon_vk_shaders (compiles the Vulkan shaders)" OFF)
     if(FALCON_COMPILE_SHADERS)
         find_program(FALCON_NODE node REQUIRED)
-        set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
-        set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
-        set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
-        set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
-        set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
-        set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
-        set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-        FetchContent_Declare(glslang
-            GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
-            GIT_TAG        16.6.0
-            GIT_SHALLOW    TRUE
-        )
-        FetchContent_MakeAvailable(glslang)
         add_executable(falcon_compile_spirv EXCLUDE_FROM_ALL tools/compile_spirv.cpp)
         target_link_libraries(falcon_compile_spirv PRIVATE glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
         add_custom_target(falcon_vk_shaders
@@ -343,6 +345,7 @@ add_library(falcon_base
     src/gfx/render_target.cpp
     src/gfx/panorama_renderer.cpp
     src/gfx/shader_pipeline.cpp
+    src/gfx/post_process.cpp
     src/gfx/glsl_preprocessor.cpp
     src/gfx/iris_pipeline.cpp
     src/shaderpacks/shader_options.cpp
@@ -385,6 +388,7 @@ if(FALCON_VULKAN)
         src/vulkan/vk_core.cpp
         src/vulkan/vk_swapchain.cpp
         src/vulkan/vk_backend.cpp
+        src/vulkan/glsl_compiler.cpp
         src/vulkan/spirv_reflect.cpp
         src/vulkan/shader_registry.cpp
         src/vulkan/spirv_data.cpp
@@ -396,7 +400,7 @@ if(FALCON_VULKAN)
     )
     target_compile_definitions(falcon_base PUBLIC FALCON_HAS_VULKAN=1)
     target_compile_definitions(falcon_base PRIVATE VK_NO_PROTOTYPES)
-    target_link_libraries(falcon_base PRIVATE Vulkan::Headers)
+    target_link_libraries(falcon_base PRIVATE Vulkan::Headers glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
 endif()
 if(FALCON_HAS_D3D11 AND WIN32)
     # The Direct3D 11 renderer (src/d3d11/): the OpenGL call table implemented on D3D11 with HLSL twins of the shaders. Every Direct3D

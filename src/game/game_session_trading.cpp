@@ -3,6 +3,9 @@
 
 #include "falcon/util/log.hpp"
 
+#include "falcon/world/breeding.hpp"
+#include "falcon/world/mob.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -207,25 +210,54 @@ void GameSession::takeVillagerTrade() {
                       trader.level, describeStack(costA).c_str(), std::to_string(heldCount(inventory_, costA)).c_str());
 }
 
-// FALCON_TEST_VILLAGER=farmer (or farmer:4 for a villager of that level): a villager of that profession (or of none) two and a half blocks in front
-// of the player, once the world is ready (a test aid, as FALCON_TEST_CONTAINER is: a scripted capture cannot type /summon).
+// FALCON_TEST_VILLAGER=farmer (or farmer:4 for a villager of that level; @desert for the clothes of a biome; ,baby for a baby; none or nitwit
+// for a villager of no profession): a villager two and a half blocks in front of the player, looked at, once the world is ready (a test aid, as
+// FALCON_TEST_CONTAINER is: a scripted capture cannot type /summon).
 void GameSession::openTestVillager() {
     static const char* const setting = std::getenv("FALCON_TEST_VILLAGER");
     static bool done = false;
     if (setting == nullptr || done || !ready_ || mobSim_ == nullptr) return;
-    done = true;
-    std::string profession = setting;
+    std::string spec = setting;
+    bool baby = false;
+    if (const std::size_t comma = spec.find(','); comma != std::string::npos) {  // (",baby": how it is drawn)
+        baby = spec.find("baby", comma + 1) != std::string::npos;
+        spec.resize(comma);
+    }
+    std::string biome;
+    if (const std::size_t at = spec.find('@'); at != std::string::npos) {
+        biome = spec.substr(at + 1);
+        spec.resize(at);
+    }
+    std::string profession = spec;
     int level = 1;
     if (const std::size_t colon = profession.find(':'); colon != std::string::npos) {
         level = std::clamp(std::atoi(profession.c_str() + colon + 1), 1, 5);
         profession.resize(colon);
     }
+    const bool trading = !profession.empty() && isTradingProfession(profession);
+    if (trading && tradeData_ == nullptr) return;  // (its offers are still being read on the loading thread: try again next frame)
+    done = true;
     const double yaw = static_cast<double>(player_.yaw) / 57.29577951308232;
     const double x = player_.x - std::sin(yaw) * 2.5, z = player_.z + std::cos(yaw) * 2.5;
-    Mob* mob = mobSim_->spawn("villager", x, player_.y + 0.1, z, /*persistent=*/true);
+    // The ground there can be a step above or below the player's: stand it on the top of the column, not inside a block or in the air over
+    // a drop (the first block with collision found going down from above the player's eye; the two blocks above it must be clear).
+    double feetY = player_.y + 0.1;
+    const int bx = static_cast<int>(std::floor(x)), bz = static_cast<int>(std::floor(z));
+    if (renderer_.level().isLoaded(bx, bz)) {
+        const auto solidAt = [&](int by) { return !collisionShapes().shape(renderer_.level().block(bx, by, bz)).empty(); };
+        for (int by = static_cast<int>(std::floor(player_.y)) + 2; by >= static_cast<int>(std::floor(player_.y)) - 4; --by) {
+            if (!solidAt(by)) continue;
+            if (!solidAt(by + 1) && !solidAt(by + 2)) feetY = static_cast<double>(by + 1) + 0.1;
+            break;
+        }
+    }
+    Mob* mob = mobSim_->spawn("villager", x, feetY, z, /*persistent=*/true);
     if (mob == nullptr || !mob->trader) return;
     mob->yaw = mob->yawo = player_.yaw + 180.0f;  // (it looks at the player)
-    if (!profession.empty() && isTradingProfession(profession) && tradeData_ != nullptr) {  // (a workstation would do it too)
+    mob->sitting = true;  // (passive() holds a sitting mob still: it stays where it was put instead of wandering off before the capture)
+    if (!biome.empty()) mob->variant = villagerTypeOfBiome(biome);
+    if (baby) mobSim_->setAge(mob->id, kAnimalBabyAge);
+    if (trading) {  // (a workstation would do it too)
         mob->trader->profession = profession;
         for (int each = 1; each <= level; ++each) {  // (the offers of every level it has reached, as Villager.updateTrades makes them)
             mob->trader->level = each;
@@ -234,9 +266,17 @@ void GameSession::openTestVillager() {
         }
         mob->trader->xp = level > 1 ? villagerNextLevelXp(level - 1) : 0;  // (enough for that level, and no more)
         mob->trader->lastRestock = static_cast<int>(gameTime_);
+    } else if (profession == "nitwit") {  // (the one profession with no badge and no trades)
+        mob->trader->profession = "nitwit";
+        mob->trader->level = 0;
     }
-    falcon::log::line("FALCON_TEST_VILLAGER: villager #%d of %s at %.1f %.1f %.1f, level %d, %zu offers\n", mob->id, profession.c_str(), x, player_.y + 0.1, z, mob->trader->level,
-                      mob->trader->offers.size());
+    // (the view turns to it at once: a capture moves no mouse, and the window may have caught the cursor on the way in)
+    const double dx = mob->x - player_.x, dz = mob->z - player_.z;
+    const double dy = mob->y + (baby ? 0.3 : 1.55) - (player_.y + 1.62);
+    player_.yaw = player_.yawO = static_cast<float>(std::atan2(-dx, dz) * 57.29577951308232);
+    player_.pitch = player_.pitchO = static_cast<float>(std::atan2(-dy, std::sqrt(dx * dx + dz * dz)) * 57.29577951308232);
+    falcon::log::line("FALCON_TEST_VILLAGER: villager #%d of %s at %.1f %.1f %.1f, level %d, %zu offers%s%s\n", mob->id, profession.c_str(), x, feetY, z,
+                      mob->trader->level, mob->trader->offers.size(), biome.empty() ? "" : (" of " + biome).c_str(), baby ? ", baby" : "");
 }
 
 }  // namespace falcon

@@ -74,6 +74,8 @@ struct GlVao {
 
 enum TexKind { Tex2D = 0, Tex2DArray = 1, Tex3D = 2, TexCube = 3 };
 
+constexpr int kMaxDrawBuffers = 8;
+
 struct GlTexture {
     bool exists = false;
     bool kindKnown = false;
@@ -89,6 +91,8 @@ struct GlTexture {
     GLenum wrapS = 0x2901;      // REPEAT
     GLenum wrapT = 0x2901;
     GLenum wrapR = 0x2901;
+    GLenum compareMode = 0;     // GL_NONE
+    GLenum compareFunc = gl::LEQUAL;
     bool attachable = false;    // created empty: it may be drawn into
 
     DeviceImage image;
@@ -98,6 +102,7 @@ struct GlTexture {
     std::uint32_t layers = 1;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     bool created = false;
+    bool attachmentUsage = false;  // the image was made with the color-attachment usage bit
     bool dirty = false;         // written by a copy: needs to go to the shader-read layout before it is sampled
     bool written = false;       // has had contents put in it
     ClearRequest clear;         // as a render target
@@ -106,7 +111,10 @@ struct GlTexture {
 
 struct GlFramebuffer {
     bool exists = false;
-    GLuint colorTexture = 0;
+    GLuint colorTexture[kMaxDrawBuffers] = {};
+    GLuint depthTexture = 0;
+    GLenum drawBuffers[kMaxDrawBuffers] = {gl::COLOR_ATTACHMENT0};
+    int drawBufferCount = 1;
 };
 
 // ---- programs -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -142,6 +150,9 @@ struct GlProgram {
     int samplerUnit[kMaxSamplers] = {};          // the texture unit each sampler (by binding) reads
     HostSlice blockSlice;                        // the block as it was put in this frame's memory...
     std::uint64_t blockFrame = 0;                // ...in this frame
+    std::map<std::string, GLuint> attribLocations;    // glBindAttribLocation, by variable name
+    std::map<std::string, GLuint> fragDataLocations;  // glBindFragDataLocation, by variable name
+    bool hasSpecConstants = false;               // the native twins carry the four specialization bools; runtime GLSL does not
 };
 
 struct GlQuery {
@@ -158,24 +169,38 @@ struct Unit {
     GLuint texture[4] = {};  // bound per kind of texture
 };
 
-// The target the game is drawing on: the window's picture or a texture.
+// One color output of a target (the framebuffer's draw buffer i resolves to this image).
+struct TargetAttachment {
+    GlTexture* texture = nullptr;
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageLayout* layout = nullptr;
+    bool* valid = nullptr;
+    ClearRequest* clear = nullptr;
+};
+
+// The target the game is drawing on: the window's picture or a texture (with its draw buffers and depth).
 struct Target {
     bool isBackbuffer = true;
-    GlTexture* texture = nullptr;
-    VkImage colorImage = VK_NULL_HANDLE;
-    VkImageView colorView = VK_NULL_HANDLE;
-    VkFormat colorFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    int colorCount = 0;
+    TargetAttachment color[kMaxDrawBuffers];
+    GlTexture* depthTexture = nullptr;
     VkImage depthImage = VK_NULL_HANDLE;
     VkImageView depthView = VK_NULL_HANDLE;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    VkImageLayout* colorLayout = nullptr;
     VkImageLayout* depthLayout = nullptr;
-    bool* colorValid = nullptr;
     bool* depthValid = nullptr;
-    ClearRequest* clear = nullptr;
-    [[nodiscard]] bool same(const Target& other) const { return colorImage == other.colorImage; }
+    ClearRequest* depthClear = nullptr;
+    [[nodiscard]] bool same(const Target& other) const {
+        if (isBackbuffer != other.isBackbuffer || colorCount != other.colorCount || depthImage != other.depthImage) return false;
+        for (int i = 0; i < colorCount; ++i) {
+            if (color[i].image != other.color[i].image || color[i].view != other.color[i].view) return false;
+        }
+        return true;
+    }
 };
 
 struct GlState {
@@ -195,14 +220,17 @@ struct GlState {
     GLuint drawIndirectBuffer = 0;
     GLuint vao = 0;
     GLuint framebuffer = 0;
+    GLuint readFramebuffer = 0;
     GLuint program = 0;
     int activeUnit = 0;
-    Unit units[16];
+    Unit units[kMaxSamplers];
 
     // fixed-function state
     bool depthTest = false;
     bool cullFace = false;
     bool blend = false;
+    bool framebufferSrgb = false;
+    std::uint32_t blendMask = 0xFFu;  // per-draw-buffer blend enable bits
     bool scissorTest = false;
     GLenum depthFunc = 0x0201;  // LESS
     bool depthMask = true;
@@ -275,6 +303,8 @@ void samplerBinding(int unit, int kind, VkImageView& view, VkSampler& sampler);
 void flushTransfers();
 void createDummyTextures();
 void destroyTextureObjects();
+[[nodiscard]] std::uint32_t textureFormatBytes(VkFormat format);
+void decodeTexturePixel(VkFormat format, const unsigned char* source, float rgba[4]);
 
 // programs (gl_programs.cpp)
 [[nodiscard]] GlProgram* programPtr(GLuint id);

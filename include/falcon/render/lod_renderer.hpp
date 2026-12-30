@@ -126,8 +126,10 @@ public:
     // the chunks that are drawn) are cut out of the LODs, cell by cell, whatever the tiles that hold them look like (a tile is 32 blocks or more across and does not follow a circle; without the cut
     // a LOD under a chunk shows through its translucent water). The caller makes the circle only as wide as the chunks that are really there: a chunk that is still being made must not be a hole.
     // -1: no cut.
+    // jitterX/jitterY: sub-pixel NDC projection jitter applied to the native (no-pack) projection, like cameraProjection(); zero is off.
     void render(const Matrix4f& view, float fovDegrees, float aspect, double camX, double camY, double camZ, int nearChunks, const std::array<float, 3>& fogColor,
-                const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks = -1, int holeChunkX = 0, int holeChunkZ = 0, int holeRadius2 = -1);
+                const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks = -1, int holeChunkX = 0, int holeChunkZ = 0, int holeRadius2 = -1,
+                float jitterX = 0.0f, float jitterY = 0.0f);
 
     // Drawn through a shader pack's program instead of the LODs' own: the caller has set the program and the state, `viewProj` is what that
     // program projects with (for the frustum test) and `tile` is told where each tile is (from the camera) and how wide its cells are.

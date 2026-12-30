@@ -1,5 +1,7 @@
 #include "falcon/net/protocol_data.hpp"
 
+#include "falcon/world/potions.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -548,6 +550,31 @@ bool skipEffectInstance(Reader& r) {
     return skipEffectDetails(r, 0) && r.ok;
 }
 
+// MobEffectInstance with its own fields kept (a potion_contents component's custom_effects): the effect by number, then the
+// amplifier, the duration, ambient, visible, showIcon and optionally a hidden effect that is only stepped over. The id is
+// resolved through `ids.effectNames`; an unknown number leaves it empty.
+bool readEffectInstance(Reader& r, const ComponentIds& ids, MobEffectSpec& out, int depth) {
+    if (depth > 8) return false;
+    const int effect = r.varint();
+    const int amplifier = r.varint();
+    const int duration = r.varint();
+    r.boolean();  // ambient
+    r.boolean();  // visible
+    const bool showIcon = r.boolean();
+    if (!r.ok) return false;
+    if (const auto it = ids.effectNames.find(effect); it != ids.effectNames.end()) {
+        out.id = it->second;
+        out.duration = duration;
+        out.amplifier = amplifier;
+        out.showIcon = showIcon;
+        out.probability = 1.0f;
+    }
+    return optionally(r, [&] {
+        MobEffectSpec hidden;
+        return readEffectInstance(r, ids, hidden, depth + 1);
+    });
+}
+
 // One ConsumeEffect: its type's number, then what that type writes.
 bool skipConsumeEffect(Reader& r) {
     const int type = r.varint();
@@ -741,15 +768,47 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             return r.ok;
         }
         case ComponentKind::PotionContents: {
-            if (!optionally(r, [&] { r.varint(); return r.ok; })) return false;  // the potion
+            std::string potion;
+            if (!optionally(r, [&] {  // the potion type, a registry entry by number
+                    const int id = r.varint();
+                    if (const auto it = ids.potionNames.find(id); r.ok && it != ids.potionNames.end()) potion = it->second;
+                    return r.ok;
+                })) {
+                return false;
+            }
             const bool hasColor = r.boolean();
             const std::int32_t color = hasColor ? r.i32() : 0;
-            if (hasColor && stack != nullptr && r.ok) stack->tintColor = color & 0xFFFFFF;
             if (!readCount(r, 256, n)) return false;
+            std::vector<MobEffectSpec> customEffects;
+            long long colorSum[3] = {0, 0, 0};
             for (int i = 0; i < n; ++i) {
-                if (!skipEffectInstance(r)) return false;
+                MobEffectSpec effect;
+                if (!readEffectInstance(r, ids, effect, 0)) return false;
+                if (!effect.id.empty()) customEffects.push_back(effect);
+                // PotionContents.getColor averages every custom effect, resolved or not (an unknown effect's colour is white).
+                const int rgb = mobEffectColor(effect.id);
+                colorSum[0] += (rgb >> 16) & 0xFF;
+                colorSum[1] += (rgb >> 8) & 0xFF;
+                colorSum[2] += rgb & 0xFF;
             }
-            return optionally(r, [&] { (void)r.string(); return r.ok; });  // its name
+            if (!optionally(r, [&] { (void)r.string(); return r.ok; })) return false;  // its name
+            if (!r.ok || stack == nullptr) return r.ok;
+            // The bottle's contents: its type (name, effects, colour), the custom effects added to them and the liquid's
+            // colour. Custom colour overrides everything; otherwise custom effects average over the potion's colour;
+            // otherwise the potion's own colour (water blue when there is no potion or no such potion is known).
+            PotionContents contents;
+            if (!potion.empty()) {
+                contents = makePotionContents(potion);
+                contents.effects.insert(contents.effects.end(), customEffects.begin(), customEffects.end());
+            }
+            if (hasColor) {
+                contents.color = color & 0xFFFFFF;
+            } else if (n > 0) {
+                contents.color = static_cast<int>(((colorSum[0] / n) << 16) | ((colorSum[1] / n) << 8) | (colorSum[2] / n));
+            }
+            stack->potion = contents;
+            stack->tintColor = contents.color;
+            return true;
         }
         case ComponentKind::SuspiciousStew:
             if (!readCount(r, 256, n)) return false;

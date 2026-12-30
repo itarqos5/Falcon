@@ -190,6 +190,23 @@ const MobSpecies* mobSpecies(const std::string& id) {
 }
 const std::vector<MobSpecies>& allMobSpecies() { return makeSpecies(); }
 
+// VillagerType.BY_BIOME: the game's own table of biome -> clothes (the keys are the biome ids without the namespace).
+int villagerTypeOfBiome(std::string_view biome) {
+    const std::size_t colon = biome.find(':');
+    if (colon != std::string_view::npos) biome.remove_prefix(colon + 1);
+    if (biome == "badlands" || biome == "desert" || biome == "eroded_badlands" || biome == "wooded_badlands") return 1;  // desert
+    if (biome == "bamboo_jungle" || biome == "jungle" || biome == "sparse_jungle") return 2;                             // jungle
+    if (biome == "savanna" || biome == "savanna_plateau" || biome == "windswept_savanna") return 3;                      // savanna
+    if (biome == "deep_frozen_ocean" || biome == "frozen_ocean" || biome == "frozen_river" || biome == "ice_spikes" || biome == "snowy_beach" || biome == "snowy_taiga" ||
+        biome == "snowy_plains" || biome == "grove" || biome == "snowy_slopes" || biome == "frozen_peaks" || biome == "jagged_peaks")
+        return 4;  // snow
+    if (biome == "swamp" || biome == "mangrove_swamp") return 5;  // swamp
+    if (biome == "old_growth_pine_taiga" || biome == "old_growth_spruce_taiga" || biome == "taiga" || biome == "windswept_forest" || biome == "windswept_gravelly_hills" ||
+        biome == "windswept_hills")
+        return 6;  // taiga
+    return 0;      // plains (and every biome the game leaves to plains)
+}
+
 // MobBucketItem's own pairs (the item a fish is carried in) and their way back.
 namespace {
 constexpr struct {
@@ -458,6 +475,9 @@ void Mobs::setCubeSize(Mob& m, int size) const {
 void Mobs::convert(Mob& m, const char* into) {
     const MobSpecies* species = mobSpecies(into);
     if (species == nullptr) return;
+    // A cured zombie villager keeps the clothes of its biome (ZombieVillager keeps its VillagerData through the cure).
+    const bool wasZombieVillager = std::string_view(m.species->id) == "zombie_villager";
+    const int keptVariant = m.variant;
     m.species = species;
     float w = 0.6f, h = 1.8f;
     MobRenderer::sizeOf(into, w, h);
@@ -470,6 +490,7 @@ void Mobs::convert(Mob& m, const char* into) {
     m.path.clear();
     m.target = m.angry = m.fuse = m.stateTicks = m.variant = m.love = 0;
     if (std::string_view(into) == "villager") {
+        if (wasZombieVillager) m.variant = keptVariant;
         if (!m.trader) m.trader.emplace();
     } else {
         m.trader.reset();
@@ -938,7 +959,7 @@ void Mobs::breed(Mob& a, Mob& b) {
 
 // And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
 // twentieth either way), and the player paid the one to seven points a new animal is worth.
-void Mobs::finishBirths() {
+void Mobs::finishBirths(const MobTick& in) {
     for (const PendingSpawn& p : pending_) {
         if (Mob* made = spawn(p.type, p.x, p.y, p.z); made != nullptr && (made->species->traits & kMobCube) != 0) setCubeSize(*made, p.size);
     }
@@ -957,6 +978,11 @@ void Mobs::finishBirths() {
         Mob* baby = spawn(type, x, y, z);
         if (baby == nullptr) continue;
         baby->growingAge = kAnimalBabyAge;
+        if (type == "villager") {  // (Villager.getBreedOffspring: the biome the child is born in picks its clothes)
+            std::string biome;
+            if (in.biomeAt) (void)in.biomeAt(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)), biome);
+            baby->variant = villagerTypeOfBiome(biome);
+        }
         baby->baseSpeed = speed;
         baby->baseHealth = healthMax;
         baby->health = baby->healthValue();
@@ -2733,7 +2759,7 @@ void Mobs::tick(const MobTick& in) {
         }
         for (const int id : crammed) hurt(id, 6.0f, find(id)->x, find(id)->z, 0.0f, false, true);
     }
-    finishBirths();  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
+    finishBirths(in);  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
     tickShots(in);
     despawn(in);
     mobs_.erase(std::remove_if(mobs_.begin(), mobs_.end(), [](const Mob& m) { return m.dead() && m.deathTime >= ((m.species->traits & kMobDragon) != 0 ? 200 : 20); }), mobs_.end());

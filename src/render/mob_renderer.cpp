@@ -4,6 +4,7 @@
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/mob.hpp"
 
 #include "entity_draw.hpp"
 #include "mob_anim.hpp"
@@ -368,11 +369,36 @@ const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) 
     return it->second.get();
 }
 
+// VillagerMetadataSection: the hat a villager picture declares beside it in its .png.mcmeta ("villager": {"hat": "full" | "partial"}).
+MobRenderer::VillagerHat MobRenderer::hatMetadata(const std::string& path) {
+    auto it = hatMetadata_.find(path);
+    if (it != hatMetadata_.end()) return it->second;
+    VillagerHat hat = VillagerHat::None;
+    if (resources_ != nullptr) {
+        if (const auto text = resources_->readText(ResourceLocation("minecraft", "textures/entity/" + path + ".png.mcmeta"))) {
+            const nlohmann::json json = nlohmann::json::parse(*text, nullptr, false);
+            if (json.is_object() && json.contains("villager") && json["villager"].is_object()) {
+                const auto& section = json["villager"];
+                if (section.contains("hat") && section["hat"].is_string()) {
+                    const std::string value = section["hat"].get<std::string>();
+                    if (value == "full") hat = VillagerHat::Full;
+                    else if (value == "partial") hat = VillagerHat::Partial;
+                }
+            }
+        }
+    }
+    hatMetadata_.emplace(path, hat);
+    return hat;
+}
+
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
 MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int variant) {
-    const std::string key = (baby ? type + "#baby" : type) + (variant != 0 ? "#" + std::to_string(variant) : std::string());
+    // Only these types come in several pictures; a variant that picks no picture (a villager's clothes are layers over one skin) shares one load.
+    const bool pictured = type == "axolotl" || type == "frog" || type == "wither" || type == "vex";
+    const int pictureIndex = pictured ? variant : 0;
+    const std::string key = (baby ? type + "#baby" : type) + (pictureIndex != 0 ? "#" + std::to_string(pictureIndex) : std::string());
     const auto found = loaded_.find(key);
     if (found != loaded_.end()) return found->second;
     Loaded& entry = loaded_[key];
@@ -387,12 +413,17 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     if (baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
-    const std::string picture = variantPicture(type, variant, spec->texture);
+    const std::string picture = variantPicture(type, pictureIndex, spec->texture);
     std::optional<Image> image;
     if (baby) image = readPicture("textures/entity/" + picture + "_baby.png");
     if (!image) image = readPicture("textures/entity/" + picture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);
+    if (type == "villager" || type == "zombie_villager") {  // the same model with the head left out: VillagerProfessionLayer's type layer under a hat
+        std::string noHatError;
+        const std::string noHatKey = std::string("minecraft:") + spec->model + (baby ? "_baby_no_hat#main" : "_no_hat#main");
+        if (auto noHat = loadEntityModel(dataDir_, noHatKey, noHatError)) entry.noHat = std::move(*noHat);
+    }
     entry.texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
     entry.kind = spec->kind;
     entry.scale = spec->scale;
@@ -522,6 +553,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     } else if (loaded.kind == 'a' || loaded.kind == 'b') {  // HumanoidModel.setupAnim
         if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] = swingA;
         if (EntityPart* leg = model.find("left_leg")) leg->rotation[0] = swingB;
+        if (type == "villager") {  // VillagerModel.setupAnim: half the leg swing, and the folded arms do not swing
+            if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] *= 0.5f;
+            if (EntityPart* leg = model.find("left_leg")) leg->rotation[0] *= 0.5f;
+        }
         EntityPart* rightArm = model.find("right_arm");
         EntityPart* leftArm = model.find("left_arm");
         const float age = static_cast<float>(pose.ageTicks);
@@ -669,6 +704,39 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: undyed leather)
         if (leather) {
             if (const Texture2D* overlay = armorTexture(picture, "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+        }
+    }
+    if (type == "villager" || type == "zombie_villager") {  // VillagerProfessionLayer: the biome's clothes, the profession's, and the level's badge
+        const std::string folder = type == "villager" ? "villager" : "zombie_villager";
+        const int typeIndex = std::clamp(pose.variant, 0, static_cast<int>(kVillagerTypes.size()) - 1);
+        const std::string typeName(kVillagerTypes[static_cast<std::size_t>(typeIndex)]);
+        const std::string typePath = folder + "/type/" + typeName;
+        const VillagerHat typeHat = hatMetadata(typePath);
+        const VillagerHat professionHat = pose.profession.empty() ? VillagerHat::None : hatMetadata(folder + "/profession/" + pose.profession);
+        // (a profession's hat hides the biome's hat: a full one always, a partial one only when the biome's is not full)
+        const bool typeHatVisible = professionHat == VillagerHat::None || (professionHat == VillagerHat::Partial && typeHat != VillagerHat::Full);
+        const std::string typePicture = pose.baby ? folder + "/baby/" + typeName : typePath;
+        if (const Texture2D* typeTexture = entityPicture(typePicture, false)) {
+            if (typeHatVisible || !loaded.noHat) {
+                draw(vertices, *typeTexture, 1.0f, 1.0f, 1.0f);
+            } else {  // (VillagerProfessionLayer draws this one with its no-hat model: the head is left to the base skin and the profession's hat)
+                EntityPart noHat = *loaded.noHat;
+                copyPose(noHat, model);
+                std::vector<Vertex> noHatVertices;
+                noHatVertices.reserve(vertices.size());
+                collect(noHat, Xf{}, entity, all, noHatVertices);
+                draw(noHatVertices, *typeTexture, 1.0f, 1.0f, 1.0f);
+            }
+        }
+        if (!pose.baby && !pose.profession.empty()) {  // (a baby wears the biome's clothes only)
+            if (const Texture2D* professionTexture = entityPicture(folder + "/profession/" + pose.profession, false)) {
+                draw(vertices, *professionTexture, 1.0f, 1.0f, 1.0f);
+            }
+            if (pose.profession != "nitwit" && pose.professionLevel >= 1) {  // (a nitwit earns no level badge)
+                static const char* const kLevelBadges[5] = {"stone", "iron", "gold", "emerald", "diamond"};
+                const int level = std::clamp(pose.professionLevel, 1, 5);
+                if (const Texture2D* badge = entityPicture(folder + "/profession_level/" + kLevelBadges[level - 1], false)) draw(vertices, *badge, 1.0f, 1.0f, 1.0f);
+            }
         }
     }
     if (!pose.bodyArmor.empty() && type == "horse" && !pose.baby) {  // HorseArmorModel, drawn like any armour layer

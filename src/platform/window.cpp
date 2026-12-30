@@ -344,6 +344,14 @@ void Window::setVsync(bool vsync) {
     }
 }
 
+int Window::refreshRate() const {
+    if (handle_ == nullptr) return 0;
+    GLFWmonitor* monitor = glfwGetWindowMonitor(handle_);
+    if (monitor == nullptr) monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode* mode = monitor != nullptr ? glfwGetVideoMode(monitor) : nullptr;
+    return mode != nullptr && mode->refreshRate > 0 ? mode->refreshRate : 0;
+}
+
 std::vector<std::string> Window::videoModes() const {
     std::vector<std::string> labels;
     GLFWmonitor* monitor = glfwGetPrimaryMonitor();

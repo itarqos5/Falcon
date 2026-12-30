@@ -83,6 +83,12 @@ struct MobSpecies {
 [[nodiscard]] bool mobTakesLead(const MobSpecies& species);
 [[nodiscard]] const std::vector<MobSpecies>& allMobSpecies();
 
+// The clothes of a villager (VillagerType): seven sets in the order Mob::variant names them. A villager is given the one its biome picks when
+// it spawns (Villager.finalizeSpawn -> VillagerType.byBiome) and keeps it; plains is the default and index 0, which is why it is never saved.
+inline constexpr std::array<std::string_view, 7> kVillagerTypes = {"plains", "desert", "jungle", "savanna", "snow", "swamp", "taiga"};
+// The index into kVillagerTypes of the biome's clothes ("minecraft:desert", "snowy_taiga", ...): VillagerType.BY_BIOME, plains for anything else.
+[[nodiscard]] int villagerTypeOfBiome(std::string_view biome);
+
 // ---- what a mob wears and holds (the game's entity equipment) ----
 // The five places it can be (the game's EquipmentSlot): what the main hand holds, and the four armour slots.
 enum MobSlot : std::uint8_t { kMobHand = 0, kMobHead, kMobChest, kMobLegs, kMobFeet, kMobSlotCount };
@@ -468,7 +474,7 @@ private:
     // Animal.getBreedingPartner's end: the two go into the five-minute cooldown and a baby is queued, which `finishBirths` makes once every mob has
     // thought this tick (a mob list that grows under its own loop is nothing to walk).
     void breed(Mob& a, Mob& b);
-    void finishBirths();
+    void finishBirths(const MobTick& in);
     // AgeableMob's box: a baby's is half of what the species' renderer says.
     void applyAgeSize(Mob& m) const;
 

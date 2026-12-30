@@ -304,6 +304,8 @@ void IrisPipeline::release() {
     if (opaqueDepth_ != 0) gl::DeleteTextures(1, &opaqueDepth_);
     if (targetsFbo_ != 0) gl::DeleteFramebuffers(1, &targetsFbo_);
     if (compositeFbo_ != 0) gl::DeleteFramebuffers(1, &compositeFbo_);
+    if (finishFbo_ != 0) gl::DeleteFramebuffers(1, &finishFbo_);
+    if (finishTexture_ != 0) gl::DeleteTextures(1, &finishTexture_);
     if (copyPass_.program != 0) gl::DeleteProgram(copyPass_.program);
     copyPass_ = {};
     if (vertexShader_ != 0) gl::DeleteShader(vertexShader_);
@@ -322,6 +324,8 @@ void IrisPipeline::release() {
     computed_.clear();
     computedNow_.clear();
     sceneFbo_ = sceneDepth_ = opaqueDepthFbo_ = opaqueDepth_ = targetsFbo_ = compositeFbo_ = vertexShader_ = emptyVao_ = skyVao_ = skyVbo_ = 0;
+    presentFbo_ = finishFbo_ = finishTexture_ = 0;
+    finishWidth_ = finishHeight_ = 0;
     cloudVao_ = cloudVbo_ = 0;
     width_ = height_ = 0;
     colortexGeneration_ = 1;
@@ -830,6 +834,46 @@ bool IrisPipeline::drawObjects(IrisObject which, gl::GLuint texture, const IrisC
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
     gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
     return true;
+}
+
+// finishSceneToTexture's off-screen final picture: RGBA8, the same colour the window would receive
+// (the swap chain is RGBA8 too), so an upscaler samples exactly what the pack presented.
+void IrisPipeline::ensureFinishTarget(int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    if (finishFbo_ != 0 && finishTexture_ != 0 && finishWidth_ == width && finishHeight_ == height) return;
+    if (finishFbo_ != 0) {
+        gl::DeleteFramebuffers(1, &finishFbo_);
+        finishFbo_ = 0;
+    }
+    if (finishTexture_ != 0) {
+        gl::DeleteTextures(1, &finishTexture_);
+        finishTexture_ = 0;
+    }
+    finishWidth_ = width;
+    finishHeight_ = height;
+    gl::GenTextures(1, &finishTexture_);
+    gl::BindTexture(gl::TEXTURE_2D, finishTexture_);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA8), width, height, 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+    gl::GenFramebuffers(1, &finishFbo_);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, finishFbo_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, finishTexture_, 0);
+    const gl::GLenum drawBuffer = kCOLOR_ATTACHMENT0;
+    gl::DrawBuffers(1, &drawBuffer);
+    if (gl::CheckFramebufferStatus(gl::FRAMEBUFFER) != gl::FRAMEBUFFER_COMPLETE) {
+        falcon::log::warn("iris", "finish target framebuffer incomplete (%dx%d)", width, height);
+        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+        gl::DeleteFramebuffers(1, &finishFbo_);
+        gl::DeleteTextures(1, &finishTexture_);
+        finishFbo_ = 0;
+        finishTexture_ = 0;
+        finishWidth_ = finishHeight_ = 0;
+        return;
+    }
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
 }
 
 void IrisPipeline::ensureTargets(int width, int height) {
@@ -1566,7 +1610,7 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
     if (pass.program == 0) return;
     if (compositeFbo_ == 0) gl::GenFramebuffers(1, &compositeFbo_);
     if (toScreen) {
-        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+        gl::BindFramebuffer(gl::FRAMEBUFFER, presentFbo_);
     } else {
         gl::BindFramebuffer(gl::FRAMEBUFFER, compositeFbo_);
         gl::GLenum buffers[8] = {};
@@ -1648,7 +1692,7 @@ void IrisPipeline::printPassStats(const Pass& pass, bool toScreen, int width, in
     for (std::size_t n = 0; n < outputs; ++n) {
         const int index = toScreen ? -1 : pass.targets[n];
         if (!toScreen && (index < 0 || index >= 16)) continue;
-        gl::BindFramebuffer(gl::FRAMEBUFFER, toScreen ? 0 : statsFbo_);
+        gl::BindFramebuffer(gl::FRAMEBUFFER, toScreen ? presentFbo_ : statsFbo_);
         if (!toScreen) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[static_cast<std::size_t>(index)].texture, 0);
         gl::ReadPixels(0, 0, width, height, gl::RGBA, kFLOAT, pixels.data());
         double sum[4] = {};
@@ -1681,7 +1725,7 @@ void IrisPipeline::printPassStats(const Pass& pass, bool toScreen, int width, in
         }
     }
     std::fflush(stdout);
-    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, toScreen ? presentFbo_ : 0);
 }
 
 // colortex0 as it stands between two parts of the gbuffers, when this is the frame asked for.
@@ -1735,7 +1779,7 @@ void IrisPipeline::runDeferred() {
 // A pack with no final pass, or one whose final did not compile: its colortex0 is the picture. A
 // pack must never leave the window black, so this is the fallback the chain always ends with.
 void IrisPipeline::presentColortex0(int width, int height) {
-    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, presentFbo_);
     gl::Viewport(0, 0, width, height);
     gl::Disable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
@@ -1807,6 +1851,23 @@ void IrisPipeline::runBeginPasses() {
 }
 
 void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
+    finishSceneTo(width, height, frame, 0);
+}
+
+gl::GLuint IrisPipeline::finishSceneToTexture(int width, int height, const IrisFrame& frame) {
+    if (!active() || width <= 0 || height <= 0) return 0;
+    ensureFinishTarget(width, height);
+    if (finishFbo_ == 0) return 0;
+    finishSceneTo(width, height, frame, finishFbo_);
+    return finishTexture_;
+}
+
+void IrisPipeline::finishSceneTo(int width, int height, const IrisFrame& frame, gl::GLuint destinationFbo) {
+    struct PresentScope {
+        gl::GLuint& slot;
+        ~PresentScope() { slot = 0; }
+    } presentScope{presentFbo_};
+    presentFbo_ = destinationFbo;
     checkGl("finishScene");
     if (!active()) return;
     // (a gbuffers_hand program read the hand's own projection during the frame: the screen passes

@@ -53,6 +53,10 @@ public:
     void beginScene(int width, int height);
     // Draws all passes through the pipeline onto the window.
     void finishScene(int width, int height, float timeSeconds);
+    // Like finishScene, but draws the pack's final picture into an RGBA8 texture of width x height
+    // owned by the pipeline instead of the window (for an upscaler to sample). The returned texture
+    // stays valid until the next beginScene/finishScene/finishSceneToTexture/clear; 0 when inactive.
+    [[nodiscard]] gl::GLuint finishSceneToTexture(int width, int height, float timeSeconds);
 
 private:
     struct Pass {
@@ -88,6 +92,7 @@ private:
     void destroyPass(Pass& pass);
     bool compilePass(Pass& pass, const std::string& vertSource, const std::string& fragSource, std::string& error);
     void ensureTargets(int width, int height);
+    void ensureFinishTarget(int width, int height);
     RenderTarget& getOrCreateTarget(const std::string& name, int width, int height);
     void drawFullscreenQuad();
 
@@ -100,6 +105,12 @@ private:
 
     // Main screen-sized target (the final output)
     RenderTarget mainTarget_;
+
+    // Off-screen final picture for finishSceneToTexture (pack output at the internal render size).
+    gl::GLuint finishFbo_ = 0;
+    gl::GLuint finishTexture_ = 0;
+    int finishWidth_ = 0;
+    int finishHeight_ = 0;
 
     // GBuffer targets (created as needed)
     std::unordered_map<std::string, RenderTarget> namedTargets_;
