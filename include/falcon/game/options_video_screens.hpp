@@ -53,6 +53,8 @@ private:
         int tipX = 0, tipY = 0, tipWidth = 0;
         int searchX = 0, searchWidth = 0;
         int doneX = 0, applyX = 0, undoX = 0, buttonY = 0, doneWidth = 0, applyWidth = 0, undoWidth = 0;
+        // The Shaders page tabs and its Direct3D 9 "Clear cache" button, as drawn last frame.
+        int shaderTabW = 100, clearCacheX = 0, clearCacheY = 0, clearCacheW = 0, clearCacheH = 18;
     };
     void computeLayout();
     void apply();
@@ -96,6 +98,7 @@ private:
     std::string settingsPack_;
     std::vector<ShaderOption> settings_;
     std::map<std::string, std::string> settingsChosen_;
+    std::map<std::string, std::string> settingsSaved_;  // the values the pack had when its menu was opened
     bool settingsChanged_ = false;
     void openShaderSettings(const std::string& id);
     void closeShaderSettings();

@@ -37,6 +37,20 @@ struct IrisUniformValue {
     float last[16] = {};
 };
 
+// One program of an Iris/OptiFine pack with the exact GLSL pair the pipeline compiles for it (the
+// sources buildPass hands to the shader compiler: the pack's own vertex shader, or the fullscreen
+// one for screen passes that have none).
+struct IrisProgramSources {
+    std::string name;
+    std::string vertex;
+    std::string fragment;
+};
+
+// Every program load() builds, with its GLSL pair: enabled, not compute, not one the game's own
+// shaders draw, and not a second split of a gbuffer load() ignores. Used to translate a pack ahead
+// of loading it on Direct3D 9.
+[[nodiscard]] std::vector<IrisProgramSources> irisProgramSources(const std::vector<IrisProgram>& programs);
+
 // What a frame gives the shaders of an Iris/OptiFine pack.
 struct IrisFrame {
     Matrix4f view = Matrix4f::identity();
@@ -261,7 +275,10 @@ public:
     // Ends the shadow pass or the geometry pass (unbinds the pack's framebuffer and programs).
     void copyShadowOpaqueDepth();
     void endShadow();
-    // Copies opaque depth to depthtex1 and runs deferred* passes before translucent terrain.
+    // Snapshots the scene depth as it is before the hand is drawn, for depthtex2 (the samples that
+    // exclude the hand: a pack tells the first-person hand by depthtex0 being nearer than depthtex2).
+    void snapshotDepthBeforeHand();
+    // Copies opaque depth (hand included) to depthtex1 and runs deferred* passes before translucent terrain.
     void runDeferred();
     void endGeometry();
 
@@ -284,6 +301,7 @@ private:
         bool geometry = false;     // drawn over the world's own vertices, with the scene depth attached
         gl::GLuint texture0 = 0;   // the picture bound as `texture` (0: the block atlas)
         std::map<int, bool> blend;  // blend.<name>[.<buffer>] from shaders.properties
+        std::map<int, IrisBlendFactors> blendFactors;  // the GL blend factors of that line
         float alphaTest = 0.1f;
         bool alphaTestOff = false;
         bool srgb = false;          // the program's //sRGB (its outputs are sRGB-encoded)
@@ -292,6 +310,7 @@ private:
         // (flat hash: looked up for every uniform of every pass, every frame, without an allocation)
         std::unordered_map<std::string, IrisUniformValue, IrisStringHash, IrisStringEqual> uniforms;
         unsigned mipmaps = 0;       // colortexNMipmapEnabled: the buffers this pass reads smaller levels of
+        unsigned mipmapsOff = 0;    // colortexNMipmapEnabled = false: buffers back to single-level filtering
         std::set<std::string> compared;  // the shadow maps it declares as sampler2DShadow
         // (Frequently written uniforms, kept by location so the per-section draw loop does not hash)
         gl::GLint chunkOffsetLocation = -1;
@@ -326,11 +345,17 @@ private:
     void setCompare(const Pass& pass, const char* name) const;
     void ensureAlt(Target& target);
     void clearColortex(const std::array<bool, 16>& mask);
+    void flipBuffer(int index);
+    void applyPreFlips(const std::string& stage);
     void runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen);
     void printPassStats(const Pass& pass, bool toScreen, int width, int height);
     void printSceneStats(const char* when);
     int statsFrame_ = 0;
     int statsStep_ = 10;
+    // FALCON_IRIS_STATS=<frame> dumps that one frame; a negative value dumps every |value| frames.
+    [[nodiscard]] bool statsFrame(int frameCounter) const {
+        return statsFrame_ > 0 ? frameCounter == statsFrame_ : statsFrame_ < 0 && frameCounter % (-statsFrame_) == 0;
+    }
     unsigned int statsFbo_ = 0;
     void runSetupPasses();
     void runBeginPasses();
@@ -374,7 +399,7 @@ private:
 
     std::vector<Pass> passes_;
     std::vector<CustomTexture> customTextures_;
-    unsigned written_ = 0;  // colortex buffers a screen pass has drawn into this frame: they are no longer a pack picture
+    unsigned written_ = 0;  // colortex buffers flipped at least once in the current stage: their custom texture override is off
     std::array<Pass, kObjectCount> objects_{};
     IrisProperties properties_;
     // The hand's own view: modelView and projection for a gbuffers_hand program (see setObjectView).
@@ -402,6 +427,8 @@ private:
     gl::GLuint sceneDepth_ = 0;
     gl::GLuint opaqueDepth_ = 0;
     gl::GLuint opaqueDepthFbo_ = 0;
+    gl::GLuint handlessDepth_ = 0;      // depthtex2: opaque depth before the hand, no hand, no translucent
+    gl::GLuint handlessDepthFbo_ = 0;
     gl::GLuint targetsFbo_ = 0;  // (for clearing a map before it is first read)
     gl::GLuint compositeFbo_ = 0;  // (for ping-ponged fullscreen passes)
     CopyPass copyPass_;
@@ -440,6 +467,7 @@ private:
     std::vector<std::array<double, 4>> computedNow_;
     float centerDepth_ = -1.0f;  // centerDepthSmooth, eased from frame to frame
     Matrix4f shadowView_ = Matrix4f::identity();
+    float sunTilt_ = 0.0f;  // sunPathRotation, radians
     Matrix4f shadowProjection_ = Matrix4f::identity();
     gl::GLuint shadowFbo_ = 0;
     gl::GLuint shadowDepth1Fbo_ = 0;

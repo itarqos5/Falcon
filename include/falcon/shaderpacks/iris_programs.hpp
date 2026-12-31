@@ -8,6 +8,15 @@
 
 namespace falcon {
 
+// The four factors of glBlendFuncSeparate, kept as OpenGL enum numbers so the shader-pack
+// reader does not depend on the GL header.
+struct IrisBlendFactors {
+    unsigned srcRgb = 0x0302;    // SRC_ALPHA
+    unsigned dstRgb = 0x0303;    // ONE_MINUS_SRC_ALPHA
+    unsigned srcAlpha = 0x0001;  // ONE
+    unsigned dstAlpha = 0x0303;  // ONE_MINUS_SRC_ALPHA
+};
+
 // One program of an Iris/OptiFine pack with its #includes resolved and its #if branches chosen, as
 // the pack's preprocessor leaves it. `vertexFile` is empty for a full-screen program (setup,
 // begin, deferred*, composite*, final): Iris draws those over the whole screen with its own vertex
@@ -37,6 +46,9 @@ struct IrisProgram {
     // the whole program (blend.gbuffers_water=on), otherwise the colortex index. A program with no
     // entry uses the renderer's default (on for water, clouds and the other translucent stages).
     std::map<int, bool> blend;
+    // blend.<name>[.<buffer>]=<srcRGB> <dstRGB> [<srcA> <dstA>]: the actual GL blend factors
+    // (SEUS writes ONE ZERO ONE ZERO for overwrite, ONE ONE ONE ONE for additive weather).
+    std::map<int, IrisBlendFactors> blendFactors;
     // alphaTest.<name>=(off|<0..1>): the alpha below which a fragment is thrown away, as the pack's
     // shaders test it. 0.1 is the game's cutout threshold.
     float alphaTest = 0.1f;
@@ -83,6 +95,8 @@ struct IrisProperties {
     };
     std::map<std::string, bool> enabled;               // program.<name>.enabled=...
     std::map<std::string, std::map<int, bool>> blend;  // blend.<name>[.<buffer>]=on|off (-1: all)
+    std::map<std::string, std::map<int, IrisBlendFactors>> blendFactors;  // the factors of that blend line
+    std::map<std::string, std::map<int, bool>> flips;  // flip.<name>.<buffer>=on|off (also *_pre stages)
     std::map<std::string, AlphaTest> alphaTest;        // alphaTest.<name>=off|0..1
     std::map<std::string, bool> switches;              // sun/moon/clouds/rain/beacon/stars=on|off
     std::map<std::string, Constant> constants;         // const.<type>.<name>=<value>

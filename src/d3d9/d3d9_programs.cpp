@@ -36,6 +36,10 @@ GlShader* shaderPtr(GLuint id) {
 }
 
 void writeUniform(GlProgram& p, GLint location, const float* data, int count) {
+    if (p.translated != nullptr) {
+        translatedUniform(p, location, data, count);
+        return;
+    }
     if (p.pair == nullptr || location < 0 || location >= p.pair->uniformCount) return;
     const UniformDef& def = p.pair->uniforms[location];
     const int width = kindWidth(def.kind);
@@ -46,6 +50,11 @@ void writeUniform(GlProgram& p, GLint location, const float* data, int count) {
     const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(float);
     if (std::memcmp(p.regs.data() + base, data, bytes) == 0) return;  // (most uniforms are set to what they already are)
     std::memcpy(p.regs.data() + base, data, bytes);
+    if (def.reg >= 0 && def.reg < 64) {
+        for (int r = def.reg; r < def.reg + std::max(1, (n + 3) / 4) && r < 64; ++r) p.dirtyRegs |= 1ull << r;
+    } else {
+        p.dirtyRegs = ~0ull;
+    }
 }
 
 bool compileShader(const ShaderPair& pair, bool vertex, std::uint32_t specMask, GlShader& sh) {
@@ -54,7 +63,16 @@ bool compileShader(const ShaderPair& pair, bool vertex, std::uint32_t specMask, 
         sh.log = "no Direct3D shader compiler (d3dcompiler_47.dll / d3dcompiler_43.dll)";
         return false;
     }
-    const std::string hlsl = stageHlsl(pair, vertex, d.sm2);
+    std::string hlsl = stageHlsl(pair, vertex, d.sm2);
+    if (vertex && glLayout() && !d.sm2) {
+        for (std::size_t at = hlsl.find("return o;"); at != std::string::npos; at = hlsl.find("return o;", at + 60)) {
+            hlsl.insert(at, "o.pos.y *= 1.0 - 2.0 * falconFlip.x; ");
+        }
+        hlsl.insert(0, "float4 falconFlip : register(c255);\n");
+        // the blur's compensation for top-down textures: they are bottom-up now
+        const std::string topDown = "float2(p.x, 1.0 - p.y)";
+        if (const std::size_t at = hlsl.find(topDown); at != std::string::npos) hlsl.replace(at, topDown.size(), "p");
+    }
     D3D_SHADER_MACRO macros[4] = {};
     int macroCount = 0;
     if (!vertex && std::strcmp(pair.name, "world") == 0) {
@@ -99,6 +117,8 @@ void releaseProgram(GlProgram& p) {
 }
 
 }  // namespace
+
+pD3DCompile shaderCompiler() { return g_compile; }
 
 bool compilerAvailable(std::string* reason) {
     if (g_compile != nullptr) return true;
@@ -157,10 +177,17 @@ void CompileShader(GLuint shader) {
     GlShader* sh = shaderPtr(shader);
     if (sh == nullptr) return;
     const bool vertex = sh->type == gl::VERTEX_SHADER;
+    sh->translated = isTranslatedSource(sh->source);
+    if (sh->translated) {
+        sh->pair = nullptr;
+        sh->compiled = g_compile != nullptr && compileTranslated(*sh, g_compile);
+        return;
+    }
     std::string why;
     sh->pair = findShaderPair(sh->source, vertex, sh->specMask, why);
     if (sh->pair == nullptr) {
-        sh->compiled = false;
+        // With a cache of translated packs, a pack's own GLSL is looked up there when the program is linked.
+        sh->compiled = translatedCacheDir() != nullptr;
         sh->log = why;
         return;
     }
@@ -213,6 +240,8 @@ void LinkProgram(GLuint program) {
     p->vs = nullptr;
     p->ps = nullptr;
     p->pair = nullptr;
+    p->translated.reset();
+    const GlShader* translated[2] = {};
     const ShaderPair* pair = nullptr;
     std::uint32_t spec = 0;
     for (const GLuint id : p->attached) {
@@ -220,8 +249,37 @@ void LinkProgram(GLuint program) {
         if (sh == nullptr || !sh->compiled) continue;
         if (sh->type == gl::VERTEX_SHADER) p->vs = sh->vs;
         else p->ps = sh->ps;
+        if (sh->translated) translated[sh->type == gl::VERTEX_SHADER ? 0 : 1] = sh;
         if (pair == nullptr) pair = sh->pair;
         spec |= sh->specMask;
+    }
+    if (translatedCacheDir() != nullptr && g_compile != nullptr) {
+        const GlShader* glsl[2] = {};
+        for (const GLuint id : p->attached) {
+            if (const GlShader* sh = shaderPtr(id); sh != nullptr && !sh->translated) glsl[sh->type == gl::VERTEX_SHADER ? 0 : 1] = sh;
+        }
+        if (glsl[0] != nullptr && glsl[1] != nullptr && (glsl[0]->pair == nullptr || glsl[1]->pair == nullptr)) {
+            GlShader vs, ps;
+            std::string log;
+            p->vs = nullptr;
+            p->ps = nullptr;
+            if (loadTranslated(glsl[0]->source, glsl[1]->source, vs, ps, g_compile, log)) {
+                p->vs = vs.vs;  // (the program takes over the references)
+                p->ps = ps.ps;
+                p->linked = linkTranslated(*p, vs, ps);
+            } else {
+                p->log = log;
+            }
+            if (vs.vs != nullptr && p->vs != vs.vs) vs.vs->Release();
+            if (ps.ps != nullptr && p->ps != ps.ps) ps.ps->Release();
+            return;
+        }
+    }
+    if (translated[0] != nullptr && translated[1] != nullptr) {
+        p->vs->AddRef();
+        p->ps->AddRef();
+        p->linked = linkTranslated(*p, *translated[0], *translated[1]);
+        return;
     }
     if (p->vs == nullptr || p->ps == nullptr || pair == nullptr) {
         p->log = "a program needs a compiled vertex shader and a compiled fragment shader";
@@ -239,6 +297,8 @@ void LinkProgram(GLuint program) {
     }
     p->regCount = std::max(maxReg, 1);
     p->regs.assign(static_cast<std::size_t>(p->regCount) * 4, 0.0f);
+    p->dirtyRegs = ~0ull;
+    device().lastSamplerKnown = false;  // the cache is keyed on the program address: new registers, new sampler units
     for (int& unit : p->samplerUnit) unit = 0;
     p->linked = true;
 }
@@ -265,11 +325,17 @@ void DeleteProgram(GLuint program) {
     if (s.program == program) s.program = 0;
 }
 
-void UseProgram(GLuint program) { gls().program = program; }
+void UseProgram(GLuint program) {
+    GlProgram* p = programPtr(program);
+    if (p != nullptr) p->dirtyRegs = ~0ull;  // the device's registers are shared: a newly bound program must resend its own image
+    gls().program = program;
+}
 
 GLint GetUniformLocation(GLuint program, const GLchar* name) {
     GlProgram* p = programPtr(program);
-    if (p == nullptr || !p->linked || p->pair == nullptr || name == nullptr) return -1;
+    if (p == nullptr || !p->linked || name == nullptr) return -1;
+    if (p->translated != nullptr) return translatedLocation(*p, name);
+    if (p->pair == nullptr) return -1;
     for (int i = 0; i < p->pair->uniformCount; ++i) {
         const UniformDef& def = p->pair->uniforms[i];
         if (def.kind == kSystemArray) continue;
@@ -280,10 +346,15 @@ GLint GetUniformLocation(GLuint program, const GLchar* name) {
 
 void Uniform1i(GLint location, GLint value) {
     GlProgram* p = programPtr(gls().program);
+    if (p != nullptr && p->translated != nullptr) {
+        const float v = static_cast<float>(value);
+        translatedUniform(*p, location, &v, 1);
+        return;
+    }
     if (p == nullptr || p->pair == nullptr || location < 0 || location >= p->pair->uniformCount) return;
     const UniformDef& def = p->pair->uniforms[location];
     if (isSampler(def.kind)) {
-        if (def.reg >= 0 && def.reg < 8) p->samplerUnit[def.reg] = value;
+        if (def.reg >= 0 && def.reg < 8) p->samplerUnit[def.reg] = value, ++samplerGeneration();
         return;
     }
     const float v = static_cast<float>(value);

@@ -1,6 +1,8 @@
 #include "falcon/game/options_video_screens.hpp"
 
 #include "falcon/assets/image.hpp"
+#include "falcon/gfx/gfx_backend.hpp"
+#include "falcon/gfx/shader_translation.hpp"
 #include "falcon/game/falcon_mark.hpp"
 #include "falcon/game/fps_test.hpp"
 #include "falcon/game/game_session.hpp"
@@ -662,6 +664,10 @@ void VideoSettingsScreen::undo() {
 }
 
 void VideoSettingsScreen::onClose() {
+    if (!settingsPack_.empty()) {  // Escape leaves a pack's settings back to the shader list (applying what changed)
+        closeShaderSettings();
+        return;
+    }
     if (model_->searching()) {  // Escape clears the search first
         if (search_ != nullptr) search_->setText("");
         searchChanged("");
@@ -826,8 +832,8 @@ void VideoSettingsScreen::refreshShaderPacks() {
 }
 
 void VideoSettingsScreen::applyShaderPack(const std::string& id) {
-    if (services_.graphicsApi != GraphicsApi::OpenGL) {
-        shaderNote_ = "Shader packs need the OpenGL renderer (Video Settings > Video > Graphics API).";
+    if (!gfxCaps().shaderPacks) {
+        shaderNote_ = "Shader packs need the OpenGL or Direct3D 9 renderer (Video Settings > Video > Graphics API).";
         return;
     }
     // The empty id is "no pack": it must be handled before the lookup, or turning packs off would say
@@ -844,6 +850,14 @@ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
         return;
     }
     const std::string name = pack->name;
+    // On Direct3D 9 the pack's GLSL is translated to HLSL in the background before it can be loaded
+    // (the old pipeline stays up meanwhile): the page shows the translator's progress bar, so do not
+    // leave a stale note behind for after it finishes.
+    const ShaderTranslationStatus translating = shaderTranslationStatus();
+    if (translating.busy) {
+        shaderNote_.clear();
+        return;
+    }
     if (services_.shaderError != nullptr) {
         const std::string why = services_.shaderError();
         if (!why.empty()) {
@@ -893,9 +907,9 @@ const Texture2D* VideoSettingsScreen::listingImage(const std::string& url) {
 
 void VideoSettingsScreen::filesDropped(const std::vector<std::filesystem::path>& paths) {
     if (model_->searching() || model_->page != kShadersPage) return;  // (the page has to be open)
-    if (services_.graphicsApi != GraphicsApi::OpenGL) {  // (installing is fine, but say why it would not run)
+    if (!gfxCaps().shaderPacks) {  // (installing is fine, but say why it would not run)
         for (const std::filesystem::path& path : paths) installShaderPack(path);
-        shaderNote_ = "Installed; shader packs need the OpenGL renderer to run.";
+        shaderNote_ = "Installed; shader packs need the OpenGL or Direct3D 9 renderer to run.";
         return;
     }
     for (const std::filesystem::path& path : paths) installShaderPack(path);
@@ -905,16 +919,16 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
     const Layout& l = layout_;
     shaderCards_.clear();
 
-    // A shader pack is GLSL compiled while the game runs, and only the OpenGL renderer does that: the
-    // Vulkan renderer runs its own precompiled shaders (src/vulkan/shader_registry.hpp) and has no
+    // A shader pack is GLSL compiled while the game runs, and only the OpenGL and Direct3D 9 renderers
+    // do that: the Vulkan renderer runs its own precompiled shaders and the software renderer has no
     // compiler for a pack's. The page says what to switch instead of listing packs that cannot run.
-    if (services_.graphicsApi != GraphicsApi::OpenGL) {
-        const std::string title = "Shaders need the OpenGL renderer";
+    if (!gfxCaps().shaderPacks) {
+        const std::string title = "Shaders need the OpenGL or Direct3D 9 renderer";
         int y = l.listY + l.listHeight / 2 - 20;
         g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
         y += 18;
-        for (const char* line : {"Vulkan only runs Falcon's own compiled shaders.",
-                                 "Switch Graphics API to OpenGL (Video Settings > Video),",
+        for (const char* line : {"This renderer only runs Falcon's own compiled shaders.",
+                                 "Switch Graphics API to OpenGL or Direct3D 9 (Video Settings > Video),",
                                  "then come back here to choose or install a pack."}) {
             g.text(line, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
             y += 12;
@@ -958,14 +972,31 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
     }
 
     // The tabs: the installed packs, Modrinth's catalogue, and the folder to put a pack in by hand.
-    const int tabW = 100, tabH = 18;
+    // On Direct3D 9 a small "Clear cache" button sits at the right end of the same row (the tabs
+    // shrink a little on narrow layouts so it always fits).
+    const int tabH = 18;
+    const bool d3d9 = gfxActiveApi() == GraphicsApi::Direct3D9;
+    const std::string clearLabel = "Clear cache";
+    const int clearW = std::max(60, g.textWidth(clearLabel, true) + 14);
+    int tabW = 100;
+    if (d3d9) {
+        const int fit = (l.listWidth - clearW - 4 * 4) / 3;
+        if (fit < tabW) tabW = std::max(40, fit);
+    }
+    layout_.shaderTabW = tabW;
+    layout_.clearCacheX = l.listX + l.listWidth - clearW;
+    layout_.clearCacheY = l.listY;
+    layout_.clearCacheW = clearW;
+    layout_.clearCacheH = tabH;
     const bool overInstalled = mouseX >= l.listX && mouseX < l.listX + tabW && mouseY >= l.listY && mouseY < l.listY + tabH;
     const bool overModrinth = mouseX >= l.listX + tabW + 4 && mouseX < l.listX + 2 * tabW + 4 && mouseY >= l.listY && mouseY < l.listY + tabH;
     const bool overFolder = mouseX >= l.listX + 2 * (tabW + 4) && mouseX < l.listX + 3 * tabW + 8 && mouseY >= l.listY && mouseY < l.listY + tabH;
+    const bool overClear = d3d9 && mouseX >= layout_.clearCacheX && mouseX < layout_.clearCacheX + clearW && mouseY >= l.listY && mouseY < l.listY + tabH;
     drawButton(g, l.listX, l.listY, tabW, tabH, "Installed", true, !modrinthTab_, true, overInstalled ? 1.0f : 0.0f);
     drawButton(g, l.listX + tabW + 4, l.listY, tabW, tabH, "Modrinth", true, modrinthTab_, true, overModrinth ? 1.0f : 0.0f);
     drawButton(g, l.listX + 2 * (tabW + 4), l.listY, tabW, tabH, "Open Folder", true, false, true, overFolder ? 1.0f : 0.0f);
-    if (overInstalled || overModrinth || overFolder) g.requestCursor(CursorType::PointingHand);
+    if (d3d9) drawButton(g, layout_.clearCacheX, l.listY, clearW, tabH, clearLabel, true, false, true, overClear ? 1.0f : 0.0f);
+    if (overInstalled || overModrinth || overFolder || overClear) g.requestCursor(CursorType::PointingHand);
 
     const ShaderPacks& repo = *services_.shaders;
     const auto& packs = repo.packs();
@@ -1102,8 +1133,37 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
         g.fill(barX, top, barX + 3, top + viewHeight, pack(0.8f, 0.8f, 0.8f, 0.2f));
         g.fill(barX, barY, barX + 3, barY + bar, pack(0.3f, 0.0f, 0.0f, 0.6f));
     }
-    if (!shaderNote_.empty()) {  // under the list, where the options pages put the hovered option's words
-        g.text(ellipsize(font(), shaderNote_, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(l.tipY), 0xFFD0C48Au);
+    // Beside (or under) the list, where the options pages put the hovered option's words: the
+    // Direct3D 9 notice, the translator's progress bar with its failures, and the last action's note.
+    int noteY = l.tipY;
+    if (d3d9) {
+        g.text(ellipsize(font(), "Direct3D 9 is active: the shader system is experimental.", l.tipWidth),
+               static_cast<float>(l.tipX), static_cast<float>(noteY), 0xFFFFB060u);
+        noteY += 11;
+    }
+    const ShaderTranslationStatus translation = shaderTranslationStatus();
+    if (translation.busy) {
+        std::string progress = "Translating " + translation.packName + ": " + std::to_string(translation.done) + " / " + std::to_string(translation.total);
+        if (translation.failed > 0) progress += " (" + std::to_string(translation.failed) + " failed)";
+        g.text(ellipsize(font(), progress, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(noteY), kWhite);
+        noteY += 10;
+        const int barW = std::min(l.tipWidth, 220);
+        g.fill(l.tipX, noteY, l.tipX + barW, noteY + 5, pack(0.1f, 0.1f, 0.1f, 1.0f));
+        const int filled =
+            translation.total > 0 ? static_cast<int>(std::lround(static_cast<double>(barW - 2) * translation.done / translation.total)) : 0;
+        if (filled > 0) {
+            g.fill(l.tipX + 1, noteY + 1, l.tipX + 1 + filled, noteY + 4,
+                   translation.failed > 0 ? pack(1.0f, 0.69f, 0.3f, 1.0f) : pack(0.4f, 0.8f, 0.4f, 1.0f));
+        }
+        noteY += 8;
+    } else if (translation.total > 0 && translation.failed > 0) {
+        const std::string failed = std::to_string(translation.failed) + " of " + std::to_string(translation.total) +
+                                   " program(s) failed to translate: the pack runs without them.";
+        g.text(ellipsize(font(), failed, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(noteY), 0xFFFFB060u);
+        noteY += 11;
+    }
+    if (!shaderNote_.empty() && (!translation.busy || noteY + 10 <= l.tipY + 40)) {
+        g.text(ellipsize(font(), shaderNote_, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(noteY), 0xFFD0C48Au);
     }
 }
 
@@ -1125,6 +1185,7 @@ void VideoSettingsScreen::openShaderSettings(const std::string& id) {
             break;
         }
     }
+    settingsSaved_ = settingsChosen_;
     settingsChanged_ = false;
     shaderScroll_ = 0.0f;
 }
@@ -1134,7 +1195,9 @@ void VideoSettingsScreen::closeShaderSettings() {
     settingsPack_.clear();
     shaderScroll_ = 0.0f;
     const ShaderPackInfo* pack = services_.shaders != nullptr ? services_.shaders->find(id) : nullptr;
-    if (pack == nullptr || !settingsChanged_) return;
+    // Only a menu left with actually different values stores them and translates the pack again
+    // (translating is slow on Direct3D 9, so opening and closing the list changes nothing).
+    if (pack == nullptr || settingsChosen_ == settingsSaved_) return;
     services_.shaders->choose(*pack, settingsChosen_);
     if (services_.options.shaderPack == id) applyShaderPack(id);  // compiled again, with the new values
 }
@@ -1444,9 +1507,16 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
             return true;
         }
     }
-    // The Shaders page: the tabs, then the button of a card.
+    // The Shaders page: the tabs (and the Direct3D 9 Clear cache button), then the button of a card.
     if (!m.searching() && m.page == kShadersPage) {
-        const int tabW = 100, tabH = 18;
+        const int tabW = l.shaderTabW, tabH = 18;
+        if (settingsPack_.empty() && gfxActiveApi() == GraphicsApi::Direct3D9 && x >= l.clearCacheX && x < l.clearCacheX + l.clearCacheW &&
+            y >= l.clearCacheY && y < l.clearCacheY + l.clearCacheH) {
+            navigator_.playButtonClick();
+            shaderTranslationClearCache();
+            shaderNote_ = "Shader cache cleared: packs are translated again the next time they are loaded.";
+            return true;
+        }
         if (settingsPack_.empty() && y >= l.listY && y < l.listY + tabH) {
             if (x >= l.listX && x < l.listX + tabW) {
                 navigator_.playButtonClick();
@@ -1559,7 +1629,8 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
     if (y >= l.buttonY && y < l.buttonY + kWidgetHeight) {
         if (x >= l.doneX && x < l.doneX + l.doneWidth) {
             navigator_.playButtonClick();
-            navigator_.pop();  // (what was not applied is dropped, as in VulkanMod)
+            if (!settingsPack_.empty()) closeShaderSettings();  // Done leaves a pack's options back to the shader list
+            else navigator_.pop();  // (what was not applied is dropped, as in VulkanMod)
             return true;
         }
         if (modified && x >= l.applyX && x < l.applyX + l.applyWidth) {

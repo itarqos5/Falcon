@@ -484,6 +484,9 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                                        heldItemProperties(true));
             }
         }
+        // depthtex2: the opaque depth before the hand (the hand is the pixels where depthtex0 is nearer
+        // than this, so a pack tells its first-person hand from the world by depth).
+        if (renderer_.iris() != nullptr) renderer_.iris()->snapshotDepthBeforeHand();
         if (handWithWorld) drawHand();
     };
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);

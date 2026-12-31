@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "falcon/gfx/gfx_backend.hpp"
 
 #include "d3d9_state.hpp"
@@ -129,7 +130,7 @@ const GfxBackend kBackend = [] {
     b.caps.depthPrepass = false;
     b.caps.offscreenTargets = false;  // (a framebuffer's colour texture can be drawn into - the title screen's panorama blur - but carries no depth)
     b.caps.depthTexture = false;
-    b.caps.shaderPacks = false;       // its programs are HLSL twins compiled at run time: a pack's GLSL is not compiled on this backend
+    b.caps.shaderPacks = true;  // experimental on Direct3D 9: packs are translated to Shader Model 3.0 in this program (src/d3d9/sm3_*)
     b.caps.compute = false;
     b.caps.gpuTimers = false;
     b.caps.maxTextureSize = 4096;

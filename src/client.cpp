@@ -16,6 +16,7 @@
 #include "falcon/gfx/gui_renderer.hpp"
 #include "falcon/gfx/panorama_renderer.hpp"
 #include "falcon/gfx/shader_pipeline.hpp"
+#include "falcon/gfx/shader_translation.hpp"
 #include "falcon/packs/mod_packs.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/shaderpacks/iris_programs.hpp"
@@ -736,31 +737,53 @@ int Client::run() {
     falcon::log::line("shader packs: %zu available\n", shaderPacks.packs().size());
     // The world's picture through the chosen pack: compiled once, then one pass per frame.
     ShaderPipeline shaderPipeline;
+    // True while the Direct3D 9 translator works on the selected pack: the pipeline that was on stays
+    // on (the old pack, or none) until the translation is done, then applyShaderPack runs again.
+    bool shaderApplyPending = false;
     const auto applyShaderPack = [&] {
         const std::string& id = gameOptions.shaderPack;
         // (until a pack that names its own block ids is loaded: every block is 0)
         installIrisBlockIds(nullptr);
+        shaderApplyPending = false;
         if (id.empty()) {
+            shaderTranslationCancel();
             shaderPipeline.clear();
             return;
         }
         // The Vulkan renderer takes only its own ahead-of-time shaders (see src/vulkan/shader_registry.hpp):
         // a pack's GLSL cannot be compiled for it, so none is applied there (the Shaders page says so).
         if (!gfxCaps().shaderPacks) {
+            shaderTranslationCancel();
             shaderPipeline.clear();
             falcon::log::line("shaders: '%s' needs the OpenGL 3.3 renderer; this graphics API cannot run it\n", id.c_str());
             return;
         }
         const ShaderPackInfo* pack = shaderPacks.find(id);
         if (pack == nullptr) {
+            shaderTranslationCancel();
             shaderPipeline.clear();
             falcon::log::line("shaders: no pack called '%s'\n", id.c_str());
             return;
         }
         // An Iris/OptiFine pack: its own programs, preprocessed and compiled, over its colortex buffers.
         if (pack->iris) {
+            std::vector<IrisProgram> programs = readIrisPrograms(shaderPacks, *pack);
+            if (shaderTranslationSupported()) {
+                // On Direct3D 9 the pack's GLSL has to be translated to HLSL first (the driver has no GLSL
+                // compiler). The translator caches complete programs on disk and works on worker threads:
+                // while it does the old pipeline stays up, and the main loop calls this again when it ends.
+                const std::vector<IrisProgramSources> sources = irisProgramSources(programs);
+                std::vector<ShaderTranslationProgram> work;
+                work.reserve(sources.size());
+                for (const IrisProgramSources& source : sources) work.push_back(ShaderTranslationProgram{source.name, source.vertex, source.fragment});
+                shaderTranslationBegin(pack->name, work);
+                if (shaderTranslationStatus().busy) {
+                    shaderApplyPending = true;
+                    return;
+                }
+            }
             std::string error;
-            if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack), pack->name, error)) {
+            if (shaderPipeline.setIrisPrograms(programs, pack->name, error)) {
                 // (after load(): the pack's switches, const values and buffer sizes belong to that pack)
                 shaderPipeline.setIrisProperties(readIrisProperties(shaderPacks, *pack));
                 std::vector<IrisTexture> textures = readIrisTextures(shaderPacks, *pack);
@@ -780,6 +803,7 @@ int Client::run() {
             falcon::log::line("shaders: '%s': %s\n", pack->name.c_str(), error.c_str());
         }
         // Fall back to Falcon native
+        shaderTranslationCancel();
         if (!pack->native) {
             shaderPipeline.clear();
             falcon::log::line("shaders: no usable pack called '%s'\n", id.c_str());
@@ -1035,6 +1059,8 @@ int Client::run() {
     bool screenshotRequested = false;
     std::string overlayMessage;
     double overlayUntilMillis = 0.0;
+    bool shaderTranslatingSeen = false;        // (the progress bar's "was busy": how the finish message's time starts)
+    double shaderTranslationDoneUntil = 0.0;
     window.onKey = [&](int key, int action, int mods) {
         constexpr int kEscape = 256;  // GLFW_KEY_ESCAPE
         constexpr int kPress = 1;     // GLFW_PRESS
@@ -1326,6 +1352,9 @@ int Client::run() {
             if (services.session != nullptr) services.session->reloadResources();  // (a pack chosen, or sent by a server, while in a world)
             trimWorkingSet();
         }
+        // A pack whose programs the Direct3D 9 translator was working on: they are on disk now, so
+        // load the pack (if the player did not pick another one or turn packs off in the meantime).
+        if (shaderApplyPending && !shaderTranslationStatus().busy) applyShaderPack();
 
         // Leaving a world: close every screen above the title, then let the world go (its GL objects with it).
         if (quitWorldRequested) {
@@ -1832,6 +1861,35 @@ int Client::run() {
             }
         }
         nowPlayingToast.render(graphics, millis);  // toasts draw above every screen
+        // The Direct3D 9 shader translator's progress (see falcon/gfx/shader_translation.hpp): a small
+        // panel at the bottom left with the pack, how many programs are done and how many failed,
+        // then the result for a few seconds once the pack is loaded.
+        {
+            ShaderTranslationStatus translation = shaderTranslationStatus();
+            if (translation.busy) {
+                shaderTranslatingSeen = true;
+            } else if (shaderTranslatingSeen) {
+                shaderTranslatingSeen = false;
+                shaderTranslationDoneUntil = millis + 5000.0;
+            }
+            const bool showResult = !translation.busy && shaderTranslatingSeen == false && millis < shaderTranslationDoneUntil && translation.total > 0;
+            if (translation.busy || showResult) {
+                const int barW = std::min(300, std::max(180, guiWidth - 16));
+                const int barX = 6, barY = guiHeight - 34, barH = 28;
+                graphics.fill(barX, barY, barX + barW, barY + barH, 0xB8000000u);
+                graphics.fill(barX, barY, barX + barW, barY + 1, translation.failed > 0 ? 0xFFE0A040u : 0xFF66CC66u);
+                std::string label = translation.busy ? ("Translating " + translation.packName + ": " + std::to_string(translation.done) + " / " + std::to_string(translation.total))
+                                                     : (translation.failed > 0 ? ("Shader pack ready, " + std::to_string(translation.failed) + " program(s) failed")
+                                                                               : ("Shader pack " + translation.packName + " ready"));
+                if (translation.busy && translation.failed > 0) label += " (" + std::to_string(translation.failed) + " failed)";
+                while (!label.empty() && font.width(label) > barW - 8) label.pop_back();
+                graphics.text(label, static_cast<float>(barX + 4), static_cast<float>(barY + 3), translation.failed > 0 ? 0xFFFFD27Fu : 0xFFFFFFFFu);
+                const int trackX = barX + 4, trackY = barY + 16, trackW = barW - 8;
+                graphics.fill(trackX, trackY, trackX + trackW, trackY + 5, 0xFF303030u);
+                const int filled = translation.total > 0 ? static_cast<int>(std::lround(static_cast<double>(trackW) * translation.done / translation.total)) : 0;
+                if (filled > 0) graphics.fill(trackX, trackY + 1, trackX + std::max(1, filled), trackY + 4, translation.failed > 0 ? 0xFFE0A040u : 0xFF66CC66u);
+            }
+        }
         // (the Highest FPS Test draws its own frame and label above, in its own path: this one never runs while it is on)
         if (!overlayMessage.empty() && millis < overlayUntilMillis) {  // the screenshot message (a stand-in for the chat line)
             const int w = graphics.textWidth(overlayMessage);

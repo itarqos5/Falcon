@@ -74,6 +74,33 @@ std::map<std::string, std::string> environment(const ProgramSpec& spec, bool ver
     macros["IRIS_VERSION_MINOR"] = "11";
     macros["IRIS_VERSION_PATCH"] = "5";
     macros["OVERWORLD"] = "1";
+    static const std::pair<const char*, const char*> kStages[] = {
+        {"MC_RENDER_STAGE_NONE", "0"},
+        {"MC_RENDER_STAGE_SKY", "1"},
+        {"MC_RENDER_STAGE_SUN", "2"},
+        {"MC_RENDER_STAGE_MOON", "3"},
+        {"MC_RENDER_STAGE_STARS", "4"},
+        {"MC_RENDER_STAGE_VOID", "5"},
+        {"MC_RENDER_STAGE_TERRAIN_SOLID", "6"},
+        {"MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED", "7"},
+        {"MC_RENDER_STAGE_TERRAIN_CUTOUT", "8"},
+        {"MC_RENDER_STAGE_ENTITIES", "9"},
+        {"MC_RENDER_STAGE_BLOCK_ENTITIES", "10"},
+        {"MC_RENDER_STAGE_DESTROY", "11"},
+        {"MC_RENDER_STAGE_OUTLINE", "12"},
+        {"MC_RENDER_STAGE_DEBUG", "13"},
+        {"MC_RENDER_STAGE_HAND_SOLID", "14"},
+        {"MC_RENDER_STAGE_TERRAIN_TRANSLUCENT", "15"},
+        {"MC_RENDER_STAGE_TRIPWIRE", "16"},
+        {"MC_RENDER_STAGE_PARTICLES", "17"},
+        {"MC_RENDER_STAGE_CLOUDS", "18"},
+        {"MC_RENDER_STAGE_RAIN_SNOW", "19"},
+        {"MC_RENDER_STAGE_WORLD_BORDER", "20"},
+        {"MC_RENDER_STAGE_HAND_TRANSLUCENT", "21"},
+        {"MC_RENDER_STAGE_SUNSET", "22"},
+        {"MC_RENDER_STAGE_CUSTOM_SKY", "23"},
+    };
+    for (const auto& [name, value] : kStages) macros[name] = value;
     macros["MC_HAND_DEPTH"] = "0.125";
     macros["MC_NORMAL_MAP"] = "1";  // (Iris always says so; without a resource pack's maps they are flat and dull)
     macros["MC_SPECULAR_MAP"] = "1";
@@ -476,7 +503,7 @@ layout(location = 1) in vec2 falconUv;
 layout(location = 2) in vec4 falconColor;
 layout(location = 3) in vec2 falconLight;
 layout(location = 5) in float falconFace;   // 1 + the face, as the light attribute's third byte
-layout(location = 6) in float falconMat;    // (the mesh's material byte, kept for the layout)
+layout(location = 6) in float falconMat;    // 1 for a quad of a block model (MeshVertex::unused1)
 layout(location = 7) in float falconBlockId;  // the block's mc_Entity id, from block.properties
 
 // gl_TextureMatrix is an array of four in the fixed pipeline: the atlas is already in the
@@ -490,6 +517,11 @@ uniform float falconAtlasRows;
 vec2 falconAtlasUv() {
     vec2 tile = vec2(mod(falconPosition.w, 32.0), floor(falconPosition.w * (1.0 / 32.0)));
     float rows = max(falconAtlasRows, 32.0);
+    // A block model's quad (falconMat 1) covers at most one tile, turned or mirrored as the model says: taken as it is.
+    if (falconMat > 0.5) {
+        vec2 own = clamp(falconUv * (1.0 / 1024.0), 0.0, 1.0);
+        return vec2((own.x + tile.x) * (1.0 / 32.0), (own.y + tile.y) / rows);
+    }
     vec2 uv = fract(falconUv * (1.0 / 1024.0));
     int corner = gl_VertexID & 3;
     if (uv.x == 0.0 && corner >= 2) uv.x = 1.0;
@@ -719,6 +751,9 @@ int bufferIndexOf(const std::string& name) {
         return index >= 0 && index < 16 ? index : -1;
     }
     if (name == "gcolor") return 0;
+    if (name == "gdepth") return 1;
+    if (name == "gnormal") return 2;
+    if (name == "composite") return 3;
     if (name == "gaux1") return 4;
     if (name == "gaux2") return 5;
     if (name == "gaux3") return 6;
@@ -743,6 +778,50 @@ bool readOnOff(const std::string& value, bool& out) {
         return true;
     }
     return false;
+}
+
+// "ONE ZERO ONE ZERO" (Iris's blend.<program> line): the GL blend factors as OpenGL enum values.
+bool parseBlendFactor(const std::string& token, unsigned& out) {
+    static const std::pair<const char*, unsigned> kFactors[] = {
+        {"ZERO", 0x0000}, {"ONE", 0x0001},
+        {"SRC_COLOR", 0x0300}, {"ONE_MINUS_SRC_COLOR", 0x0301},
+        {"SRC_ALPHA", 0x0302}, {"ONE_MINUS_SRC_ALPHA", 0x0303},
+        {"DST_ALPHA", 0x0304}, {"ONE_MINUS_DST_ALPHA", 0x0305},
+        {"DST_COLOR", 0x0306}, {"ONE_MINUS_DST_COLOR", 0x0307},
+        {"SRC_ALPHA_SATURATE", 0x0308},
+    };
+    for (const auto& [name, value] : kFactors) {
+        if (token == name) {
+            out = value;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool parseBlendFactors(const std::string& value, IrisBlendFactors& out) {
+    std::vector<std::string> tokens;
+    std::size_t at = 0;
+    while (at < value.size()) {
+        while (at < value.size() && std::isspace(static_cast<unsigned char>(value[at])) != 0) ++at;
+        const std::size_t start = at;
+        while (at < value.size() && std::isspace(static_cast<unsigned char>(value[at])) == 0) ++at;
+        if (at > start) tokens.push_back(value.substr(start, at - start));
+    }
+    if (tokens.size() != 2 && tokens.size() != 4) return false;
+    unsigned srcRgb = 0, dstRgb = 0, srcA = 0, dstA = 0;
+    if (!parseBlendFactor(tokens[0], srcRgb) || !parseBlendFactor(tokens[1], dstRgb)) return false;
+    if (tokens.size() == 4) {
+        if (!parseBlendFactor(tokens[2], srcA) || !parseBlendFactor(tokens[3], dstA)) return false;
+    } else {
+        srcA = srcRgb;
+        dstA = dstRgb;
+    }
+    out.srcRgb = srcRgb;
+    out.dstRgb = dstRgb;
+    out.srcAlpha = srcA;
+    out.dstAlpha = dstA;
+    return true;
 }
 
 // A pack's `//sRGB` line: the buffer that program writes is sRGB. Read from the file as the pack
@@ -858,7 +937,28 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
                 }
             }
             bool on = false;
-            if (!name.empty() && readOnOff(value, on)) props.blend[name][buffer] = on;
+            if (!name.empty() && readOnOff(value, on)) {
+                props.blend[name][buffer] = on;
+            } else if (!name.empty()) {
+                IrisBlendFactors factors;
+                if (parseBlendFactors(value, factors)) {
+                    props.blend[name][buffer] = !(factors.srcRgb == 1 && factors.dstRgb == 0 &&
+                                                  factors.srcAlpha == 1 && factors.dstAlpha == 0);
+                    props.blendFactors[name][buffer] = factors;
+                }
+            }
+            continue;
+        }
+        // flip.<program>.<buffer>=true|false: whether that buffer is flipped after the program (and for
+        // <stage>_pre, before the stage's first pass). Iris uses it both to pick the ping-pong side
+        // and to deactivate a colortexN custom texture override once that buffer has been flipped.
+        if (key.rfind("flip.", 0) == 0) {
+            const std::size_t dot = key.find_last_of('.');
+            if (dot == std::string::npos || dot <= 5) continue;
+            const std::string name = key.substr(5, dot - 5);
+            const int buffer = bufferIndexOf(key.substr(dot + 1));
+            bool on = false;
+            if (buffer >= 0 && readOnOff(value, on)) props.flips[name][buffer] = on;
             continue;
         }
         if (key.rfind("alphaTest.", 0) == 0) {
@@ -974,6 +1074,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         program.sprite = !spec.shadow && spec.name != "gbuffers_water" && spec.name.rfind("gbuffers_terrain", 0) != 0;
         if (const auto it = properties.enabled.find(spec.name); it != properties.enabled.end()) program.enabled = it->second;
         if (const auto it = properties.blend.find(spec.name); it != properties.blend.end()) program.blend = it->second;
+        if (const auto it = properties.blendFactors.find(spec.name); it != properties.blendFactors.end()) program.blendFactors = it->second;
         if (const auto it = properties.alphaTest.find(spec.name); it != properties.alphaTest.end()) {
             program.alphaTest = it->second.value;
             program.alphaTestOff = it->second.off;
@@ -1030,6 +1131,21 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
             }
         }
         if (!program.vertexSource.empty() || !program.fragmentSource.empty()) programs.push_back(std::move(program));
+    }
+
+    // Some packs (SoftVoxels) write their shadow program for a geometry shader: the vertex stage only
+    // passes the chunk geometry through and never sets gl_Position, the geometry stage emits the
+    // voxel texels. On a renderer without geometry shaders the shadow map would stay empty and
+    // every surface would read as shadowed. Give such a program a plain depth-only pass over the
+    // chunk stream, so the sun's depth map is filled anyway.
+    for (IrisProgram& program : programs) {
+        if (!program.shadow || program.compute || program.vertexSource.empty()) continue;
+        if (program.vertexSource.find("gl_Position") != std::string::npos) continue;
+        program.vertexFile.clear();
+        program.vertexSource = "void main() {\n    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;\n}\n";
+        program.fragmentFile.clear();
+        program.fragmentSource = "void main() {\n    gl_FragColor = vec4(1.0);\n}\n";
+        program.drawBuffers = {0};
     }
 
     // Iris draws geometry a pack has no program for with a plainer one of its programs, and the pack's later passes count on that: a
@@ -1203,12 +1319,14 @@ std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const Shader
             if (words.size() < 8 || words[0] == "none") continue;
             IrisTexture t;
             t.sampler = words[0];
-            t.internalFormat = words[2];
+            // The image is never written on D3D9 (no image stores), so keep one zero texel of a
+            // plain colour format: the pack only needs a bound texture of the matching target.
+            t.internalFormat = "RGBA8";
             t.pixelFormat = "RGBA";
             t.pixelType = "UNSIGNED_BYTE";
             t.width = t.height = 1;
             t.depth = words.size() >= 9 ? 1 : 0;
-            t.raw.assign(16, 0);
+            t.raw.assign(4, 0);
             out.push_back(std::move(t));
             continue;
         }

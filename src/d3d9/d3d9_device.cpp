@@ -26,12 +26,19 @@ void resetDeviceCaches(Device& d) {
     d.currentIsBackbuffer = true;
     d.sentVsConstants.clear();
     d.sentPsConstants.clear();
+    for (GlProgram& p : gls().programs) p.dirtyRegs = ~0ull;  // the device forgot its constants on reset
     d.streams = {};
+    d.extraTargets = {};
+    d.depthTarget = nullptr;
+    d.flipSent = -1;
     d.renderStateKnown = {};
     d.samplerStateKnown = {};
     d.textureKnown = {};
     d.viewportKnown = false;
     d.scissorKnown = false;
+    d.lastStateKnown = false;
+    d.lastSamplerKnown = false;
+    d.lastStreamKeyKnown = false;
 }
 
 void acquireDepthSurface(Device& d) {
@@ -315,11 +322,20 @@ void endScene() {
 void releaseDefaultResources() {
     Device& d = device();
     if (d.dev != nullptr) {
+        setExtraTargets(d, {});
+        for (auto& [source, copy] : d.vertexCopies) {
+            if (copy != nullptr) copy->Release();
+        }
+        d.vertexCopies.clear();
+        for (IDirect3DSurface9* surface : d.standIns) surface->Release();
+        d.standIns.clear();
+        d.depthTarget = nullptr;
         d.dev->SetRenderTarget(0, nullptr);
         d.dev->SetDepthStencilSurface(nullptr);
         // (nothing of the default pool may stay bound across a Reset)
         for (UINT i = 0; i < kMaxAttribs; ++i) d.dev->SetStreamSource(i, nullptr, 0, 0);
-        for (DWORD i = 0; i < 8; ++i) d.dev->SetTexture(i, nullptr);
+        for (DWORD i = 0; i < 16; ++i) d.dev->SetTexture(i, nullptr);
+        for (DWORD i = 0; i < 4; ++i) d.dev->SetTexture(D3DVERTEXTEXTURESAMPLER0 + i, nullptr);
     }
     resetDeviceCaches(d);
     releaseRenderTargetTextures();
@@ -383,14 +399,157 @@ const GLubyte* GetString(GLenum name) {
 
 GLenum GetError() { return 0; }
 
+namespace {
+
+float halfToFloat(std::uint16_t h) {
+    const std::uint32_t sign = static_cast<std::uint32_t>(h >> 15) & 1u;
+    const std::uint32_t exponent = static_cast<std::uint32_t>(h >> 10) & 0x1Fu;
+    std::uint32_t mantissa = static_cast<std::uint32_t>(h) & 0x3FFu;
+    std::uint32_t bits;
+    if (exponent == 0) {
+        if (mantissa == 0) {
+            bits = sign << 31;
+        } else {
+            int e = -14;
+            while ((mantissa & 0x400u) == 0) {
+                mantissa <<= 1;
+                --e;
+            }
+            mantissa &= 0x3FFu;
+            bits = (sign << 31) | (static_cast<std::uint32_t>(e + 127) << 23) | (mantissa << 13);
+        }
+    } else if (exponent == 31) {
+        bits = (sign << 31) | 0x7F800000u | (mantissa << 13);
+    } else {
+        bits = (sign << 31) | ((exponent + 112u) << 23) | (mantissa << 13);
+    }
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+int surfacePixelBytes(D3DFORMAT format) {
+    switch (format) {
+        case D3DFMT_A32B32G32R32F: case D3DFMT_A16B16G16R16F: case D3DFMT_A16B16G16R16: case D3DFMT_G32R32F: return 8;
+        case D3DFMT_A8R8G8B8: case D3DFMT_X8R8G8B8: case D3DFMT_A8B8G8R8: case D3DFMT_X8B8G8R8: case D3DFMT_A2B10G10R10:
+        case D3DFMT_G16R16F: case D3DFMT_G16R16: case D3DFMT_R32F: case D3DFMT_A8L8: case D3DFMT_R16F: return 4;
+        case D3DFMT_R5G6B5: case D3DFMT_A4R4G4B4: return 2;
+        default: return 0;
+    }
+}
+
+// One pixel of a D3D9 surface as OpenGL RGBA floats. False for a format this does not know.
+bool pixelToFloats(D3DFORMAT format, const unsigned char* in, float out[4]) {
+    switch (format) {
+        case D3DFMT_A32B32G32R32F: {
+            std::memcpy(out, in, 4 * sizeof(float));
+            return true;
+        }
+        case D3DFMT_A16B16G16R16F: {
+            std::uint16_t v[4];
+            std::memcpy(v, in, sizeof v);
+            for (int i = 0; i < 4; ++i) out[i] = halfToFloat(v[i]);
+            return true;
+        }
+        case D3DFMT_G16R16F: {
+            std::uint16_t v[4] = {};
+            std::memcpy(v, in, 2 * sizeof(std::uint16_t));
+            out[0] = halfToFloat(v[0]); out[1] = halfToFloat(v[1]); out[2] = 0.0f; out[3] = 1.0f;
+            return true;
+        }
+        case D3DFMT_R16F: {
+            std::uint16_t v = 0;
+            std::memcpy(&v, in, sizeof v);
+            out[0] = halfToFloat(v); out[1] = out[2] = 0.0f; out[3] = 1.0f;
+            return true;
+        }
+        case D3DFMT_R32F: {
+            std::memcpy(out, in, sizeof(float));
+            out[1] = out[2] = 0.0f; out[3] = 1.0f;
+            return true;
+        }
+        case D3DFMT_G32R32F: {
+            std::memcpy(out, in, 2 * sizeof(float));
+            out[2] = 0.0f; out[3] = 1.0f;
+            return true;
+        }
+        case D3DFMT_A16B16G16R16: {
+            std::uint16_t v[4];
+            std::memcpy(v, in, sizeof v);
+            for (int i = 0; i < 4; ++i) out[i] = static_cast<float>(v[i]) / 65535.0f;
+            return true;
+        }
+        case D3DFMT_G16R16: {
+            std::uint16_t v[2];
+            std::memcpy(v, in, sizeof v);
+            out[0] = static_cast<float>(v[0]) / 65535.0f; out[1] = static_cast<float>(v[1]) / 65535.0f;
+            out[2] = 0.0f; out[3] = 1.0f;
+            return true;
+        }
+        case D3DFMT_A8R8G8B8:
+        case D3DFMT_X8R8G8B8:
+            out[0] = static_cast<float>(in[2]) / 255.0f; out[1] = static_cast<float>(in[1]) / 255.0f;
+            out[2] = static_cast<float>(in[0]) / 255.0f;
+            out[3] = format == D3DFMT_A8R8G8B8 ? static_cast<float>(in[3]) / 255.0f : 1.0f;
+            return true;
+        case D3DFMT_A8B8G8R8:
+        case D3DFMT_X8B8G8R8:
+            out[0] = static_cast<float>(in[0]) / 255.0f; out[1] = static_cast<float>(in[1]) / 255.0f;
+            out[2] = static_cast<float>(in[2]) / 255.0f;
+            out[3] = format == D3DFMT_A8B8G8R8 ? static_cast<float>(in[3]) / 255.0f : 1.0f;
+            return true;
+        case D3DFMT_A8L8:
+            out[0] = out[1] = out[2] = static_cast<float>(in[0]) / 255.0f; out[3] = static_cast<float>(in[1]) / 255.0f;
+            return true;
+        case D3DFMT_A2B10G10R10: {
+            std::uint32_t v = 0;
+            std::memcpy(&v, in, sizeof v);
+            out[0] = static_cast<float>(v & 0x3FFu) / 1023.0f;
+            out[1] = static_cast<float>((v >> 10) & 0x3FFu) / 1023.0f;
+            out[2] = static_cast<float>((v >> 20) & 0x3FFu) / 1023.0f;
+            out[3] = static_cast<float>((v >> 30) & 3u) / 3.0f;
+            return true;
+        }
+        case D3DFMT_R5G6B5: {
+            std::uint16_t v = 0;
+            std::memcpy(&v, in, sizeof v);
+            out[0] = static_cast<float>((v >> 11) & 0x1Fu) / 31.0f;
+            out[1] = static_cast<float>((v >> 5) & 0x3Fu) / 63.0f;
+            out[2] = static_cast<float>(v & 0x1Fu) / 31.0f;
+            out[3] = 1.0f;
+            return true;
+        }
+        case D3DFMT_A4R4G4B4: {
+            std::uint16_t v = 0;
+            std::memcpy(&v, in, sizeof v);
+            out[0] = static_cast<float>((v >> 8) & 0xFu) / 15.0f;
+            out[1] = static_cast<float>((v >> 4) & 0xFu) / 15.0f;
+            out[2] = static_cast<float>(v & 0xFu) / 15.0f;
+            out[3] = static_cast<float>((v >> 12) & 0xFu) / 15.0f;
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+}  // namespace
+
 // The picture of the backbuffer (or the framebuffer's texture) in the order OpenGL gives it: the first row is the bottom. D3D9's surfaces are top-down and
-// A8R8G8B8 is BGRA in memory, so the rows are turned over and red and blue swapped.
+// A8R8G8B8 is BGRA in memory, so the rows are turned over and red and blue swapped. RGBA/FLOAT (the shader debugging statistics) converts any format.
 void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
-    if (pixels == nullptr || width <= 0 || height <= 0 || format != gl::RGBA || type != gl::UNSIGNED_BYTE) return;
+    constexpr GLenum kFloatType = 0x1406;
+    const bool asFloats = type == kFloatType;
+    if (pixels == nullptr || width <= 0 || height <= 0 || format != gl::RGBA || (!asFloats && type != gl::UNSIGNED_BYTE)) return;
     Device& d = device();
     if (!d.active || d.dev == nullptr) return;
     RenderTargetInfo t;
-    if (!currentRenderTarget(t)) return;
+    GlState& bound = gls();
+    const GLuint drawn = bound.framebuffer;
+    bound.framebuffer = bound.readFramebuffer;
+    const bool found = currentRenderTarget(t);
+    bound.framebuffer = drawn;
+    if (!found) return;
     endScene();
     IDirect3DSurface9* source = t.surface;
     IDirect3DSurface9* backbuffer = nullptr;
@@ -405,6 +564,11 @@ void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, 
         if (backbuffer != nullptr) backbuffer->Release();
         return;
     }
+    const int pixelBytes = asFloats ? surfacePixelBytes(desc.Format) : 4;
+    if (pixelBytes <= 0) {
+        if (backbuffer != nullptr) backbuffer->Release();
+        return;
+    }
     IDirect3DSurface9* copy = nullptr;
     if (FAILED(d.dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &copy, nullptr)) || copy == nullptr) {
         if (backbuffer != nullptr) backbuffer->Release();
@@ -413,23 +577,41 @@ void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, 
     if (SUCCEEDED(d.dev->GetRenderTargetData(source, copy))) {
         D3DLOCKED_RECT locked{};
         if (SUCCEEDED(copy->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-            auto* out = static_cast<unsigned char*>(pixels);
-            const std::size_t stride = (static_cast<std::size_t>(width) * 4 + static_cast<std::size_t>(gls().packAlignment) - 1) /
-                                       static_cast<std::size_t>(gls().packAlignment) * static_cast<std::size_t>(gls().packAlignment);
             const int sw = static_cast<int>(desc.Width), sh = static_cast<int>(desc.Height);
-            for (GLsizei row = 0; row < height; ++row) {
-                const int glRow = y + row;  // from the bottom
-                if (glRow < 0 || glRow >= sh) continue;
-                const int srcRow = sh - 1 - glRow;
-                const auto* in = static_cast<const unsigned char*>(locked.pBits) + static_cast<std::size_t>(srcRow) * static_cast<std::size_t>(locked.Pitch);
-                unsigned char* dst = out + static_cast<std::size_t>(row) * stride;
-                for (GLsizei col = 0; col < width; ++col) {
-                    const int sx = x + col;
-                    if (sx < 0 || sx >= sw) continue;
-                    dst[col * 4 + 0] = in[sx * 4 + 2];
-                    dst[col * 4 + 1] = in[sx * 4 + 1];
-                    dst[col * 4 + 2] = in[sx * 4 + 0];
-                    dst[col * 4 + 3] = in[sx * 4 + 3];
+            if (asFloats) {
+                auto* out = static_cast<float*>(pixels);
+                const std::size_t stride = static_cast<std::size_t>(width) * 4;
+                std::memset(out, 0, stride * static_cast<std::size_t>(height) * sizeof(float));
+                for (GLsizei row = 0; row < height; ++row) {
+                    const int glRow = y + row;  // from the bottom
+                    if (glRow < 0 || glRow >= sh) continue;
+                    const int srcRow = !t.backbuffer && glLayout() ? glRow : sh - 1 - glRow;
+                    const auto* in = static_cast<const unsigned char*>(locked.pBits) + static_cast<std::size_t>(srcRow) * static_cast<std::size_t>(locked.Pitch);
+                    float* dst = out + static_cast<std::size_t>(row) * stride;
+                    for (GLsizei col = 0; col < width; ++col) {
+                        const int sx = x + col;
+                        if (sx < 0 || sx >= sw) continue;
+                        pixelToFloats(desc.Format, in + static_cast<std::size_t>(sx) * static_cast<std::size_t>(pixelBytes), dst + col * 4);
+                    }
+                }
+            } else {
+                auto* out = static_cast<unsigned char*>(pixels);
+                const std::size_t stride = (static_cast<std::size_t>(width) * 4 + static_cast<std::size_t>(gls().packAlignment) - 1) /
+                                           static_cast<std::size_t>(gls().packAlignment) * static_cast<std::size_t>(gls().packAlignment);
+                for (GLsizei row = 0; row < height; ++row) {
+                    const int glRow = y + row;  // from the bottom
+                    if (glRow < 0 || glRow >= sh) continue;
+                    const int srcRow = !t.backbuffer && glLayout() ? glRow : sh - 1 - glRow;
+                    const auto* in = static_cast<const unsigned char*>(locked.pBits) + static_cast<std::size_t>(srcRow) * static_cast<std::size_t>(locked.Pitch);
+                    unsigned char* dst = out + static_cast<std::size_t>(row) * stride;
+                    for (GLsizei col = 0; col < width; ++col) {
+                        const int sx = x + col;
+                        if (sx < 0 || sx >= sw) continue;
+                        dst[col * 4 + 0] = in[sx * 4 + 2];
+                        dst[col * 4 + 1] = in[sx * 4 + 1];
+                        dst[col * 4 + 2] = in[sx * 4 + 0];
+                        dst[col * 4 + 3] = in[sx * 4 + 3];
+                    }
                 }
             }
             copy->UnlockRect();
@@ -506,8 +688,13 @@ void Disable(GLenum cap) {
     }
 }
 
-void Enablei(GLenum, GLuint) {}
-void Disablei(GLenum, GLuint) {}
+// (D3D9 has one blend switch for every render target: the first target's setting is the one)
+void Enablei(GLenum cap, GLuint index) {
+    if (index == 0) Enable(cap);
+}
+void Disablei(GLenum cap, GLuint index) {
+    if (index == 0) Disable(cap);
+}
 
 void BlendFuncSeparate(GLenum srcRgb, GLenum dstRgb, GLenum srcAlpha, GLenum dstAlpha) {
     GlState& s = gls();
@@ -537,10 +724,10 @@ void Clear(GLbitfield mask) {
     RenderTargetInfo t;
     if (!currentRenderTarget(t)) return;
     if (!t.backbuffer && t.surface == nullptr) return;
-    const bool color = (mask & kColorBufferBit) != 0;
-    const bool depth = (mask & kDepthBufferBit) != 0 && t.backbuffer;  // (a framebuffer texture carries no depth)
+    const bool color = (mask & kColorBufferBit) != 0 && !t.noColor;
+    const bool depth = (mask & kDepthBufferBit) != 0 && (t.backbuffer || t.depth != nullptr);
     if (!color && !depth) return;
-    bindRenderTarget(t, t.backbuffer);
+    bindRenderTarget(t);
     if (!ensureInScene()) return;
     GlState& s = gls();
     D3DCOLOR colorValue = D3DCOLOR_ARGB(static_cast<int>(s.clearColor[3] * 255.0f + 0.5f), static_cast<int>(s.clearColor[0] * 255.0f + 0.5f),
@@ -553,13 +740,14 @@ void Clear(GLbitfield mask) {
         const int sx = std::clamp<int>(s.scissor[0], 0, t.width);
         const int sw = std::clamp<int>(s.scissor[2], 0, t.width - sx);
         const int sh_ = std::clamp<int>(s.scissor[3], 0, t.height);
-        const int sy = std::clamp<int>(t.height - s.scissor[1] - sh_, 0, t.height - sh_);
+        const int sy = std::clamp<int>(!t.backbuffer && glLayout() ? s.scissor[1] : t.height - s.scissor[1] - sh_, 0, t.height - sh_);
         RECT rect{sx, sy, sx + sw, sy + sh_};
         setScissorRect(d, rect);
         setRenderState(d, D3DRS_SCISSORTESTENABLE, TRUE);
     } else {
         setRenderState(d, D3DRS_SCISSORTESTENABLE, FALSE);
     }
+    d.lastStateKnown = false;  // the scissor states changed behind the draw cache
     d.dev->Clear(0, nullptr, flags, colorValue, 1.0f, 0);
 }
 
@@ -576,27 +764,41 @@ void DeleteFramebuffers(GLsizei n, const GLuint* ids) {
     GlState& s = gls();
     for (GLsizei i = 0; i < n; ++i) {
         if (ids[i] != 0 && ids[i] < s.framebuffers.size()) s.framebuffers[ids[i]] = GlFramebuffer{};
+        if (s.readFramebuffer == ids[i]) s.readFramebuffer = 0;
         if (s.framebuffer == ids[i]) s.framebuffer = 0;
     }
 }
 
-void BindFramebuffer(GLenum, GLuint id) {
+void BindFramebuffer(GLenum target, GLuint id) {
     GlState& s = gls();
     if (id != 0 && (id >= s.framebuffers.size() || !s.framebuffers[id].exists)) return;
-    s.framebuffer = id;
+    if (target != 0x8CA8) s.framebuffer = id;      // not READ_FRAMEBUFFER
+    if (target != 0x8CA9) s.readFramebuffer = id;  // not DRAW_FRAMEBUFFER
 }
 
 void FramebufferTexture2D(GLenum, GLenum attachment, GLenum, GLuint texture, GLint) {
     GlState& s = gls();
-    if (s.framebuffer == 0 || attachment != gl::COLOR_ATTACHMENT0) return;
-    s.framebuffers[s.framebuffer].colorTexture = texture;
+    if (s.framebuffer == 0) return;
+    if (attachment == 0x8D00 || attachment == 0x821A) {  // DEPTH_ATTACHMENT, DEPTH_STENCIL_ATTACHMENT
+        s.framebuffers[s.framebuffer].depth = texture;
+        if (GlTexture* t = texturePtr(texture)) (void)ensureTexture(*t);
+        return;
+    }
+    if (attachment < gl::COLOR_ATTACHMENT0 || attachment >= gl::COLOR_ATTACHMENT0 + kMaxAttachments) return;
+    const auto slot = static_cast<int>(attachment) - static_cast<int>(gl::COLOR_ATTACHMENT0);
+    s.framebuffers[s.framebuffer].color[static_cast<std::size_t>(slot)] = texture;
     if (GlTexture* t = texturePtr(texture)) {
         t->attachable = true;
         (void)ensureTexture(*t);
     }
 }
 
-void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum) {}
+// Only a whole depth attachment can be copied (what the Iris pipeline asks for); a colour blit still does nothing.
+void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield mask, GLenum) {
+    GlState& s = gls();
+    if ((mask & kDepthBufferBit) == 0 || s.readFramebuffer == 0 || s.framebuffer == 0) return;
+    copyDepth(s.framebuffers[s.readFramebuffer].depth, s.framebuffers[s.framebuffer].depth);
+}
 
 GLenum CheckFramebufferStatus(GLenum) {
     GlState& s = gls();
@@ -606,7 +808,15 @@ GLenum CheckFramebufferStatus(GLenum) {
     return currentRenderTarget(t) && !t.backbuffer && t.surface != nullptr ? gl::FRAMEBUFFER_COMPLETE : 0x8CD6;
 }
 
-void DrawBuffers(GLsizei, const GLenum*) {}
+void DrawBuffers(GLsizei n, const GLenum* buffers) {
+    GlState& s = gls();
+    if (s.framebuffer == 0 || s.framebuffer >= s.framebuffers.size() || n < 0 || (n > 0 && buffers == nullptr)) return;
+    auto& slots = s.framebuffers[s.framebuffer].drawBuffers;
+    for (int i = 0; i < kMaxColorTargets; ++i) {
+        const bool listed = i < n && buffers[i] >= gl::COLOR_ATTACHMENT0 && buffers[i] < gl::COLOR_ATTACHMENT0 + kMaxAttachments;
+        slots[static_cast<std::size_t>(i)] = listed ? static_cast<int>(buffers[i] - gl::COLOR_ATTACHMENT0) : -1;
+    }
+}
 
 void BindBufferBase(GLenum, GLuint, GLuint) {}
 

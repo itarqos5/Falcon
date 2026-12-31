@@ -14,6 +14,9 @@
 #ifdef FALCON_REQUIRE_OWNERSHIP
 #include "falcon/platform/ownership.hpp"
 #endif
+#ifdef FALCON_HAS_D3D9
+#include "falcon/d3d9/sm3_translate.hpp"
+#endif
 
 namespace {
 
@@ -43,6 +46,11 @@ std::string describeArguments(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef FALCON_HAS_D3D9
+    // Shader-pack compile checks run in this same executable, started again with this argument by the translator
+    // (src/d3d9/sm3_translate.cpp): a shader that hangs or crashes the compiler is then killed on its own.
+    if (argc >= 4 && std::strcmp(argv[1], "--falcon-sm3-check") == 0) return falcon::sm3::runCheckHelper(argc, argv);
+#endif
     // The exe is built for the GUI subsystem (no console window); this reconnects the log output
     // when it was launched from a terminal.
     falcon::attachParentConsole();

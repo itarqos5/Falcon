@@ -669,6 +669,7 @@ struct Mesher {
                                                  z + quad.pos[static_cast<std::size_t>(i)][2] + dz, quad.layer, quad.uv[static_cast<std::size_t>(i)][0],
                                                  quad.uv[static_cast<std::size_t>(i)][1], rgb, shade, static_cast<int>(std::lround(sky * 17.0 / 4.0)),
                                                  static_cast<int>(std::lround(blk * 17.0 / 4.0))));
+                        out.back().unused1 = 1;  // a model quad: its UVs are its own, not the face's natural ones
             if (ids != nullptr) idList.push_back(id);
                     }
                 } else {
@@ -678,6 +679,7 @@ struct Mesher {
                         out.push_back(makeVertex(x + quad.pos[static_cast<std::size_t>(i)][0] + dx, y + quad.pos[static_cast<std::size_t>(i)][1],
                                                  z + quad.pos[static_cast<std::size_t>(i)][2] + dz, quad.layer, quad.uv[static_cast<std::size_t>(i)][0],
                                                  quad.uv[static_cast<std::size_t>(i)][1], rgb, faceSh, sky255, block255));
+                        out.back().unused1 = 1;
             if (ids != nullptr) idList.push_back(id);
                     }
                 }

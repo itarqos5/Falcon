@@ -28,6 +28,10 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <map>
+#include <memory>
+#include <string>
+#include <d3dcompiler.h>
 #include <windows.h>
 
 #include <d3d9.h>
@@ -64,6 +68,25 @@ using gl::GLuint64;
 
 // ---- buffers ------------------------------------------------------------------------------------------------------------------------------------------------
 
+// Bumped on every buffer content / size change and every texture binding / texture state change: the per-draw caches key on these,
+// so a common sequence of hundreds of draws checks one integer instead of walking the VAO's attributes or the program's samplers.
+inline std::uint32_t& bufferGeneration() {
+    static std::uint32_t generation = 0;
+    return generation;
+}
+inline std::uint32_t& samplerGeneration() {
+    static std::uint32_t generation = 0;
+    return generation;
+}
+inline std::uint32_t& indexGeneration() {
+    static std::uint32_t generation = 0;
+    return generation;
+}
+inline std::uint32_t& vaoGeneration() {
+    static std::uint32_t generation = 0;
+    return generation;
+}
+
 struct GlBuffer {
     bool exists = false;
     GLsizeiptr size = 0;
@@ -74,6 +97,7 @@ struct GlBuffer {
     bool discard = false;    // the next write into the dynamic buffer may throw the old contents away (glBufferData orphaned them)
     // The lowest and highest vertex a range of indices reads (first byte and count -> the pair), so that an index range is scanned once, not at every draw.
     std::unordered_map<std::uint64_t, std::pair<int, int>> indexRanges;
+    std::uint32_t rangeGeneration = 0;  // bumped when the index contents change (invalidates the one-entry range cache)
     bool vbDynamic = false;  // default pool (the managed pool refused the size): made again after a device reset
     IDirect3DIndexBuffer9* ib = nullptr;
     GLsizeiptr ibSize = 0;
@@ -95,6 +119,7 @@ struct GlVao {
     bool exists = false;
     VertexAttrib attribs[kMaxAttribs];
     GLuint elementBuffer = 0;
+    std::uint32_t layoutGeneration = 0;  // bumped when any attribute pointer, size, type or enable state changes
 };
 
 // ---- textures -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -127,6 +152,7 @@ struct GlTexture {
 
     D3DFORMAT format = D3DFMT_A8R8G8B8;
     bool floatFormat = false;   // D3DFMT_A16B16G16R16F
+    bool float32Format = false; // D3DFMT_A32B32G32R32F
     bool r8Format = false;      // D3DFMT_L8
 
     // The flattened array's layout (Tex2DArray).
@@ -137,15 +163,50 @@ struct GlTexture {
     std::uint32_t generation = 0;  // bumped when the handle, size, format or sampler state changes (the sampler binding cache keys on it)
 };
 
+constexpr int kMaxColorTargets = 4;    // what Direct3D 9 draws into at once
+constexpr int kMaxAttachments = 8;     // what a GL framebuffer may hold (a pack picks up to four of them with glDrawBuffers)
+
 struct GlFramebuffer {
     bool exists = false;
-    GLuint colorTexture = 0;
+    std::array<GLuint, kMaxAttachments> color{};
+    GLuint depth = 0;
+    std::array<int, kMaxColorTargets> drawBuffers{0, -1, -1, -1};  // the attachment each fragment output writes; -1: nowhere
 };
 
 // ---- shaders ------------------------------------------------------------------------------------------------------------------------------------------------
 
 // One twin of a GLSL shader pair: the two HLSL sources and the uniforms and samplers they declare, with the register each lives in.
 struct ShaderPair;
+
+// A shader translated from a pack (d3d9_translated.cpp): its constants as the compiled bytecode names them.
+struct TranslatedConstant {
+    std::string name;
+    int reg = 0;
+    int count = 1;  // registers
+    int component = 0;  // first component of the register (uniforms packed into a float4 by the translator)
+    int columns = 1;
+    bool columnMajor = false;
+    int set = 2;  // register file: 0 bool, 1 int, 2 float
+    bool sampler = false;
+    bool volume = false;
+    bool cube = false;
+};
+struct TranslatedStage {
+    std::vector<TranslatedConstant> table;
+    std::vector<float> regs;
+    std::array<int, 16 * 4> ints{};
+    std::array<BOOL, 16> bools{};
+};
+struct TranslatedUniform {
+    std::string name;
+    int at[2] = {-1, -1};  // index into the vertex / fragment table
+    int unit = 0;          // samplers: the texture unit read
+};
+struct TranslatedProgram {
+    TranslatedStage stage[2];  // vertex, fragment
+    std::vector<TranslatedUniform> uniforms;  // the GL locations
+    const ShaderPair* geometry = nullptr;     // the vertex inputs of a geometry program; null for a full-screen one
+};
 
 struct GlShader {
     bool exists = false;
@@ -157,6 +218,8 @@ struct GlShader {
     std::string log;
     IDirect3DVertexShader9* vs = nullptr;
     IDirect3DPixelShader9* ps = nullptr;
+    bool translated = false;
+    std::vector<TranslatedConstant> constants;
 };
 
 struct GlProgram {
@@ -170,6 +233,10 @@ struct GlProgram {
     std::uint32_t specMask = 0;
     std::vector<float> regs;      // the constant registers: 4 floats a register, register 0 first
     int regCount = 0;
+    // Registers whose value changed since they were last sent to the device (bit r = constant register r; all ones means "send everything").
+    // Avoids comparing every register of a program on each of the thousands of draws a frame makes.
+    std::uint64_t dirtyRegs = ~0ull;
+    std::shared_ptr<TranslatedProgram> translated;  // set instead of `pair` for a pack's program
     int samplerUnit[8] = {};      // the texture unit each sampler (by its index in the pair's table) reads
 };
 
@@ -199,7 +266,8 @@ struct GlState {
     GLuint copyWriteBuffer = 0;
     GLuint drawIndirectBuffer = 0;
     GLuint vao = 0;
-    GLuint framebuffer = 0;
+    GLuint framebuffer = 0;      // drawn into
+    GLuint readFramebuffer = 0;  // read by glBlitFramebuffer and glReadPixels
     GLuint program = 0;
     int activeUnit = 0;
     Unit units[16];
@@ -250,6 +318,17 @@ struct Device {
     IDirect3DSurface9* renderTarget = nullptr;   // the surface last set as render target 0
     IDirect3DSurface9* depthSurface = nullptr;   // the backbuffer's depth-stencil, kept to set it again
     bool currentIsBackbuffer = true;
+    IDirect3DSurface9* depthTarget = nullptr;    // the depth surface set together with an offscreen target
+    std::map<IDirect3DBaseTexture9*, IDirect3DTexture9*> vertexCopies;  // float copies of what a vertex shader reads and cannot fetch
+    std::vector<IDirect3DSurface9*> standIns;    // colour targets for depth-only framebuffers, one per size
+    std::array<IDirect3DSurface9*, kMaxColorTargets - 1> extraTargets{};  // render targets 1..3 as set now
+    IDirect3DVertexBuffer9* translatedVB = nullptr;     // the full-screen triangle of pack programs
+    int flipSent = -1;                                  // the value of falconFlip (c255) on the device; -1: unknown
+    IDirect3DVertexShader9* depthCopyVS = nullptr;      // glBlitFramebuffer of depth: a quad that writes what it samples
+    IDirect3DPixelShader9* depthCopyPS = nullptr;
+    IDirect3DVertexBuffer9* cornerVB = nullptr;         // 0,1,2,3,0,1...: stands in for gl_VertexID & 3
+    std::size_t cornerCount = 0;
+    IDirect3DVertexDeclaration9* translatedDecl = nullptr;
     IDirect3DVertexShader9* boundVS = nullptr;
     IDirect3DPixelShader9* boundPS = nullptr;
     IDirect3DVertexDeclaration9* boundDecl = nullptr;
@@ -266,16 +345,51 @@ struct Device {
     std::array<Stream, kMaxAttribs> streams{};
     std::array<DWORD, 256> renderState{};
     std::array<bool, 256> renderStateKnown{};
-    std::array<std::array<DWORD, 14>, 8> samplerState{};
-    std::array<std::array<bool, 14>, 8> samplerStateKnown{};
-    std::array<IDirect3DBaseTexture9*, 8> texture{};
-    std::array<bool, 8> textureKnown{};
+    std::array<std::array<DWORD, 14>, 16> samplerState{};
+    std::array<std::array<bool, 14>, 16> samplerStateKnown{};
+    std::array<IDirect3DBaseTexture9*, 16> texture{};
+    std::array<bool, 16> textureKnown{};
     D3DVIEWPORT9 viewportNow{};
     RECT scissorNow{};
     bool viewportKnown = false;
     bool scissorKnown = false;
     // What the constant registers of each stage hold now: the registers that differ from a program's image are the only ones sent (and only as one run).
     std::vector<float> sentVsConstants, sentPsConstants;
+
+    // Consecutive draws of the terrain change almost nothing: remember the render-state and sampler setup of the last draw so those
+    // dozens of cached calls (and the viewport/scissor arithmetic) are skipped entirely when the setup is identical.
+    struct StateKey {
+        IDirect3DSurface9* targetSurface = nullptr;
+        bool backbuffer = false, withDepth = false, noColor = false;
+        int width = 0, height = 0;
+        bool depthTest = false, depthMask = false, cullFace = false, blend = false, scissorTest = false, viewportSet = false;
+        GLenum depthFunc = 0, cullMode = 0, frontFace = 0;
+        GLenum blendSrcRgb = 0, blendDstRgb = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
+        std::array<GLint, 4> viewport{};
+        std::array<GLint, 4> scissor{};
+        bool operator==(const StateKey&) const = default;
+    };
+    StateKey lastStateKey{};
+    bool lastStateKnown = false;
+
+    const GlProgram* lastSamplerProgram = nullptr;
+    std::uint32_t lastSamplerGeneration = 0;
+    std::array<GLuint, 8> lastSamplerTex{};
+    std::array<std::uint32_t, 8> lastSamplerGen{};
+    std::array<int, 8> lastSamplerUnit{};
+    bool lastSamplerKnown = false;
+
+    // The last draw's entire stream setup: consecutive terrain draws use the same VAO, program and firstVertex, so the attribute loop is skipped.
+    struct StreamKey {
+        const ShaderPair* pair = nullptr;
+        const GlVao* vao = nullptr;
+        GLint firstVertex = 0;
+        std::uint32_t vaoLayout = 0;
+        std::uint32_t bufferGen = 0;
+        bool operator==(const StreamKey&) const = default;
+    };
+    StreamKey lastStreamKey{};
+    bool lastStreamKeyKnown = false;
 
     IDirect3DVertexBuffer9* fullscreenVB = nullptr;  // three vertices (0,0) (1,0) (2,0): the vertex number the sky and blur shaders read
     IDirect3DVertexBuffer9* zeroVB = nullptr;        // one vertex (0,0,0,1): a vertex attribute with no array behind it
@@ -398,9 +512,19 @@ struct RenderTargetInfo {
     int width = 0;
     int height = 0;
     bool backbuffer = true;
+    std::array<IDirect3DSurface9*, kMaxColorTargets - 1> extra{};  // targets 1..3
+    IDirect3DSurface9* depth = nullptr;  // a framebuffer's depth texture (the back buffer has the device's own)
+    bool noColor = false;                // depth only: `surface` is a stand-in that nothing is written to
 };
 [[nodiscard]] bool currentRenderTarget(RenderTargetInfo& out);
-void bindRenderTarget(const RenderTargetInfo& target, bool withDepth);
+[[nodiscard]] pD3DCompile shaderCompiler();  // null before one was loaded
+// Copies one depth texture into another of the same size (the read and draw framebuffers' depth attachments).
+void copyDepth(GLuint from, GLuint to);
+// Brings the converted vertex copies of a buffer up to date after a partial write (`before`: its rangeGeneration until then).
+void dropConverted(const GlBuffer& gone);  // releases the converted copies of a buffer whose storage goes
+void updateConverted(const GlBuffer& written, std::uint32_t before, std::size_t offset, std::size_t bytes);
+void bindRenderTarget(const RenderTargetInfo& target);
+void setExtraTargets(Device& d, const std::array<IDirect3DSurface9*, kMaxColorTargets - 1>& targets);
 
 void releaseDrawObjects();  // the vertex declarations, before the device goes (d3d9_draw.cpp)
 
@@ -421,6 +545,24 @@ struct DrawInfo {
 // vertices along). False when nothing can be drawn.
 [[nodiscard]] bool prepareDraw(GLenum mode, GLsizei count, bool indexed, GLenum indexType, std::uintptr_t indexOffset, GLint firstVertex, DrawInfo& out,
                               GLint baseVertex = 0);
+void applyRenderStates(Device& d, const RenderTargetInfo& target, const GlState& s, bool flipY = false);
+
+// pack programs (d3d9_translated.cpp)
+[[nodiscard]] bool isTranslatedSource(const std::string& source);
+[[nodiscard]] bool compileTranslated(GlShader& sh, pD3DCompile compile);
+[[nodiscard]] const char* translatedCacheDir();  // %LOCALAPPDATA%\Falcon\game\26.4\shaders_cache\d3d9, or null when unavailable
+// Every texture drawn into is laid out as OpenGL does it (row 0 at the bottom), by the game's shaders too:
+// shader packs need it, and the built-in Direct3D 9 shaders compensate with their falconFlip register.
+[[nodiscard]] inline bool glLayout() { return !device().sm2; }
+// Reads the translation of a pack's GLSL pair from the cache into the two shaders.
+[[nodiscard]] bool loadTranslated(const std::string& vertex, const std::string& fragment, GlShader& vs, GlShader& ps, pD3DCompile compile, std::string& log);
+[[nodiscard]] bool linkTranslated(GlProgram& p, const GlShader& vs, const GlShader& ps);
+// Samplers, constants and shaders of a translated program (the target and render states are already set).
+[[nodiscard]] bool bindTranslated(GlProgram& p, bool flip);
+[[nodiscard]] GLint translatedLocation(const GlProgram& p, const char* name);
+void translatedUniform(GlProgram& p, GLint location, const float* data, int count);
+[[nodiscard]] bool prepareTranslatedDraw(GlProgram& p, GLenum mode, GLsizei count, DrawInfo& out);
+
 // The D3D9 implementations of the GL calls, one for every entry of gl.hpp's lists (they are put into gl:: by installGlFunctions).
 namespace glemu {
 #define FALCON_GLEMU_DECLARE(ret, name, args) ret name args;

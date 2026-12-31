@@ -17,6 +17,9 @@ constexpr GLenum kTextureCube = 0x8513;
 constexpr GLenum kCubeFirstFace = 0x8515;
 constexpr GLenum kRed = 0x1903;
 constexpr GLenum kR8 = 0x8229;
+constexpr D3DFORMAT kIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));  // a depth buffer a shader can sample
+
+bool isDepthFormat(GLenum f) { return f == 0x1902 || f == 0x81A5 || f == 0x81A6 || f == 0x8CAC || f == 0x88F0; }
 constexpr GLenum kTextureMaxLevel = 0x813D;
 constexpr GLenum kMirroredRepeat = 0x8370;
 constexpr GLenum kClampToBorder = 0x812D;
@@ -66,11 +69,99 @@ unsigned char byteOf(float value) {
     return static_cast<unsigned char>(value * 255.0f + 0.5f);
 }
 
-void releaseTexture(GlTexture& t) {
+float fromHalf(std::uint16_t h) {
+    const std::uint32_t sign = (static_cast<std::uint32_t>(h) & 0x8000u) << 16;
+    std::uint32_t exponent = (static_cast<std::uint32_t>(h) >> 10) & 0x1Fu;
+    std::uint32_t mantissa = static_cast<std::uint32_t>(h) & 0x3FFu;
+    std::uint32_t bits;
+    if (exponent == 0) {
+        if (mantissa == 0) {
+            bits = sign;
+        } else {
+            exponent = 127 - 15 + 1;
+            while ((mantissa & 0x400u) == 0) {
+                mantissa <<= 1;
+                --exponent;
+            }
+            mantissa &= 0x3FFu;
+            bits = sign | (exponent << 23) | (mantissa << 13);
+        }
+    } else if (exponent == 31) {
+        bits = sign | 0x7F800000u | (mantissa << 13);
+    } else {
+        bits = sign | ((exponent + 127 - 15) << 23) | (mantissa << 13);
+    }
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+// What glTexImage was handed, and what the D3D9 texture stores (RGBA channels, expanded from 1..4).
+enum class SrcKind { UByte, Byte, UShort, Short, Half, Float, UInt, Int };
+enum class DstKind { Byte, Half, Float32, L8 };
+
+SrcKind srcKindOf(GLenum type, bool& known) {
+    known = true;
+    switch (type) {
+        case 0x1400: return SrcKind::Byte;
+        case 0x1401: return SrcKind::UByte;
+        case 0x1402: return SrcKind::Short;
+        case 0x1403: return SrcKind::UShort;
+        case 0x1404: return SrcKind::Int;
+        case 0x1405: return SrcKind::UInt;
+        case 0x1406: return SrcKind::Float;
+        case 0x140B: return SrcKind::Half;
+        default: known = false; return SrcKind::UByte;
+    }
+}
+
+int srcBytesOf(SrcKind kind) {
+    switch (kind) {
+        case SrcKind::UByte: case SrcKind::Byte: return 1;
+        case SrcKind::UShort: case SrcKind::Short: case SrcKind::Half: return 2;
+        default: return 4;
+    }
+}
+
+int srcComponentsOf(GLenum format) {
+    if (format == kRed) return 1;
+    if (format == 0x8227) return 2;  // GL_RG
+    if (format == 0x1907) return 3;  // GL_RGB
+    return 4;
+}
+
+float srcChannel(const unsigned char* pixel, int c, SrcKind kind) {
+    const std::size_t at = static_cast<std::size_t>(c) * static_cast<std::size_t>(srcBytesOf(kind));
+    const unsigned char* p = pixel + at;
+    switch (kind) {
+        case SrcKind::UByte: return static_cast<float>(p[0]) / 255.0f;
+        case SrcKind::Byte: return static_cast<float>(static_cast<std::int8_t>(p[0])) / 127.0f;
+        case SrcKind::UShort: { std::uint16_t v; std::memcpy(&v, p, sizeof v); return static_cast<float>(v) / 65535.0f; }
+        case SrcKind::Short: { std::int16_t v; std::memcpy(&v, p, sizeof v); return static_cast<float>(v) / 32767.0f; }
+        case SrcKind::Half: { std::uint16_t v; std::memcpy(&v, p, sizeof v); return fromHalf(v); }
+        case SrcKind::Float: { float v; std::memcpy(&v, p, sizeof v); return v; }
+        case SrcKind::UInt: { std::uint32_t v; std::memcpy(&v, p, sizeof v); return static_cast<float>(v); }
+        case SrcKind::Int: { std::int32_t v; std::memcpy(&v, p, sizeof v); return static_cast<float>(v); }
+    }
+    return 0.0f;
+}
+
+void touchTexture(GlTexture& t) {
     ++t.generation;
+    ++samplerGeneration();
+}
+
+void releaseTexture(GlTexture& t) {
+    touchTexture(t);
     if (t.tex2d != nullptr) t.tex2d->Release();
     if (t.tex3d != nullptr) t.tex3d->Release();
     if (t.cube != nullptr) t.cube->Release();
+    Device& d = device();
+    if (d.dev != nullptr && t.rtSurface != nullptr && d.depthTarget == t.rtSurface) {
+        d.dev->SetDepthStencilSurface(nullptr);
+        d.depthTarget = nullptr;
+        d.renderTarget = nullptr;  // (the next bind sets both again)
+    }
     if (t.rtSurface != nullptr) t.rtSurface->Release();
     t.tex2d = nullptr;
     t.tex3d = nullptr;
@@ -94,54 +185,63 @@ void fillZero2D(IDirect3DTexture9* tex, int w, int h) {
     }
 }
 
-// One row of pixels converted from what OpenGL was given (RGBA or R bytes, or RGBA floats) to the D3D9 texture's bytes (BGRA, four half floats, or L8).
-void convertRow(const unsigned char* src, int width, int components, bool srcFloat, bool dstHalf, bool dstL8, bool dstHalfFallback, unsigned char* dst) {
-    if (dstL8) {
+// One row of pixels converted from what OpenGL was given (1 to 4 channels of bytes, shorts, halves, floats or
+// 32-bit integers) to the D3D9 texture's channels (four bytes BGRA, four half floats, four floats or L8).
+void convertRow(const unsigned char* src, int width, int components, SrcKind srcKind, DstKind dstKind, unsigned char* dst) {
+    if (dstKind == DstKind::L8 && srcKind == SrcKind::UByte && components == 1) {
         std::memcpy(dst, src, static_cast<std::size_t>(width));
         return;
     }
-    if (dstHalf) {
-        const auto* f = reinterpret_cast<const float*>(src);
+    const int srcPixel = components * srcBytesOf(srcKind);
+    if (dstKind == DstKind::L8) {
+        for (int x = 0; x < width; ++x) dst[x] = byteOf(srcChannel(src + static_cast<std::size_t>(x) * srcPixel, 0, srcKind));
+        return;
+    }
+    if (dstKind == DstKind::Byte) {
+        for (int x = 0; x < width; ++x) {
+            const unsigned char* p = src + static_cast<std::size_t>(x) * srcPixel;
+            const float r = components > 0 ? srcChannel(p, 0, srcKind) : 0.0f;
+            const float g = components > 1 ? srcChannel(p, 1, srcKind) : 0.0f;
+            const float b = components > 2 ? srcChannel(p, 2, srcKind) : 0.0f;
+            const float a = components > 3 ? srcChannel(p, 3, srcKind) : 1.0f;
+            dst[x * 4 + 0] = byteOf(b);
+            dst[x * 4 + 1] = byteOf(g);
+            dst[x * 4 + 2] = byteOf(r);
+            dst[x * 4 + 3] = byteOf(a);
+        }
+        return;
+    }
+    if (dstKind == DstKind::Half) {
         auto* h = reinterpret_cast<std::uint16_t*>(dst);
         for (int x = 0; x < width; ++x) {
-            h[x * 4 + 0] = toHalf(f[x * 4 + 0]);
-            h[x * 4 + 1] = toHalf(f[x * 4 + 1]);
-            h[x * 4 + 2] = toHalf(f[x * 4 + 2]);
-            h[x * 4 + 3] = toHalf(f[x * 4 + 3]);
+            const unsigned char* p = src + static_cast<std::size_t>(x) * srcPixel;
+            for (int c = 0; c < 4; ++c) {
+                if (c < components) {
+                    if (srcKind == SrcKind::Half) {
+                        std::uint16_t v;
+                        std::memcpy(&v, p + static_cast<std::size_t>(c) * 2, sizeof v);
+                        h[x * 4 + c] = v;
+                    } else {
+                        h[x * 4 + c] = toHalf(srcChannel(p, c, srcKind));
+                    }
+                } else {
+                    h[x * 4 + c] = c == 3 ? 0x3C00u : 0u;
+                }
+            }
         }
         return;
     }
-    if (srcFloat) {
-        const auto* f = reinterpret_cast<const float*>(src);
-        for (int x = 0; x < width; ++x) {
-            dst[x * 4 + 0] = byteOf(f[x * 4 + 2]);
-            dst[x * 4 + 1] = byteOf(f[x * 4 + 1]);
-            dst[x * 4 + 2] = byteOf(f[x * 4 + 0]);
-            dst[x * 4 + 3] = byteOf(f[x * 4 + 3]);
-        }
-        (void)dstHalfFallback;
-        return;
-    }
-    if (components == 1) {
-        const unsigned char l = src[0];
-        for (int x = 0; x < width; ++x) {
-            dst[x * 4 + 0] = l;
-            dst[x * 4 + 1] = l;
-            dst[x * 4 + 2] = l;
-            dst[x * 4 + 3] = 255;
-        }
-        return;
-    }
+    auto* f = reinterpret_cast<float*>(dst);
     for (int x = 0; x < width; ++x) {
-        dst[x * 4 + 0] = src[x * 4 + 2];
-        dst[x * 4 + 1] = src[x * 4 + 1];
-        dst[x * 4 + 2] = src[x * 4 + 0];
-        dst[x * 4 + 3] = src[x * 4 + 3];
+        const unsigned char* p = src + static_cast<std::size_t>(x) * srcPixel;
+        for (int c = 0; c < 4; ++c) {
+            f[x * 4 + c] = c < components ? srcChannel(p, c, srcKind) : (c == 3 ? 1.0f : 0.0f);
+        }
     }
 }
 
 // Writes an atlas cell (or part of one) of the flattened texture array: level 0 sits at the cell's top left (2T x T cells), the smaller levels stacked to its right.
-void writeAtlasRect(GlTexture& t, int level, int layer, int x, int y, int w, int h, int components, bool srcFloat, const unsigned char* src, std::size_t srcRowBytes) {
+void writeAtlasRect(GlTexture& t, int level, int layer, int x, int y, int w, int h, int components, SrcKind srcKind, const unsigned char* src, std::size_t srcRowBytes) {
     if (t.tex2d == nullptr) return;
     const int T = t.atlasTile;
     const int levelSize = std::max(1, T >> level);
@@ -152,26 +252,29 @@ void writeAtlasRect(GlTexture& t, int level, int layer, int x, int y, int w, int
     RECT rect{static_cast<LONG>(ox + x), static_cast<LONG>(oy + y), static_cast<LONG>(ox + x + w), static_cast<LONG>(oy + y + h)};
     D3DLOCKED_RECT locked{};
     if (FAILED(t.tex2d->LockRect(0, &locked, &rect, 0))) return;
+    const DstKind dstKind = t.r8Format ? DstKind::L8 : DstKind::Byte;
     for (int row = 0; row < h; ++row) {
         auto* dst = static_cast<unsigned char*>(locked.pBits) + static_cast<std::size_t>(row) * static_cast<std::size_t>(locked.Pitch);
-        convertRow(src + static_cast<std::size_t>(row) * srcRowBytes, w, components, srcFloat, false, t.r8Format, false, dst);
+        convertRow(src + static_cast<std::size_t>(row) * srcRowBytes, w, components, srcKind, dstKind, dst);
     }
     t.tex2d->UnlockRect(0);
 }
 
 void upload(GlTexture& t, int level, int x, int y, int z, int w, int h, int d, GLenum format, GLenum type, const void* data) {
     if (data == nullptr || w <= 0 || h <= 0 || d <= 0) return;
+    bool known = false;
+    const SrcKind srcKind = srcKindOf(type, known);
+    if (!known) return;
     if (!ensureTexture(t)) return;
-    const int components = format == kRed ? 1 : 4;
-    const bool srcFloat = type == gl::FLOAT;
-    const int srcPixel = components * (srcFloat ? 4 : 1);
+    const int components = srcComponentsOf(format);
+    const int srcPixel = components * srcBytesOf(srcKind);
     const std::size_t align = static_cast<std::size_t>(std::max(gls().unpackAlignment, 1));
     const std::size_t srcRowBytes = (static_cast<std::size_t>(w) * static_cast<std::size_t>(srcPixel) + align - 1) / align * align;
     const auto* in = static_cast<const unsigned char*>(data);
 
     if (t.kind == Tex2DArray) {
         for (int slice = 0; slice < d; ++slice) {
-            writeAtlasRect(t, level, z + slice, x, y, w, h, components, srcFloat, in + static_cast<std::size_t>(slice) * srcRowBytes * static_cast<std::size_t>(h),
+            writeAtlasRect(t, level, z + slice, x, y, w, h, components, srcKind, in + static_cast<std::size_t>(slice) * srcRowBytes * static_cast<std::size_t>(h),
                            srcRowBytes);
         }
         return;
@@ -181,9 +284,10 @@ void upload(GlTexture& t, int level, int x, int y, int z, int w, int h, int d, G
         RECT rect{static_cast<LONG>(x), static_cast<LONG>(y), static_cast<LONG>(x + w), static_cast<LONG>(y + h)};
         D3DLOCKED_RECT locked{};
         if (FAILED(t.tex2d->LockRect(0, &locked, &rect, 0))) return;
+        const DstKind dstKind = t.r8Format ? DstKind::L8 : (t.float32Format ? DstKind::Float32 : (t.floatFormat ? DstKind::Half : DstKind::Byte));
         for (int row = 0; row < h; ++row) {
             auto* dst = static_cast<unsigned char*>(locked.pBits) + static_cast<std::size_t>(row) * static_cast<std::size_t>(locked.Pitch);
-            convertRow(in + static_cast<std::size_t>(row) * srcRowBytes, w, components, srcFloat, t.floatFormat, t.r8Format, !t.floatFormat, dst);
+            convertRow(in + static_cast<std::size_t>(row) * srcRowBytes, w, components, srcKind, dstKind, dst);
         }
         t.tex2d->UnlockRect(0);
         return;
@@ -195,26 +299,27 @@ void upload(GlTexture& t, int level, int x, int y, int z, int w, int h, int d, G
         if (FAILED(t.cube->LockRect(static_cast<D3DCUBEMAP_FACES>(z), 0, &locked, &rect, 0))) return;
         for (int row = 0; row < h; ++row) {
             auto* dst = static_cast<unsigned char*>(locked.pBits) + static_cast<std::size_t>(row) * static_cast<std::size_t>(locked.Pitch);
-            convertRow(in + static_cast<std::size_t>(row) * srcRowBytes, w, components, srcFloat, false, false, false, dst);
+            convertRow(in + static_cast<std::size_t>(row) * srcRowBytes, w, components, srcKind, DstKind::Byte, dst);
         }
         t.cube->UnlockRect(static_cast<D3DCUBEMAP_FACES>(z), 0);
         return;
     }
     if (t.kind == Tex3D) {
         if (t.tex3d == nullptr || level != 0) return;
-        D3DBOX box{static_cast<UINT>(x), static_cast<UINT>(y), static_cast<UINT>(z), static_cast<UINT>(x + w), static_cast<UINT>(y + h), static_cast<UINT>(z + d)};
+        // (a boxed LockBox is refused on a managed volume texture, even for the whole volume: lock it all and place the rows ourselves)
         D3DLOCKED_BOX locked{};
-        if (FAILED(t.tex3d->LockBox(0, &locked, &box, 0))) return;
-        const std::size_t dstRowBytes = static_cast<std::size_t>(w) * (t.r8Format ? 1u : 4u);
+        if (FAILED(t.tex3d->LockBox(0, &locked, nullptr, 0))) return;
+        const DstKind dstKind = t.r8Format ? DstKind::L8 : (t.float32Format ? DstKind::Float32 : (t.floatFormat ? DstKind::Half : DstKind::Byte));
+        const std::size_t dstPixel = dstKind == DstKind::L8 ? 1 : dstKind == DstKind::Byte ? 4 : dstKind == DstKind::Half ? 8 : 16;
         for (int slice = 0; slice < d; ++slice) {
             for (int row = 0; row < h; ++row) {
-                auto* dst = static_cast<unsigned char*>(locked.pBits) + static_cast<std::size_t>(row) * static_cast<std::size_t>(locked.RowPitch) +
-                            static_cast<std::size_t>(slice) * static_cast<std::size_t>(locked.SlicePitch);
-                convertRow(in + (static_cast<std::size_t>(slice) * static_cast<std::size_t>(h) + static_cast<std::size_t>(row)) * srcRowBytes, w, components, srcFloat,
-                           false, t.r8Format, false, dst);
+                auto* dst = static_cast<unsigned char*>(locked.pBits) +
+                            static_cast<std::size_t>(z + slice) * static_cast<std::size_t>(locked.SlicePitch) +
+                            static_cast<std::size_t>(y + row) * static_cast<std::size_t>(locked.RowPitch) +
+                            static_cast<std::size_t>(x) * dstPixel;
+                convertRow(in + (static_cast<std::size_t>(slice) * static_cast<std::size_t>(h) + static_cast<std::size_t>(row)) * srcRowBytes, w, components, srcKind, dstKind, dst);
             }
         }
-        (void)dstRowBytes;
         t.tex3d->UnlockBox(0);
     }
 }
@@ -239,24 +344,36 @@ void specify(GLenum target, GLint level, GLint internalFormat, GLsizei w, GLsize
         t->height = h;
         t->depth = layers;
         t->internalFormat = newFormat;
+        // 32-bit and 16-bit float formats keep their precision (and range) when sampled as lookups;
+        // 1..3 channel data is expanded to four channels by the upload conversion.
+        const bool is32F = newFormat == 0x8814 || newFormat == 0x8815 || newFormat == 0x8230 || newFormat == 0x822E;
+        const bool is16F = newFormat == 0x881A || newFormat == 0x881B || newFormat == 0x822F || newFormat == 0x822D;
         if (newFormat == kR8) {
             t->format = D3DFMT_L8;
             t->r8Format = true;
             t->floatFormat = false;
-        } else if (newFormat == gl::RGBA16F && device().floatLightmap && kind == Tex2D) {
+            t->float32Format = false;
+        } else if (is32F) {
+            t->format = D3DFMT_A32B32G32R32F;
+            t->r8Format = false;
+            t->floatFormat = false;
+            t->float32Format = true;
+        } else if (is16F) {
             t->format = D3DFMT_A16B16G16R16F;
             t->r8Format = false;
             t->floatFormat = true;
+            t->float32Format = false;
         } else {
             t->format = D3DFMT_A8R8G8B8;
             t->r8Format = false;
             t->floatFormat = false;
+            t->float32Format = false;
         }
     }
     const int levelsBefore = t->levelsDefined;
     t->levelsDefined = std::max(t->levelsDefined, static_cast<int>(level) + 1);
-    if (t->levelsDefined != levelsBefore || formatChanged) ++t->generation;
-    if (data != nullptr) {
+    if (t->levelsDefined != levelsBefore || formatChanged) touchTexture(*t);
+    if (data != nullptr && !isDepthFormat(newFormat)) {
         upload(*t, level, 0, 0, kind == TexCube ? face : 0, w, h, (kind == Tex2D || kind == TexCube) ? 1 : depth, format, type, data);
     } else if (kind == Tex2D && level == 0) {
         t->attachable = true;  // (made empty: the game may draw into it)
@@ -333,41 +450,105 @@ GlTexture* texturePtr(GLuint id) {
     return id != 0 && id < all.size() && all[id].exists ? &all[id] : nullptr;
 }
 
+namespace {
+
+// The format of a texture that is drawn into: a pack's HDR buffers must not be cut to 8 bits.
+D3DFORMAT targetFormat(Device& d, GLenum internalFormat) {
+    D3DFORMAT wanted = D3DFMT_A8R8G8B8;
+    switch (internalFormat) {
+        case 0x8814: case 0x8815: case 0x8230: case 0x822E: wanted = D3DFMT_A32B32G32R32F; break;  // 32-bit floats
+        // 16-bit normalised targets need their full 16 bits per channel: half floats only keep 10 bits of
+        // mantissa, which corrupts the 8+8 bit packing SEUS (and other packs) store in RGBA16 buffers.
+        case 0x805B: case 0x8054: case 0x822C: case 0x822A: wanted = D3DFMT_A16B16G16R16; break;
+        case 0x881A: case 0x881B: case 0x822F: case 0x822D: case 0x8C3A: case 0x8059:             // half floats, R11F_G11F_B10F, RGB10_A2
+            wanted = D3DFMT_A16B16G16R16F;
+            break;
+        default: return wanted;
+    }
+    D3DDEVICE_CREATION_PARAMETERS made{};
+    D3DDISPLAYMODE mode{};
+    if (FAILED(d.dev->GetCreationParameters(&made)) || FAILED(d.d3d->GetAdapterDisplayMode(made.AdapterOrdinal, &mode))) return D3DFMT_A8R8G8B8;
+    const HRESULT ok = d.d3d->CheckDeviceFormat(made.AdapterOrdinal, made.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, wanted);
+    return SUCCEEDED(ok) ? wanted : D3DFMT_A8R8G8B8;
+}
+
+// A depth-only framebuffer: Direct3D 9 still wants a colour target of the same size.
+IDirect3DSurface9* standIn(Device& d, int width, int height) {
+    for (IDirect3DSurface9* surface : d.standIns) {
+        D3DSURFACE_DESC desc{};
+        if (SUCCEEDED(surface->GetDesc(&desc)) && desc.Width == static_cast<UINT>(width) && desc.Height == static_cast<UINT>(height)) return surface;
+    }
+    IDirect3DSurface9* made = nullptr;
+    if (FAILED(d.dev->CreateRenderTarget(static_cast<UINT>(width), static_cast<UINT>(height), D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &made, nullptr))) return nullptr;
+    d.standIns.push_back(made);
+    return made;
+}
+
+}  // namespace
+
 bool ensureTexture(GlTexture& t) {
     if (!t.exists || !t.kindKnown || t.width <= 0 || t.height <= 0) return false;
     Device& d = device();
     if (!d.active || d.dev == nullptr) return false;
     if (t.kind == Tex2D) {
         if (t.tex2d != nullptr) return true;
+        if (isDepthFormat(t.internalFormat)) {
+            const HRESULT made = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, D3DUSAGE_DEPTHSTENCIL, kIntz,
+                                                      D3DPOOL_DEFAULT, &t.tex2d, nullptr);
+            if (FAILED(made) || t.tex2d == nullptr || FAILED(t.tex2d->GetSurfaceLevel(0, &t.rtSurface))) {
+                if (t.tex2d != nullptr) t.tex2d->Release();
+                t.tex2d = nullptr;
+                return false;
+            }
+            t.renderTarget = true;  // (default pool: let go before a device reset)
+            touchTexture(t);
+            return true;
+        }
         if (t.attachable) {
             // Drawn into: a default-pool texture with a render-target surface (it cannot be locked; the game writes it with draws).
-            HRESULT hr = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.tex2d, nullptr);
+            const D3DFORMAT made = targetFormat(d, t.internalFormat);
+            HRESULT hr = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, D3DUSAGE_RENDERTARGET, made, D3DPOOL_DEFAULT, &t.tex2d, nullptr);
             if (FAILED(hr) || t.tex2d == nullptr) {
                 t.tex2d = nullptr;
                 return false;
             }
+            t.format = made;
             if (FAILED(t.tex2d->GetSurfaceLevel(0, &t.rtSurface)) || t.rtSurface == nullptr) {
                 t.tex2d->Release();
                 t.tex2d = nullptr;
                 return false;
             }
+            // (the card's memory as it was: a pack's history buffers would blur that garbage on forever)
+            if (!isDepthFormat(t.internalFormat)) d.dev->ColorFill(t.rtSurface, nullptr, 0);
             t.renderTarget = true;
-            ++t.generation;
+            touchTexture(t);
             return true;
         }
         HRESULT hr = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, 0, t.format, D3DPOOL_MANAGED, &t.tex2d, nullptr);
-        if (FAILED(hr) && t.floatFormat) {
-            // (no managed float texture on this card: the 8-bit stand-in, colours still 0..1)
-            t.format = D3DFMT_A8R8G8B8;
-            t.floatFormat = false;
-            hr = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, 0, t.format, D3DPOOL_MANAGED, &t.tex2d, nullptr);
+        if (FAILED(hr) || t.tex2d == nullptr) {
+            // (a card without managed 32-bit float textures: 16-bit half floats, then the 8-bit stand-in)
+            if (t.tex2d != nullptr) { t.tex2d->Release(); t.tex2d = nullptr; }
+            if (t.float32Format) {
+                t.float32Format = false;
+                t.floatFormat = true;
+                t.format = D3DFMT_A16B16G16R16F;
+                hr = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, 0, t.format, D3DPOOL_MANAGED, &t.tex2d, nullptr);
+            }
+            if ((FAILED(hr) || t.tex2d == nullptr) && (t.floatFormat || t.r8Format)) {
+                if (t.tex2d != nullptr) { t.tex2d->Release(); t.tex2d = nullptr; }
+                t.format = D3DFMT_A8R8G8B8;
+                t.floatFormat = false;
+                t.float32Format = false;
+                t.r8Format = false;
+                hr = d.dev->CreateTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), 1, 0, t.format, D3DPOOL_MANAGED, &t.tex2d, nullptr);
+            }
         }
         if (FAILED(hr) || t.tex2d == nullptr) {
             t.tex2d = nullptr;
             return false;
         }
         fillZero2D(t.tex2d, t.width, t.height);
-        ++t.generation;
+        touchTexture(t);
         return true;
     }
     if (t.kind == Tex2DArray) {
@@ -379,7 +560,7 @@ bool ensureTexture(GlTexture& t) {
             return false;
         }
         fillZero2D(t.tex2d, static_cast<int>(size), static_cast<int>(size));
-        ++t.generation;
+        touchTexture(t);
         return true;
     }
     if (t.kind == TexCube) {
@@ -396,25 +577,45 @@ bool ensureTexture(GlTexture& t) {
                 t.cube->UnlockRect(static_cast<D3DCUBEMAP_FACES>(face), 0);
             }
         }
-        ++t.generation;
+        touchTexture(t);
         return true;
     }
     if (t.kind == Tex3D) {
         if (t.tex3d != nullptr) return true;
-        const D3DFORMAT format = t.r8Format ? D3DFMT_L8 : D3DFMT_A8R8G8B8;
-        if (FAILED(d.dev->CreateVolumeTexture(static_cast<UINT>(t.width), static_cast<UINT>(t.height), static_cast<UINT>(std::max(t.depth, 1)), 1, 0, format, D3DPOOL_MANAGED,
-                                              &t.tex3d, nullptr)) ||
-            t.tex3d == nullptr) {
+        D3DFORMAT format = t.r8Format ? D3DFMT_L8 : (t.float32Format ? D3DFMT_A32B32G32R32F : (t.floatFormat ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8));
+        const UINT w = static_cast<UINT>(t.width), h = static_cast<UINT>(t.height), depth = static_cast<UINT>(std::max(t.depth, 1));
+        HRESULT hr = d.dev->CreateVolumeTexture(w, h, depth, 1, 0, format, D3DPOOL_MANAGED, &t.tex3d, nullptr);
+        if (FAILED(hr) || t.tex3d == nullptr) {
+            if (t.tex3d != nullptr) { t.tex3d->Release(); t.tex3d = nullptr; }
+            if (t.float32Format) {
+                t.float32Format = false;
+                t.floatFormat = true;
+                format = D3DFMT_A16B16G16R16F;
+                hr = d.dev->CreateVolumeTexture(w, h, depth, 1, 0, format, D3DPOOL_MANAGED, &t.tex3d, nullptr);
+            }
+            if (FAILED(hr) || t.tex3d == nullptr) {
+                if (t.tex3d != nullptr) { t.tex3d->Release(); t.tex3d = nullptr; }
+                if (t.floatFormat || t.r8Format) {
+                    t.float32Format = false;
+                    t.floatFormat = false;
+                    t.r8Format = false;
+                    format = D3DFMT_A8R8G8B8;
+                    hr = d.dev->CreateVolumeTexture(w, h, depth, 1, 0, format, D3DPOOL_MANAGED, &t.tex3d, nullptr);
+                }
+            }
+        }
+        if (FAILED(hr) || t.tex3d == nullptr) {
             t.tex3d = nullptr;
             return false;
         }
+        t.format = format;
         D3DLOCKED_BOX locked{};
         if (SUCCEEDED(t.tex3d->LockBox(0, &locked, nullptr, 0))) {
             const auto bytes = static_cast<std::size_t>(locked.SlicePitch) * static_cast<std::size_t>(std::max(t.depth, 1));
             std::memset(locked.pBits, 0, bytes);
             t.tex3d->UnlockBox(0);
         }
-        ++t.generation;
+        touchTexture(t);
         return true;
     }
     return false;
@@ -462,6 +663,7 @@ void createDummyTextures() {
         glemu::TexParameteri(targets[kind], gl::TEXTURE_WRAP_R, static_cast<GLint>(gl::CLAMP_TO_EDGE));
     }
     for (int kind = 0; kind < 4; ++kind) s.units[0].texture[kind] = savedBinding[kind];
+    ++samplerGeneration();
     s.activeUnit = savedUnit;
 }
 
@@ -526,6 +728,15 @@ void samplerFor(int unit, int kind, SamplerBinding& out) {
             default: return D3DTADDRESS_WRAP;
         }
     };
+    if (kind == Tex2D && isDepthFormat(t->internalFormat)) {
+        out.minFilter = out.magFilter = D3DTEXF_POINT;
+        out.mipFilter = D3DTEXF_NONE;
+        out.addrU = wrapOf(t->wrapS);
+        out.addrV = wrapOf(t->wrapT);
+        out.addrW = D3DTADDRESS_CLAMP;
+        if (entry != nullptr) *entry = SamplerCacheEntry{id, kind, t->generation, true, out};
+        return;
+    }
     if (kind == Tex2DArray) {
         // Read through the HLSL's own cell lookup (tex2Dlod at texel centres): point sampling, no D3D mip selection, no wrapping at the atlas edges.
         out.minFilter = D3DTEXF_POINT;
@@ -543,6 +754,14 @@ void samplerFor(int unit, int kind, SamplerBinding& out) {
         out.minFilter = filterOf(t->minFilter, mipMin);
         out.magFilter = filterOf(t->magFilter, mipMag);
         out.mipFilter = mipMin ? ((t->minFilter == 0x2702 || t->minFilter == 0x2703) ? D3DTEXF_LINEAR : D3DTEXF_POINT) : D3DTEXF_NONE;
+        // Direct3D 9 does not filter 32-bit float textures: with a linear filter the card reads them as zero instead of
+        // the texel. Packs use them as look-up tables and data buffers, read at texel centres, so point sampling gives
+        // the value they asked for (and is the same as the linear blend of a texel centre).
+        if (t->format == D3DFMT_A32B32G32R32F) {
+            out.minFilter = D3DTEXF_POINT;
+            out.magFilter = D3DTEXF_POINT;
+            out.mipFilter = D3DTEXF_NONE;
+        }
         out.addrU = wrapOf(t->wrapS);
         out.addrV = wrapOf(t->wrapT);
         out.addrW = wrapOf(t->wrapR);
@@ -566,26 +785,132 @@ bool currentRenderTarget(RenderTargetInfo& out) {
     GlState& s = gls();
     if (s.framebuffer == 0) {
         out.surface = nullptr;
+        out.depth = nullptr;
+        out.noColor = false;
+        out.extra = {};
         out.backbuffer = true;
         out.width = d.width;
         out.height = d.height;
         return true;
     }
     if (s.framebuffer >= s.framebuffers.size() || !s.framebuffers[s.framebuffer].exists) return false;
-    GlTexture* t = texturePtr(s.framebuffers[s.framebuffer].colorTexture);
-    if (t == nullptr || !ensureTexture(*t) || t->rtSurface == nullptr) return false;
+    const GlFramebuffer& fb = s.framebuffers[s.framebuffer];
+    const auto attached = [&](int slot) -> GlTexture* {
+        const int at = fb.drawBuffers[static_cast<std::size_t>(slot)];
+        GlTexture* texture = at < 0 ? nullptr : texturePtr(fb.color[static_cast<std::size_t>(at)]);
+        return texture != nullptr && ensureTexture(*texture) && texture->rtSurface != nullptr ? texture : nullptr;
+    };
+    GlTexture* z = texturePtr(fb.depth);
+    if (z != nullptr && (!isDepthFormat(z->internalFormat) || !ensureTexture(*z) || z->rtSurface == nullptr)) z = nullptr;
+    out.depth = z != nullptr ? z->rtSurface : nullptr;
+    out.extra = {};
+    GlTexture* t = attached(0);  // (Direct3D 9 always needs a target 0)
+    out.noColor = t == nullptr;
+    if (t == nullptr) {
+        const bool wanted = std::any_of(fb.drawBuffers.begin(), fb.drawBuffers.end(), [&](int at) { return at >= 0 && fb.color[static_cast<std::size_t>(at)] != 0; });
+        if (z == nullptr || wanted) return false;
+        out.surface = standIn(d, z->width, z->height);
+        out.width = z->width;
+        out.height = z->height;
+        out.backbuffer = false;
+        return out.surface != nullptr;
+    }
     out.surface = t->rtSurface;
+    for (int slot = 1; slot < kMaxColorTargets; ++slot) {
+        if (fb.drawBuffers[static_cast<std::size_t>(slot)] < 0) continue;
+        GlTexture* more = attached(slot);
+        // (all of one size, and no more than the card draws into at once)
+        if (more == nullptr || more->width != t->width || more->height != t->height || slot >= static_cast<int>(d.caps.NumSimultaneousRTs)) return false;
+        out.extra[static_cast<std::size_t>(slot - 1)] = more->rtSurface;
+    }
     out.backbuffer = false;
     out.width = t->width;
     out.height = t->height;
     return true;
 }
 
-void bindRenderTarget(const RenderTargetInfo& target, bool withDepth) {
+void copyDepth(GLuint from, GLuint to) {
+    Device& d = device();
+    GlTexture* source = texturePtr(from);
+    GlTexture* target = texturePtr(to);
+    if (!d.active || d.dev == nullptr || source == nullptr || target == nullptr || source == target) return;
+    if (!isDepthFormat(source->internalFormat) || !isDepthFormat(target->internalFormat)) return;
+    if (source->width != target->width || source->height != target->height) return;
+    if (!ensureTexture(*source) || !ensureTexture(*target) || source->tex2d == nullptr || target->rtSurface == nullptr) return;
+    if (d.depthCopyPS == nullptr) {
+        GlShader vs, ps;
+        vs.type = gl::VERTEX_SHADER;
+        vs.source = "void main(float3 p : POSITION, float2 uv : TEXCOORD0, out float4 o : POSITION, out float2 t : TEXCOORD0) { o = float4(p, 1.0); t = uv; }";
+        ps.type = gl::FRAGMENT_SHADER;
+        ps.source = "sampler2D s : register(s0); void main(float2 t : TEXCOORD0, out float4 c : COLOR0, out float z : DEPTH) { z = tex2Dlod(s, float4(t, 0.0, 0.0)).r; c = 0.0; }";
+        const pD3DCompile compile = shaderCompiler();
+        if (compile == nullptr || !compileTranslated(vs, compile) || !compileTranslated(ps, compile)) {
+            if (vs.vs != nullptr) vs.vs->Release();
+            return;
+        }
+        d.depthCopyVS = vs.vs;
+        d.depthCopyPS = ps.ps;
+    }
+    RenderTargetInfo into;
+    into.surface = standIn(d, target->width, target->height);
+    if (into.surface == nullptr) return;
+    into.depth = target->rtSurface;
+    into.noColor = true;
+    into.backbuffer = false;
+    into.width = target->width;
+    into.height = target->height;
+    bindRenderTarget(into);
+    if (!ensureInScene()) return;
+
+    setRenderState(d, D3DRS_ZENABLE, D3DZB_TRUE);
+    setRenderState(d, D3DRS_ZWRITEENABLE, TRUE);
+    setRenderState(d, D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    setRenderState(d, D3DRS_CULLMODE, D3DCULL_NONE);
+    setRenderState(d, D3DRS_ALPHABLENDENABLE, FALSE);
+    setRenderState(d, D3DRS_ALPHATESTENABLE, FALSE);
+    setRenderState(d, D3DRS_SCISSORTESTENABLE, FALSE);
+    setRenderState(d, D3DRS_STENCILENABLE, FALSE);
+    setRenderState(d, D3DRS_COLORWRITEENABLE, 0);
+    const D3DVIEWPORT9 whole{0, 0, static_cast<DWORD>(into.width), static_cast<DWORD>(into.height), 0.0f, 1.0f};
+    d.dev->SetViewport(&whole);
+
+    setTexture(d, 0, source->tex2d);
+    setSamplerState(d, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    setSamplerState(d, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    setSamplerState(d, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    setSamplerState(d, 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    setSamplerState(d, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d.dev->SetVertexShader(d.depthCopyVS);
+    d.dev->SetPixelShader(d.depthCopyPS);
+    d.dev->SetFVF(D3DFVF_XYZ | D3DFVF_TEX1);
+    const float dx = 1.0f / static_cast<float>(into.width), dy = 1.0f / static_cast<float>(into.height);  // Direct3D 9's half pixel
+    const float quad[4][5] = {{-1 - dx, 1 + dy, 0, 0, 0}, {1 - dx, 1 + dy, 0, 1, 0}, {-1 - dx, -1 + dy, 0, 0, 1}, {1 - dx, -1 + dy, 0, 1, 1}};
+    d.dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof quad[0]);
+    setTexture(d, 0, nullptr);
+
+    // What the draw caches remember about the device no longer holds.
+    d.boundVS = nullptr;
+    d.boundPS = nullptr;
+    d.boundDecl = nullptr;
+    d.streams[0] = {};
+    d.lastStreamKeyKnown = d.lastSamplerKnown = d.lastStateKnown = d.viewportKnown = false;
+}
+
+void setExtraTargets(Device& d, const std::array<IDirect3DSurface9*, kMaxColorTargets - 1>& targets) {
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        if (d.extraTargets[i] == targets[i]) continue;
+        endScene();
+        d.dev->SetRenderTarget(static_cast<DWORD>(i + 1), targets[i]);
+        d.extraTargets[i] = targets[i];
+    }
+}
+
+void bindRenderTarget(const RenderTargetInfo& target) {
     Device& d = device();
     if (!d.active || d.dev == nullptr) return;
     if (target.backbuffer) {
         if (d.currentIsBackbuffer && d.renderTarget == nullptr) return;
+        setExtraTargets(d, {});
         // (a change of target ends the scene; the next Clear or draw begins it again)
         endScene();
         // (the back buffer by its surface: SetRenderTarget(0, nullptr) is refused while a depth surface from a frame-buffer texture
@@ -594,20 +919,24 @@ void bindRenderTarget(const RenderTargetInfo& target, bool withDepth) {
         const HRESULT hb = d.dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb);
         d.dev->SetDepthStencilSurface(nullptr);
         const HRESULT h1 = SUCCEEDED(hb) && bb != nullptr ? d.dev->SetRenderTarget(0, bb) : E_FAIL;
-        d.viewportKnown = d.scissorKnown = false;  // (SetRenderTarget resets both)
+        d.viewportKnown = d.scissorKnown = d.lastStateKnown = false;  // (SetRenderTarget resets both)
         if (bb != nullptr) bb->Release();
         const HRESULT h2 = d.dev->SetDepthStencilSurface(d.depthSurface);
         if (FAILED(h1) || FAILED(h2)) return;
         d.currentIsBackbuffer = true;
         d.renderTarget = nullptr;
+        d.depthTarget = nullptr;
         return;
     }
-    if (!d.currentIsBackbuffer && d.renderTarget == target.surface) return;
+    if (!d.currentIsBackbuffer && d.renderTarget == target.surface && d.extraTargets == target.extra && d.depthTarget == target.depth) return;
     endScene();
     d.dev->SetDepthStencilSurface(nullptr);
+    setExtraTargets(d, {});  // (before target 0 changes: the sizes of all four must agree)
     const HRESULT h1 = d.dev->SetRenderTarget(0, target.surface);
-    d.viewportKnown = d.scissorKnown = false;
-    const HRESULT h2 = d.dev->SetDepthStencilSurface(withDepth ? d.depthSurface : nullptr);
+    setExtraTargets(d, target.extra);
+    d.viewportKnown = d.scissorKnown = d.lastStateKnown = false;
+    const HRESULT h2 = d.dev->SetDepthStencilSurface(target.depth);
+    d.depthTarget = target.depth;
     if (FAILED(h1) || FAILED(h2)) return;
     d.currentIsBackbuffer = false;
     d.renderTarget = target.surface;
@@ -632,7 +961,10 @@ void DeleteTextures(GLsizei n, const GLuint* ids) {
         if (t == nullptr) continue;
         releaseTexture(*t);
         for (GlFramebuffer& fb : s.framebuffers) {
-            if (fb.colorTexture == ids[i]) fb.colorTexture = 0;
+            if (fb.depth == ids[i]) fb.depth = 0;
+            for (GLuint& attached : fb.color) {
+                if (attached == ids[i]) attached = 0;
+            }
         }
         for (Unit& u : s.units) {
             for (GLuint& bound : u.texture) {
@@ -642,6 +974,7 @@ void DeleteTextures(GLsizei n, const GLuint* ids) {
         for (GLuint& dummy : device().dummyTextures) {
             if (dummy == ids[i]) dummy = 0;
         }
+        touchTexture(*t);
         *t = GlTexture{};
     }
 }
@@ -651,7 +984,10 @@ void BindTexture(GLenum target, GLuint id) {
     if (!kindOfTarget(target, kind)) return;
     GlState& s = gls();
     if (id != 0 && texturePtr(id) == nullptr) return;
-    s.units[s.activeUnit].texture[kind] = id;
+    if (s.units[s.activeUnit].texture[kind] != id) {
+        s.units[s.activeUnit].texture[kind] = id;
+        ++samplerGeneration();
+    }
     if (GlTexture* t = texturePtr(id)) {
         if (!t->kindKnown) {
             t->kind = kind;
@@ -700,14 +1036,14 @@ void TexParameteri(GLenum target, GLenum name, GLint value) {
         case gl::TEXTURE_WRAP_T: slot = &t->wrapT; break;
         case gl::TEXTURE_WRAP_R: slot = &t->wrapR; break;
         case kTextureMaxLevel:
-            if (t->maxLevel != value) ++t->generation;
+            if (t->maxLevel != value) touchTexture(*t);
             t->maxLevel = value;
             break;
         default: break;
     }
     if (slot != nullptr && *slot != v) {
         *slot = v;
-        ++t->generation;
+        touchTexture(*t);
     }
 }
 
@@ -716,12 +1052,48 @@ void PixelStorei(GLenum name, GLint value) {
     else if (name == gl::PACK_ALIGNMENT) gls().packAlignment = value;
 }
 
+namespace {
+
+// The levels of a drawn-into texture (a pack's bloom and exposure read them). It is made with one level; the first call here
+// remakes it with the whole chain, then each level is the one above scaled down by half.
+void generateTargetMipmaps(GlTexture& t) {
+    Device& d = device();
+    if (t.tex2d == nullptr) return;
+    if (t.tex2d->GetLevelCount() == 1 && (t.width > 1 || t.height > 1)) {
+        D3DSURFACE_DESC desc{};
+        IDirect3DTexture9* chain = nullptr;
+        IDirect3DSurface9* top = nullptr;
+        if (FAILED(t.tex2d->GetLevelDesc(0, &desc))) return;
+        if (FAILED(d.dev->CreateTexture(desc.Width, desc.Height, 0, D3DUSAGE_RENDERTARGET, desc.Format, D3DPOOL_DEFAULT, &chain, nullptr))) return;
+        if (FAILED(chain->GetSurfaceLevel(0, &top)) || FAILED(d.dev->StretchRect(t.rtSurface, nullptr, top, nullptr, D3DTEXF_NONE))) {
+            if (top != nullptr) top->Release();
+            chain->Release();
+            return;
+        }
+        t.rtSurface->Release();
+        t.tex2d->Release();
+        t.tex2d = chain;
+        t.rtSurface = top;
+        touchTexture(t);
+    }
+    for (DWORD level = 1; level < t.tex2d->GetLevelCount(); ++level) {
+        IDirect3DSurface9 *above = nullptr, *below = nullptr;
+        if (SUCCEEDED(t.tex2d->GetSurfaceLevel(level - 1, &above)) && SUCCEEDED(t.tex2d->GetSurfaceLevel(level, &below)))
+            d.dev->StretchRect(above, nullptr, below, nullptr, D3DTEXF_LINEAR);
+        if (above != nullptr) above->Release();
+        if (below != nullptr) below->Release();
+    }
+}
+
+}  // namespace
+
 void GenerateMipmap(GLenum target) {
     TexKind kind;
     if (!kindOfTarget(target, kind)) return;
     GlTexture* t = boundTexture(target);
     if (t == nullptr || !ensureTexture(*t)) return;
     if (kind == Tex2DArray) generateAtlasMipmaps(*t);
+    if (kind == Tex2D && t->renderTarget && !isDepthFormat(t->internalFormat)) generateTargetMipmaps(*t);
 }
 
 }  // namespace glemu

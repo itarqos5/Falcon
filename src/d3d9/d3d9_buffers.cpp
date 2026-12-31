@@ -27,6 +27,8 @@ GlBuffer* bound(GLenum target) {
 }
 
 void releaseStorage(GlBuffer& b) {
+    ++bufferGeneration();
+    dropConverted(b);
     if (b.vb != nullptr) b.vb->Release();
     if (b.ib != nullptr) b.ib->Release();
     b.vb = nullptr;
@@ -36,6 +38,7 @@ void releaseStorage(GlBuffer& b) {
     b.ibSize = 0;
     std::vector<unsigned char>().swap(b.shadow);  // clear() would keep the memory: every arena grow or compaction left its old copy behind
     b.indexRanges.clear();
+    b.rangeGeneration = ++indexGeneration();
     b.streaming = false;
     b.discard = false;
     b.size = 0;
@@ -146,6 +149,7 @@ void releaseBufferObjects() {
 }
 
 void releaseDynamicBuffers() {
+    ++bufferGeneration();
     for (GlBuffer& b : gls().buffers) {
         if (b.vb != nullptr && b.vbDynamic) {
             b.vb->Release();
@@ -181,7 +185,10 @@ void DeleteBuffers(GLsizei n, const GLuint* ids) {
         for (GlVao& vao : s.vaos) {
             if (vao.elementBuffer == ids[i]) vao.elementBuffer = 0;
             for (VertexAttrib& a : vao.attribs) {
-                if (a.buffer == ids[i]) a.buffer = 0;
+                if (a.buffer == ids[i]) {
+                    a.buffer = 0;
+                    vao.layoutGeneration = ++vaoGeneration();
+                }
             }
         }
     }
@@ -203,6 +210,8 @@ void BufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) 
     const bool streaming = usage == 0x88E0 && target != gl::ELEMENT_ARRAY_BUFFER;
     if (streaming && b->streaming && b->ib == nullptr && size > 0) {
         b->indexRanges.clear();
+        b->rangeGeneration = ++indexGeneration();
+        ++bufferGeneration();
         b->size = size;
     } else {
         releaseStorage(*b);
@@ -236,6 +245,10 @@ void BufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void* 
     }
     std::memcpy(b->shadow.data() + offset, data, static_cast<std::size_t>(size));
     b->indexRanges.clear();
+    const std::uint32_t before = b->rangeGeneration;
+    b->rangeGeneration = ++indexGeneration();
+    ++bufferGeneration();
+    updateConverted(*b, before, static_cast<std::size_t>(offset), static_cast<std::size_t>(size));
     lockWriteVertex(*b, static_cast<std::size_t>(offset), data, static_cast<std::size_t>(size));
     lockWriteIndex(*b, static_cast<std::size_t>(offset), data, static_cast<std::size_t>(size));
 }
@@ -253,6 +266,10 @@ void CopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffse
     if (to + bytes > dst->shadow.size()) dst->shadow.resize(to + bytes, 0);
     std::memcpy(dst->shadow.data() + to, src->shadow.data() + from, bytes);
     dst->indexRanges.clear();
+    const std::uint32_t before = dst->rangeGeneration;
+    dst->rangeGeneration = ++indexGeneration();
+    ++bufferGeneration();
+    updateConverted(*dst, before, to, bytes);
     lockWriteVertex(*dst, to, src->shadow.data() + from, bytes);
     lockWriteIndex(*dst, to, src->shadow.data() + from, bytes);
 }
@@ -262,6 +279,7 @@ void GenVertexArrays(GLsizei n, GLuint* ids) {
     for (GLsizei i = 0; i < n; ++i) {
         all.emplace_back();
         all.back().exists = true;
+        all.back().layoutGeneration = ++vaoGeneration();
         ids[i] = static_cast<GLuint>(all.size() - 1);
     }
 }
@@ -284,17 +302,20 @@ void EnableVertexAttribArray(GLuint index) {
     GlState& s = gls();
     if (s.vao == 0 || index >= kMaxAttribs) return;
     s.vaos[s.vao].attribs[index].enabled = true;
+    s.vaos[s.vao].layoutGeneration = ++vaoGeneration();
 }
 
 void DisableVertexAttribArray(GLuint index) {
     GlState& s = gls();
     if (s.vao == 0 || index >= kMaxAttribs) return;
     s.vaos[s.vao].attribs[index].enabled = false;
+    s.vaos[s.vao].layoutGeneration = ++vaoGeneration();
 }
 
 void VertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void* pointer) {
     GlState& s = gls();
     if (s.vao == 0 || index >= kMaxAttribs) return;
+    s.vaos[s.vao].layoutGeneration = ++vaoGeneration();
     VertexAttrib& a = s.vaos[s.vao].attribs[index];
     a.size = size;
     a.type = type;

@@ -169,6 +169,39 @@ else()
     set(_falcon_d3d9_default OFF)
 endif()
 option(FALCON_HAS_D3D9 "Build the Direct3D 9 renderer (the Graphics API setting's d3d9 choice)" ${_falcon_d3d9_default})
+# Shader packs on Direct3D 9: the renderer translates a pack's GLSL to Shader Model 3.0 HLSL itself, in this program (no external
+# tools): glslang makes the SPIR-V and SPIRV-Cross the HLSL (src/d3d9/sm3_translate.cpp). Both are built from source without their
+# command-line programs, tests or optional parts; they are static libraries linked into the game, so it stays one file.
+if(WIN32 AND FALCON_HAS_D3D9)
+    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+    set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+    set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glslang
+        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+        GIT_TAG        16.6.0
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(glslang)
+    set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_GLSL ON CACHE BOOL "" FORCE)  # (the core library needs its type/name tables)
+    set(SPIRV_CROSS_ENABLE_HLSL ON CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_MSL OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_CPP OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_REFLECT OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_UTIL OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(spirv_cross
+        GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+        GIT_TAG        41c2648c7d1d45b9c97922af2f6ad75e26802c29
+    )
+    FetchContent_MakeAvailable(spirv_cross)
+endif()
 option(FALCON_STRIP "Strip the symbols from the Release exes (OFF for a build that tools/resolve_samples.mjs can read the profiler's samples of)" ON)
 # A fixed PE timestamp (and the header versions every Windows program normally carries), so the same sources and the same compiler give the same
 # bytes: a hash published with a release then means one file, not "another build of the same code".
@@ -186,19 +219,21 @@ if(FALCON_VULKAN)
     option(FALCON_COMPILE_SHADERS "Build glslang and add the target falcon_vk_shaders (compiles the Vulkan shaders)" OFF)
     if(FALCON_COMPILE_SHADERS)
         find_program(FALCON_NODE node REQUIRED)
-        set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
-        set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
-        set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
-        set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
-        set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
-        set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
-        set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-        FetchContent_Declare(glslang
-            GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
-            GIT_TAG        16.6.0
-            GIT_SHALLOW    TRUE
-        )
-        FetchContent_MakeAvailable(glslang)
+        if(NOT TARGET glslang::glslang)
+            set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+            set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+            set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+            set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+            set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+            set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+            set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+            FetchContent_Declare(glslang
+                GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+                GIT_TAG        16.6.0
+                GIT_SHALLOW    TRUE
+            )
+            FetchContent_MakeAvailable(glslang)
+        endif()
         add_executable(falcon_compile_spirv EXCLUDE_FROM_ALL tools/compile_spirv.cpp)
         target_link_libraries(falcon_compile_spirv PRIVATE glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
         add_custom_target(falcon_vk_shaders
@@ -424,8 +459,44 @@ if(WIN32 AND FALCON_HAS_D3D9)
         src/d3d9/d3d9_programs.cpp
         src/d3d9/d3d9_shaders.cpp
         src/d3d9/d3d9_textures.cpp
+        src/d3d9/d3d9_translated.cpp
+        src/d3d9/sm3_glsl.cpp
+        src/d3d9/sm3_hlsl.cpp
+        src/d3d9/sm3_patches.cpp
+        src/d3d9/sm3_runtime.cpp
+        src/d3d9/sm3_translate.cpp
+        src/d3d9/sm3_util.cpp
     )
     target_compile_definitions(falcon_base PUBLIC FALCON_HAS_D3D9=1)
+    target_link_libraries(falcon_base PRIVATE
+        glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits
+        spirv-cross-hlsl spirv-cross-glsl spirv-cross-core)
+    # The offline translator: the batch tool for a whole shader pack folder (the game translates its own programs in process).
+    add_executable(falcon_sm3_translate tools/sm3/translate_cli.cpp)
+    target_link_libraries(falcon_sm3_translate PRIVATE falcon::base)
+    if(MINGW)
+        target_link_options(falcon_sm3_translate PRIVATE -static)
+    endif()
+    # Draws translated shader-pack programs through the backend and reads the pixels back (tools/sm3/README.md).
+    add_executable(falcon_d3d9_pack_test EXCLUDE_FROM_ALL tools/sm3/test/backend.cpp)
+    target_link_libraries(falcon_d3d9_pack_test PRIVATE falcon::base glfw)
+    target_link_options(falcon_d3d9_pack_test PRIVATE -static)
+    add_executable(falcon_d3d9_iris_test EXCLUDE_FROM_ALL tools/sm3/test/iris.cpp)
+    target_link_libraries(falcon_d3d9_iris_test PRIVATE falcon::base falcon_core glfw)
+    target_link_options(falcon_d3d9_iris_test PRIVATE -static)
+    add_executable(falcon_d3d9_geometry_test EXCLUDE_FROM_ALL tools/sm3/test/geometry.cpp)
+    target_link_libraries(falcon_d3d9_geometry_test PRIVATE falcon::base glfw)
+    target_link_options(falcon_d3d9_geometry_test PRIVATE -static)
+    add_executable(falcon_d3d9_orientation_test EXCLUDE_FROM_ALL tools/sm3/test/orientation.cpp)
+    target_link_libraries(falcon_d3d9_orientation_test PRIVATE falcon::base glfw)
+    target_link_options(falcon_d3d9_orientation_test PRIVATE -static)
+    add_executable(falcon_d3d9_depth_test EXCLUDE_FROM_ALL tools/sm3/test/depth.cpp)
+    target_link_libraries(falcon_d3d9_depth_test PRIVATE falcon::base glfw)
+    target_link_options(falcon_d3d9_depth_test PRIVATE -static)
+else()
+    # Without the Direct3D 9 renderer there is no shader translation: the OpenGL renderers compile a
+    # pack's GLSL themselves, so the progress API is an idle stub (falcon/gfx/shader_translation.hpp).
+    target_sources(falcon_base PRIVATE src/gfx/shader_translation_stub.cpp)
 endif()
 target_include_directories(falcon_base PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -436,7 +507,7 @@ target_link_libraries(falcon_base
     PRIVATE falcon_stb falcon_warnings
 )
 if(WIN32)
-    target_link_libraries(falcon_base PRIVATE user32 psapi dwmapi winmm winhttp)  # message boxes, console attach; memory use; dark title bar; the ownership check
+    target_link_libraries(falcon_base PRIVATE user32 shell32 psapi dwmapi winmm winhttp)  # message boxes, console attach; the helper's command line; memory use; dark title bar; the ownership check
     include(cmake/legacy_tls.cmake)  # TLS 1.2 where WinHTTP has none (XP)
 elseif(APPLE)
     # A Mac: HTTPS (the ownership check, the session server, skins) and the cryptography of a server in online mode are OpenSSL's (Homebrew's); GLFW brings in the

@@ -814,6 +814,7 @@ private:
     float lastFarPlane_ = 512.0f;
     float packLodBlocks_ = 0.0f;
     IrisPipeline* iris_ = nullptr;
+    const void* meshedBlockIds_ = nullptr;  // the block id table the sections were last meshed with
     // The game's own pictures of the sun and of the moon's phase, for a pack's gbuffers_skytextured
     // (its `texture`): cut from the atlas the sky draws from, made only when a pack asks for them.
     Texture2D packSun_, packMoon_;
