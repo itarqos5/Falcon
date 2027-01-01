@@ -737,7 +737,7 @@ void GameSession::interact(double dt, bool active) {
                                                 "lingering_potion", "glass_bottle", "honeycomb", "bone_meal"};
         for (const char* name : kUseItems) if (mainName == name) mainUse = true;
         if (mainName.ends_with("_boat") || mainName.ends_with("_raft") || mainName.ends_with("_minecart") || mainName.ends_with("_bucket") || mainName.ends_with("_shovel") ||
-            mainName.ends_with("_hoe") || mainName.ends_with("_spear")) mainUse = true;
+            mainName.ends_with("_hoe") || mainName.ends_with("_spear") || mainName.ends_with("_cushion")) mainUse = true;
         if (mainName == "bundle" || mainName.ends_with("_bundle")) mainUse = true;
         if (mainName.ends_with("_sword") || mainName.ends_with("_pickaxe") || mainName == "mace") mainUse = false;
         if (mainName.ends_with("_axe")) {  // the axe strips only a log, wood, stem or hyphae; elsewhere the offhand may act
@@ -876,7 +876,7 @@ void GameSession::interact(double dt, bool active) {
         const std::string& t = *type;
         if (heldName == "name_tag" || heldName == "lead") return true;
         if (t == "creeper" && (heldName == "flint_and_steel" || heldName == "fire_charge")) return true;
-        return t == "villager" || t == "wandering_trader" || t == "item_frame" || t == "glow_item_frame" || t == "armor_stand" ||
+        return t == "villager" || t == "wandering_trader" || t == "item_frame" || t == "glow_item_frame" || t == "armor_stand" || t == "cushion" ||
                t == "boat" || t.ends_with("_boat") || t.ends_with("_raft") || t == "minecart" || t.ends_with("_minecart") ||
                t == "horse" || t == "donkey" || t == "mule" || t == "camel" || t == "llama" || t == "trader_llama" ||
                t == "skeleton_horse" || t == "zombie_horse" || t == "pig" || t == "strider" || t == "happy_ghast" ||
@@ -999,6 +999,11 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         if (placeHanging(useStack)) {
+            placeCooldown_ = kPlaceDelay;
+            swingArm(useOffHand);
+            return;
+        }
+        if (placeCushion(useStack, eye, look)) {
             placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;

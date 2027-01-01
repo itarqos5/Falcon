@@ -238,6 +238,8 @@ std::vector<MobSpecies> buildSpeciesTable() {
         {"endermite", MobKind::Hostile, 8.0f, 0.25f, 2.0f, 16.0f, 0, 3, {{}}},
         {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         // SulfurCube: never does harm; its size 2 has four hearts and its babies (size 1) two.
+        // Cushion: a seat on top of a block; any blow takes it up.
+        {"cushion", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, 0, 0, {{}}},
         // Mannequin: a figure in a player's shape with no mind of its own, only ever summoned.
         {"mannequin", MobKind::Passive, 20.0f, 0.0f, 0.0f, 16.0f, 0, 0, {{}}},
         {"sulfur_cube", MobKind::Passive, 8.0f, 0.4f, 0.0f, 8.0f, kMobCube, 1, {{}}},
@@ -1122,6 +1124,17 @@ void Mobs::push(int id, float strength, double towardX, double towardZ) {
 bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
+    if (std::string_view(m->species->id) == "cushion") {  // Cushion.dropItem: gone at once, its item left behind
+        m->health = 0.0f;
+        m->deathTime = 100;
+        if (host_.sound) host_.sound("entity.cushion.break", m->x, m->y, m->z, 1.0f, 1.0f, false);
+        if (host_.dropItem && (!byPlayer || playerSurvives_)) {
+            if (const auto item = itemRegistry().find(std::string(kAnimalDyes[static_cast<std::size_t>(std::clamp(m->variant, 0, 15))].name) + "_cushion")) {
+                host_.dropItem(ItemStack(*item, 1), m->x, m->y + 0.25, m->z);
+            }
+        }
+        return true;
+    }
     if (m->heartBound) {  // Creaking.hurtServer: only a blow or a shot shows, and it takes no harm
         if ((!byPlayer && knockback <= 0.0f) || m->invulnerable > 12) return false;
         m->invulnerable = 20;
@@ -3289,6 +3302,10 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if (const std::array<double, 3> end = m.leadHolder(in.player); m.leashed && (end[0] - m.x) * (end[0] - m.x) + (end[2] - m.z) * (end[2] - m.z) > 4.0)
             brain.walkTo(end[0], end[1], end[2], 1.0f);  // (PathfinderMob: it follows the lead)
         else if (std::string_view(sp.id) == "mannequin") {}
+        else if (std::string_view(sp.id) == "cushion") {  // (it goes when what it is on goes, or into a fire)
+            const Block under = level.block(fl(m.x), fl(m.y - 0.05), fl(m.z));
+            if (m.age % 10 == 0 && (blockRegistry().isAir(under) || m.burn > 0 || m.inLava)) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
+        }
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
@@ -3452,7 +3469,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if ((sp.traits & (kMobWaterBound | kMobSwims)) == 0) {
             const std::string_view id = m.species->id;
             const bool breathless = id.find("zombi") != std::string_view::npos || id.find("skeleton") != std::string_view::npos || id.find("golem") != std::string_view::npos ||
-                                    id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle";
+                                    id == "cushion" || id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle";
             if (breathless || !registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
                 m.air = 300;
             } else if (--m.air <= -20) {
@@ -4098,6 +4115,7 @@ void Mobs::tick(const MobTick& in) {
     }
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
     ++tickCount_;
+    playerSurvives_ = in.playerTargetable;
     playerSpeed_ = std::hypot(in.player[0] - playerAt_[0], in.player[2] - playerAt_[1]);
     playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
@@ -4314,6 +4332,7 @@ NbtTag Mobs::toNbt() const {
             t.put("Tags", NbtTag::ofList(std::move(tags)));
         }
         if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
+        if (std::string_view(m.species->id) == "cushion") t.put("color", NbtTag::ofString(kAnimalDyes[static_cast<std::size_t>(std::clamp(m.variant, 0, 15))].name));
         if (std::string_view(m.species->id) == "mannequin") {
             if (m.profile) t.put("profile", *m.profile);
             t.put("pose", NbtTag::ofString(kMannequinPoses[static_cast<std::size_t>(std::clamp(m.stance, 0, 4))]));
@@ -4458,6 +4477,12 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);
             }
             m->customName = t.getString("CustomName");
+            if (std::string_view(m->species->id) == "cushion") {
+                m->immovable = true;
+                for (std::size_t i = 0; i < kAnimalDyes.size(); ++i) {
+                    if (t.getString("color") == kAnimalDyes[i].name) m->variant = static_cast<int>(i);
+                }
+            }
             if (std::string_view(m->species->id) == "mannequin") {
                 if (const NbtTag* profile = t.get("profile")) m->profile = std::make_shared<const NbtTag>(*profile);
                 const std::string stance = t.getString("pose");

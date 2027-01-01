@@ -20,6 +20,7 @@ constexpr double kRiderAttachment = 0.6;  // Player.DEFAULT_VEHICLE_ATTACHMENT: 
 
 // EntityTypes' passengerAttachments, and the llama's step back along its body.
 double seatHeight(std::string_view species) {
+    if (species == "cushion") return 0.25;
     if (species == "donkey") return 1.1125;
     if (species == "mule") return 1.2125;
     if (species == "llama") return 1.37;
@@ -41,6 +42,13 @@ bool GameSession::interactMount(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr || mob->dead() || mob->baby() || mob->mount.ridden) return false;
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (std::string_view(mob->species->id) == "cushion") {  // Cushion.interact: sit down, unless sneaking
+        if (player_.sneaking) return false;
+        const std::array<double, 3> at = {mob->x, mob->y, mob->z};
+        playWorldSound("entity.cushion.sit", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        boardMob(mobId);
+        return true;
+    }
     if (!isHorseKind(mob->species->id)) {  // Pig.mobInteract, Strider.mobInteract: a saddled one carries whoever does not sneak
         if (!mob->mount.saddled || player_.sneaking) return false;
         boardMob(mobId);
@@ -159,6 +167,10 @@ void GameSession::dismountMob() {
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     if (mob == nullptr) return;
+    if (std::string_view(mob->species->id) == "cushion") {
+        const std::array<double, 3> at = {mob->x, mob->y, mob->z};
+        playWorldSound("entity.cushion.get_up", SoundSource::Blocks, 1.0f, 1.0f, &at);
+    }
     mob->mount.ridden = false;
     mob->mount.steered = false;
     mob->mount.jumpPending = 0.0f;

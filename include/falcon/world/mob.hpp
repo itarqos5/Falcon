@@ -658,6 +658,7 @@ private:
     int nextId_ = 1;
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
+    bool playerSurvives_ = true;       // in survival or adventure at the last tick (a creative player's blow drops no cushion)
     double playerSpeed_ = 0.0;         // how far they walked in the last tick (what shoves a sulfur cube)
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
     int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)

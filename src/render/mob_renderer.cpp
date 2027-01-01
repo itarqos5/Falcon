@@ -106,6 +106,7 @@ constexpr MobSpec kMobs[] = {
     {"silverfish", "silverfish", "silverfish/silverfish", 's', 1.0f, 0.4f, 0.3f},
     {"endermite", "endermite", "endermite/endermite", 's', 1.0f, 0.4f, 0.3f},
     {"slime", "slime", "slime/slime", 's', 1.0f, 0.52f, 0.52f},  // (the smallest: a bigger one is drawn and boxed by its size)
+    {"cushion", "cushion", "cushion/white_cushion", 's', 1.0f, 1.0f, 0.25f},
     {"mannequin", "player", "player/wide/steve", 'b', 0.9375f, 0.6f, 1.8f},
     {"sulfur_cube", "sulfur_cube", "sulfur_cube/sulfur_cube_inner", 's', 1.0f, 0.98f, 0.98f},
     {"magma_cube", "magma_cube", "slime/magmacube", 's', 1.0f, 0.52f, 0.52f},
@@ -196,6 +197,11 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
     if (type == "wolf") return pick("wolf/wolf_", {"ashen", "black", "chestnut", "rusty", "spotted", "striped", "woods", "snowy"});
     if (type == "wither" && variant == 1) return "wither/wither_invulnerable";
     if (type == "vex" && variant == 1) return "illager/vex_charging";
+    if (type == "cushion") {
+        static const char* const kColours[16] = {"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                                                 "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
+        return std::string("cushion/") + kColours[std::clamp(variant, 0, 15)] + "_cushion";
+    }
     if (type == "zombie_nautilus") return variant == 1 ? "nautilus/zombie_nautilus_coral" : usual;
     if (type == "frog") return variant == 1 ? "frog/frog_warm" : variant == 2 ? "frog/frog_cold" : usual;
     if (type == "mooshroom") return variant == 1 ? "cow/mooshroom_brown" : usual;  // (MushroomCow: red is the usual, brown is the other variant)
@@ -1015,7 +1021,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
     // (SulfurCubeRenderer.scale: its size, halved again when grown, comes to one either way; the cube sits 0.9175 or 1.1775 up in its own space)
     const double k = type == "sulfur_cube" ? 1.0 : static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
-    const double drop = type == "sulfur_cube" ? -1.501 + (pose.baby ? 1.1775 : 0.9175) : -1.501;
+    const double drop = type == "sulfur_cube" ? -1.501 + (pose.baby ? 1.1775 : 0.9175) : type == "cushion" ? -0.25 : -1.501;  // (CushionRenderer lifts it a quarter block)
     Xf entity;
     if (loaded.kind == 'B') {  // BoatRenderer: up by 0.375, turned about Y, rocking where it was hit, the model's y-down mirrored space flipped, and a quarter turn
         entity = mul(scaling({-1.0, -1.0, 1.0}), rotY(90.0 * static_cast<double>(kDegrees)));
