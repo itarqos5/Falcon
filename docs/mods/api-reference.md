@@ -148,6 +148,8 @@ Coordinates are GUI units (the same as every screen: 427x240 at GUI scale 2 on a
 
 The game's own particle engine, by name: the same bursts the game itself throws (`flame`, `smoke`, `end_rod`, `crit`, `portal`, ... - every name of the game's
 `particles/*.json`).
+A mod's own particle is the same file in its resource pack, `assets/<id>/particles/spark.json` with its pictures under `textures/particle/`, thrown by the name
+`<id>:spark`; it moves as the call says.
 
 | Function | Signature | What it does |
 |---|---|---|

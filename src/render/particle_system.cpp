@@ -168,7 +168,10 @@ void ParticleSystem::packSprite(const Image& image, std::vector<ParticleSprite>&
 bool ParticleSystem::loadSprites(const std::string& name) {
     if (resources_ == nullptr) return false;
     // particles/<name>.json: the sprite ids of the burst, in the order it plays them (ParticleEngine's ParticleProvider, built from this file for every name).
-    const std::optional<std::string> text = resources_->readText(ResourceLocation("minecraft", "particles/" + name + ".json"));
+    // ("examplemod:spark" is read from that namespace: a mod's own pictures, from its resource pack)
+    const std::size_t split = name.find(':');
+    const std::optional<std::string> text = resources_->readText(ResourceLocation(split == std::string::npos ? "minecraft" : name.substr(0, split),
+                                                                                  "particles/" + (split == std::string::npos ? name : name.substr(split + 1)) + ".json"));
     if (!text) return false;
     const std::vector<std::string> ids = parseParticleTextureList(*text);
     if (ids.empty()) return false;

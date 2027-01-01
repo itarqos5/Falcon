@@ -5,9 +5,9 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
 ## The game's content
 
 - **A mod's mob is simple** (chase, flee, wander, and projectiles: [events.md](events.md)): no path finding, no spawning rules and no drops of its own.
-- **No particle of its own.** `particles_spawn` and the emitters throw the game's own named bursts; there is no custom picture. The emitters do carry the physics
+- **A particle of a mod's own is a picture only**: its motion is what the call or the emitter says, with no behaviour of its own. The emitters do carry the physics
   (gravity, drag, bounce, collision, a pull towards the emitter, the curves of size and opacity), so a vortex or a column of smoke is one emitter rather than a burst
-  every tick - but what the game's assets do not have in `particles/*.json`, a mod cannot show.
+  every tick.
 - **A mod's recipes are in the table; a mod's loot tables and sounds are not.** The four kinds of recipe `recipe_*` registers are the game's own table's; a mod block's
   drop table is its own (`block_add_drop`), not a loot table of the game's; A mod's own sounds are a `sounds.json` and .ogg files in its resource pack, which `sound_play` can then name.
 - **A mod's block and item do more than they did, but not everything**: a block's states do not turn or change by themselves (the
