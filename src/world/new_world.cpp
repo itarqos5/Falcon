@@ -113,6 +113,7 @@ const char* typeName(NewWorldType t) {
         case NewWorldType::LargeBiomes: return "minecraft:large_biomes";
         case NewWorldType::Amplified: return "minecraft:amplified";
         case NewWorldType::SingleBiome: return "minecraft:single_biome_surface";
+        case NewWorldType::Debug: return "minecraft:debug_all_block_states";
     }
     return "minecraft:normal";
 }
@@ -176,6 +177,12 @@ NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::i
     // This client's own note of the chosen world preset; nothing generates a world from it yet.
     NbtTag falconNote = NbtTag::compound();
     falconNote.put("world_type", NbtTag::ofString(typeName(settings.type)));
+    if (settings.type == NewWorldType::Superflat && !settings.flatSettings.empty()) {
+        falconNote.put("flat_settings", NbtTag::ofString(settings.flatSettings));
+    }
+    if (settings.type == NewWorldType::SingleBiome && !settings.singleBiome.empty()) {
+        falconNote.put("biome", NbtTag::ofString(settings.singleBiome));
+    }
 
     // The world's game rules, as the game keeps them (Data.GameRules, a compound of strings): every rule with the value
     // the world starts with, and the ones the player changed in the More tab over those.
@@ -195,7 +202,9 @@ NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::i
     data.put("version", NbtTag::ofInteger(Type::Int, 19133))
         .put("DataVersion", NbtTag::ofInteger(Type::Int, kCurrentDataVersion))
         .put("LevelName", NbtTag::ofString(javaTrim(settings.name)))
-        .put("GameType", NbtTag::ofInteger(Type::Int, settings.mode == NewWorldMode::Creative ? 1 : 0))
+        .put("GameType", NbtTag::ofInteger(Type::Int, settings.type == NewWorldType::Debug      ? 3  // (the debug world is looked at in Spectator)
+                                                      : settings.mode == NewWorldMode::Creative ? 1
+                                                                                                : 0))
         .put("allowCommands", NbtTag::ofBool(settings.effectiveAllowCommands()))
         .put("LastPlayed", NbtTag::ofInteger(Type::Long, nowMillis))
         .put("difficulty_settings", std::move(difficulty))
@@ -208,6 +217,59 @@ NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::i
     NbtTag root = NbtTag::compound();
     root.put("Data", std::move(data));
     return root;
+}
+
+std::optional<NewWorldSettings> readNewWorldSettings(const fs::path& worldDir) {
+    std::ifstream in(worldDir / "level.dat", std::ios::binary);
+    if (!in) return std::nullopt;
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto root = parseNbt(bytes);
+    const NbtTag* data = root ? root->get("Data") : nullptr;
+    if (data == nullptr) return std::nullopt;
+
+    NewWorldSettings s;
+    s.name = data->getString("LevelName");
+    const NbtTag* difficulty = data->get("difficulty_settings");
+    const bool hardcore = difficulty != nullptr && difficulty->getBool("hardcore");
+    s.mode = hardcore ? NewWorldMode::Hardcore : data->getInt("GameType", 0) == 1 ? NewWorldMode::Creative : NewWorldMode::Survival;
+    if (difficulty != nullptr) {
+        const std::string name = difficulty->getString("difficulty");
+        for (const NewWorldDifficulty d : {NewWorldDifficulty::Peaceful, NewWorldDifficulty::Easy, NewWorldDifficulty::Normal, NewWorldDifficulty::Hard}) {
+            if (name == difficultyName(d)) s.difficulty = d;
+        }
+    }
+    if (data->get("allowCommands") != nullptr) s.allowCommands = data->getBool("allowCommands");
+    std::int64_t seed = data->getInt("RandomSeed", 0);
+    if (const NbtTag* generation = data->get("WorldGenSettings")) {
+        seed = generation->getInt("seed", seed);
+        if (generation->get("generate_features") != nullptr) s.generateStructures = generation->getBool("generate_features");
+        s.bonusChest = generation->getBool("bonus_chest");
+    }
+    s.seedText = std::to_string(seed);
+    if (const NbtTag* own = data->get("Falcon")) {
+        const std::string type = own->getString("world_type");
+        for (const NewWorldType t : {NewWorldType::Default, NewWorldType::Superflat, NewWorldType::LargeBiomes, NewWorldType::Amplified,
+                                     NewWorldType::SingleBiome, NewWorldType::Debug}) {
+            if (type == typeName(t)) s.type = t;
+        }
+        s.flatSettings = own->getString("flat_settings");
+        s.singleBiome = own->getString("biome");
+    }
+    if (const NbtTag* rules = data->get("GameRules"); rules != nullptr && rules->type == NbtTag::Type::Compound) {
+        const std::map<std::string, std::string> defaults = defaultGameRules();
+        for (const auto& [rule, value] : rules->fields) {
+            const auto it = defaults.find(rule);
+            if (value.type == NbtTag::Type::String && it != defaults.end() && it->second != value.text) s.gameRules[rule] = value.text;
+        }
+    }
+    if (const NbtTag* packs = data->get("DataPacks")) {
+        if (const NbtTag* enabled = packs->get("Enabled"); enabled != nullptr && enabled->type == NbtTag::Type::List) {
+            for (const NbtTag& item : enabled->items) {
+                if (item.type == NbtTag::Type::String && item.text != "vanilla") s.dataPacks.push_back(item.text);
+            }
+        }
+    }
+    return s;
 }
 
 bool createWorldFolder(const fs::path& savesDir, const std::string& folder, const NewWorldSettings& settings,

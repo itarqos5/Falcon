@@ -35,6 +35,7 @@ public:
     virtual void playButtonClick() = 0;                      // the UI click ("ui.button.click")
     [[nodiscard]] virtual bool isShiftDown() const = 0;      // shift+click cycles backwards
     [[nodiscard]] virtual bool isControlDown() const { return false; }
+    [[nodiscard]] virtual bool isAltDown() const { return false; }
     [[nodiscard]] virtual UiContext& ui() = 0;
 };
 

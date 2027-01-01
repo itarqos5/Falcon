@@ -58,7 +58,15 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
             info.style = TerrainStyle::Flat;
         } else if (type == "minecraft:amplified") {
             info.style = TerrainStyle::Amplified;
+        } else if (type == "minecraft:large_biomes") {
+            info.style = TerrainStyle::LargeBiomes;
+        } else if (type == "minecraft:single_biome_surface") {
+            info.style = TerrainStyle::SingleBiome;
+        } else if (type == "minecraft:debug_all_block_states") {
+            info.style = TerrainStyle::Debug;
         }
+        info.flatSettings = own->getString("flat_settings");
+        info.singleBiome = own->getString("biome");
     }
     return info;
 }

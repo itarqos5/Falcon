@@ -248,6 +248,7 @@ public:
     }
     [[nodiscard]] bool isShiftDown() const override { return holdShift_ || window_.shiftDown(); }
     [[nodiscard]] bool isControlDown() const override { return window_.keyDown(341) || window_.keyDown(345); }  // GLFW left / right control
+    [[nodiscard]] bool isAltDown() const override { return window_.keyDown(342) || window_.keyDown(346); }  // GLFW left / right alt
     void setHoldShift(bool hold) { holdShift_ = hold; }  // --shift
     [[nodiscard]] UiContext& ui() override { return *ui_; }
     void setUi(UiContext& context) { ui_ = &context; }  // set before the first screen is built
@@ -834,6 +835,7 @@ int Client::run() {
     ScreenServices services{language, font, panorama, gameOptions, sounds, music, packs, {}, gameDir, {}, {},
                             loadLanguageList(resources), nullptr, {}, {}, "Player", {}, {}, {}, {}, {}, nullptr, {}, {}, {}, {}, {}};
     services.modsDir = modsDir;
+    services.dataRoot = resources.dataRoot();
     services.mods = modHost;
     services.wasmMods = wasmMods;
     services.shaders = &shaderPacks;

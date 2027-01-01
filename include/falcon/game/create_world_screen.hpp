@@ -49,7 +49,7 @@ inline constexpr int kCreateWorldFooterHeight = 33;
 // The Create New World screen: the Game, World and More tabs, a Create New World button that saves
 // the world into <game dir>/saves, and Cancel.
 //
-// What exists: every option of the Game tab and the World tab except the editors behind Customize, the Game Rules of the
+// What exists: every option of the Game tab and the World tab, the editors behind Customize, the Game Rules of the
 // More tab (they are written into the new world's level.dat and take effect as it is played), and Data Packs. There is no
 // Experiments button: this client runs no experimental features, so a screen that could only switch them on is not shown.
 // What "Create" does is write the world's folder (level.dat + session.lock) and start it.
@@ -58,6 +58,9 @@ public:
     // `onCreated` is called with the new world's folder name after the screen has closed itself.
     using Created = std::function<void(const std::string& folder)>;
     CreateWorldScreen(ScreenNavigator& navigator, ScreenServices& services, Created onCreated = nullptr);
+    // Re-Create: the screen starts with an old world's settings; its data packs are copied from that world's folder.
+    CreateWorldScreen(ScreenNavigator& navigator, ScreenServices& services, NewWorldSettings settings, std::filesystem::path copyPacksFrom,
+                      Created onCreated);
 
     void render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) override;
     bool keyPressed(int key, int mods) override;
@@ -86,6 +89,7 @@ private:
 
     ScreenServices& services_;
     Created onCreated_;
+    std::filesystem::path copyPacksFrom_;  // the datapacks folder of the world being re-created; empty for a new world
     NewWorldSettings settings_;
     CreateWorldLayout layout_;
     int tab_ = kGameTab;
@@ -98,8 +102,7 @@ private:
     CycleButton* difficultyButton_ = nullptr;
     CycleButton* cheatsButton_ = nullptr;
     CycleButton* typeButton_ = nullptr;
-    Button* customizeButton_ = nullptr;        // plain and grey: the world type has no editor
-    LockedButton* customizeLocked_ = nullptr;  // padlocked: it has one in the game, but not here
+    Button* customizeButton_ = nullptr;  // grey when the world type has nothing to customise
     CycleButton* structuresButton_ = nullptr;
     CycleButton* bonusChestButton_ = nullptr;
 };

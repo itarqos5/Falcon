@@ -54,11 +54,11 @@ private:
     void updateButtons();
     [[nodiscard]] const LevelSummary* selectedSummary() const;
     void joinSelected();
+    void recreateSelected();
     void deleteSelected();
     void editSelected();
     // Opens Create New World; when a world was made the list is read again and that world is selected.
     void openCreateWorld();
-    void notImplemented(const char* what) const;
     [[nodiscard]] std::filesystem::path savesDir() const { return services_.gameDir / "saves"; }
 
     ScreenServices& services_;

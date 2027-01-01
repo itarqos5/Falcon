@@ -815,6 +815,9 @@ const char* worldPresetFor(TerrainStyle style) {
         case TerrainStyle::Flat: return nullptr;
         case TerrainStyle::Hills: return "minecraft:normal";
         case TerrainStyle::Amplified: return "minecraft:amplified";
+        case TerrainStyle::LargeBiomes: return "minecraft:large_biomes";
+        case TerrainStyle::SingleBiome: return "minecraft:single_biome_surface";
+        case TerrainStyle::Debug: return nullptr;
     }
     return nullptr;
 }
@@ -826,6 +829,7 @@ const char* worldPresetFor(NewWorldType type) {
         case NewWorldType::LargeBiomes: return "minecraft:large_biomes";
         case NewWorldType::Amplified: return "minecraft:amplified";
         case NewWorldType::SingleBiome: return "minecraft:single_biome_surface";
+        case NewWorldType::Debug: return nullptr;
     }
     return nullptr;
 }

@@ -124,6 +124,7 @@ public:
     WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr,
                   const std::filesystem::path& dataRoot = {});  // the world's data (with its data packs); empty: the game's own
     ~WorldRenderer();
+    void setFlatColumn(std::vector<Block> column) { generator_.setFlatColumn(std::move(column)); }  // (Superflat; before any chunk job)
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;
 

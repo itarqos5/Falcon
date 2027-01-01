@@ -17,7 +17,7 @@ namespace falcon {
 enum class NewWorldMode { Survival, Hardcore, Creative };
 enum class NewWorldDifficulty { Peaceful, Easy, Normal, Hard };
 // The World Type button's values (the game's world presets), in its order.
-enum class NewWorldType { Default, Superflat, LargeBiomes, Amplified, SingleBiome };
+enum class NewWorldType { Default, Superflat, LargeBiomes, Amplified, SingleBiome, Debug };
 
 // Everything the Create New World screen lets the player choose.
 struct NewWorldSettings {
@@ -29,6 +29,8 @@ struct NewWorldSettings {
     bool generateStructures = true;
     bool bonusChest = false;
     NewWorldType type = NewWorldType::Default;
+    std::string flatSettings;  // Superflat's preset text (FlatSettings); empty: the classic flat world
+    std::string singleBiome;   // Single Biome's biome; empty: the world preset's own
     // The game rules changed in the More tab. The rest of the rules keep their defaults; level.dat is written with all of them.
     std::map<std::string, std::string> gameRules;
     // The data packs chosen in the More tab, by their id ("file/MyPack.zip"); the world starts with the game's own data.
@@ -55,6 +57,9 @@ struct NewWorldSettings {
 // What the Seed box means: blank gives a random seed, a number is that number, anything else is the
 // Java hash of the text (WorldOptions.parseSeed).
 [[nodiscard]] std::int64_t parseWorldSeed(const std::string& text, std::mt19937_64& rng);
+
+// The settings a world was made with, read back from its level.dat for Re-Create; nullopt when it cannot be read.
+[[nodiscard]] std::optional<NewWorldSettings> readNewWorldSettings(const std::filesystem::path& worldDir);
 
 // The contents of level.dat for a world that was just created (a root compound holding `Data`).
 [[nodiscard]] NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::int64_t nowMillis);

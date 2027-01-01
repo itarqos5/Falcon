@@ -571,6 +571,7 @@ add_library(falcon_core
     src/packs/server_packs.cpp
     src/world/level_summary.cpp
     src/world/new_world.cpp
+    src/world/flat_settings.cpp
     src/world/block_registry.cpp
     src/world/item_registry.cpp
     src/world/item_stack.cpp
@@ -846,6 +847,7 @@ add_library(falcon_core
     src/game/recipe_book.cpp
     src/game/recipe_book_panel.cpp
     src/game/create_world_screen.cpp
+    src/game/world_type_screens.cpp
     src/game/data_pack_screen.cpp
     src/game/edit_world_screen.cpp
     src/game/sign_edit_screen.cpp

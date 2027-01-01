@@ -66,7 +66,8 @@ double TerrainGenerator::noise(double x, double z) const {
 }
 
 int TerrainGenerator::surfaceHeight(int x, int z) const {
-    if (style_ == TerrainStyle::Flat) return kFlatSurface;
+    if (style_ == TerrainStyle::Flat) return flatTop();
+    if (style_ == TerrainStyle::Debug) return kDebugBlocks;
     // Four octaves of noise: wide rolling land with smaller bumps on it.
     double sum = 0.0;
     double amplitude = 1.0;
@@ -90,12 +91,44 @@ std::shared_ptr<Chunk> TerrainGenerator::generate(int chunkX, int chunkZ) const 
     const std::uint64_t seedMix = 0x5EEDu;
 
     if (style_ == TerrainStyle::Flat) {
-        // Section 0 holds y -64..-49: bedrock, 2 dirt, grass, then air.
-        SectionBuilder b;
-        b.fillLayers(0, 1, cb.bedrock);
-        b.fillLayers(1, 3, cb.dirt);
-        b.fillLayers(3, 4, cb.grassBlock);
-        chunk->sections[0] = b.build();
+        const int height = static_cast<int>(flatColumn_.size());
+        for (int sy = 0; sy * 16 < height && sy < kSectionCount; ++sy) {
+            SectionBuilder b;
+            for (int ly = 0; ly < 16 && sy * 16 + ly < height; ++ly) {
+                const Block block = flatColumn_[static_cast<std::size_t>(sy * 16 + ly)];
+                if (block != Block::Air) b.fillLayers(ly, ly + 1, block);
+            }
+            chunk->sections[static_cast<std::size_t>(sy)] = b.build();
+        }
+        return chunk;
+    }
+
+    if (style_ == TerrainStyle::Debug) {
+        // DebugLevelSource: a barrier floor at y 60 and, at every other block of y 70 south-east of the origin, the next block state.
+        const BlockRegistry& registry = blockRegistry();
+        const int states = static_cast<int>(registry.stateCount());
+        const int width = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(states))));
+        const int length = static_cast<int>(std::ceil(static_cast<float>(states) / static_cast<float>(width)));
+        const Block barrier = registry.find("minecraft:barrier").value_or(Block::Air);
+        for (const int y : {kDebugFloor, kDebugBlocks}) {
+            SectionBuilder b;
+            bool any = false;
+            for (int z = 0; z < 16; ++z) {
+                for (int x = 0; x < 16; ++x) {
+                    Block block = y == kDebugFloor ? barrier : Block::Air;
+                    const int wx = chunkX * 16 + x, wz = chunkZ * 16 + z;
+                    if (y == kDebugBlocks && wx > 0 && wz > 0 && wx % 2 != 0 && wz % 2 != 0) {
+                        const int gx = wx / 2, gz = wz / 2;
+                        if (gx <= width && gz <= length && gx * width + gz < states) block = static_cast<Block>(gx * width + gz);
+                    }
+                    if (block != Block::Air) {
+                        b.set(x, (y - kMinY) % 16, z, block);
+                        any = true;
+                    }
+                }
+            }
+            if (any) chunk->sections[static_cast<std::size_t>((y - kMinY) / 16)] = b.build();
+        }
         return chunk;
     }
 
@@ -151,7 +184,8 @@ std::shared_ptr<Chunk> TerrainGenerator::generate(int chunkX, int chunkZ) const 
 }
 
 TerrainGenerator::Spawn TerrainGenerator::findSpawn() const {
-    if (style_ == TerrainStyle::Flat) return {0.5, kFlatSurface + 1.0, 0.5};
+    if (style_ == TerrainStyle::Flat) return {0.5, flatTop() + 1.0, 0.5};
+    if (style_ == TerrainStyle::Debug) return {0.5, kDebugBlocks + 1.0, 0.5};
     // The nearest dry land to the origin: look at rings of growing radius.
     for (int radius = 0; radius < 400; radius += 8) {
         for (int step = 0; step < std::max(1, radius * 2); step += 4) {
@@ -163,6 +197,12 @@ TerrainGenerator::Spawn TerrainGenerator::findSpawn() const {
         }
     }
     return {0.5, surfaceHeight(0, 0) + 1.0, 0.5};
+}
+
+int TerrainGenerator::flatTop() const {
+    int top = static_cast<int>(flatColumn_.size()) - 1;
+    while (top >= 0 && flatColumn_[static_cast<std::size_t>(top)] == Block::Air) --top;
+    return kMinY + top;
 }
 
 }  // namespace falcon

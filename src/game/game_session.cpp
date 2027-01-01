@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/flat_settings.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
 #include "falcon/game/block_placement.hpp"
@@ -209,6 +210,7 @@ std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::fil
         falcon::log::line("world preset %s unreadable (%s): using the simple terrain\n", preset, error.c_str());
         return nullptr;
     }
+    if (info.style == TerrainStyle::SingleBiome && !info.singleBiome.empty()) options.singleBiome = info.singleBiome;
     options.dataPacks = dataDir.parent_path().filename() == "datapacks";  // (the merged tree of worldDataRoot)
     std::unique_ptr<worldgen::OverworldGenerator> generator = worldgen::OverworldGenerator::create(dataDir, registry, info.seed, error, options);
     if (!generator) {
@@ -271,6 +273,13 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_, dataRoot_) {
     // Before any block's storage is destroyed (a broken or replaced block, a command moving one), a menu showing it lets go.
+    if (info.style == TerrainStyle::Flat) {  // the layers, before the first chunk is asked for
+        FlatSettings flat = FlatSettings::classic();
+        if (!info.flatSettings.empty() && !FlatSettings::parse(info.flatSettings, flat)) falcon::log::line("the world's superflat settings cannot be read\n");
+        std::vector<Block> column;
+        for (const FlatLayer& layer : flat.layers) column.insert(column.end(), static_cast<std::size_t>(layer.height), registry_->find(layer.block).value_or(Block::Air));
+        renderer_.setFlatColumn(std::move(column));
+    }
     renderer_.setActiveWorkers(loadWorkerCount());  // before any job: a thread that never runs one never makes its scratch buffers
     storages_.beforeRemove = [this](const BlockStorages::Pos&, const BlockStorage& storage) { onBlockStorageRemoved(storage); };
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());

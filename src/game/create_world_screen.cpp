@@ -1,4 +1,6 @@
 #include "falcon/game/create_world_screen.hpp"
+#include "falcon/game/world_type_screens.hpp"
+#include "falcon/util/text_util.hpp"
 #include "falcon/game/data_pack_screen.hpp"
 #include "falcon/game/game_rules.hpp"
 #include "falcon/util/log.hpp"
@@ -106,7 +108,7 @@ private:
 
 const char* const kModeIds[] = {"survival", "hardcore", "creative"};
 const char* const kDifficultyIds[] = {"peaceful", "easy", "normal", "hard"};
-const char* const kTypeIds[] = {"normal", "flat", "large_biomes", "amplified", "single_biome_surface"};
+const char* const kTypeIds[] = {"normal", "flat", "large_biomes", "amplified", "single_biome_surface", "debug_all_block_states"};
 
 }  // namespace
 
@@ -138,6 +140,11 @@ CreateWorldScreen::CreateWorldScreen(ScreenNavigator& navigator, ScreenServices&
     : Screen(navigator), services_(services), onCreated_(std::move(onCreated)) {
     settings_.name = services.language.get("selectWorld.newWorld");
 }
+
+CreateWorldScreen::CreateWorldScreen(ScreenNavigator& navigator, ScreenServices& services, NewWorldSettings settings,
+                                     std::filesystem::path copyPacksFrom, Created onCreated)
+    : Screen(navigator), services_(services), onCreated_(std::move(onCreated)), copyPacksFrom_(std::move(copyPacksFrom)),
+      settings_(std::move(settings)) {}
 
 std::string CreateWorldScreen::optionLabel(const std::string& nameKey, const std::string& value) const {
     return formatLanguageString(text("options.generic_value"), {text(nameKey), value});
@@ -189,7 +196,6 @@ void CreateWorldScreen::buildContent() {
     nameEdit_ = nullptr;
     modeButton_ = difficultyButton_ = cheatsButton_ = typeButton_ = structuresButton_ = bonusChestButton_ = nullptr;
     customizeButton_ = nullptr;
-    customizeLocked_ = nullptr;
 
     switch (tab_) {
         case kWorldTab: buildWorldTab(createWorldTabGrid(layout_, 310, 117)); break;
@@ -225,16 +231,20 @@ void CreateWorldScreen::buildGameTab(const Rect& g) {
 }
 
 void CreateWorldScreen::buildWorldTab(const Rect& g) {
-    typeButton_ = &addCycle({g.x, g.y, 150, 20}, 5, static_cast<int>(settings_.type),
+    // The debug world is only offered while Alt is held (WorldTypeButton's other list), as in the game.
+    const int types = navigator_.isAltDown() || settings_.type == NewWorldType::Debug ? 6 : 5;
+    typeButton_ = &addCycle({g.x, g.y, 150, 20}, types, static_cast<int>(settings_.type),
                             [this](int i) { return optionLabel("selectWorld.mapType", text(std::string("generator.minecraft.") + kTypeIds[i])); },
                             [this](int i) { settings_.type = static_cast<NewWorldType>(i); });
 
-    // Customize opens the Superflat / Single Biome editors in the game. Neither editor exists here: for
-    // those two types the button is shown padlocked, for every other type it is the plain grey button.
-    const Rect customize{g.x + 160, g.y, 150, 20};
-    customizeButton_ = &addButton(text("selectWorld.customizeType"), customize);
-    customizeButton_->active = false;
-    customizeLocked_ = &addLockedButton(text("selectWorld.customizeType"), customize);
+    // Customize opens the Superflat or Single Biome editor; the other types have nothing to customise and the button is grey.
+    customizeButton_ = &addButton(text("selectWorld.customizeType"), {g.x + 160, g.y, 150, 20}, [this] {
+        if (settings_.type == NewWorldType::Superflat) {
+            navigator_.push(std::make_unique<FlatWorldScreen>(navigator_, services_, settings_.flatSettings));
+        } else if (settings_.type == NewWorldType::SingleBiome) {
+            navigator_.push(std::make_unique<BuffetWorldScreen>(navigator_, services_, settings_.singleBiome));
+        }
+    });
 
     addLabel(text("selectWorld.enterSeed"), g.x, g.y + 28);
     auto& seed = addEditBox({g.x, g.y + 41, 308, 20}, text("selectWorld.seedInfo"), 32);
@@ -298,13 +308,11 @@ void CreateWorldScreen::refresh() {
         cheatsButton_->tooltip = text("selectWorld.allowCommands.info");
     }
     if (typeButton_ != nullptr) {
-        typeButton_->setValues(5, static_cast<int>(settings_.type));
+        typeButton_->setValues(navigator_.isAltDown() || settings_.type == NewWorldType::Debug ? 6 : 5, static_cast<int>(settings_.type));
         typeButton_->tooltip = settings_.type == NewWorldType::Amplified ? text("generator.minecraft.amplified.info") : "";
     }
-    if (customizeButton_ != nullptr && customizeLocked_ != nullptr) {
-        const bool hasEditor = settings_.type == NewWorldType::Superflat || settings_.type == NewWorldType::SingleBiome;
-        customizeButton_->visible = !hasEditor;
-        customizeLocked_->visible = hasEditor;
+    if (customizeButton_ != nullptr) {
+        customizeButton_->active = settings_.type == NewWorldType::Superflat || settings_.type == NewWorldType::SingleBiome;
     }
     if (structuresButton_ != nullptr) {
         structuresButton_->setValues(2, settings_.generateStructures ? 0 : 1);
@@ -335,6 +343,12 @@ void CreateWorldScreen::create() {
         falcon::log::line("could not create the world '%s': %s\n", folder.c_str(), error.c_str());
         std::fflush(stdout);
         return;
+    }
+    if (!copyPacksFrom_.empty()) {
+        std::error_code ec;
+        std::filesystem::copy(copyPacksFrom_, savesDir() / pathFromUtf8(folder) / "datapacks",
+                              std::filesystem::copy_options::recursive, ec);
+        if (ec) falcon::log::line("the old world's data packs could not be copied: %s\n", ec.message().c_str());
     }
     falcon::log::line("created world '%s' in %s (seed %lld)\n",
                 folder.c_str(), savesDir().string().c_str(), static_cast<long long>(seed));

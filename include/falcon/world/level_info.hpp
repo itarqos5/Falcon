@@ -17,6 +17,8 @@ struct LevelInfo {
     std::string name;         // the name the player gave it
     std::int64_t seed = 0;
     TerrainStyle style = TerrainStyle::Hills;
+    std::string flatSettings;  // Superflat's preset text (FlatSettings); empty: the classic flat world
+    std::string singleBiome;   // Single Biome's biome; empty: the world preset's own
     int gameType = 0;         // 0 survival, 1 creative, 2 adventure, 3 spectator
     bool hardcore = false;
     bool allowCommands = false;  // cheats: the game mode switcher and the commands need them (Create New World: "Allow Cheats")
