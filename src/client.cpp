@@ -17,6 +17,7 @@
 #include "falcon/gfx/gfx_backend.hpp"
 #include "falcon/gfx/gui_renderer.hpp"
 #include "falcon/gfx/panorama_renderer.hpp"
+#include "falcon/gfx/shader_build.hpp"
 #include "falcon/gfx/shader_pipeline.hpp"
 #include "falcon/gfx/shader_translation.hpp"
 #include "falcon/packs/mod_packs.hpp"
@@ -739,6 +740,7 @@ int Client::run() {
     falcon::log::line("resource packs: %zu available\n", packs.packs().size());
     // The shader packs the Shaders page installs and turns on (their own folder, as with Iris).
     ShaderPacks shaderPacks(gameDir / "shaderpacks");
+    shader_build::setCacheDirectory(gameDir / "shader_cache");  // (linked programs, so a pack loads at once the next time)
     falcon::log::line("shader packs: %zu available\n", shaderPacks.packs().size());
     // The world's picture through the chosen pack: compiled once, then one pass per frame.
     ShaderPipeline shaderPipeline;

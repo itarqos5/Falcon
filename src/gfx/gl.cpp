@@ -15,6 +15,10 @@ FALCON_GL_FUNCTIONS(FALCON_GL_DEFINE)
 FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_DEFINE)
 #undef FALCON_GL_DEFINE
 PFN_BindImageTexture BindImageTexture = nullptr;
+PFN_GetProgramBinary GetProgramBinary = nullptr;
+PFN_ProgramBinary ProgramBinary = nullptr;
+PFN_ProgramParameteri ProgramParameteri = nullptr;
+PFN_MaxShaderCompilerThreadsKHR MaxShaderCompilerThreadsKHR = nullptr;
 PFN_ClearTexImage ClearTexImage = nullptr;
 
 int contextMajor = 0;
@@ -69,6 +73,10 @@ void load() {
 #define FALCON_GL_LOAD_OPTIONAL(ret, name, args) name = reinterpret_cast<PFN_##name>(glfwGetProcAddress("gl" #name));
     FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_LOAD_OPTIONAL)
 #undef FALCON_GL_LOAD_OPTIONAL
+    GetProgramBinary = reinterpret_cast<PFN_GetProgramBinary>(glfwGetProcAddress("glGetProgramBinary"));
+    ProgramBinary = reinterpret_cast<PFN_ProgramBinary>(glfwGetProcAddress("glProgramBinary"));
+    ProgramParameteri = reinterpret_cast<PFN_ProgramParameteri>(glfwGetProcAddress("glProgramParameteri"));
+    MaxShaderCompilerThreadsKHR = reinterpret_cast<PFN_MaxShaderCompilerThreadsKHR>(glfwGetProcAddress("glMaxShaderCompilerThreadsKHR"));
     BindImageTexture = reinterpret_cast<PFN_BindImageTexture>(glfwGetProcAddress("glBindImageTexture"));
     ClearTexImage = reinterpret_cast<PFN_ClearTexImage>(glfwGetProcAddress("glClearTexImage"));
     if (gGles) {  // (not part of ES: see useEsNames)

@@ -1,4 +1,5 @@
 #include "falcon/gfx/iris_pipeline.hpp"
+#include "falcon/gfx/shader_build.hpp"
 
 #include "falcon/assets/image.hpp"
 
@@ -9,6 +10,7 @@
 #include "falcon/util/log.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -69,6 +71,7 @@ constexpr gl::GLenum kTEXTURE0 = 0x84C0;
 constexpr gl::GLenum kUNSIGNED_INT_10_10_10_2 = 0x8036;
 constexpr gl::GLenum kCOLOR_ATTACHMENT0 = 0x8CE0;
 constexpr gl::GLenum kTEXTURE_COMPARE_MODE = 0x884C;
+constexpr gl::GLenum kTEXTURE_SWIZZLE_A = 0x8E45;
 constexpr gl::GLenum kCOMPARE_REF_TO_TEXTURE = 0x884E;
 constexpr gl::GLenum kTEXTURE_COMPARE_FUNC = 0x884D;
 constexpr gl::GLenum kREAD_FRAMEBUFFER = 0x8CA8;
@@ -180,7 +183,40 @@ constexpr BufferFormat kFormats[] = {
     {"RGB9_E5", 0x8C3D, kRGB, kFLOAT},
 };
 
-const BufferFormat* formatNamed(const std::string& name) {
+// What a phone can draw into. OpenGL ES has no signed-normalised and no three-channel float render targets; the normalised 16-bit ones
+// come with an extension nearly every phone has (packs pack numbers into them, which a half float does not hold), and 32-bit floats filter
+// only with another. Each of the rest is swapped for the nearest every ES 3.2 card takes.
+const char* esStandIn(const std::string& name) {
+    const char* listed = reinterpret_cast<const char*>(gl::GetString(0x1F03));  // GL_EXTENSIONS
+    const std::string extensions = listed != nullptr ? listed : "";
+    const bool norm16 = extensions.find("GL_EXT_texture_norm16") != std::string::npos;
+    const bool floatLinear = extensions.find("GL_OES_texture_float_linear") != std::string::npos;
+    if (name == "RGB8") return "RGBA8";
+    // (without the extension, 32-bit floats hold all sixteen bits where half floats do not)
+    if (name == "RGB16" || name == "RGB10") return norm16 ? "RGBA16" : floatLinear ? "RGBA32F" : "RGBA16F";
+    if (!norm16) {
+        if (name == "RGBA16") return floatLinear ? "RGBA32F" : "RGBA16F";
+        if (name == "R16") return floatLinear ? "R32F" : "R16F";
+        if (name == "RG16") return floatLinear ? "RG32F" : "RG16F";
+    }
+    if (name == "RGB16F") return "R11F_G11F_B10F";
+    for (const char* wide : {"RGB8_SNORM", "RGBA8_SNORM", "RGB9_E5"}) {
+        if (name == wide) return "RGBA16F";
+    }
+    if (name == "R8_SNORM") return "R16F";
+    if (name == "RG8_SNORM") return "RG16F";
+    if (name == "RGB32F") return floatLinear ? "RGBA32F" : "RGBA16F";
+    if (!floatLinear) {
+        if (name == "RGBA32F") return "RGBA16F";
+        if (name == "R32F") return "R16F";
+        if (name == "RG32F") return "RG16F";
+    }
+    return nullptr;
+}
+
+const BufferFormat* formatNamed(const std::string& asked) {
+    const char* other = gl::glesMode() ? esStandIn(asked) : nullptr;
+    const std::string name = other != nullptr ? std::string(other) : asked;
     for (const BufferFormat& format : kFormats) {
         if (name == format.name) return &format;
     }
@@ -501,52 +537,12 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
         return false;
     }
 
-    const auto compile = [&](gl::GLenum type, const std::string& source) -> gl::GLuint {
-        const gl::GLuint shader = gl::CreateShader(type);
-        const char* text = source.c_str();
-        gl::ShaderSource(shader, 1, &text, nullptr);
-        gl::CompileShader(shader);
-        gl::GLint ok = 0;
-        gl::GetShaderiv(shader, gl::COMPILE_STATUS, &ok);
-        if (ok == 0) {
-            gl::GLint length = 0;
-            gl::GetShaderiv(shader, gl::INFO_LOG_LENGTH, &length);
-            std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
-            gl::GetShaderInfoLog(shader, length, nullptr, log.data());
-            error = program.name + (type == gl::VERTEX_SHADER ? ": vertex: " : ": fragment: ") + log;
-            gl::DeleteShader(shader);
-            return 0;
-        }
-        return shader;
-    };
-
     scanSource(pass, vertex);
     scanSource(pass, fragment);
-    const gl::GLuint vertexShader = compile(gl::VERTEX_SHADER, vertex);
-    if (vertexShader == 0) return false;
-    const gl::GLuint fragmentShader = compile(gl::FRAGMENT_SHADER, fragment);
-    if (fragmentShader == 0) {
-        gl::DeleteShader(vertexShader);
-        return false;
-    }
-
-    pass.program = gl::CreateProgram();
-    gl::AttachShader(pass.program, vertexShader);
-    gl::AttachShader(pass.program, fragmentShader);
-    gl::LinkProgram(pass.program);
-    gl::DeleteShader(vertexShader);
-    gl::DeleteShader(fragmentShader);
-
-    gl::GLint linked = 0;
-    gl::GetProgramiv(pass.program, gl::LINK_STATUS, &linked);
-    if (linked == 0) {
-        gl::GLint length = 0;
-        gl::GetProgramiv(pass.program, gl::INFO_LOG_LENGTH, &length);
-        std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
-        gl::GetProgramInfoLog(pass.program, length, nullptr, log.data());
-        error = program.name + ": link: " + log;
-        gl::DeleteProgram(pass.program);
-        pass.program = 0;
+    std::string why;
+    pass.program = shader_build::program(vertex, fragment, why);
+    if (pass.program == 0) {
+        error = program.name + ": " + why;
         return false;
     }
 
@@ -612,6 +608,7 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         sunTilt_ = std::strtof(source.c_str() + equals + 1, nullptr) * 3.14159265f / 180.0f;
         break;
     }
+    const auto loadStarted = std::chrono::steady_clock::now();
     profiling_ = std::getenv("FALCON_IRIS_PROFILE") != nullptr;
     const char* stats = std::getenv("FALCON_IRIS_STATS");
     statsFrame_ = stats != nullptr ? std::atoi(stats) : 0;
@@ -638,8 +635,10 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         target.internal = gl::RGBA8;
         target.format = gl::RGBA;
         target.type = gl::UNSIGNED_BYTE;
+        target.opaque = false;
         if (const BufferFormat* format = name.empty() ? nullptr : formatNamed(name)) {
             target.internal = format->internal;
+            target.opaque = gl::glesMode() && name.rfind("RGB", 0) == 0 && name.rfind("RGBA", 0) != 0 && name != "RGB10_A2";
             target.format = format->format;
             target.type = format->type;
         }
@@ -669,15 +668,28 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         target.internal = gl::RGBA8;
         target.format = gl::RGBA;
         target.type = gl::UNSIGNED_BYTE;
+        target.opaque = false;
         std::string name;
         for (const IrisProgram& program : programs) {
             if (name.empty()) name = shadowFormatOf(program.fragmentSource, i);
         }
         if (const BufferFormat* format = name.empty() ? nullptr : formatNamed(name)) {
             target.internal = format->internal;
+            target.opaque = gl::glesMode() && name.rfind("RGB", 0) == 0 && name.rfind("RGBA", 0) != 0 && name != "RGB10_A2";
             target.format = format->format;
             target.type = format->type;
         }
+    }
+    // Every program the loop below will ask for is handed to the driver first, so one that compiles on several threads does.
+    {
+        std::vector<std::pair<std::string, std::string>> all;
+        for (IrisProgramSources& s : irisProgramSources(programs)) all.emplace_back(std::move(s.vertex), std::move(s.fragment));
+        for (const IrisProgram& program : programs) {
+            if (!program.enabled || program.compute || program.fragmentSource.empty()) continue;
+            if (program.name.rfind("gbuffers_terrain", 0) != 0 && program.name != "gbuffers_water") continue;
+            all.emplace_back(irisProgramSource(program, true, false, true), irisProgramSource(program, false, false, true));  // (over the LODs)
+        }
+        shader_build::prewarm(all);
     }
     std::vector<std::string> byTheGame;  // (the gbuffers drawn by the game's own shaders, listed once)
     for (const IrisProgram& program : programs) {
@@ -812,7 +824,8 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
 
     // A screen pass that did not compile is the pack's own missing piece (Complementary keeps
     // reserved, invalid placeholders); the pack still runs without it, so it is only a warning.
-    log::line("shaders: '%s' loaded (%zu screen passes%s%s)\n", packName_.c_str(), passes_.size(),
+    shader_build::finish();
+    log::line("shaders: '%s' loaded in %.2f s (%zu screen passes%s%s)\n", packName_.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStarted).count(), passes_.size(),
               skipped > 0 ? (", " + std::to_string(skipped) + " failed").c_str() : "",
               clouds_.program != 0 ? ", clouds" : "");
     return true;
@@ -1010,6 +1023,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+        if (target.opaque) gl::TexParameteri(gl::TEXTURE_2D, kTEXTURE_SWIZZLE_A, static_cast<gl::GLint>(gl::ONE));
         target.texture = tex;
         if (i == 0) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, target.texture, 0);
     }
@@ -1060,6 +1074,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+        if (format.opaque) gl::TexParameteri(gl::TEXTURE_2D, kTEXTURE_SWIZZLE_A, static_cast<gl::GLint>(gl::ONE));
         gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, target.texture, 0);
         const gl::GLenum buffers[] = {kCOLOR_ATTACHMENT0};
         gl::DrawBuffers(1, buffers);
@@ -1151,6 +1166,7 @@ void IrisPipeline::ensureAlt(Target& target) {
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+    if (target.opaque) gl::TexParameteri(gl::TEXTURE_2D, kTEXTURE_SWIZZLE_A, static_cast<gl::GLint>(gl::ONE));
     target.altTexture = tex;
     if (targetsFbo_ == 0) gl::GenFramebuffers(1, &targetsFbo_);
     gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
@@ -1948,26 +1964,15 @@ void IrisPipeline::presentColortex0(int width, int height) {
     gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     gl::Clear(gl::COLOR_BUFFER_BIT);
     if (copyPass_.program == 0) {
-        const auto compile = [](gl::GLenum type, const char* source) {
-            const gl::GLuint shader = gl::CreateShader(type);
-            gl::ShaderSource(shader, 1, &source, nullptr);
-            gl::CompileShader(shader);
-            return shader;
-        };
-        const gl::GLuint vertex = compile(gl::VERTEX_SHADER,
+        std::string why;
+        copyPass_.program = shader_build::program(
                                           "#version 330 core\n"
                                           "out vec2 uv;\n"
                                           "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                                          "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n");
-        const gl::GLuint fragment = compile(gl::FRAGMENT_SHADER,
+                                          "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n",
                                             "#version 330 core\nin vec2 uv;\nuniform sampler2D uColor;\nout vec4 color;\n"
-                                            "void main() { color = texture(uColor, uv); }\n");
-        copyPass_.program = gl::CreateProgram();
-        gl::AttachShader(copyPass_.program, vertex);
-        gl::AttachShader(copyPass_.program, fragment);
-        gl::LinkProgram(copyPass_.program);
-        gl::DeleteShader(vertex);
-        gl::DeleteShader(fragment);
+                                            "void main() { color = texture(uColor, uv); }\n",
+            why);
         copyPass_.color = gl::GetUniformLocation(copyPass_.program, "uColor");
     }
     if (copyPass_.program == 0) return;

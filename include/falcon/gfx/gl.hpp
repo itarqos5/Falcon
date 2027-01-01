@@ -97,6 +97,8 @@ inline constexpr GLenum VERTEX_SHADER = 0x8B31;
 inline constexpr GLenum FRAGMENT_SHADER = 0x8B30;
 inline constexpr GLenum COMPILE_STATUS = 0x8B81;
 inline constexpr GLenum LINK_STATUS = 0x8B82;
+inline constexpr GLenum PROGRAM_BINARY_LENGTH = 0x8741;
+inline constexpr GLenum PROGRAM_BINARY_RETRIEVABLE_HINT = 0x8257;
 inline constexpr GLenum INFO_LOG_LENGTH = 0x8B84;
 inline constexpr GLenum TEXTURE0 = 0x84C0;
 inline constexpr GLenum FRAMEBUFFER = 0x8D40;
@@ -270,6 +272,15 @@ FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_DECLARE_OPTIONAL)
 using PFN_BindImageTexture = void(APIENTRY*)(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum);
 using PFN_ClearTexImage = void(APIENTRY*)(GLuint, GLint, GLenum, GLenum, const void*);
 extern PFN_BindImageTexture BindImageTexture;
+// Program binaries and parallel compiling (the driver's OpenGL only: null on the emulated renderers, which do not set them).
+using PFN_GetProgramBinary = void(APIENTRY*)(GLuint, GLsizei, GLsizei*, GLenum*, void*);
+using PFN_ProgramBinary = void(APIENTRY*)(GLuint, GLenum, const void*, GLsizei);
+using PFN_ProgramParameteri = void(APIENTRY*)(GLuint, GLenum, GLint);
+using PFN_MaxShaderCompilerThreadsKHR = void(APIENTRY*)(GLuint);
+extern PFN_GetProgramBinary GetProgramBinary;
+extern PFN_ProgramBinary ProgramBinary;
+extern PFN_ProgramParameteri ProgramParameteri;
+extern PFN_MaxShaderCompilerThreadsKHR MaxShaderCompilerThreadsKHR;
 extern PFN_ClearTexImage ClearTexImage;
 
 // The version of the current context (set by load()).

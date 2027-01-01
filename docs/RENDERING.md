@@ -325,6 +325,11 @@ The renderer's whole dependence on OpenGL, counted in `src/` and `include/`:
 
 ## Shader packs (Iris / OptiFine)
 
+Programs are built by `src/gfx/shader_build.cpp`. A linked program is kept in `<game folder>/shader_cache` as the driver's binary (keyed on the driver and both sources), and a
+pack's programs are handed to the driver together so it may compile them side by side. On OpenGL ES (phones, and `FALCON_GLES=1` on a desktop driver) the pack's desktop GLSL is
+translated first: glslang to SPIR-V, SPIRV-Cross to GLSL ES 3.20. Render target formats ES cannot draw into are swapped (`esStandIn` in `iris_pipeline.cpp`). Compute programs are not
+run on ES. `FALCON_SHADER_DUMP=<folder>` writes the translated stages.
+
 A pack is read from `<game folder>/shaderpacks` (a .zip or a folder, `shaders/` at its root or one folder down) by `src/shaderpacks/` and drawn by `src/gfx/iris_pipeline.cpp`.
 Falcon's own one-pass packs (`shaders/falcon.frag`) still go through `ShaderPipeline`; everything below is the Iris/OptiFine contract. Packs are OpenGL only: the Vulkan renderer
 runs its own ahead-of-time shaders, so a pack selected there is logged and ignored.

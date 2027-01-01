@@ -174,7 +174,7 @@ option(FALCON_HAS_D3D9 "Build the Direct3D 9 renderer (the Graphics API setting'
 # Shader packs on Direct3D 9: the renderer translates a pack's GLSL to Shader Model 3.0 HLSL itself, in this program (no external
 # tools): glslang makes the SPIR-V and SPIRV-Cross the HLSL (src/d3d9/sm3_translate.cpp). Both are built from source without their
 # command-line programs, tests or optional parts; they are static libraries linked into the game, so it stays one file.
-if(WIN32 AND FALCON_HAS_D3D9)
+if(TRUE)  # (also what translates packs for OpenGL ES and Vulkan: every build)
     set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
     set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
     set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
@@ -382,6 +382,7 @@ add_library(falcon_base
     src/gfx/shader_pipeline.cpp
     src/gfx/glsl_preprocessor.cpp
     src/gfx/iris_compute.cpp
+    src/gfx/shader_build.cpp
     src/gfx/iris_pipeline.cpp
     src/shaderpacks/shader_options.cpp
     src/shaderpacks/shader_packs.cpp
@@ -454,6 +455,8 @@ if(FALCON_HAS_D3D11 AND WIN32)
     target_compile_definitions(falcon_base PUBLIC FALCON_HAS_D3D11=1 FALCON_HAS_D3D12=1)
     target_link_libraries(falcon_base PRIVATE dxguid)
 endif()
+target_link_libraries(falcon_base PRIVATE
+    glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits spirv-cross-glsl spirv-cross-core)
 if(WIN32 AND FALCON_HAS_D3D9)
     target_sources(falcon_base PRIVATE
         src/d3d9/d3d9_backend.cpp

@@ -362,6 +362,7 @@ private:
     void clearImages();
 
     struct Target {
+        bool opaque = false;  // (OpenGL ES: a three-channel format held in four, its alpha read as 1 as the pack expects)
         gl::GLuint texture = 0;
         gl::GLuint altTexture = 0;
         gl::GLenum internal = 0;
