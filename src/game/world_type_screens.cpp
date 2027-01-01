@@ -1,7 +1,11 @@
 #include "falcon/game/world_type_screens.hpp"
 
 #include <nlohmann/json.hpp>
+#include "falcon/game/item_render.hpp"
+#include "falcon/render/block_models.hpp"
+#include "falcon/render/item_icons.hpp"
 #include "falcon/ui/gui_graphics.hpp"
+#include "falcon/world/item_registry.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/flat_settings.hpp"
 
@@ -28,6 +32,32 @@ public:
     }
 
 private:
+    std::string left_, right_;
+};
+
+// CreateFlatWorldScreen.extractRenderState's rows: the item in a slot, its name, and what goes with it on the right.
+class ItemRow : public ScrollList::Entry {
+public:
+    ItemRow(const ScreenServices& services, const std::string& id, std::string left, std::string right, int rowHeight)
+        : Entry(rowHeight), services_(services), left_(std::move(left)), right_(std::move(right)) {
+        std::string name = id.substr(id.find(':') + 1);
+        if (name == "water" || name == "lava") name += "_bucket";  // (a fluid is shown as its bucket; air as an empty slot)
+        if (const auto item = itemRegistry().find(name); item && *item != Item::Air) stack_ = ItemStack(*item, 1);
+    }
+    void render(GuiGraphics& graphics, const Rect& r, int, int, const ScrollList::RowState&) override {
+        const int top = r.y + (r.height - 18) / 2;
+        graphics.blitSprite("container/slot", r.x, top, 18, 18);
+        if (!stack_.isEmpty() && services_.menuIcons) {
+            if (ItemIcons* icons = services_.menuIcons()) drawItem(graphics, *icons, stack_, r.x + 1, top + 1);
+        }
+        const float y = static_cast<float>(r.y + (r.height - 8) / 2);
+        graphics.text(left_, static_cast<float>(r.x + 23), y, kText);
+        if (!right_.empty()) graphics.text(right_, static_cast<float>(r.x + r.width - 4 - graphics.textWidth(right_)), y, kText);
+    }
+
+private:
+    const ScreenServices& services_;
+    ItemStack stack_;
     std::string left_, right_;
 };
 
@@ -122,7 +152,7 @@ void FlatWorldScreen::fill() {
         const FlatLayer& layer = flat.layers[static_cast<std::size_t>(count - 1 - row)];
         const char* key = row == 0 ? "createWorld.customize.flat.layer.top"
                                    : row == count - 1 ? "createWorld.customize.flat.layer.bottom" : "createWorld.customize.flat.layer";
-        list_->addEntry<TextRow>(translated(lang, "block", layer.block), formatLanguageString(lang.get(key), {std::to_string(layer.height)}));
+        list_->addEntry<ItemRow>(services_, layer.block, translated(lang, "block", layer.block), formatLanguageString(lang.get(key), {std::to_string(layer.height)}), 18);
     }
     remove_->active = false;
 }
@@ -157,7 +187,12 @@ void FlatPresetsScreen::init() {
         }
     }
     if (names.empty()) names = jsonNames(dir);
-    for (const std::string& name : names) list->addEntry<TextRow>(translated(lang, "flat_world_preset", name), "", 24);
+    for (const std::string& name : names) {
+        std::string display = "grass_block";  // the preset's own "display" item
+        std::ifstream file(dir / (name + ".json"), std::ios::binary);
+        if (const nlohmann::json root = file ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json(); root.is_object()) display = root.value("display", display);
+        list->addEntry<ItemRow>(services_, display, translated(lang, "flat_world_preset", name), "", 24);
+    }
     list->onSelectionChanged = [this, dir, names](int index) {
         if (index < 0 || index >= static_cast<int>(names.size())) return;
         const std::string preset = presetText(dir / (names[static_cast<std::size_t>(index)] + ".json"));

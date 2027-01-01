@@ -870,6 +870,16 @@ int Client::run() {
     };
     services.maxGuiScale = [&] { return calculateGuiScale(framebufferNowW, framebufferNowH, /*requested=*/0, false); };
     services.videoModes = [&window] { return window.videoModes(); };
+    std::unique_ptr<BlockModels> menuModels;  // (made when a menu first draws an item)
+    std::unique_ptr<ItemIcons> menuIcons;
+    services.menuIcons = [&] {
+        if (!menuIcons) {
+            menuModels = std::make_unique<BlockModels>(resources, blockRegistry());
+            menuIcons = std::make_unique<ItemIcons>(*menuModels);
+        }
+        menuIcons->setScale(calculateGuiScale(framebufferNowW, framebufferNowH, gameOptions.guiScale, false));
+        return menuIcons.get();
+    };
     GameUiContext gameUi(services);  // what the UI library needs from the game
     navigator.setUi(gameUi);
     services.packsChanged = [&] { reloader.request(gameOptions.resourcePacks, gameOptions.language); };
@@ -1356,6 +1366,8 @@ int Client::run() {
         // Screens are rebuilt so they pick up new text, and memory the old resources used is returned.
         const bool resourcesReloaded = reloader.update();
         if (resourcesReloaded) {
+            menuIcons.reset();  // (made again from the new packs)
+            menuModels.reset();
             Font::setNamedSource(&resources);  // (read again from the new packs)
             if (services.session != nullptr) services.session->reloadResources();  // (a pack chosen, or sent by a server, while in a world)
             trimWorkingSet();

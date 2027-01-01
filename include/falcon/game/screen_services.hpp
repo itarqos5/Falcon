@@ -25,6 +25,7 @@ class ModHost;
 namespace wasm {
 class ModHost;
 }
+class ItemIcons;
 
 struct ScreenServices {
     const Language& language;
@@ -79,6 +80,8 @@ struct ScreenServices {
     std::filesystem::path dataRoot{};  // the game's data folder (data/minecraft/...), without any world's data packs
     // A plain text file of the resources ("minecraft:texts/end.txt"), empty when it is not there: the end credits read it.
     std::function<std::string(const std::string&)> assetText;
+    // Item pictures for a screen with no world open (the superflat editor); null where there are none.
+    std::function<ItemIcons*()> menuIcons{};
 };
 
 // A button handler that opens screen T on top of the current one (T's constructor takes the
