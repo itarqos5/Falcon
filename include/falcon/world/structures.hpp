@@ -60,6 +60,7 @@ namespace falcon {
 // The inside of a building is bare: a chest placed here is empty, because the game's loot tables are not read yet.
 class Structures {
 public:
+    struct GamePiece;  // a StructurePiece of the game (src/world/structure_piece.hpp)
     // `dimension` is 0 for the Overworld, 1 for the Nether and 2 for the End: each one has its own generator (so its own biomes)
     // and its own set of structures, and a building is only ever placed in the dimension it belongs to.
     Structures(std::filesystem::path dataRoot, const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension = 0);
@@ -116,7 +117,6 @@ private:
     };
 
     // What a building writes through: blocks by the offset from the middle of its footprint, and the ground of a column.
-    struct GamePiece;  // a StructurePiece of the game (src/world/structure_piece.hpp)
 
     struct Placer {
         const Structures& self;

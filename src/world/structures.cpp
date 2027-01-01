@@ -116,7 +116,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         // world/feature_geology.cpp now, so there is no grid here for it)
         {"shipwreck", "shipwrecks", kSeaFloor, 32},
         {"shipwreck_beached", "shipwrecks", kBeach, 32},
-        {"monument", "ocean_monuments", kSeaFloor, 30},
+        {"monument", "ocean_monuments", kFree, 40},
         {"ocean_ruin_cold", "ocean_ruins", kSeaFloor, 49},
         {"ocean_ruin_warm", "ocean_ruins", kSeaFloor, 49},
         {"buried_treasure", "buried_treasures", kFree, 10},
