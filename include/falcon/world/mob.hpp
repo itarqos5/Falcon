@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <random>
 #include <set>
@@ -298,6 +299,11 @@ struct Mob {
     int fuse = 0;         // creeper: ticks of swelling, 0..30
     int fuseDir = -1;     // +1 swelling, -1 calming
     bool charged = false; // a creeper lightning struck (Creeper's powered flag): twice the blast, and what it kills may leave its head
+    // A mannequin (entity.Mannequin): whose skin it wears (its "profile" tag), how it stands and what is written under its name.
+    std::shared_ptr<const NbtTag> profile;
+    int stance = 0;  // Pose: 0 standing, 1 crouching, 2 swimming, 3 fall_flying, 4 sleeping
+    bool immovable = false, hideDescription = false;
+    std::string description;
     int pickupTimer = 0;  // a sheared sulfur cube: the ticks it leaves blocks on the ground alone
     bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     Block carried = Block::Air;  // the block an enderman is walking about with

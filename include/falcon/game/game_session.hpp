@@ -1008,6 +1008,7 @@ private:
     bool useCauldron(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
     // MobBucketItem.use: a bucket with a fish in it puts the fish back into the water that is looked at, and the empty bucket is left in the
     // hand. False when there is no source of water within reach.
+    void mannequinSkin(const Mob& mob, MobPose& pose);  // its stance, and the skin its profile names once that is fetched
     bool useOnSulfurCube(Mob& mob, bool offhand);
     bool placeSulfurCube(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
     [[nodiscard]] int sulfurArchetypeOf(Item item) const;  // -1: not something a sulfur cube swallows

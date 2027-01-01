@@ -827,6 +827,7 @@ add_library(falcon_core
     src/game/game_session_dragon.cpp
     src/game/game_session_brush.cpp
     src/game/game_session_buckets.cpp
+    src/game/game_session_mannequin.cpp
     src/game/game_session_sulfur.cpp
     src/game/game_session_dispensers.cpp
     src/game/game_session_remote.cpp

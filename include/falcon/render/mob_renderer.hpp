@@ -57,6 +57,8 @@ struct MobPose {
     // row-major (the 3x3 part, then the translation). A spawner's display is set this way (SpawnerRenderer); the identity changes nothing.
     std::array<double, 12> outside = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     float healthFraction = 1.0f;        // an iron golem cracks as it loses health
+    const Texture2D* skin = nullptr;    // a mannequin's own skin (null: the default one)
+    int stance = 0;                     // a mannequin's pose (Mob::stance)
     bool carrying = false;              // an enderman with a block holds its arms forward
     bool angry = false;                 // a wolf that was provoked wears the angry picture, red eyes and all
     bool tamed = false;                 // a tamed wolf wears the game's tame picture

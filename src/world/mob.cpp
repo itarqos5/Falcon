@@ -19,6 +19,7 @@
 namespace falcon {
 namespace {
 
+constexpr const char* kMannequinPoses[5] = {"standing", "crouching", "swimming", "fall_flying", "sleeping"};
 constexpr double kPi = 3.14159265358979323846;
 constexpr float kDegrees = 57.29577951308232f;
 
@@ -166,6 +167,7 @@ float mobEyeHeight(std::string_view species) {
 std::string mobSoundEvent(const Mob& m, std::string_view event) {
     const std::string_view id = m.species->id;
     std::string name = "entity." + std::string(id) + ".";
+    if (id == "mannequin") name = "entity.player.";  // (Avatar)
     if (id == "nautilus" || id == "zombie_nautilus") {  // Nautilus / ZombieNautilus.get*Sound: a calf has its own, and out of the water they sound different
         if (id == "nautilus" && m.baby()) name = "entity.baby_nautilus.";
         return name + std::string(event) + (m.inWater ? "" : "_on_land");
@@ -236,6 +238,8 @@ std::vector<MobSpecies> buildSpeciesTable() {
         {"endermite", MobKind::Hostile, 8.0f, 0.25f, 2.0f, 16.0f, 0, 3, {{}}},
         {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         // SulfurCube: never does harm; its size 2 has four hearts and its babies (size 1) two.
+        // Mannequin: a figure in a player's shape with no mind of its own, only ever summoned.
+        {"mannequin", MobKind::Passive, 20.0f, 0.0f, 0.0f, 16.0f, 0, 0, {{}}},
         {"sulfur_cube", MobKind::Passive, 8.0f, 0.4f, 0.0f, 8.0f, kMobCube, 1, {{}}},
         {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
@@ -1169,6 +1173,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     }
     bodyHurt(m->x, m->y, m->z, effectIdsOf(m->effects));
     knockback *= 1.0f - meleeKnockbackResistance(kind);  // (KNOCKBACK_RESISTANCE)
+    if (m->immovable) knockback = 0.0f;
     if (knockback > 0.0f && !dragon) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; the dragon keeps its course)
     const bool hostile = m->species->kind != MobKind::Passive;
     if (host_.sound && !m->dead()) host_.sound(mobSoundEvent(*m, "hurt"), m->x, m->y + 0.5, m->z, soundVolume(m->species->id, m->size), voicePitch(m->species->id, m->baby(), random() - random()), hostile);
@@ -3274,6 +3279,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
         else if (const std::array<double, 3> end = m.leadHolder(in.player); m.leashed && (end[0] - m.x) * (end[0] - m.x) + (end[2] - m.z) * (end[2] - m.z) > 4.0)
             brain.walkTo(end[0], end[1], end[2], 1.0f);  // (PathfinderMob: it follows the lead)
+        else if (std::string_view(sp.id) == "mannequin") {}
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
@@ -3462,7 +3468,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.x += m.vx;
         m.y += m.vy;
         m.z += m.vz;
-    } else if ((sp.traits & kMobRooted) != 0) {
+    } else if ((sp.traits & kMobRooted) != 0 || m.immovable) {
         m.vx = m.vy = m.vz = 0.0;
     } else if (std::string_view(sp.id) == "sulfur_cube" && m.variant > 0 && !m.dead()) {  // a ball: it bounces, slides and floats as its block makes it
         const SulfurArchetype& kind = kSulfurArchetypes[static_cast<std::size_t>(std::clamp(m.variant - 1, 0, static_cast<int>(kSulfurArchetypes.size()) - 1))];
@@ -4299,6 +4305,13 @@ NbtTag Mobs::toNbt() const {
             t.put("Tags", NbtTag::ofList(std::move(tags)));
         }
         if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
+        if (std::string_view(m.species->id) == "mannequin") {
+            if (m.profile) t.put("profile", *m.profile);
+            t.put("pose", NbtTag::ofString(kMannequinPoses[static_cast<std::size_t>(std::clamp(m.stance, 0, 4))]));
+            t.put("immovable", NbtTag::ofBool(m.immovable));
+            if (!m.description.empty()) t.put("description", NbtTag::ofString(m.description));
+            t.put("hide_description", NbtTag::ofBool(m.hideDescription));
+        }
         t.put("Sitting", NbtTag::ofBool(m.sitting));
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
@@ -4436,6 +4449,19 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);
             }
             m->customName = t.getString("CustomName");
+            if (std::string_view(m->species->id) == "mannequin") {
+                if (const NbtTag* profile = t.get("profile")) m->profile = std::make_shared<const NbtTag>(*profile);
+                const std::string stance = t.getString("pose");
+                for (std::size_t i = 0; i < std::size(kMannequinPoses); ++i) {
+                    if (stance == kMannequinPoses[i]) m->stance = static_cast<int>(i);
+                }
+                if (const NbtTag* v = t.get("immovable")) m->immovable = v->integer != 0;
+                if (const NbtTag* v = t.get("hide_description")) m->hideDescription = v->integer != 0;
+                m->description = t.getString("description");
+                static constexpr std::array<float, 5> kHeights = {1.8f, 1.5f, 0.6f, 0.6f, 0.2f};  // Avatar's POSES
+                m->height = kHeights[static_cast<std::size_t>(m->stance)];
+                m->width = m->stance == 4 ? 0.2f : 0.6f;
+            }
             if (!m->customName.empty()) m->persistent = true;
             m->sitting = t.getBool("Sitting");
             m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);

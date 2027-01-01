@@ -141,6 +141,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         // A villager's variant is its biome type (1..7, set where it first stands), not a different base picture.
         const bool villagerKind = std::string_view(m.species->id) == "villager" || std::string_view(m.species->id) == "zombie_villager";
         pose.variant = villagerKind ? 0 : m.variant;
+        if (std::string_view(m.species->id) == "mannequin") mannequinSkin(m, pose);
         if (villagerKind) {
             static constexpr std::array<const char*, 8> kTypes = {"plains", "desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"};
             pose.villagerType = kTypes[static_cast<std::size_t>(std::clamp(m.variant, 0, 7))];

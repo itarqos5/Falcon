@@ -106,6 +106,7 @@ constexpr MobSpec kMobs[] = {
     {"silverfish", "silverfish", "silverfish/silverfish", 's', 1.0f, 0.4f, 0.3f},
     {"endermite", "endermite", "endermite/endermite", 's', 1.0f, 0.4f, 0.3f},
     {"slime", "slime", "slime/slime", 's', 1.0f, 0.52f, 0.52f},  // (the smallest: a bigger one is drawn and boxed by its size)
+    {"mannequin", "player", "player/wide/steve", 'b', 0.9375f, 0.6f, 1.8f},
     {"sulfur_cube", "sulfur_cube", "sulfur_cube/sulfur_cube_inner", 's', 1.0f, 0.98f, 0.98f},
     {"magma_cube", "magma_cube", "slime/magmacube", 's', 1.0f, 0.52f, 0.52f},
     {"squid", "squid", "squid/squid", 's', 1.0f, 0.8f, 0.8f},
@@ -500,6 +501,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     if (type == "tropical_fish") model = loadEntityModel(dataDir_, tropicalLarge ? "minecraft:tropical_fish_large#main" : "minecraft:tropical_fish_small#main", error);
     if (type == "zombie_nautilus" && variant == 1) model = loadEntityModel(dataDir_, "minecraft:zombie_nautilus_coral#main", error);
     if (type == "sulfur_cube") model = loadEntityModel(dataDir_, baby ? "minecraft:sulfur_cube_small#inner" : "minecraft:sulfur_cube#inner", error);  // (SulfurCubeInnerLayer)
+    if (type == "mannequin" && variant == 1) model = loadEntityModel(dataDir_, "minecraft:player_slim#main", error);
     if (!model && baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
@@ -990,6 +992,25 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (EntityPart* arm = model.find("right_arm")) arm->rotation = {-0.5f, arm->rotation[1], 0.05f};
         if (EntityPart* arm = model.find("left_arm")) arm->rotation = {-0.5f, arm->rotation[1], -0.05f};
     }
+    if (type == "mannequin" && pose.stance == 1) {  // HumanoidModel.setupAnim, crouching
+        if (EntityPart* body = model.find("body")) {
+            body->rotation[0] = 0.5f;
+            body->offset[1] += 3.2f;
+        }
+        if (EntityPart* head = model.find("head")) head->offset[1] += 4.2f;
+        for (const char* name : {"right_arm", "left_arm"}) {
+            if (EntityPart* arm = model.find(name)) {
+                arm->rotation[0] += 0.4f;
+                arm->offset[1] += 3.2f;
+            }
+        }
+        for (const char* name : {"right_leg", "left_leg"}) {
+            if (EntityPart* leg = model.find(name)) {
+                leg->offset[1] += 0.2f;
+                leg->offset[2] += 4.0f;
+            }
+        }
+    }
     if (type == "sulfur_cube" && pose.carrying) model.children.clear();  // (the block takes the inside's place)
     // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
     // (SulfurCubeRenderer.scale: its size, halved again when grown, comes to one either way; the cube sits 0.9175 or 1.1775 up in its own space)
@@ -1020,6 +1041,9 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             sy = (1.0 + f * 0.1) / shiver;
         }
         entity = mul(scaling({-k * sx, -k * sy, k * sx}), translation({0.0, drop, 0.0}));
+        if (type == "mannequin" && pose.stance >= 2) {  // lying flat: swimming and gliding on its front, asleep on its back
+            entity = mul(translation({0.0, 0.2, 0.0}), mul(rotX((pose.stance == 4 ? 90.0 : -90.0) * static_cast<double>(kDegrees)), entity));
+        }
         if (pose.death > 0.0f && loaded.kind != 'D') {  // Down on its side over the first second
             const float f = std::min(std::sqrt(std::min((pose.death - 1.0f) / 20.0f * 1.6f, 1.6f)), 1.0f);
             entity = mul(rotZ(static_cast<double>(f) * 90.0 * static_cast<double>(kDegrees)), entity);
@@ -1140,7 +1164,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     };
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
     const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
-    const Texture2D& skin = coat != nullptr ? *coat : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : pose.angry && loaded.angryTexture ? *loaded.angryTexture : *loaded.texture;
+    const Texture2D& skin = coat != nullptr ? *coat : pose.skin != nullptr ? *pose.skin : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : pose.angry && loaded.angryTexture ? *loaded.angryTexture : *loaded.texture;
     // TropicalFishRenderer.getModelTint: the whole body takes the base colour (the game's TEXTURE_TINT_COLORS, which are kAnimalDyes' colours).
     const std::uint32_t tint = type == "tropical_fish" ? kAnimalDyes[(pose.variant >> 16) & 0xF].color : 0xFFFFFFu;
     draw(vertices, skin, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f, static_cast<float>(tint & 0xFFu) / 255.0f);
