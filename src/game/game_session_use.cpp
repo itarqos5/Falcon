@@ -199,7 +199,9 @@ void GameSession::tickUsingItem() {
     if (type.name == "crossbow" && !held.charged && !remote_) {
         const int chargeTicks = projectiles::crossbowChargeTicks(arrowHooks(held).quickCharge);
         if (useDuration_ - useTicksLeft_ >= chargeTicks && loadCrossbow(held)) {
-            stopUsingItem();  // (CrossbowItem.onUseTick lets go of the use once the bolt is on)
+            stopUsingItem();
+            useHoldOff_ = true;  // the click that wound it does not also shoot it: the key is let go and pressed again
+            useLatched_ = false;
             return;
         }
     }
