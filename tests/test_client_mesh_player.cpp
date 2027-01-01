@@ -684,6 +684,13 @@ void test_player_flying() {
         r.tick(jump);
         CHECK(!r.p.flying);  // the same double tap while flying switches flight off again
     }
+    {  // Asked between ticks, as the statistics do (this crashed the game: the world was no longer attached).
+        PhysicsRun r(level, 0.5, -50.0, 0.5);
+        r.p.canFly = r.p.flying = true;
+        r.tick();
+        r.p.flying = false;
+        CHECK(!r.p.onClimbable());
+    }
     {
         PhysicsRun r(level, 0.5, -50.0, 0.5);
         r.p.canFly = true;

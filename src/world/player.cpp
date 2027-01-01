@@ -26,7 +26,7 @@ Block Player::blockAtFeet() const { return blockAt(mthFloor(x), mthFloor(y), mth
 
 // The block at the feet, looked up once per tick.
 Block Player::inBlockState() {
-    if (!inBlockValid_) {
+    if (!inBlockValid_ && level_ != nullptr) {
         inBlock_ = blockAtFeet();
         inBlockValid_ = true;
     }
@@ -651,6 +651,8 @@ void Player::tick(const PlayerInput& input, const Level& level) {
     sneaking = pose_ == PlayerPose::Crouching;
     // LivingEntity.tick: the post-impulse grace time runs down at the very end of the tick.
     if (impulseGraceTime_ > 0) --impulseGraceTime_;
+    // The game's statistics ask onClimbable() after the tick, when the world is no longer at hand: look now if nothing in the tick did.
+    (void)inBlockState();
     level_ = nullptr;
 }
 
