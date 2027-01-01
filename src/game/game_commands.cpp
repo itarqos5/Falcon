@@ -2471,9 +2471,10 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
             for (const Frame& f : frames) {
                 for (const CommandRunner::Target& t : picked) {
                     Frame made = f;
-                    made.player = t.player;
-                    made.mobId = t.mobId;
-                    if (word == "at") {  // `at`: the frame's place and facing become the entity's
+                    if (word == "as") {  // `as`: who runs it changes, not where
+                        made.player = t.player;
+                        made.mobId = t.mobId;
+                    } else {  // `at`: the place and facing become the entity's, the runner stays
                         made.origin.x = t.x;
                         made.origin.y = t.y;
                         made.origin.z = t.z;
