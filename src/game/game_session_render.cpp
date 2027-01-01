@@ -360,8 +360,8 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             fogStart = -160.0f * rainFog_;
             fogEnd = 1024.0f - 256.0f * rainFog_;
         }
-    } else if (dimension_ == 2 && mobSim_ != nullptr) {
-        // The dragon's boss bar makes the world foggy while the fight is on (BossEvent.shouldCreateWorldFog).
+    } else if (dimension_ == 2 && mobSim_ != nullptr && !services_.options.lodsEnabled) {
+        // The dragon's boss bar makes the world foggy while the fight is on (BossEvent.shouldCreateWorldFog); not with LODs, which it would hide.
         for (const Mob& m : mobSim_->mobs()) {
             if (!m.dead() && std::string_view(m.species->id) == "ender_dragon") {
                 fogStart = 10.0f;
