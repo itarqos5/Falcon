@@ -12,7 +12,7 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
   (gravity, drag, bounce, collision, a pull towards the emitter, the curves of size and opacity), so a vortex or a column of smoke is one emitter rather than a burst
   every tick - but what the game's assets do not have in `particles/*.json`, a mod cannot show.
 - **A mod's recipes are in the table; a mod's loot tables and sounds are not.** The four kinds of recipe `recipe_*` registers are the game's own table's; a mod block's
-  drop table is its own (`block_add_drop`), not a loot table of the game's; and `sound_play` plays a sound event the game already has (a mod ships no `sounds.json`).
+  drop table is its own (`block_add_drop`), not a loot table of the game's; A mod's own sounds are a `sounds.json` and .ogg files in its resource pack, which `sound_play` can then name.
 - **A mod's block and item do more than they did, but not everything**: a block has one state (no age property, no stairs' four fashions), no custom collision or
   outline shape, no block entity, no fluid; an item has a tool rule, a food, an armour slot and a fuel time, but no use action of its own (a custom right click, a bow
   that charges), and no custom durability behaviour beyond its max damage.
@@ -23,8 +23,7 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
 - **No registry queries.** A mod cannot ask whether an item or a block exists, cannot list the game's blocks or items, and cannot read the game's data files
   (`registries.json`, the loot tables, the recipes). What it can read is one block at a time in the world (`world_block`, `world_block_state`), by coordinates, and the
   names it registers are checked where the tables are built.
-- **No datapack-style data**: a mod cannot add a tag, a loot table or a worldgen feature by shipping JSON either - Falcon reads those from the game's own data folder,
-  and a mod's resource pack is assets only. (Its recipes go through the ABI instead.)
+- **Data is shipped, not generated**: tags, loot tables and worldgen go in the mod's `data/` folder ([registry.md](registry.md)); a mod cannot write them from code.
 - **A creative tab of its own** is not in the API: a mod's items go to Ingredients and Search.
 
 ## The new systems' edges

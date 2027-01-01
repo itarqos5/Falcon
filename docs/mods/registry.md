@@ -4,6 +4,13 @@
 are in and the same ones the JVM mods' content lands in, so a mod block is a real block: it can be placed, broken, collides, is lit, drops itself, and is in the
 creative search tab.
 
+
+## A data pack inside a mod
+
+Files under `<mods>/<modid>/data/` (beside the mod's `assets/`) are a data pack that is on whenever the mod is running: world generation, loot tables, recipes,
+tags, advancements and structures, laid out as in any data pack. The player's own data packs are laid over it. It takes effect the next time a world is opened,
+in the player's own worlds only, and changes what a data pack can change in Falcon (not the block and item registries: those are the mod's own calls).
+
 ## Names
 
 A mod's registrations are always in its own namespace, whatever it passes:

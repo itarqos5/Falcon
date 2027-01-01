@@ -226,6 +226,30 @@ std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::fil
     return generator;
 }
 
+// A running Falcon mod's own data pack: <mods>/<modid>/data/, beside the assets it may bring. The merged tree is kept by a stamp of the
+// packs, and a folder's time says nothing of a file deeper in, so every file's size and time go into the id.
+std::vector<DataPack> modDataPacks(const ScreenServices& services) {
+    std::vector<DataPack> packs;
+    if (!services.wasmMods) return packs;
+    for (const wasm::ModEntry& mod : services.wasmMods->mods()) {
+        if (mod.state != wasm::ModState::Loaded) continue;
+        const std::filesystem::path folder = mod.file.parent_path() / mod.manifest.id;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(folder / "data", ec)) continue;
+        std::uint64_t stamp = 0;
+        for (std::filesystem::recursive_directory_iterator it(folder / "data", ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code fileEc;
+            if (!it->is_regular_file(fileEc)) continue;
+            stamp = stamp * 1099511628211ull + static_cast<std::uint64_t>(it->file_size(fileEc)) + static_cast<std::uint64_t>(it->last_write_time(fileEc).time_since_epoch().count());
+        }
+        DataPack pack;
+        pack.id = "mod/" + mod.manifest.id + "@" + std::to_string(stamp);
+        pack.path = folder;
+        packs.push_back(std::move(pack));
+    }
+    return packs;
+}
+
 }  // namespace
 
 // The game's data for this world: its own, with the data packs the world has on laid over it (no pack: the game's folder
@@ -241,7 +265,9 @@ std::filesystem::path worldDataRoot(const ScreenServices& services, const Resour
         const auto listed = [&pack](const std::vector<std::string>& ids) { return std::find(ids.begin(), ids.end(), pack.id) != ids.end(); };
         if (!pack.builtin && pack.path.parent_path() == worldDir / "datapacks" && !listed(enabled) && !listed(info.disabledDataPacks)) enabled.push_back(pack.id);
     }
-    return dataRootWithPacks(resources.dataRoot(), enabledDataPacks(available, enabled), services.gameDir / "falcon_cache");
+    std::vector<DataPack> packs = modDataPacks(services);
+    for (DataPack& pack : enabledDataPacks(available, enabled)) packs.push_back(std::move(pack));  // (the player's own packs have the last word)
+    return dataRootWithPacks(resources.dataRoot(), packs, services.gameDir / "falcon_cache");
 }
 
 void preloadWorldData(const std::filesystem::path& dataRoot, const std::filesystem::path& cacheDir) {
