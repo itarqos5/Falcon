@@ -575,7 +575,11 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
             const bool frontLit = info->guiLight == "front";
             for (const ModelQuad& q : *info->quads) {
                 const std::uint32_t rgb = q.tint >= 0 && static_cast<std::size_t>(q.tint) < tints.size() ? tints[static_cast<std::size_t>(q.tint)] : 0xFFFFFFu;
-                push(model.vertices, q.pos, q.uv, q.layer, rgb, q.shade ? itemShade(q, frontLit) : 1.0f);
+                auto pos = q.pos;  // (a composite's piece stands where its item model moves it: a bed's foot beside its head)
+                for (auto& p : pos) {
+                    for (std::size_t axis = 0; axis < 3; ++axis) p[axis] += part.translation[axis];
+                }
+                push(model.vertices, pos, q.uv, q.layer, rgb, q.shade ? itemShade(q, frontLit) : 1.0f);
             }
         }
     }
