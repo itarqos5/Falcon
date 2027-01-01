@@ -1,5 +1,9 @@
 #include "falcon/game/creative_tabs.hpp"
 
+#include "falcon/game/snbt.hpp"
+#include "falcon/world/components.hpp"
+#include "falcon/world/enchantments.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -99,6 +103,16 @@ std::optional<ItemStack> parseStackText(const std::string& text, const ItemRegis
     if (!c.empty()) count = std::atoi(c.c_str());
     ItemStack stack(*item, count);
     stack.components = topLevelValue(text, "components");
+    // An enchanted book's stored enchantments (and an enchanted item's own) are what the anvil and the tooltip read.
+    for (const char* key : {"stored_enchantments", "enchantments"}) {
+        const std::optional<NbtTag> value = parseSnbt(std::string(componentValue(stack.components, key)));
+        if (!value) continue;
+        const NbtTag* levels = value->get("levels");
+        for (const auto& [enchantment, level] : (levels != nullptr ? *levels : *value).fields) {
+            const std::string id = enchantment.starts_with("minecraft:") ? enchantment : "minecraft:" + enchantment;
+            if (level.isInteger()) applyEnchantment(stack, id, static_cast<int>(level.integer));
+        }
+    }
     return stack;
 }
 
