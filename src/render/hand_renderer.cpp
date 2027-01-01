@@ -970,6 +970,11 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         const double bob = fraction < 0.8 ? std::abs(std::cos(remaining / 4.0 * kPi) * 0.1) : 0.0;
         const double power = 1.0 - std::pow(fraction, 27.0);
         pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
+    } else if (name.ends_with("_spear")) {
+        // The couched spear (after SpearAnimations' first-person charge, by eye): brought down and forward over the ticks before it bites.
+        const double ready = std::min(1.0, static_cast<double>(properties.useDuration) / 12.0);
+        const double eased = 1.0 - (1.0 - ready) * (1.0 - ready);
+        pose = pose * translate(s * -0.16 * eased, 0.08 * eased, -0.2 * eased) * rotX(-45.0 * eased) * rotY(s * 10.0 * eased);
     } else if (name == "shield") {
         // ItemUseAnimation.BLOCK uses the base arm transform; shield_blocking.json provides the raised display transform.
     } else if (name == "bow" || name == "crossbow" || name == "trident") {

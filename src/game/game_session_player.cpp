@@ -212,7 +212,8 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             } else {
                 if (ridingEntity_ >= 0 || boat_) leaveVehicle();
                 tickUsingItem();
-                player_.usingItem = usingItem_;
+                // (a couched spear does not slow its holder: use_effects speed_multiplier 1, can_sprint)
+                player_.usingItem = usingItem_ && !inventory_.item(usedSlot_).type().name.ends_with("_spear");
                 player_.gliderEquipped = gliderUsable();
                 // What the worn armour adds to the body this tick. The data files are only opened when something worn is enchanted; the
                 // attributes are put back to what they were without one every tick, so taking a piece off takes its effect away.

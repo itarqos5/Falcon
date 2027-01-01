@@ -829,7 +829,9 @@ void GameSession::interact(double dt, bool active) {
         consider(7, shot, shotDistance);
         if (nearest >= 0) {
             stopDigging();
-            if (freshPress) {
+            // (a spear's minimum_attack_charge is 1: it does not jab again until its cooldown is over)
+            const bool winded = spear && static_cast<float>(sinceAttack_) < 20.0f / std::max(0.1f, 4.0f + aimed.type().attackSpeedBonus);
+            if (freshPress && !winded) {
                 if (nearest == 0) attackMob(mob);
                 else if (nearest == 1) attackLocalBoat(boat);
                 else if (nearest == 2) attackLocalMinecart(cart);
@@ -1064,17 +1066,12 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
-        // SpearItem.use: a spear's right click is a jab at a mob in its four-block reach.
-        if (useSpear && mobSim_ && info_.gameType != 3) {
-            const int mob = mobSim_->pick(eye, look, std::min(4.0, target_ ? target_->distance : 4.0));
-            if (mob >= 0) {
-                attackMob(mob);
-                swingArm(useOffHand);
-                hand_.resetAttackStrength();
-                sinceAttack_ = 0;
-                placeCooldown_ = kPlaceDelay;
-                return;
-            }
+        // Item.use on a kinetic weapon: a spear's right click couches it, and it stays out while the key is held (tickSpearCharge).
+        if (useSpear && !usingItem_ && info_.gameType != 3) {
+            startUsingItem(useOffHand);
+            playWorldSound("item.spear.use", SoundSource::Players, 1.0f, 1.0f);
+            placeCooldown_ = kPlaceDelay;
+            return;
         }
         if (!usingSpyglass_ && useStack.type().name == "spyglass") {
             if (target_ && !player_.sneaking && redstone_ && redstone_->use(target_->x, target_->y, target_->z)) {
@@ -1100,6 +1097,9 @@ void GameSession::interact(double dt, bool active) {
         // runs before Item.use, so a potion in the hand opens the stand it is clicked on instead of being drunk at it.
         if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
         // EndCrystalItem.useOn: a crystal stands on obsidian or bedrock, with nothing above it and nothing standing there.
         if (target_ && useStack.type().name == "end_crystal" && mobSim_) {
             const std::string& base = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
@@ -1119,9 +1119,6 @@ void GameSession::interact(double dt, bool active) {
                     return;
                 }
             }
-        }
-            placeCooldown_ = kPlaceDelay;
-            return;
         }
         // LecternBlock.tryPlaceBook: a book put on a lectern that has none. (LecternBlock.use on a lectern that already has one opens it,
         // which useBlockContainer above has just done.)

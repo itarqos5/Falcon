@@ -30,7 +30,7 @@ enum class UseKind : std::uint8_t { None, Consume, Draw, Dump, Brush };
 UseKind useKindOf(const ItemType& type) {
     if (type.consumable) return UseKind::Consume;
     const std::string& name = type.name;
-    if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield") return UseKind::Draw;
+    if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield" || name.ends_with("_spear")) return UseKind::Draw;
     if (name == "bundle" || name.ends_with("_bundle")) return UseKind::Dump;
     if (name == "brush") return UseKind::Brush;
     return UseKind::None;
@@ -205,7 +205,55 @@ void GameSession::tickUsingItem() {
             return;
         }
     }
+    if (type.name.ends_with("_spear") && !remote_) tickSpearCharge(held);
     if (--useTicksLeft_ <= 0) releaseUsingItem();  // (a draw lasts 72000 ticks: this is the belt to that brace)
+}
+
+// KineticWeapon.damageEntities: a spear held out hurts what it is run into, by how fast the two close along the look. The numbers are
+// each spear's kinetic_weapon component (26.3 items.json).
+void GameSession::tickSpearCharge(ItemStack& spear) {
+    struct Numbers {
+        const char* name;
+        int delay;
+        double multiplier;
+        int damageTicks, knockbackTicks;
+    };
+    static constexpr Numbers kSpears[] = {{"wooden_spear", 15, 0.7, 300, 200},  {"stone_spear", 14, 0.82, 275, 180},  {"copper_spear", 13, 0.82, 250, 165},
+                                          {"iron_spear", 12, 0.95, 225, 135},   {"golden_spear", 14, 0.7, 275, 170},  {"diamond_spear", 10, 1.075, 200, 130},
+                                          {"netherite_spear", 8, 1.2, 175, 110}};
+    if (mobSim_ == nullptr || spear.isEmpty()) return;
+    const Numbers* numbers = nullptr;
+    for (const Numbers& n : kSpears) {
+        if (spear.type().name == n.name) numbers = &n;
+    }
+    for (auto it = spearHit_.begin(); it != spearHit_.end();) {  // (the ten ticks before the same body can be met again)
+        it = --it->second <= 0 ? spearHit_.erase(it) : std::next(it);
+    }
+    const int ticks = useDuration_ - useTicksLeft_ - (numbers != nullptr ? numbers->delay : 0);
+    if (numbers == nullptr || ticks < 0) return;
+    const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
+    const std::array<double, 3> eye = player_.eyePosition(1.0);
+    double distance = 0.0;
+    const int id = mobSim_->pick(eye, look, std::min(4.5, target_ ? target_->distance : 4.5), &distance);
+    if (id < 0 || spearHit_.count(id) != 0) return;
+    const Mob* mob = mobSim_->find(id);
+    if (mob == nullptr || mob->dead()) return;
+    const std::array<double, 3> from = player_.position(0.0), to = player_.position(1.0);  // (the last tick's own movement)
+    double speed = 0.0;
+    for (int i = 0; i < 3; ++i) speed += look[i] * (to[i] - from[i]) * 20.0;  // blocks a second, along the look
+    const double closing = std::max(0.0, speed - (look[0] * mob->vx + look[1] * mob->vy + look[2] * mob->vz) * 20.0);
+    const bool damages = ticks <= numbers->damageTicks && closing >= 4.6;
+    const bool knocks = ticks <= numbers->knockbackTicks && speed >= 5.1;
+    if (!damages && !knocks) return;
+    float amount = 1.0f + spear.type().attackDamageBonus + static_cast<float>(std::floor(closing * numbers->multiplier));
+    if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && !spear.enchantments.empty()) {
+        amount += enchantmentAttackBonus(spear, mob->species != nullptr ? mob->species->id : std::string(), *registry);
+    }
+    spearHit_[id] = 10;
+    const std::array<double, 3> where = {mob->x, mob->y, mob->z};
+    if (!mobSim_->hurt(id, amount, player_.x, player_.z, knocks ? 0.4f : 0.0f, true)) return;
+    playWorldSound("item.spear.hit", SoundSource::Players, 1.0f, 1.0f, &where);
+    if (!creative() && !wearSkipped(spear)) wearTool(spear, 1);
 }
 
 // The last bite, the food (and the sound of it), the burp, and one of the stack is gone (a potion leaves its bottle, a stew its

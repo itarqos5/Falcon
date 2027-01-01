@@ -1241,6 +1241,8 @@ private:
     void renderPlayerTridents(const std::array<double, 3>& camPos);
     [[nodiscard]] bool brushable() const;  // the block aimed at is one a brush wears away (game_session_brush.cpp)
     void tickBrush(ItemStack& brush);
+    void tickSpearCharge(ItemStack& spear);
+    std::map<int, int> spearHit_;  // mob id -> ticks before a held-out spear can meet it again
     std::array<int, 3> brushAt_{};
     int brushStrokes_ = 0;
     void explodeRocket(const ItemStack& stack, double x, double y, double z);  // a rocket with stars at the end of its life
