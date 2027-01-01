@@ -459,6 +459,13 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
             while (end < source->size() && (std::isalnum(static_cast<unsigned char>((*source)[end])) != 0 || (*source)[end] == '_')) ++end;
             pass.compared.insert(source->substr(start, end - start));
         }
+        for (std::size_t at = source->find("sampler3D"); at != std::string::npos; at = source->find("sampler3D", at + 1)) {
+            std::size_t start = at + 9;
+            while (start < source->size() && std::isspace(static_cast<unsigned char>((*source)[start])) != 0) ++start;
+            std::size_t end = start;
+            while (end < source->size() && (std::isalnum(static_cast<unsigned char>((*source)[end])) != 0 || (*source)[end] == '_')) ++end;
+            pass.volumes.insert(source->substr(start, end - start));
+        }
     }
 
     const gl::GLuint vertexShader = compile(gl::VERTEX_SHADER, vertex);
@@ -1329,7 +1336,11 @@ void IrisPipeline::bindTextures(Pass& pass) {
         if (std::strncmp(name, "colortex", 8) == 0) buffer = std::atoi(name + 8);
         if (std::strncmp(name, "gaux", 4) == 0) buffer = std::atoi(name + 4) + 3;
         const bool rewritten = !pass.geometry && buffer >= 0 && (written_ & (1u << buffer)) != 0;
-        gl::GLuint texture = rewritten ? 0 : customTextureOf(pass.name, name);
+        // A pack picture goes by name and by kind: Photon gives "colortex0" a volume of noise for its composites, and composite1 reads the scene by
+        // that name through a sampler2D. A sampler3D can only mean the volume, written buffer or not.
+        gl::GLuint texture = customTextureOf(pass.name, name);
+        const bool volume = pass.volumes.contains(name);
+        if (texture != 0 && ((targetOf(texture) == gl::TEXTURE_3D) != volume || (!volume && rewritten))) texture = 0;
         if (texture == 0) texture = textureOf(name);
         // gtexture in a screen pass is the block atlas (what it was when the gbuffers sampled it).
         if (texture == 0 && (std::strcmp(name, "gtexture") == 0 || std::strcmp(name, "textureAtlas") == 0 || std::strcmp(name, "tex") == 0 ||

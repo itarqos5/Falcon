@@ -312,6 +312,7 @@ private:
         unsigned mipmaps = 0;       // colortexNMipmapEnabled: the buffers this pass reads smaller levels of
         unsigned mipmapsOff = 0;    // colortexNMipmapEnabled = false: buffers back to single-level filtering
         std::set<std::string> compared;  // the shadow maps it declares as sampler2DShadow
+        std::set<std::string> volumes;   // the samplers it declares as sampler3D
         // (Frequently written uniforms, kept by location so the per-section draw loop does not hash)
         gl::GLint chunkOffsetLocation = -1;
         gl::GLint lodCellLocation = -1;
