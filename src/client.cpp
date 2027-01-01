@@ -773,7 +773,7 @@ int Client::run() {
         // An Iris/OptiFine pack: its own programs, preprocessed and compiled, over its colortex buffers.
         if (pack->iris) {
             std::vector<IrisProgram> programs = readIrisPrograms(shaderPacks, *pack);
-            if (shaderTranslationSupported()) {
+            if (shaderTranslationSupported() && gfxActiveApi() == GraphicsApi::Direct3D9) {
                 // On Direct3D 9 the pack's GLSL has to be translated to HLSL first (the driver has no GLSL
                 // compiler). The translator caches complete programs on disk and works on worker threads:
                 // while it does the old pipeline stays up, and the main loop calls this again when it ends.
