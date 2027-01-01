@@ -132,6 +132,13 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
             out.group(group, property);
             at = end + 1;
         }
+        if (blockTags_) {  // (DebugEntryLookingAt: every tag that holds it)
+            if (debugTagNames_.empty()) debugTagNames_ = blockTags_->tagNames();
+            const auto index = static_cast<std::size_t>(registry_->state(renderer_.level().block(x, y, z)).block);
+            for (const std::string& tag : debugTagNames_) {
+                if (blockTags_->contains(tag, index)) out.group(group, "#minecraft:" + tag);
+            }
+        }
     };
 
     for (const std::string& id : DebugEntries::ids()) {  // (the game's order: by name)
@@ -178,6 +185,18 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
             int sky = 0, block = 0;
             renderer_.lightAt(bx, static_cast<int>(std::floor(player_.eye()[1])), bz, sky, block);
             out.group("light", format("Client Light: %d (%d sky, %d block)", std::max(sky, block), sky, block));
+        } else if (id == "local_difficulty") {
+            // DifficultyInstance: harder the longer the world has run, and by the moon. (Falcon does not keep how long each chunk has been lived in.)
+            float effective = 0.0f;
+            if (difficulty_ > 0) {
+                static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
+                const float aged = std::clamp((static_cast<float>(gameTime_) - 72000.0f) / 1440000.0f, 0.0f, 1.0f) * 0.25f;
+                float local = std::clamp(kMoon[(dayTime_ / 24000) % 8] * 0.25f, 0.0f, aged);
+                if (difficulty_ == 1) local *= 0.5f;
+                effective = static_cast<float>(difficulty_) * (0.75f + aged + local);
+            }
+            const float special = effective < 2.0f ? 0.0f : effective > 4.0f ? 1.0f : (effective - 2.0f) / 2.0f;
+            out.lines.push_back(format("Local Difficulty: %.2f // %.2f", static_cast<double>(effective), static_cast<double>(special)));
         } else if (id == "looking_at_block_state") {
             if (target_ && !reduced) describeBlock("Targeted Block", target_->x, target_->y, target_->z, "looking_at_block");
         } else if (id == "looking_at_fluid_state") {

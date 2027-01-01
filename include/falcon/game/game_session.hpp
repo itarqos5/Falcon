@@ -1842,6 +1842,7 @@ private:
     std::array<double, 3> statPosition_{0.0, 0.0, 0.0};                      // where the player was a tick ago: the distances are the steps from it
     bool statPositionKnown_ = false;
     int difficulty_ = 2;
+    std::vector<std::string> debugTagNames_;  // the block tags F3 lists (read once)
     long long dayTime_ = 0;   // a new world starts at sunrise, as the game's do
     long long gameTime_ = 0;
     bool timeFrozen_ = false;  // --time
