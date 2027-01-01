@@ -636,12 +636,9 @@ void GameSession::digSurvival(double dt, bool fresh) {
 // MultiPlayerGameMode.useItemOn on a server: the click is told with where on the block it hit; the server decides what it does (opens a door, puts the block
 // down ...) and says so in block changes. True when the click can also be played out here at once (a block in the hand put down on a block that does not answer to
 // a click, or any block when sneaking), so that the new block does not wait for the answer.
-bool GameSession::useItemRemote() {
+bool GameSession::useItemRemote(bool offHand) {
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     const auto look = Look{player_.yaw, player_.pitch}.forward();
-    // The main hand first; when it holds nothing that can be put down and the offhand does, the offhand is the one the server is told about
-    // (A use press walks the two hands in that order until one of them does something).
-    const bool offHand = inventory_.selectedItem().type().blockIndex < 0 && inventory_.offhand().type().blockIndex >= 0;
     remote_->sendUseItemOn(target_->x, target_->y, target_->z, target_->face, eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y,
                            eye[2] + look[2] * target_->distance - target_->z, offHand);
     const ItemStack& held = offHand ? inventory_.offhand() : inventory_.selectedItem();
@@ -1336,7 +1333,7 @@ void GameSession::interact(double dt, bool active) {
     if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach);  // (a block that was dug is gone: aim past it)
     if (use && placeCooldown_ <= 0.0 && target_) {
         placeCooldown_ = kPlaceDelay;
-        if (remote_ && !useItemRemote()) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
+        if (remote_ && !useItemRemote(useOffHand)) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
         // MultiPlayerGameMode.useItemOn answered PASS (the block said nothing to the click): the press goes on to the item in the hand, as
         // Minecraft.startUseItem does. A chest, a lever or a door returns above and never reaches this; a trident, a bow or a bucket does.
         if (remote_ && use && !usingRemote_) startHeldItemUse();
