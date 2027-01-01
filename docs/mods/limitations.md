@@ -4,10 +4,7 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
 
 ## The game's content
 
-- **No mob of its own, no projectile.** A mod can summon the game's own mobs (`world_spawn_mob`), real entities of its own with a hitbox, health, gravity and the
-  player's blow (`entities`), and displays that draw a model - but an entity of its own has no brain: it does not walk, look for anything, fight or drop anything by
-  itself, and the mod moves it from `kEventEntityTick`. A projectile is an entity with `noGravity` and a velocity, which it may build; nothing collides it with what it
-  hits.
+- **A mod's mob is simple** (chase, flee, wander, and projectiles: [events.md](events.md)): no path finding, no spawning rules and no drops of its own.
 - **No particle of its own.** `particles_spawn` and the emitters throw the game's own named bursts; there is no custom picture. The emitters do carry the physics
   (gravity, drag, bounce, collision, a pull towards the emitter, the curves of size and opacity), so a vortex or a column of smoke is one emitter rather than a burst
   every tick - but what the game's assets do not have in `particles/*.json`, a mod cannot show.

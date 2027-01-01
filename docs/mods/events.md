@@ -113,6 +113,20 @@ Damage in field 3 is in hundredths; `event_set_amount` takes health points (2.0 
 `event_is_cancelled() -> i32`, `event_set_amount(f32) -> i32`, `event_set_drops(i32) -> i32` and `event_set_text(ptr, len) -> i32`; outside these events they answer
 `-5` (unavailable). Right click asks once a press, and a cancelled press does nothing until the button is let go.
 
+## Mobs and projectiles of a mod's own
+
+A real entity (`entity_spawn`, with its model) can act by itself. `entity_set_number` takes, from API version 3:
+
+| Number | | |
+|---|---|---|
+| 18 `kEntityAiGoal` | 0 nothing, 1 goes after the player, 2 flees, 3 wanders | it steps up blocks; it does not path round walls |
+| 19 `kEntityAiSpeed` | blocks a tick | |
+| 20 `kEntityAttackDamage` | to the player within reach, once a second | |
+| 21 `kEntityProjectileDamage` | 0 or more: it is a projectile | give it a velocity; it strikes a block, a mob or the player once and is removed |
+
+`kEventEntityImpact` (38): `a0` the projectile's id, fields 0..2 where, string 4 what it struck (`block`, `player` or a mob's type). These numbers are not saved with
+the world: set them again.
+
 ## A screen of the mod's own
 
 With the `screens` permission: `screen_open(title ptr, len)`, then `screen_button(id, x, y, width, height, label ptr, len)` and `screen_slot(slot, x, y)` (one of the

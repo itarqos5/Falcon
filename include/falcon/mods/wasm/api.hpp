@@ -125,7 +125,8 @@ enum Event : std::int32_t {
     kEventScreenClick = 35,   // a click elsewhere on it (a0 the mouse button, kFieldX/Y where)
     kEventScreenDraw = 36,    // each frame it is shown (kFieldX/Y the mouse): draw on it with the hud_ calls
     kEventScreenClosed = 37,  // it went away
-    kEventCount = 38,
+    kEventEntityImpact = 38,  // a projectile of the mod's struck (a0 its id, kFieldX/Y/Z, kTextDetail "block", "player" or the mob's type)
+    kEventCount = 39,
 };
 
 // What the numbers of an event are. Which ones are set depends on the event (see Event above).
@@ -396,7 +397,12 @@ enum EntityNumber : std::int32_t {
     kEntityGravity = 15,
     kEntityDrag = 16,
     kEntityFlags = 17,  // bit0 on the ground, bit1 in water, bit2 in lava, bit3 dead
-    kEntityCount = 18,
+    // Version 3: what the entity does by itself.
+    kEntityAiGoal = 18,           // 0 nothing (the mod moves it), 1 goes after the player, 2 flees them, 3 wanders
+    kEntityAiSpeed = 19,          // blocks a tick (0.1 to begin with)
+    kEntityAttackDamage = 20,     // what it does to the player within reach, once a second (0: nothing)
+    kEntityProjectileDamage = 21, // 0 or more makes it a projectile: it ends on the first thing it strikes, which takes this much
+    kEntityCount = 22,
 };
 
 // What a mod entity shows, for entity_set_model (ModEntityModelKind: nothing, an item, a block state, or the mod's own boxes).

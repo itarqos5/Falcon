@@ -379,6 +379,8 @@ public:
     void closeWasmScreen();
     void renderWasmScreen(GuiGraphics& graphics, int width, int height, int mouseX, int mouseY);
     void renderWasmCarried(GuiGraphics& graphics, int mouseX, int mouseY);
+    void driveModEntity(ModEntity& entity);
+    std::vector<int> spentProjectiles_;  // mod projectiles that have struck, gone after this tick's walk of the list
     [[nodiscard]] bool consumeSignEditRequest() { return std::exchange(signEditRequested_, false); }
     [[nodiscard]] bool signEditValid() const;  // the sign being written is still there and in reach
     [[nodiscard]] std::array<std::string, 4> signEditLines() const;

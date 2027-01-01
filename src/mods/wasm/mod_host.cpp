@@ -167,6 +167,7 @@ std::uint32_t permissionForEvent(int event) {
         case kEventEntityHurt:
         case kEventEntityAttacked:
         case kEventEntityDeath:
+        case kEventEntityImpact:
             return kPermEntities;  // the mod's own real entities: the group that let it spawn them
         default:
             return kPermEvents;
@@ -1584,6 +1585,19 @@ bool ModHost::ask(int event, ModAsk& asked) {
         if (item.mod) item.mod->setAsk(nullptr);
     }
     return !asked.cancelled;
+}
+
+void ModHost::entityImpact(const std::string& owner, int id, double x, double y, double z, const std::string& hit) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(kEventEntityImpact)) continue;
+        mod->setEventNumber(kFieldX, static_cast<int>(std::floor(x)));
+        mod->setEventNumber(kFieldY, static_cast<int>(std::floor(y)));
+        mod->setEventNumber(kFieldZ, static_cast<int>(std::floor(z)));
+        mod->setEventText(kTextDetail, hit);
+        impl_->fire(*mod, kEventEntityImpact, id);
+        return;
+    }
 }
 
 void ModHost::screenEvent(const std::string& owner, int event, int a0, int x, int y) {

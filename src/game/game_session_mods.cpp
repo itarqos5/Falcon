@@ -676,6 +676,10 @@ wasm::ModBridge GameSession::wasmBridge() {
             case wasm::kEntityLifetime: return static_cast<float>(entity->lifetime);
             case wasm::kEntityGravity: return entity->gravity;
             case wasm::kEntityDrag: return entity->drag;
+            case wasm::kEntityAiGoal: return static_cast<float>(entity->aiGoal);
+            case wasm::kEntityAiSpeed: return entity->aiSpeed;
+            case wasm::kEntityAttackDamage: return entity->attackDamage;
+            case wasm::kEntityProjectileDamage: return entity->projectileDamage;
             case wasm::kEntityFlags: return static_cast<float>((entity->onGround ? 1 : 0) | (entity->inWater ? 2 : 0) | (entity->inLava ? 4 : 0) | (entity->dead() ? 8 : 0));
             default: return 0.0f;
         }
@@ -702,6 +706,10 @@ wasm::ModBridge GameSession::wasmBridge() {
             case wasm::kEntityLifetime: entity->lifetime = static_cast<int>(value); return true;
             case wasm::kEntityGravity: entity->gravity = std::clamp(value, -10.0f, 10.0f); return true;
             case wasm::kEntityDrag: entity->drag = std::clamp(value, 0.0f, 1.0f); return true;
+            case wasm::kEntityAiGoal: entity->aiGoal = std::clamp(static_cast<int>(value), 0, 3); return true;
+            case wasm::kEntityAiSpeed: entity->aiSpeed = std::clamp(value, 0.0f, 1.0f); return true;
+            case wasm::kEntityAttackDamage: entity->attackDamage = std::clamp(value, 0.0f, 1000.0f); return true;
+            case wasm::kEntityProjectileDamage: entity->projectileDamage = std::min(value, 1000.0f); return true;
             default: return false;  // (the position is move, the age is the world's, the flags are read)
         }
     };

@@ -100,6 +100,7 @@ int GameSession::modEntityUnderCrosshair(const std::array<double, 3>& eye, const
 void GameSession::wireModEntityHost() {
     ModEntityHost host;
     host.tick = [this](ModEntity& entity) {
+        driveModEntity(entity);  // (before the mod's own say, which has the last word)
         if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->entityTick(entity.modId, entity.id, entity.tag);
     };
     host.hurt = [this](ModEntity& entity, float& amount, ModDamage source) {
@@ -116,6 +117,69 @@ void GameSession::wireModEntityHost() {
 
 void GameSession::tickModEntities() {
     if (modEntities_.size() != 0) modEntities_.tick(renderer_.level());  // (its own step first, then the world's physics)
+    for (const int id : std::exchange(spentProjectiles_, {})) modEntities_.remove(id);
+}
+
+// The mod entity's own behaviour: going after the player, fleeing or wandering, and a projectile's strike.
+void GameSession::driveModEntity(ModEntity& entity) {
+    if (entity.dead()) return;
+    if (entity.projectileDamage >= 0.0f) {
+        const Aabb box = entity.box();
+        std::string hit;
+        if (entity.age > 0 && (entity.onGround || entity.horizontalCollision)) hit = "block";
+        if (hit.empty() && mobSim_) {
+            for (const Mob& mob : mobSim_->mobs()) {
+                if (mob.dead() || !box.intersects(mob.box())) continue;
+                hit = mob.species->id;
+                (void)mobSim_->hurt(mob.id, entity.projectileDamage, entity.x - entity.vx, entity.z - entity.vz, 0.4f, true);
+                break;
+            }
+        }
+        // (the player only after it has had five ticks to leave whoever threw it)
+        if (hit.empty() && entity.age > 5 && box.intersects(player_.boundingBox())) {
+            hit = "player";
+            if (entity.projectileDamage > 0.0f) mobHitsPlayer(entity.projectileDamage, entity.x - entity.vx, entity.z - entity.vz, 0.4f);
+        }
+        if (hit.empty()) return;
+        entity.projectileDamage = -1.0f;  // (once)
+        spentProjectiles_.push_back(entity.id);
+        const std::string owner = entity.modId;
+        const int id = entity.id;
+        const double x = entity.x, y = entity.y, z = entity.z;
+        if (wasm::ModHost* host = wasmMods()) host->entityImpact(owner, id, x, y, z, hit);
+        return;
+    }
+    if (entity.aiCooldown > 0) --entity.aiCooldown;
+    if (entity.aiGoal == 0) return;
+    const double dx = player_.x - entity.x, dz = player_.z - entity.z;
+    const double away = std::hypot(dx, dz);
+    const bool sees = !creative() && !dead_ && away < 32.0;
+    float heading = entity.yaw;
+    double speed = entity.aiSpeed;
+    if (entity.aiGoal == 3 || !sees) {  // wander: a new way every few seconds
+        if (entity.aiCooldown == 0) {
+            entity.yaw = randomFloat() * 360.0f;
+            entity.aiCooldown = 60 + static_cast<int>(randomFloat() * 100.0f);
+        }
+        heading = entity.yaw;
+        speed *= entity.aiCooldown > 40 ? 0.5 : 0.0;
+    } else {
+        heading = static_cast<float>(std::atan2(-dx, dz) * 180.0 / 3.14159265358979) + (entity.aiGoal == 2 ? 180.0f : 0.0f);
+        entity.yaw = heading;
+        const double reach = static_cast<double>(entity.width) / 2.0 + 1.0;
+        if (entity.aiGoal == 1 && away < reach && std::abs(player_.y - entity.y) < 2.0) {
+            speed = 0.0;
+            if (entity.attackDamage > 0.0f && entity.aiCooldown == 0) {
+                entity.aiCooldown = 20;
+                mobHitsPlayer(entity.attackDamage, entity.x, entity.z, 0.4f);
+            }
+        }
+    }
+    if (entity.hurtTime > 0) return;  // (knocked back: let it fly)
+    const double radians = static_cast<double>(heading) * 3.14159265358979 / 180.0;
+    entity.vx = -std::sin(radians) * speed;
+    entity.vz = std::cos(radians) * speed;
+    if (speed > 0.0 && entity.horizontalCollision && entity.onGround) entity.vy = 0.42;  // (a step up)
 }
 
 // A picture a mod's model names. The packs are asked first — a mod brings its assets as a resource pack (<mods>/<modid>/pack.mcmeta and assets/), and

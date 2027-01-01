@@ -99,6 +99,11 @@ struct ModEntity {
     float gravity = 0.08f;
     float drag = 0.91f;
 
+    // What it does by itself (wasm::kEntityAiGoal and on); not saved: the mod says it again.
+    int aiGoal = 0, aiCooldown = 0;
+    float aiSpeed = 0.1f, attackDamage = 0.0f;
+    float projectileDamage = -1.0f;  // (negative: not a projectile)
+
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] Aabb box() const {
         const double h = static_cast<double>(width) / 2.0;
