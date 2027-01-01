@@ -618,18 +618,30 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::extended(const BlockRegistry
         BlockType type;
         type.name = e.name;
         type.firstState = static_cast<std::uint16_t>(reg->states_.size());
-        type.stateCount = 1;
+        std::size_t count = 1;
+        for (const auto& [name, values] : e.properties) {
+            if (values.empty() || count * values.size() > 256) continue;
+            count *= values.size();
+            BlockProperty property;
+            property.name = name;
+            property.values = values;
+            type.properties.push_back(std::move(property));
+        }
+        std::sort(type.properties.begin(), type.properties.end(), [](const BlockProperty& a, const BlockProperty& b) { return a.name < b.name; });
+        if (reg->states_.size() + count > 65535) continue;
+        type.stateCount = static_cast<std::uint16_t>(count);
         type.defaultState = type.firstState;
         type.item = e.name;
         type.sound = e.sound;
         StateInfo state;
         state.block = static_cast<std::uint16_t>(reg->blocks_.size());
-        state.flags = kStateHasModel | kStateFullCollision | (e.noOcclusion ? kStateSkylightDown : (kStateOpaqueCube | kStateCanOcclude)) | (e.requiresTool ? kStateRequiresTool : 0);
+        const bool cube = e.boxes.empty(), open = e.noOcclusion || !cube;  // (a shape of its own does not hide what is behind it)
+        state.flags = kStateHasModel | (cube ? kStateFullCollision : 0u) | (open ? kStateSkylightDown : (kStateOpaqueCube | kStateCanOcclude)) | (e.requiresTool ? kStateRequiresTool : 0);
         state.emission = static_cast<std::uint8_t>(std::clamp(e.light, 0, 15));
-        state.dampening = e.noOcclusion ? 0 : 15;
+        state.dampening = open ? 0 : 15;
         state.hardness = e.hardness;
         state.explosionResistance = e.resistance;
-        reg->states_.push_back(state);
+        for (std::size_t i = 0; i < count; ++i) reg->states_.push_back(state);
         BlockRegistryBuilder::addBlock(*reg, std::move(type));
     }
     return reg;

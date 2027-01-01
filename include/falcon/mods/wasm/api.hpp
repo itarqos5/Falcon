@@ -490,6 +490,8 @@ struct ModBlockDrop {
 // itself: ModBlockBehaviour, world/block_behaviours.hpp). The numbers are the record of BlockDefRecord above; the strings and the drop table are the calls that
 // follow block_define.
 struct ModBlockDef {
+    std::vector<std::pair<std::string, std::vector<std::string>>> properties;  // block_add_property
+    std::vector<std::array<int, 6>> boxes;                                    // block_add_box, in sixteenths
     std::string id;  // "examplemod:ruby_block": always namespaced by the mod's own id
     float hardness = 1.0f;
     float resistance = 1.0f;

@@ -125,6 +125,23 @@ std::shared_ptr<const BlockRegistry> loadRegistry(const ScreenServices& services
             installBlockRegistry(registry);
             installCollisionShapes(CollisionShapes::withCubes(collisionShapes(), registry->stateCount()));
             installBlockOutlines(BlockOutlines::withCubes(blockOutlines(), registry->stateCount()));
+            std::vector<CollisionShapes::Override> shaped;
+            std::vector<BlockOutlines::Override> outlined;
+            for (const ExtraBlock& block : extra) {
+                const auto index = registry->findBlock(block.name);
+                if (block.boxes.empty() || !index) continue;
+                std::vector<Aabb> boxes;
+                for (const auto& b : block.boxes) boxes.push_back({b[0], b[1], b[2], b[3], b[4], b[5]});
+                for (int i = 0; i < registry->type(*index).stateCount; ++i) {
+                    const auto state = static_cast<Block>(registry->type(*index).firstState + i);
+                    shaped.push_back({state, boxes});
+                    outlined.push_back({state, boxes});
+                }
+            }
+            if (!shaped.empty()) {
+                installCollisionShapes(CollisionShapes::withBoxes(collisionShapes(), shaped));
+                installBlockOutlines(BlockOutlines::withBoxes(blockOutlines(), outlined));
+            }
             falcon::log::line("mods: %zu block(s) added\n", extra.size());
         }
     }

@@ -471,6 +471,7 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (redstone_) redstone_->vibrate(x, y, z, vibration::blockDestroy);
     // Falcon's own mods hear of it (kEventBlockBroken), by the name the game gives the block ("minecraft:stone").
     if (wasm::ModHost* wasmHost = wasmMods()) {
+        wasmHost->blockGone(x, y, z);
         const std::string& id = registry_->type(broken).name;
         wasmHost->blockBroken(x, y, z, id.find(':') == std::string::npos ? "minecraft:" + id : id);
     }

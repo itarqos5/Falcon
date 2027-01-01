@@ -287,6 +287,7 @@ class ModHost {
 public:
     // One of the events from kEventBlockBreaking on, put to every mod that listens, in the order they run. True when it may go ahead.
     bool ask(int event, ModAsk& asked);
+    void blockGone(int x, int y, int z);  // after the player broke it: what the mods kept there goes too
     void entityImpact(const std::string& owner, int id, double x, double y, double z, const std::string& hit);
     // For the one mod whose screen is up: a button, a click or its closing; and a frame of it, answering what the mod drew.
     void screenEvent(const std::string& owner, int event, int a0, int x, int y);

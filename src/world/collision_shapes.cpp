@@ -398,7 +398,11 @@ std::shared_ptr<const CollisionShapes> CollisionShapes::withCubes(const Collisio
 }
 
 std::shared_ptr<const CollisionShapes> CollisionShapes::makeFromBoxes(const BlockRegistry& registry, const std::vector<Override>& overrides) {
-    auto table = std::const_pointer_cast<CollisionShapes>(makeMinimal(registry));
+    return withBoxes(*makeMinimal(registry), overrides);
+}
+
+std::shared_ptr<const CollisionShapes> CollisionShapes::withBoxes(const CollisionShapes& base, const std::vector<Override>& overrides) {
+    auto table = std::make_shared<CollisionShapes>(base);
     auto& stateShape = Builder::stateShape(*table);
     for (const Override& o : overrides) {
         const auto id = static_cast<std::size_t>(stateId(o.block));

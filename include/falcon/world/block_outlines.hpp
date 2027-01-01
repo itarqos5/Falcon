@@ -33,6 +33,9 @@ public:
     [[nodiscard]] static std::shared_ptr<const BlockOutlines> makeMinimal(const BlockRegistry& registry);
     // The table with the full cube for every state from its own count up to `states` (the states a mod's blocks added).
     [[nodiscard]] static std::shared_ptr<const BlockOutlines> withCubes(const BlockOutlines& base, std::size_t states);
+    // The table with these states (already in it) given boxes of their own.
+    struct Override;
+    [[nodiscard]] static std::shared_ptr<const BlockOutlines> withBoxes(const BlockOutlines& base, const std::vector<Override>& overrides);
     // Like makeMinimal, but the given states have their own boxes (edges are made from them): for tests.
     struct Override {
         Block block;

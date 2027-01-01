@@ -419,7 +419,7 @@ wasm::ModBridge GameSession::wasmBridge() {
         return true;
     };
     bridge.setBlock = [this](int x, int y, int z, const std::string& id) {
-        const auto block = blockRegistry().find(id);
+        const auto block = blockRegistry().parse(id);  // ("examplemod:lamp[lit=true]" names a state)
         if (!block) return false;
         return setBlock(x, y, z, *block);
     };

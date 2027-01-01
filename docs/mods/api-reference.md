@@ -368,6 +368,18 @@ While a mod's `falcon_on_event` runs, the details of that event can be read:
 
 [events.md](events.md) says which of them each event sets.
 
+## Block states, shapes and block data
+
+After `block_define`, before the world is opened (permission `registry`):
+
+- `block_add_property(handle, name ptr, len, values ptr, len)`: a block state property, its values separated by commas ("false,true"); the first is the default. At most
+  4 properties and 256 states. The block's resource pack blockstate file picks a model for each, and `world_set_block` takes "mod:lamp[lit=true]".
+- `block_add_box(handle, x0, y0, z0, x1, y1, z1)`: its shape, in sixteenths of a block (up to 8 boxes; y up to 24). It is what is collided with and outlined, the
+  same for every state. A block with a shape hides nothing behind it.
+
+`block_data_set(x, y, z, key ptr, len, value ptr, len)` and `block_data_get(x, y, z, key ptr, len, ptr, cap)` (permission `storage`) keep text at a place, saved with the
+world: with `kEventUseBlock` and `kEventTick` that is a block entity. It is removed when the player breaks the block (not when an explosion or a piston does).
+
 ## Other mods - permission `mods`
 
 `mod_call` `i(iiiiii)`: [events.md](events.md#talking-to-another-mod).

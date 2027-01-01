@@ -68,6 +68,8 @@ public:
     std::int32_t defineBlock(ModBlockDef def);          // the handle (>= 0) or a status
     std::int32_t defineItem(ModItemDef def);            // (def.blockId is already resolved by the caller)
     std::int32_t blockText(int handle, int which, const std::string& text);
+    std::int32_t blockAddProperty(int handle, const std::string& name, const std::string& values);
+    std::int32_t blockAddBox(int handle, const std::array<int, 6>& box);
     std::int32_t blockAddDrop(int handle, ModBlockDrop drop);
     std::int32_t itemText(int handle, int which, const std::string& text);
     std::int32_t itemAddToolRule(int handle, ModToolRule rule);

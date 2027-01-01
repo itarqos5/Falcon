@@ -2013,6 +2013,64 @@ FALCON_HOST(host_screen_close) {
     return nullptr;
 }
 
+// ---- states, shapes and what a mod keeps at a block ----------------------------------------------------------------------------------
+FALCON_HOST(host_block_add_property) {
+    FALCON_BEGIN();
+    const int handle = args.i32();
+    const std::uint32_t namePtr = static_cast<std::uint32_t>(args.i32()), nameLen = static_cast<std::uint32_t>(args.i32());
+    const std::uint32_t valPtr = static_cast<std::uint32_t>(args.i32()), valLen = static_cast<std::uint32_t>(args.i32());
+    std::string name, values;
+    if (nameLen > 32 || valLen > 512 || !mod->readMemory(memory, memSize, namePtr, nameLen, name) || !mod->readMemory(memory, memSize, valPtr, valLen, values)) {
+        *ret = static_cast<std::uint32_t>(kErrRange);
+        return nullptr;
+    }
+    *ret = static_cast<std::uint32_t>(mod->blockAddProperty(handle, name, values));
+    return nullptr;
+}
+
+FALCON_HOST(host_block_add_box) {
+    FALCON_BEGIN();
+    const int handle = args.i32();
+    std::array<int, 6> box{};
+    for (int& side : box) side = args.i32();
+    *ret = static_cast<std::uint32_t>(mod->blockAddBox(handle, box));
+    return nullptr;
+}
+
+// The key "@x,y,z:<key>" of the mod's world store.
+bool readBlockKey(Mod* mod, void* memory, std::uint32_t memSize, Args& args, std::string& key) {
+    const int x = args.i32(), y = args.i32(), z = args.i32();
+    const std::uint32_t ptr = static_cast<std::uint32_t>(args.i32()), length = static_cast<std::uint32_t>(args.i32());
+    std::string own;
+    if (length == 0 || length > 32 || !mod->readMemory(memory, memSize, ptr, length, own)) return false;
+    key = "@" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ":" + own;
+    return true;
+}
+
+FALCON_HOST(host_block_data_set) {
+    FALCON_BEGIN();
+    std::string key, value;
+    const bool ok = readBlockKey(mod, memory, memSize, args, key);
+    const std::uint32_t ptr = static_cast<std::uint32_t>(args.i32()), length = static_cast<std::uint32_t>(args.i32());
+    if (!ok || length > kMaxHostString * 16 || !mod->readMemory(memory, memSize, ptr, length, value)) {
+        *ret = static_cast<std::uint32_t>(kErrRange);
+        return nullptr;
+    }
+    *ret = static_cast<std::uint32_t>(mod->dataSet(key, value));
+    return nullptr;
+}
+
+FALCON_HOST(host_block_data_get) {
+    FALCON_BEGIN();
+    std::string key, value;
+    const bool ok = readBlockKey(mod, memory, memSize, args, key);
+    const std::uint32_t outPtr = static_cast<std::uint32_t>(args.i32()), outCap = static_cast<std::uint32_t>(args.i32());
+    std::int32_t status = ok ? mod->dataGet(key, value) : kErrRange;
+    if (status == kOk) status = mod->writeMemory(memory, memSize, outPtr, outCap, value);
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
 // ---- emitters (the `particles` permission) ---------------------------------------------------------------------------------------------
 
 // The spec in the mod's memory (api.hpp's EmitterRecord), with the particle's name as the call's own string.
@@ -2652,6 +2710,10 @@ const std::vector<HostFunction>& hostFunctions() {
         {"screen_button", "i(iiiiiii)", host_screen_button},
         {"screen_slot", "i(iii)", host_screen_slot},
         {"screen_close", "i()", host_screen_close},
+        {"block_add_property", "i(iiiii)", host_block_add_property},
+        {"block_add_box", "i(iiiiiii)", host_block_add_box},
+        {"block_data_set", "i(iiiiiii)", host_block_data_set},
+        {"block_data_get", "i(iiiiiii)", host_block_data_get},
         {"mod_call", "i(iiiiii)", host_mod_call},
         {"item_data_set", "i(iiiii)", host_item_data_set},
         {"item_data_get", "i(iiiii)", host_item_data_get},

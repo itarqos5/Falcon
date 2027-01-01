@@ -94,6 +94,10 @@ struct ExtraBlock {
     // fast on a block that is in the tag their tool component names, and need a block that is in needs_*_tool; a mod block is in none of them otherwise, so a
     // diamond pickaxe would be no better than a hand on it. Applied where the block tags are read (BlockTags::define).
     std::vector<std::string> tags;
+    // Its block state properties (name, values): every combination is a state, the first values the default. And its own shape, in block space,
+    // for every state (empty: the full cube).
+    std::vector<std::pair<std::string, std::vector<std::string>>> properties;
+    std::vector<std::array<double, 6>> boxes;  // {minX, minY, minZ, maxX, maxY, maxZ}
 };
 
 class BlockRegistry {

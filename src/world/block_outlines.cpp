@@ -211,6 +211,22 @@ std::shared_ptr<const BlockOutlines> BlockOutlines::makeFromBoxes(const BlockReg
 
 std::shared_ptr<const BlockOutlines> BlockOutlines::makeMinimal(const BlockRegistry& registry) { return makeFromBoxes(registry, {}); }
 
+std::shared_ptr<const BlockOutlines> BlockOutlines::withBoxes(const BlockOutlines& base, const std::vector<Override>& overrides) {
+    auto o = std::make_shared<BlockOutlines>(base);
+    auto& shapes = BlockOutlinesBuilder::shapes(*o);
+    auto& stateShape = BlockOutlinesBuilder::stateShape(*o);
+    for (const Override& ov : overrides) {
+        const auto id = static_cast<std::size_t>(stateId(ov.block));
+        if (id >= stateShape.size() || shapes.size() >= 65535) continue;
+        OutlineShape s;
+        s.boxes = ov.boxes;
+        s.edges = boxEdges(ov.boxes);
+        shapes.push_back(std::move(s));
+        stateShape[id] = static_cast<std::uint16_t>(shapes.size() - 1);
+    }
+    return o;
+}
+
 std::shared_ptr<const BlockOutlines> BlockOutlines::withCubes(const BlockOutlines& base, std::size_t states) {
     auto o = std::make_shared<BlockOutlines>(base);
     auto& stateShape = BlockOutlinesBuilder::stateShape(*o);

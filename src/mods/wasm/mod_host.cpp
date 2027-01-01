@@ -289,6 +289,44 @@ std::int32_t Mod::blockText(int handle, int which, const std::string& text) {
     return kOk;
 }
 
+std::int32_t Mod::blockAddProperty(int handle, const std::string& name, const std::string& values) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= blocks_.size()) return kErrInvalid;
+    ModBlockDef& block = blocks_[static_cast<std::size_t>(handle)];
+    const auto plain = [](const std::string& text) {
+        return !text.empty() && text.size() <= 32 && text.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos;
+    };
+    std::vector<std::string> list;
+    for (std::size_t from = 0; from <= values.size();) {
+        const std::size_t comma = std::min(values.find(',', from), values.size());
+        list.push_back(values.substr(from, comma - from));
+        from = comma + 1;
+        if (!plain(list.back()) || list.size() > 16 || std::count(list.begin(), list.end(), list.back()) > 1) return kErrInvalid;
+    }
+    std::size_t states = list.size();
+    for (const auto& [other, otherValues] : block.properties) {
+        if (other == name) return kErrInvalid;
+        states *= otherValues.size();
+    }
+    if (!plain(name)) return kErrInvalid;
+    if (block.properties.size() >= 4 || states > 256) return kErrFull;
+    block.properties.emplace_back(name, std::move(list));
+    return kOk;
+}
+
+std::int32_t Mod::blockAddBox(int handle, const std::array<int, 6>& box) {
+    if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
+    if (handle < 0 || static_cast<std::size_t>(handle) >= blocks_.size()) return kErrInvalid;
+    ModBlockDef& block = blocks_[static_cast<std::size_t>(handle)];
+    for (int a = 0; a < 3; ++a) {  // (a fence may stand half a block above its own, as the game's do)
+        const int low = box[static_cast<std::size_t>(a)], high = box[static_cast<std::size_t>(a + 3)];
+        if (low < 0 || high <= low || high > (a == 1 ? 24 : 16)) return kErrInvalid;
+    }
+    if (block.boxes.size() >= 8) return kErrFull;
+    block.boxes.push_back(box);
+    return kOk;
+}
+
 std::int32_t Mod::blockAddDrop(int handle, ModBlockDrop drop) {
     if (const std::int32_t status = requirePermission(kPermRegistry); status != kOk) return status;
     if (handle < 0 || static_cast<std::size_t>(handle) >= blocks_.size()) return kErrInvalid;
@@ -1625,6 +1663,17 @@ std::vector<HudCommand> ModHost::screenDraw(const std::string& owner, int mouseX
         return drawn;
     }
     return {};
+}
+
+// A block the player broke takes with it what any mod kept at that place ("@x,y,z:<key>").
+void ModHost::blockGone(int x, int y, int z) {
+    const std::string prefix = "@" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ":";
+    for (Impl::Found& item : impl_->found) {
+        if (!item.mod || !impl_->bridge.dataRemove) continue;
+        for (const std::string& key : item.mod->dataKeys()) {
+            if (key.starts_with(prefix)) (void)impl_->bridge.dataRemove(item.entry.manifest.id, key);
+        }
+    }
 }
 
 void ModHost::exploded(double x, double y, double z, float power, int blocks) {

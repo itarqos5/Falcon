@@ -70,7 +70,7 @@ std::vector<ExtraBlock> modExtraBlocks(const jvm::ModHost* host) {
     if (host == nullptr) return out;
     for (const auto& mod : host->mods()) {
         for (const jvm::ModBlockDef& b : mod->content().blocks) {
-            out.push_back(ExtraBlock{b.id, b.instabreak ? 0.0f : b.hardness, b.resistance, b.light, b.requiresTool, b.noOcclusion, b.sound, {}});
+            out.push_back(ExtraBlock{b.id, b.instabreak ? 0.0f : b.hardness, b.resistance, b.light, b.requiresTool, b.noOcclusion, b.sound, {}, {}, {}});
         }
     }
     return out;
@@ -137,7 +137,10 @@ std::vector<ExtraBlock> modExtraBlocks(const wasm::ModHost* host) {
     std::vector<ExtraBlock> out;
     if (host == nullptr) return out;
     for (const wasm::ModBlockDef& block : host->blocks()) {
-        out.push_back(ExtraBlock{block.id, block.hardness, block.resistance, block.light, block.requiresTool, block.noOcclusion, block.sound, modBlockTags(block)});
+        out.push_back(ExtraBlock{block.id, block.hardness, block.resistance, block.light, block.requiresTool, block.noOcclusion, block.sound, modBlockTags(block), block.properties, {}});
+        for (const auto& box : block.boxes) {
+            out.back().boxes.push_back({box[0] / 16.0, box[1] / 16.0, box[2] / 16.0, box[3] / 16.0, box[4] / 16.0, box[5] / 16.0});
+        }
     }
     return out;
 }

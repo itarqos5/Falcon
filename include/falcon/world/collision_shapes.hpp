@@ -98,6 +98,9 @@ public:
     // The table with full cubes for every state from stateCount() up to `states` (the states a mod's blocks added to the registry).
     [[nodiscard]] static std::shared_ptr<const CollisionShapes> withCubes(const CollisionShapes& base, std::size_t states);
 
+    // The table with these states (already in it) given boxes of their own.
+    [[nodiscard]] static std::shared_ptr<const CollisionShapes> withBoxes(const CollisionShapes& base, const std::vector<Override>& overrides);
+
     [[nodiscard]] bool isFromGameData() const { return fromGameData_; }
     [[nodiscard]] std::size_t stateCount() const { return stateShape_.size(); }
     [[nodiscard]] std::size_t shapeCount() const { return shapes_.size(); }

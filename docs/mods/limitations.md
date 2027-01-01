@@ -10,8 +10,8 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
   every tick - but what the game's assets do not have in `particles/*.json`, a mod cannot show.
 - **A mod's recipes are in the table; a mod's loot tables and sounds are not.** The four kinds of recipe `recipe_*` registers are the game's own table's; a mod block's
   drop table is its own (`block_add_drop`), not a loot table of the game's; A mod's own sounds are a `sounds.json` and .ogg files in its resource pack, which `sound_play` can then name.
-- **A mod's block and item do more than they did, but not everything**: a block has one state (no age property, no stairs' four fashions), no custom collision or
-  outline shape, no block entity, no fluid; an item has a tool rule, a food, an armour slot and a fuel time, but no use action of its own (a custom right click, a bow
+- **A mod's block and item do more than they did, but not everything**: a block's states do not turn or change by themselves (the
+  mod sets them), its shape is the same in every state, its block entity is only the data kept at its place, and there are no mod fluids; an item has a tool rule, a food, an armour slot and a fuel time, but no use action of its own (a custom right click, a bow
   that charges), and no custom durability behaviour beyond its max damage.
 - **No tints of its own** for an item model; a tint index resolves against the game's own tints.
 - **No custom models of its own beyond a resource pack**: an item's picture and a block's model are JSON in a pack ([registry.md](registry.md)), not something the mod's
