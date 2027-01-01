@@ -217,12 +217,14 @@ void GameSession::tickPotions() {
             ++it;
             continue;
         }
-        p.x += p.vx;
-        p.y += p.vy;
-        p.z += p.vz;
-        const Aabb box = {p.x - kPotionHalf, p.y - kPotionHalf, p.z - kPotionHalf, p.x + kPotionHalf, p.y + kPotionHalf, p.z + kPotionHalf};
+        // The tick's flight in short steps, stopping outside what it meets: one long step ends inside the ground or past a wall, and a
+        // wind charge that bursts inside the ground pushes nobody (the crouching thrower's did: their eye is lower).
         bool hit = false;
         const Level& world = renderer_.level();
+        const int steps = std::max(1, static_cast<int>(std::ceil(std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz) / 0.1)));
+        for (int step = 0; step < steps && !hit; ++step) {
+        const double nextX = p.x + p.vx / steps, nextY = p.y + p.vy / steps, nextZ = p.z + p.vz / steps;
+        const Aabb box = {nextX - kPotionHalf, nextY - kPotionHalf, nextZ - kPotionHalf, nextX + kPotionHalf, nextY + kPotionHalf, nextZ + kPotionHalf};
         for (int cy = static_cast<int>(std::floor(box.minY)); cy <= static_cast<int>(std::floor(box.maxY)) && !hit; ++cy) {
             for (int cx = static_cast<int>(std::floor(box.minX)); cx <= static_cast<int>(std::floor(box.maxX)) && !hit; ++cx) {
                 for (int cz = static_cast<int>(std::floor(box.minZ)); cz <= static_cast<int>(std::floor(box.maxZ)) && !hit; ++cz) {
@@ -246,6 +248,8 @@ void GameSession::tickPotions() {
                     break;
                 }
             }
+        }
+        if (!hit) p.x = nextX, p.y = nextY, p.z = nextZ;
         }
         const int bx = static_cast<int>(std::floor(p.x)), by = static_cast<int>(std::floor(p.y)), bz = static_cast<int>(std::floor(p.z));
         const bool water = by >= kMinY && by < kMaxY && FluidSimulator::waterAt(world.block(bx, by, bz)).water;
