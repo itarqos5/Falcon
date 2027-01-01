@@ -38,13 +38,16 @@ set(CMAKE_C_FLAGS_RELEASE   "-O2 -DNDEBUG" CACHE STRING "" FORCE)
 option(FALCON_BUILD_TESTS "Build unit tests (only when asked: cmake --build --preset check)" ON)
 option(FALCON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(FALCON_CONSOLE "Keep a console window next to the game window (Windows)" OFF)
+option(FALCON_PCH "Precompile the common headers (MinGW 64-bit): files compile up to twice as fast" ON)
 option(FALCON_CCACHE "Use ccache when it is installed (instant rebuilds of unchanged files)" ON)
 
 # ccache keeps compiled objects outside the project, so even a deleted build/ rebuilds in seconds.
 if(FALCON_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     find_program(FALCON_CCACHE_EXE ccache)
     if(FALCON_CCACHE_EXE)
-        set(_falcon_ccache "${CMAKE_COMMAND}" -E env CCACHE_MAXSIZE=1G "${FALCON_CCACHE_EXE}")
+        # (5 GB: a full build is most of 1 GB, and a smaller cache threw out what it had just stored; the sloppiness is what lets it keep
+        # results built with a precompiled header)
+        set(_falcon_ccache "${CMAKE_COMMAND}" -E env CCACHE_MAXSIZE=5G "CCACHE_SLOPPINESS=pch_defines,time_macros" "${FALCON_CCACHE_EXE}")
         set(CMAKE_CXX_COMPILER_LAUNCHER ${_falcon_ccache})
         set(CMAKE_C_COMPILER_LAUNCHER   ${_falcon_ccache})
         message(STATUS "ccache: ${FALCON_CCACHE_EXE}")
@@ -874,6 +877,39 @@ target_link_libraries(falcon_core
     PUBLIC  falcon_ui
     PRIVATE falcon_stb falcon_warnings
 )
+# Most of the time a file of the game takes to compile is spent reading headers (6 s of 7.5), so they are compiled once. The
+# files that include GameSession have a header of their own with it in (7.5 s -> 3.3 s each), in a target of their own: a change of
+# game_session.hpp then rebuilds that header and them, not everything. MinGW 64-bit only, where it was measured.
+if(FALCON_PCH AND MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_falcon_pch_headers
+        <algorithm> <array> <atomic> <chrono> <cmath> <cstdint> <cstdlib> <cstring> <deque> <filesystem> <functional> <map>
+        <memory> <mutex> <optional> <set> <span> <string> <string_view> <thread> <unordered_map> <unordered_set> <utility> <variant> <vector>
+        <nlohmann/json.hpp>)
+    get_target_property(_falcon_all_sources falcon_core SOURCES)
+    set(_falcon_core_sources "")
+    set(_falcon_session_sources "")
+    foreach(_source IN LISTS _falcon_all_sources)
+        file(STRINGS "${_source}" _uses_session REGEX "#include \"falcon/game/game_session\\.hpp\"")
+        if(_uses_session)
+            list(APPEND _falcon_session_sources "${_source}")
+        else()
+            list(APPEND _falcon_core_sources "${_source}")
+        endif()
+    endforeach()
+    set_target_properties(falcon_core PROPERTIES SOURCES "${_falcon_core_sources}")
+    add_library(falcon_session OBJECT ${_falcon_session_sources})
+    target_link_libraries(falcon_session PRIVATE falcon_ui falcon_stb falcon_warnings)
+    target_sources(falcon_core PRIVATE $<TARGET_OBJECTS:falcon_session>)
+    # (falcon_core also has a C file, which must not be given C++ headers)
+    foreach(_falcon_header IN LISTS _falcon_pch_headers)
+        string(REPLACE ">" "$<ANGLE-R>" _falcon_header "${_falcon_header}")
+        target_precompile_headers(falcon_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${_falcon_header}>")
+    endforeach()
+    target_precompile_headers(falcon_session PRIVATE ${_falcon_pch_headers} "${CMAKE_CURRENT_SOURCE_DIR}/include/falcon/game/game_session.hpp")
+    target_compile_options(falcon_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fpch-preprocess>)
+    target_compile_options(falcon_session PRIVATE -fpch-preprocess)
+endif()
+
 # miniaudio: only the playback device API (we decode with stb_vorbis and mix ourselves). These
 # change struct layouts, so they live here and every file that includes miniaudio.h sees the same
 # list. On Windows only WASAPI (with WinMM as a fallback) is compiled, which also makes the
