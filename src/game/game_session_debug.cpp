@@ -21,7 +21,7 @@ using Line = WorldRenderer::DebugLine;
 struct Colour {
     float r, g, b, a;
 };
-constexpr Colour kRed{1.0f, 0.0f, 0.0f, 1.0f}, kGreen{0.0f, 1.0f, 0.0f, 1.0f}, kBlue{0.0f, 0.0f, 1.0f, 1.0f}, kYellow{1.0f, 1.0f, 0.0f, 1.0f};
+constexpr Colour kRed{1.0f, 0.0f, 0.0f, 1.0f}, kWhite{1.0f, 1.0f, 1.0f, 1.0f}, kBlue{0.0f, 0.0f, 1.0f, 1.0f}, kYellow{1.0f, 1.0f, 0.0f, 1.0f};
 constexpr Colour kCellBorder{0.0f, 155.0f / 255.0f, 155.0f / 255.0f, 1.0f};  // ChunkBorderRenderer.CELL_BORDER
 constexpr Colour kMajorLines{0.25f, 0.25f, 1.0f, 1.0f};                      // ChunkBorderRenderer.MAJOR_LINES
 constexpr Colour kFaintRed{1.0f, 0.0f, 0.0f, 0.5f};                          // the corners of the chunks round the player's
@@ -61,11 +61,11 @@ void arrow(std::vector<Line>& out, const std::array<double, 3>& from, const std:
     }
 }
 
-// EntityHitboxDebugRenderer.showHitboxes: the box (green), a dot where the entity is, the line at its eyes (red), where it looks (blue, two blocks) and where it is going (yellow).
+// EntityHitboxDebugRenderer.showHitboxes: the box (white; the game's green is the server's copy of an entity), a dot where the entity is, the line at its eyes (red), where it looks (blue, two blocks) and where it is going (yellow).
 void hitbox(std::vector<Line>& out, double x, double y, double z, double width, double height, double eyeHeight, const std::array<double, 3>* look, double vx, double vy, double vz) {
     const double h = width * 0.5;
-    cuboid(out, x - h, y, z - h, x + h, y + height, z + h, kGreen, 2.0f);
-    line(out, x - 0.02, y, z, x + 0.02, y, z, kGreen, 2.0f);  // the dot
+    cuboid(out, x - h, y, z - h, x + h, y + height, z + h, kWhite, 2.0f);
+    line(out, x - 0.02, y, z, x + 0.02, y, z, kWhite, 2.0f);  // the dot
     cuboid(out, x - h, y + eyeHeight - 0.01, z - h, x + h, y + eyeHeight + 0.01, z + h, kRed, 2.0f);
     if (look != nullptr) arrow(out, {x, y + eyeHeight, z}, {x + (*look)[0] * 2.0, y + eyeHeight + (*look)[1] * 2.0, z + (*look)[2] * 2.0}, kBlue);
     if (vx != 0.0 || vy != 0.0 || vz != 0.0) arrow(out, {x, y + height * 0.5, z}, {x + vx, y + height * 0.5 + vy, z + vz}, kYellow);
@@ -137,6 +137,20 @@ std::vector<WorldRenderer::DebugLine> GameSession::debugGizmos() {
         for (const ItemEntity& e : itemEntities_.items()) {
             hitbox(out, lerp(e.xo, e.x), lerp(e.yo, e.y), lerp(e.zo, e.z), ItemEntity::kSize, ItemEntity::kSize, ItemEntity::kSize * 0.85, nullptr, e.vx, e.vy, e.vz);
         }
+        // Everything in flight (their position is their middle): arrows and tridents half a block, fireballs one, thrown things a quarter.
+        const auto shotBox = [&](double x, double y, double z, double size, double vx, double vy, double vz) {
+            hitbox(out, x, y - size * 0.5, z, size, size, size * 0.85, nullptr, vx, vy, vz);
+        };
+        if (mobSim_) {
+            for (const Projectile& p : mobSim_->projectiles()) {
+                using Kind = Projectile::Kind;
+                const double size = p.kind == Kind::Arrow || p.kind == Kind::Trident ? 0.5 : p.kind == Kind::LargeFireball || p.kind == Kind::DragonFireball ? 1.0
+                                    : p.kind == Kind::Snowball || p.kind == Kind::Potion || p.kind == Kind::Spit ? 0.25 : 0.3125;
+                if (p.kind != Kind::Fangs) shotBox(lerp(p.xo, p.x), lerp(p.yo, p.y), lerp(p.zo, p.z), size, p.vx, p.vy, p.vz);
+            }
+        }
+        for (const LocalPotion& p : potions_) shotBox(lerp(p.xo, p.x), lerp(p.yo, p.y), lerp(p.zo, p.z), p.throwable == "wind_charge" ? 0.3125 : 0.25, p.vx, p.vy, p.vz);
+        for (const LocalTrident& t2 : tridents_) shotBox(lerp(t2.xo, t2.x), lerp(t2.yo, t2.y), lerp(t2.zo, t2.z), 0.5, t2.vx, t2.vy, t2.vz);
         if (remote_) {
             for (const auto& [id, p] : remote_->players()) {
                 const std::array<double, 3> look = lookOf(p.headYaw, p.pitch);
