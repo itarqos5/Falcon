@@ -79,6 +79,14 @@ WaterFogTable WaterFogTable::load(const std::filesystem::path& dataDir) {
                 any = true;
             }
         }
+        for (const auto& [key, into] : {std::pair{"minecraft:visual/sky_color", &fog.sky}, std::pair{"minecraft:visual/fog_color", &fog.fog}}) {
+            const auto c = attributes->find(key);
+            std::array<float, 3> color{};
+            if (c != attributes->end() && c->is_string() && parseHexColor(c->get<std::string>(), color)) {
+                *into = color;
+                any = true;
+            }
+        }
         if (any) table.fogs_[entry.path().stem().string()] = fog;
     }
     return table;

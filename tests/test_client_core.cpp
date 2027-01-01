@@ -352,7 +352,8 @@ void test_water_fog() {
     write("plains.json", R"({"attributes":{"minecraft:visual/sky_color":"#78a7ff"}})");
     write("broken.json", "{ this is not json");
     const falcon::WaterFogTable table = falcon::WaterFogTable::load(root);
-    CHECK(table.size() == 2);
+    CHECK(table.size() == 3);
+    CHECK(table.forBiome("plains").sky.has_value() && !table.forBiome("plains").fog.has_value() && !table.forBiome("swamp").sky.has_value());
     CHECK(std::abs(table.forBiome("minecraft:swamp").endFactor - 0.85f) < 1e-6f && std::abs(table.forBiome("swamp").color[0] - 35.0f / 255.0f) < 1e-6f);
     CHECK(std::abs(table.forBiome("minecraft:warm_ocean").color[1] - 31.0f / 255.0f) < 1e-6f && table.forBiome("warm_ocean").endFactor == 1.0f);
     CHECK(table.forBiome("minecraft:plains").color == fog.color && table.forBiome("no_such_biome").endFactor == 1.0f && table.forBiome("").endFactor == 1.0f);

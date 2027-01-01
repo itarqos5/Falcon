@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -30,6 +31,8 @@ inline constexpr float kWaterFogStart = -8.0f;  // the game's default start: the
 struct WaterFog {
     std::array<float, 3> color = {5.0f / 255.0f, 5.0f / 255.0f, 51.0f / 255.0f};
     float endFactor = 1.0f;
+    // The biome's own sky and air fog (visual/sky_color, visual/fog_color), where it has one; else the dimension's.
+    std::optional<std::array<float, 3>> sky, fog;
 };
 
 // The water fog of every biome, read from the game's biome files (data/minecraft/worldgen/biome/*.json: the attributes
