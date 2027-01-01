@@ -1,6 +1,8 @@
 // GameSession: the dimensions. The Overworld, the Nether and the End each have a generator, the blocks the player changed in them, the items, mobs and containers that are in them, and a
 // file of their own; the player is in one of them at a time, and travelling to another puts the loading screen up while its chunks are made.
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/vanilla_world.hpp"
+#include "falcon/util/text_util.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
 
@@ -165,6 +167,10 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         if (dims_[0].decorator) const_cast<Decorator&>(*dims_[0].decorator).activateBeard();
     } else if (dim.activateBeard) {
         dim.activateBeard();
+    }
+    if (!info_.remote && !info_.madeByFalcon) {
+        const std::filesystem::path regions = SavedRegions::regionFolder(services_.gameDir / "saves" / pathFromUtf8(info_.folder), dimension);
+        if (!regions.empty()) world.saved = std::make_shared<SavedRegions>(regions);
     }
     renderer_.enterDimension(std::move(world));
     particles_.clear();  // (they belonged to the dimension that was just left)

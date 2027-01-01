@@ -316,13 +316,12 @@ void SelectWorldScreen::joinSelected() {
         services_.startWorld(folder);
         return;
     }
-    // A world made by Minecraft keeps its blocks in region files, which Falcon cannot read yet. Say so, and offer
-    // a generated world with the same seed instead (the folder itself is never touched).
+    // A world made by Minecraft is read (its chunks, chests, signs and the player) and never written.
     navigator_.push(std::make_unique<ConfirmScreen>(
         navigator_, "This world was made by Minecraft",
-        "Falcon cannot read its blocks yet. It can open a generated world with the same seed instead; "
-        "nothing in the world's folder is changed, and changes you make are not saved.",
-        "Play generated world", services_.language.get("gui.cancel"), [this, folder](bool yes) {
+        "Falcon can read it but not save to it: nothing in the world's folder is changed, and what you do here is not kept. "
+        "Mobs are not read.",
+        "Play", services_.language.get("gui.cancel"), [this, folder](bool yes) {
             if (yes) services_.startWorld(folder);
         }));
 }

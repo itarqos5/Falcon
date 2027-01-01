@@ -942,6 +942,7 @@ void test_player_physics() {
     test_remote_players();
     test_player_current();
     test_player_real_blocks();
+    test_saved_regions();
 }
 
 void test_raycast() {
@@ -1231,4 +1232,53 @@ void test_light() {
     falcon::Level lonely;
     lonely.putChunk({0, 0}, std::make_shared<falcon::Chunk>());
     CHECK(falcon::computeChunkLight(falcon::snapshotLightInput(lonely, 0, 0))->skyAt(3, 3, 3) == 15);
+}
+
+// A chunk as Minecraft saves it, written into a region file of one chunk and read back.
+void test_saved_regions() {
+    using namespace falcon;
+    const auto integer = [](std::int64_t v) { return NbtTag::ofInteger(NbtTag::Type::Int, v); };
+    const BlockRegistry& registry = blockRegistry();
+    const auto stone = registry.parse("minecraft:stone");
+    CHECK(stone.has_value());
+
+    NbtTag air = NbtTag::compound();
+    air.put("id", NbtTag::ofString("minecraft:air"));
+    NbtTag rock = NbtTag::compound();
+    rock.put("id", NbtTag::ofString("minecraft:stone"));
+    NbtTag states = NbtTag::compound();
+    states.put("palette", NbtTag::ofList({air, rock}));
+    NbtTag data;
+    data.type = NbtTag::Type::LongArray;
+    data.numbers.assign(256, 0);
+    data.numbers[0] = 0x10;  // index 1 (x 1, y 0, z 0), four bits each
+    states.put("data", std::move(data));
+    NbtTag section = NbtTag::compound();
+    section.put("Y", integer(0)).put("block_states", std::move(states));
+    NbtTag root = NbtTag::compound();
+    root.put("Status", NbtTag::ofString("minecraft:full")).put("sections", NbtTag::ofList({section}));
+
+    const std::vector<unsigned char> nbt = serializeNbt(root);
+    std::vector<unsigned char> file(8192, 0);
+    file[2] = 2;  // chunk 0,0 starts at sector 2
+    file[3] = static_cast<unsigned char>((nbt.size() + 5 + 4095) / 4096);
+    const std::uint32_t length = static_cast<std::uint32_t>(nbt.size() + 1);
+    for (int shift = 24; shift >= 0; shift -= 8) file.push_back(static_cast<unsigned char>(length >> shift));
+    // (serializeNbt gzips or not: the reader's parser takes either, as method 3 says "as it is")
+    file.push_back(3);
+    file.insert(file.end(), nbt.begin(), nbt.end());
+    file.resize(8192 + static_cast<std::size_t>(file[3]) * 4096, 0);
+
+    const auto dir = std::filesystem::temp_directory_path() / "falcon_test_region";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "r.0.0.mca", std::ios::binary).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    const SavedRegions regions(dir);
+    const auto chunk = regions.load(0, 0, registry, {});
+    CHECK(chunk != nullptr);
+    if (chunk) {
+        CHECK(chunk->at(1, 0, 0) == *stone);
+        CHECK(chunk->at(0, 0, 0) == Block::Air);
+    }
+    CHECK(regions.load(1, 0, registry, {}) == nullptr);
+    std::filesystem::remove_all(dir);
 }

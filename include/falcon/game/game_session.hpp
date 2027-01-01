@@ -505,7 +505,7 @@ public:
     void save(bool inBackground = false);
     void setSavingEnabled(bool enabled) {
         savingEnabled_ = enabled;
-        renderer_.setLodStoreWritable(enabled || std::getenv("FALCON_SAVE") != nullptr);  // (the LOD folder follows the save switch)
+        renderer_.setLodStoreWritable(info_.madeByFalcon && (enabled || std::getenv("FALCON_SAVE") != nullptr));  // (the LOD folder follows the save switch)
     }
     [[nodiscard]] const WorldEdits& edits() const { return *edits_; }
 
@@ -647,6 +647,7 @@ private:
     // ---- the player's body ----
     void tickBody();
     void loadSave();
+    void loadGamePlayer();
     void tickHealth();
     void tickAir();  // Drowning: the air under water, and the damage when it is gone
     // ---- the player's effects (game_session_effects.cpp) ----
@@ -697,6 +698,7 @@ private:
     // and rolled (BlockLoot::roll + fillLootContainer) the first time anything looks inside.
     void adoptPendingLoot();
     void adoptChunkLoot(const Chunk& chunk);
+    void adoptSavedBlockEntities(const Chunk& chunk);
     void prepareLootStorage(BlockStorage& storage);
     BlockStorage& containerStorage(const std::array<int, 3>& pos, StorageKind kind);
     [[nodiscard]] std::string defaultSpawnerMob(int x, int y, int z) const;

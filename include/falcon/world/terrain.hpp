@@ -44,6 +44,7 @@ private:
     [[nodiscard]] double noise(double x, double z) const;  // 2D gradient noise, about -1..1
 
     [[nodiscard]] int flatTop() const;  // the y of the highest block of the flat column
+    [[nodiscard]] std::vector<Block> column() const;  // the set layers, or Classic Flat's
     TerrainStyle style_;
     std::vector<Block> flatColumn_;
     std::array<std::uint8_t, 512> perm_{};

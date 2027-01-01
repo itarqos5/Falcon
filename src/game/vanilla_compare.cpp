@@ -6,9 +6,8 @@
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/decoration.hpp"
 #include "falcon/world/level_info.hpp"
+#include "falcon/world/vanilla_world.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
-
-#include <stb_image.h>  // (the declaration of stbi_zlib_decode_malloc)
 
 #include <algorithm>
 #include <array>
@@ -27,93 +26,6 @@ namespace falcon {
 namespace fs = std::filesystem;
 
 namespace {
-
-// ---- the Anvil region files the game writes ---------------------------------------------------------------------------------
-
-class RegionFiles {
-public:
-    explicit RegionFiles(fs::path dir) : dir_(std::move(dir)) {}
-
-    // The NBT of the chunk (cx, cz); nullopt if the game did not save it.
-    std::optional<NbtTag> chunk(int cx, int cz) {
-        const std::vector<unsigned char>& file = region(cx >> 5, cz >> 5);
-        if (file.size() < 8192) return std::nullopt;
-        const std::size_t index = static_cast<std::size_t>((cx & 31) + (cz & 31) * 32) * 4;
-        const std::uint32_t entry = (static_cast<std::uint32_t>(file[index]) << 24) | (static_cast<std::uint32_t>(file[index + 1]) << 16) |
-                                    (static_cast<std::uint32_t>(file[index + 2]) << 8) | file[index + 3];
-        const std::size_t offset = static_cast<std::size_t>(entry >> 8) * 4096;
-        if (entry == 0 || offset + 5 > file.size()) return std::nullopt;
-        const std::uint32_t length = (static_cast<std::uint32_t>(file[offset]) << 24) | (static_cast<std::uint32_t>(file[offset + 1]) << 16) |
-                                     (static_cast<std::uint32_t>(file[offset + 2]) << 8) | file[offset + 3];
-        const unsigned compression = file[offset + 4];
-        if (length < 1 || offset + 4 + length > file.size()) return std::nullopt;
-        const unsigned char* data = file.data() + offset + 5;
-        const std::size_t size = length - 1;
-        std::vector<unsigned char> raw;
-        if (compression == 2) {
-            int out = 0;
-            char* inflated = stbi_zlib_decode_malloc(reinterpret_cast<const char*>(data), static_cast<int>(size), &out);
-            if (inflated == nullptr) return std::nullopt;
-            raw.assign(reinterpret_cast<unsigned char*>(inflated), reinterpret_cast<unsigned char*>(inflated) + out);
-            std::free(inflated);
-        } else if (compression == 1) {
-            auto un = gunzip(data, size);
-            if (!un) return std::nullopt;
-            raw = std::move(*un);
-        } else if (compression == 3) {
-            raw.assign(data, data + size);
-        } else {
-            std::printf("[compare] a chunk is compressed with method %u (only deflate is read: set region-file-compression=deflate)\n", compression);
-            return std::nullopt;
-        }
-        return parseNbt(raw);
-    }
-
-private:
-    const std::vector<unsigned char>& region(int rx, int rz) {
-        const auto key = std::make_pair(rx, rz);
-        auto it = cache_.find(key);
-        if (it == cache_.end()) {
-            std::vector<unsigned char> bytes;
-            std::ifstream in(dir_ / ("r." + std::to_string(rx) + "." + std::to_string(rz) + ".mca"), std::ios::binary);
-            if (in) bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            it = cache_.emplace(key, std::move(bytes)).first;
-        }
-        return it->second;
-    }
-    fs::path dir_;
-    std::map<std::pair<int, int>, std::vector<unsigned char>> cache_;
-};
-
-// "minecraft:oak_stairs[facing=east,half=bottom]" for a palette entry.
-std::string stateText(const NbtTag& entry) {
-    if (entry.type == NbtTag::Type::String) return entry.text;  // (26.x writes a state with no properties as a plain string)
-    // 26.3 writes {id: "...", properties: {...}} (the older form was {Name, Properties}); a state without properties may be a single
-    // unnamed string in a compound.
-    std::string out = entry.getString("id");
-    if (out.empty()) out = entry.getString("Name");
-    if (out.empty()) {
-        for (const auto& [k, v] : entry.fields) {
-            if (v.type == NbtTag::Type::String && !v.text.empty()) {
-                out = v.text;
-                break;
-            }
-        }
-    }
-    const NbtTag* props = entry.get("properties");
-    if (props == nullptr) props = entry.get("Properties");
-    if (props != nullptr && !props->fields.empty()) {
-        out += '[';
-        bool first = true;
-        for (const auto& [k, v] : props->fields) {
-            if (!first) out += ',';
-            first = false;
-            out += k + "=" + v.text;
-        }
-        out += ']';
-    }
-    return out;
-}
 
 // The blocks of the game's chunk: 24 sections of 4096, in Falcon's block ids (air for anything Falcon does not know).
 struct VanillaChunk {
@@ -136,7 +48,7 @@ bool readVanillaChunk(const NbtTag& root, const BlockRegistry& registry, Vanilla
         if (palette == nullptr || palette->items.empty()) continue;
         std::vector<Block> ids;
         for (const NbtTag& entry : palette->items) {
-            const std::string text = stateText(entry);
+            const std::string text = savedStateText(entry);
             const auto parsed = registry.parse(text);
             if (!parsed) {
                 ++out.unknown[text];
@@ -286,7 +198,7 @@ int runVanillaCompare(const ResourceManager& resources, const fs::path& gameData
     // (26.x keeps each dimension in its own folder.)
     fs::path regionDir = worldDir / "dimensions" / "minecraft" / "overworld" / "region";
     if (!fs::exists(regionDir)) regionDir = worldDir / "region";
-    RegionFiles regions(regionDir);
+    const SavedRegions regions(regionDir);
     if (std::getenv("FALCON_DUMP_NBT") != nullptr) {  // (what the files really contain: to find fields the layout moved)
         const auto dump = [&](const auto& self, const NbtTag& tag, const std::string& name, int depth, int maxDepth) -> void {
             std::string line(static_cast<std::size_t>(depth) * 2, ' ');
@@ -300,8 +212,8 @@ int runVanillaCompare(const ResourceManager& resources, const fs::path& gameData
             for (const auto& [k, v] : tag.fields) self(self, v, k, depth + 1, maxDepth);
             if (!tag.items.empty()) self(self, tag.items[0], "[0]", depth + 1, maxDepth);
         };
-        if (const auto nbt = regions.chunk(0, 0)) dump(dump, *nbt, "chunk(0,0)", 0, 5);
-        if (const auto nbt = regions.chunk(0, 0)) {
+        if (const auto nbt = regions.readChunk(0, 0)) dump(dump, *nbt, "chunk(0,0)", 0, 5);
+        if (const auto nbt = regions.readChunk(0, 0)) {
             if (const NbtTag* sections = nbt->get("sections")) {
                 for (const NbtTag& s : sections->items) {
                     const NbtTag* st = s.get("block_states");
@@ -337,7 +249,7 @@ int runVanillaCompare(const ResourceManager& resources, const fs::path& gameData
     std::map<std::string, int> allUnknown;        // states of the game that Falcon could not read, with how often
     for (int cz = -8; cz < 8; ++cz) {
         for (int cx = -8; cx < 8; ++cx) {
-            const auto nbt = regions.chunk(cx, cz);
+            const auto nbt = regions.readChunk(cx, cz);
             VanillaChunk vanilla;
             if (!nbt || !readVanillaChunk(*nbt, *registry, vanilla)) {
                 ++missing;

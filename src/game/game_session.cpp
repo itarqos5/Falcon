@@ -1,5 +1,6 @@
 #include "falcon/game/game_session.hpp"
 #include "falcon/world/flat_settings.hpp"
+#include "falcon/world/vanilla_world.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
 #include "falcon/game/block_placement.hpp"
@@ -279,6 +280,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         std::vector<Block> column;
         for (const FlatLayer& layer : flat.layers) column.insert(column.end(), static_cast<std::size_t>(layer.height), registry_->find(layer.block).value_or(Block::Air));
         renderer_.setFlatColumn(std::move(column));
+    }
+    if (!info.remote && !info.madeByFalcon) {  // a world Minecraft saved: its own chunks
+        const std::filesystem::path regions = SavedRegions::regionFolder(services.gameDir / "saves" / pathFromUtf8(info.folder), 0);
+        if (!regions.empty()) renderer_.setSavedChunks(std::make_shared<SavedRegions>(regions));
     }
     renderer_.setActiveWorkers(loadWorkerCount());  // before any job: a thread that never runs one never makes its scratch buffers
     storages_.beforeRemove = [this](const BlockStorages::Pos&, const BlockStorage& storage) { onBlockStorageRemoved(storage); };
@@ -786,7 +791,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     // The LOD columns made for this world (the "Real Terrain Distance" fill) are kept beside the save, so a place is
     // generated once: `<world>/lod`. Reading is always allowed; writing follows the save switch (see setSavingEnabled).
     renderer_.setLodStore(savePath_.parent_path());
-    renderer_.setLodStoreWritable(savingEnabled_ || std::getenv("FALCON_SAVE") != nullptr);
+    renderer_.setLodStoreWritable(info_.madeByFalcon && (savingEnabled_ || std::getenv("FALCON_SAVE") != nullptr));  // (nothing is written into a world of Minecraft's)
     renderer_.setEdits(edits_);
     lavaFluids_.setFizz([this](int fx, int fy, int fz) { fizzAt(fx, fy, fz); });
     dims_[0].generator = overworld_;
@@ -799,7 +804,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     }
     dims_[0].edits = edits_;
     dims_[0].visited = true;
-    if (info_.madeByFalcon) loadSave();
+    if (info_.madeByFalcon) {
+        loadSave();
+    } else if (!remote_) {
+        loadGamePlayer();
+    }
     if (const char* start = std::getenv("FALCON_START_DIMENSION"); start != nullptr && !remote_) {  // (a test aid: begin in the Nether (1) or the End (2))
         const int d = std::atoi(start);
         if (d == 1) travelTo(1, spawn_[0] / 8.0, 70.0, spawn_[2] / 8.0, false);
@@ -818,6 +827,34 @@ GameSession::~GameSession() {
     if (ready_ && !remote_) addStat("custom/leave_game");
     save();
     finishSaving();  // (save() returns early in some cases: an autosave may still be writing)
+}
+
+// A world Minecraft saved: the player stands where the game left them, with what they carried. Nothing is written back.
+void GameSession::loadGamePlayer() {
+    for (const auto& [rule, value] : info_.gameRules) {
+        gameRules_[rule] = value;
+        applyGameRule(rule, value);
+    }
+    const std::optional<SavedGamePlayer> p = readSavedGamePlayer(services_.gameDir / "saves" / pathFromUtf8(info_.folder));
+    if (!p) return;
+    spawnFixupPending_ = false;
+    if (p->gameType >= 0 && p->gameType != info_.gameType) setGameType(p->gameType);
+    player_.yaw = player_.yawO = p->yaw;
+    player_.pitch = player_.pitchO = p->pitch;
+    vitals_.health = std::clamp(p->health, 1.0f, vitals_.maxHealth);
+    vitals_.food = p->food;
+    vitals_.level = p->level;
+    vitals_.progress = p->progress;
+    lastHealthShown_ = displayHealth_ = static_cast<int>(std::ceil(vitals_.health));
+    for (const auto& [slot, tag] : p->items) {
+        if (slot >= 0 && slot < Inventory::kSize) inventory_.item(slot) = stackFromNbt(tag);
+    }
+    inventory_.setSelected(p->selectedSlot);
+    if (p->dimension == 0) {
+        player_.setPosition(p->x, p->y, p->z);
+    } else {
+        travelTo(p->dimension, p->x, p->y, p->z, false);
+    }
 }
 
 // What loadSave() puts back: the player (where they stood, what they carried and how they were), and the items lying about. The block edits are read into

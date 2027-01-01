@@ -572,6 +572,7 @@ add_library(falcon_core
     src/world/level_summary.cpp
     src/world/new_world.cpp
     src/world/flat_settings.cpp
+    src/world/vanilla_world.cpp
     src/world/block_registry.cpp
     src/world/item_registry.cpp
     src/world/item_stack.cpp

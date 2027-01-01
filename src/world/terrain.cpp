@@ -91,11 +91,12 @@ std::shared_ptr<Chunk> TerrainGenerator::generate(int chunkX, int chunkZ) const 
     const std::uint64_t seedMix = 0x5EEDu;
 
     if (style_ == TerrainStyle::Flat) {
-        const int height = static_cast<int>(flatColumn_.size());
+        const std::vector<Block> layers = column();
+        const int height = static_cast<int>(layers.size());
         for (int sy = 0; sy * 16 < height && sy < kSectionCount; ++sy) {
             SectionBuilder b;
             for (int ly = 0; ly < 16 && sy * 16 + ly < height; ++ly) {
-                const Block block = flatColumn_[static_cast<std::size_t>(sy * 16 + ly)];
+                const Block block = layers[static_cast<std::size_t>(sy * 16 + ly)];
                 if (block != Block::Air) b.fillLayers(ly, ly + 1, block);
             }
             chunk->sections[static_cast<std::size_t>(sy)] = b.build();
@@ -199,9 +200,16 @@ TerrainGenerator::Spawn TerrainGenerator::findSpawn() const {
     return {0.5, surfaceHeight(0, 0) + 1.0, 0.5};
 }
 
+std::vector<Block> TerrainGenerator::column() const {
+    if (!flatColumn_.empty()) return flatColumn_;
+    const CommonBlocks& cb = commonBlocks();
+    return {cb.bedrock, cb.dirt, cb.dirt, cb.grassBlock};
+}
+
 int TerrainGenerator::flatTop() const {
-    int top = static_cast<int>(flatColumn_.size()) - 1;
-    while (top >= 0 && flatColumn_[static_cast<std::size_t>(top)] == Block::Air) --top;
+    const std::vector<Block> layers = column();
+    int top = static_cast<int>(layers.size()) - 1;
+    while (top >= 0 && layers[static_cast<std::size_t>(top)] == Block::Air) --top;
     return kMinY + top;
 }
 

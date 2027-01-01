@@ -1,4 +1,5 @@
 #include "falcon/render/world_renderer.hpp"
+#include "falcon/world/vanilla_world.hpp"
 #include "falcon/gfx/gfx_backend.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/util/log.hpp"
@@ -550,6 +551,19 @@ void WorldRenderer::selectWorldPrograms(bool endPortal) {
     portalBound_ = endPortal;
 }
 
+std::shared_ptr<Chunk> WorldRenderer::savedChunk(ChunkPos pos) const {
+    if (!saved_) return nullptr;
+    const worldgen::OverworldGenerator* generator = overworld_.get();
+    std::function<int(std::string_view)> biome;
+    if (generator != nullptr) {
+        biome = [generator](std::string_view name) {
+            const auto id = generator->biomes().find(name);
+            return id == worldgen::kNoBiome ? 0 : static_cast<int>(id);
+        };
+    }
+    return saved_->load(pos.x, pos.z, models_.registry(), biome);
+}
+
 WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads,
                              std::shared_ptr<const worldgen::OverworldGenerator> overworld, const std::filesystem::path& dataRoot)
     : models_(models),
@@ -1017,9 +1031,13 @@ void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) 
         bool published = false;
         if (dx * dx + dz * dz <= far * far || inZoom(pos, true) || (forTheLods && dx * dx + dz * dz <= fillFar * fillFar)) {  // else: the player moved on
             const bool pipeline = overworld_ && pipeline_ && !forTheLods;
+            std::shared_ptr<Chunk> fromDisk;
             if (std::shared_ptr<Chunk> cached = chunkCache_.take(pos)) {
                 chunk = std::move(cached);  // it was here before: its blocks (and anything the player changed) come back from the small copy
                 publish(pos, std::move(chunk));
+                published = true;
+            } else if ((fromDisk = savedChunk(pos))) {
+                publish(pos, std::move(fromDisk));
                 published = true;
             } else if (pipeline) {
                 // The game's own model (world/proto_window.hpp): this chunk's features run once, into the eight chunks
@@ -1035,6 +1053,10 @@ void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) 
                 bool gotPos = false;
                 for (ProtoWindow::Finished& f : finished) {
                     if (f.pos == pos) gotPos = true;
+                    if (std::shared_ptr<Chunk> theirs = savedChunk(f.pos)) {  // (what Minecraft saved, not what was just made over it)
+                        publish(f.pos, std::move(theirs));
+                        continue;
+                    }
                     // The buildings last, on the chunk they belong to (a pyramid clears the grass and trees where it stands).
                     // Every chunk is handed out once, so this is the one place they are drawn.
                     if (build_) build_(*f.chunk, f.pos.x, f.pos.z);
@@ -2132,6 +2154,7 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
     edits_ = std::move(world.edits);
     skylight_ = world.skylight;
     lodsAllowed_ = world.lods;
+    saved_ = std::move(world.saved);
     dimension_ = world.dimension;
     realSummaries_.clear();
     realDirty_.clear();

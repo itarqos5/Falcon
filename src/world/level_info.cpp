@@ -27,6 +27,16 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
 
     if (const NbtTag* generation = data->get("WorldGenSettings")) info.seed = generation->getInt("seed", 0);
     if (info.seed == 0) info.seed = data->getInt("RandomSeed", 0);
+    if (info.seed == 0) {  // 26.x: data/minecraft/world_gen_settings.dat
+        std::ifstream settings(worldDir / "data" / "minecraft" / "world_gen_settings.dat", std::ios::binary);
+        if (settings) {
+            const std::vector<unsigned char> saved((std::istreambuf_iterator<char>(settings)), std::istreambuf_iterator<char>());
+            if (const auto generation = parseNbt(saved)) {
+                const NbtTag* inner = generation->get("data");
+                info.seed = (inner != nullptr ? *inner : *generation).getInt("seed", 0);
+            }
+        }
+    }
 
     // The game rules the world was made with and has had changed (the game keeps every one of them here).
     if (const NbtTag* rules = data->get("GameRules"); rules != nullptr && rules->type == NbtTag::Type::Compound) {

@@ -106,12 +106,15 @@ struct PendingLoot {
     bool hasSeed = false;
 };
 
+struct NbtTag;
+
 // A column of 24 sections.
 struct Chunk {
     std::array<SectionPtr, kSectionCount> sections;
     std::shared_ptr<const BiomeGrid> biomes;  // null for chunks that have no biome data (Superflat)
     std::shared_ptr<const ChunkLight> light;  // null until the light engine has done this chunk
     std::vector<PendingLoot> pendingLoot;     // containers the structures in this chunk placed with a loot table to roll
+    std::shared_ptr<const std::vector<NbtTag>> savedBlockEntities;  // what a world saved by Minecraft keeps in this chunk (vanilla_world.hpp)
     [[nodiscard]] Block at(int x, int y, int z) const;  // x, z in 0..15, y a world height
     [[nodiscard]] SectionPtr snapshotSection(std::size_t index) const;
     [[nodiscard]] std::size_t memoryBytes() const;

@@ -35,6 +35,8 @@
 #include <vector>
 
 namespace falcon {
+
+class SavedRegions;
 namespace jvm {
 struct WorldSubmit;
 }
@@ -124,6 +126,8 @@ public:
     WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr,
                   const std::filesystem::path& dataRoot = {});  // the world's data (with its data packs); empty: the game's own
     ~WorldRenderer();
+    // A world saved by Minecraft: its chunks are read from here, and the generator makes only those it has not. Set before any chunk job.
+    void setSavedChunks(std::shared_ptr<const SavedRegions> saved) { saved_ = std::move(saved); }
     void setFlatColumn(std::vector<Block> column) { generator_.setFlatColumn(std::move(column)); }  // (Superflat; before any chunk job)
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;
@@ -143,6 +147,7 @@ public:
         bool skylight = true;
         bool lods = false;  // levels of detail beyond the chunks (every generated dimension, not a server's world)
         int dimension = 0;  // 0 Overworld, 1 Nether, 2 End: the LODs' own store and style
+        std::shared_ptr<const SavedRegions> saved;  // (a world saved by Minecraft: this dimension's region files)
     };
     void enterDimension(DimensionWorld world);
     [[nodiscard]] Level& level() { return level_; }
@@ -492,6 +497,9 @@ private:
     void measureGpu(bool begin);
 
     BlockModels& models_;
+    std::shared_ptr<const SavedRegions> saved_;
+    // The chunk as Minecraft saved it, or null.
+    [[nodiscard]] std::shared_ptr<Chunk> savedChunk(ChunkPos pos) const;
     TerrainGenerator generator_;
     std::shared_ptr<const worldgen::OverworldGenerator> overworld_;
     std::shared_ptr<WorldEdits> edits_;            // what the player changed (see setEdits)

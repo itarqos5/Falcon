@@ -1,4 +1,7 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/text/styled_text.hpp"
+#include "falcon/world/vanilla_world.hpp"
+#include "falcon/world/world_save.hpp"
 #include "falcon/audio/sound_system.hpp"
 #include "game_session_internal.hpp"
 
@@ -68,8 +71,63 @@ void GameSession::prepareLootStorage(BlockStorage& storage) {
     fillLootContainer(storage.items, std::move(rolled), random);
 }
 
+// The containers and signs of a chunk Minecraft saved, the first time it is seen. What is there already is left alone.
+void GameSession::adoptSavedBlockEntities(const Chunk& chunk) {
+    if (!chunk.savedBlockEntities) return;
+    const Level& level = renderer_.level();
+    for (const NbtTag& entity : *chunk.savedBlockEntities) {
+        const std::array<int, 3> pos{static_cast<int>(entity.getInt("x")), static_cast<int>(entity.getInt("y")), static_cast<int>(entity.getInt("z"))};
+        const Block block = level.block(pos[0], pos[1], pos[2]);
+        const std::string& name = registry_->type(block).name;
+        if (const NbtTag* front = entity.get("front_text")) {
+            if (signs_.find(pos) != nullptr) continue;
+            const auto side = [](const NbtTag* tag) {
+                static const char* const kDyes[] = {"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                                                    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
+                SignText text;
+                if (tag == nullptr) return text;
+                const std::string color = tag->getString("color", "black");
+                for (int i = 0; i < 16; ++i) {
+                    if (color == kDyes[i]) text.color = i;
+                }
+                text.glowing = tag->getBool("has_glowing_text");
+                if (const NbtTag* messages = tag->get("messages")) {
+                    for (std::size_t i = 0; i < messages->items.size() && i < 4; ++i) {
+                        const NbtTag& line = messages->items[i];
+                        text.lines[i] = parseLegacyFormatting(line.type == NbtTag::Type::String ? line.text : line.getString("text"));
+                    }
+                }
+                return text;
+            };
+            Sign sign;
+            sign.front = side(front);
+            sign.back = side(entity.get("back_text"));
+            sign.waxed = entity.getBool("is_waxed");
+            signs_.set(pos, std::move(sign));
+            continue;
+        }
+        const StorageKind kind = storageKindOf(name);
+        if (kind == StorageKind::None || kind == StorageKind::EnderChest || storages_.find(pos) != nullptr) continue;
+        const NbtTag* items = entity.get("Items");
+        const std::string table = entity.getString("LootTable");
+        if (items == nullptr && table.empty()) continue;
+        BlockStorage& storage = storages_.ensure(pos, kind);
+        if (!table.empty()) {  // a chest nobody has opened: rolled when somebody does
+            storage.lootTable = table.substr(table.find(':') + 1);
+            storage.lootSeed = entity.getInt("LootTableSeed", 0);
+        }
+        if (items != nullptr) {
+            for (const NbtTag& item : items->items) {
+                const int slot = static_cast<int>(item.getInt("Slot"));
+                if (slot >= 0 && slot < storage.items.size()) storage.items.item(slot) = stackFromNbt(savedItemStack(item));
+            }
+        }
+    }
+}
+
 void GameSession::adoptChunkLoot(const Chunk& chunk) {
     const Level& level = renderer_.level();
+    adoptSavedBlockEntities(chunk);
     for (const PendingLoot& loot : chunk.pendingLoot) {
         const Block block = level.block(loot.x, loot.y, loot.z);
         const StorageKind kind = storageKindOf(registry_->type(block).name);

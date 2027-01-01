@@ -27,6 +27,7 @@
 #endif
 
 #include "falcon/assets/nbt.hpp"
+#include "falcon/world/vanilla_world.hpp"
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/assets/zip_archive.hpp"
 #include "falcon/packs/pack_repository.hpp"
@@ -340,6 +341,7 @@ void test_remote_players();
 void test_player_current();
 void test_player_real_blocks();
 void test_player_physics();
+void test_saved_regions();
 void test_raycast();
 void test_carried_light();
 void test_camera_and_frustum();
