@@ -201,12 +201,13 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
     // AbstractHorse.getRiddenInput: half as fast sideways, a quarter backwards. Without a saddle the rider has no say in it.
     const std::string_view stick = steeringItem(mob->species->id);
     const auto holds = [stick](const ItemStack& stack) { return !stack.isEmpty() && std::string_view(stack.type().name) == stick; };
-    mob->mount.steered = mob->mount.saddled && (stick.empty() ? isHorseKind(mob->species->id) : holds(inventory_.selectedItem()) || holds(inventory_.offhand()));
+    mob->mount.steered = mob->mount.saddled && (stick.empty() ? isHorseKind(mob->species->id) || std::string_view(mob->species->id).ends_with("nautilus") : holds(inventory_.selectedItem()) || holds(inventory_.offhand()));
     mob->mount.sideways = 0.5f * 0.98f * static_cast<float>((input.left ? 1 : 0) - (input.right ? 1 : 0));
     mob->mount.ahead = 0.98f * static_cast<float>((input.forward ? 1 : 0) - (input.backward ? 1 : 0));
     if (mob->mount.ahead <= 0.0f) mob->mount.ahead *= 0.25f;
     mob->mount.riderYaw = player_.yaw;
     mob->mount.riderPitch = player_.pitch;
+    if (std::string_view(mob->species->id).ends_with("nautilus") && (gameTime_ % 40 == 0 || !hasEffect("breath_of_the_nautilus"))) addEffect("breath_of_the_nautilus", 60, 0, true, true);
     // LocalPlayer.aiStep: the jump is charged while the key is held and made when it is let go.
     if (!mob->mount.steered) {
         jumpRidingScale_ = 0.0f;
@@ -363,7 +364,7 @@ bool GameSession::boostMount(bool offhand) {
 
 bool GameSession::showsJumpBar() const {
     const Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
-    return mob != nullptr && isHorseKind(mob->species->id) && mob->mount.saddled;
+    return mob != nullptr && (isHorseKind(mob->species->id) || std::string_view(mob->species->id).ends_with("nautilus")) && mob->mount.saddled;
 }
 
 // JumpableVehicleBarRenderer: it takes the experience bar's place.

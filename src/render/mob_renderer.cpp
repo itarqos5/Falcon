@@ -110,6 +110,8 @@ constexpr MobSpec kMobs[] = {
     {"squid", "squid", "squid/squid", 's', 1.0f, 0.8f, 0.8f},
     {"glow_squid", "glow_squid", "squid/glow_squid", 's', 1.0f, 0.8f, 0.8f},
     {"dolphin", "dolphin", "dolphin/dolphin", 's', 1.0f, 0.9f, 0.6f},
+    {"nautilus", "nautilus", "nautilus/nautilus", 's', 1.0f, 0.875f, 0.95f},
+    {"zombie_nautilus", "zombie_nautilus", "nautilus/zombie_nautilus", 's', 1.0f, 0.875f, 0.95f},
     {"tadpole", "tadpole", "tadpole/tadpole", 's', 1.0f, 0.4f, 0.3f},
     {"axolotl", "axolotl", "axolotl/axolotl_lucy", 's', 1.0f, 0.75f, 0.42f},
     {"frog", "frog", "frog/frog_temperate", 's', 1.0f, 0.5f, 0.5f},
@@ -192,6 +194,7 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
     if (type == "wolf") return pick("wolf/wolf_", {"ashen", "black", "chestnut", "rusty", "spotted", "striped", "woods", "snowy"});
     if (type == "wither" && variant == 1) return "wither/wither_invulnerable";
     if (type == "vex" && variant == 1) return "illager/vex_charging";
+    if (type == "zombie_nautilus") return variant == 1 ? "nautilus/zombie_nautilus_coral" : usual;
     if (type == "frog") return variant == 1 ? "frog/frog_warm" : variant == 2 ? "frog/frog_cold" : usual;
     if (type == "mooshroom") return variant == 1 ? "cow/mooshroom_brown" : usual;  // (MushroomCow: red is the usual, brown is the other variant)
     return usual;
@@ -494,6 +497,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     // TropicalFishRenderer: a small or a large body by the pattern's base (the low byte of the packed variant: 0 small, 1 large).
     const bool tropicalLarge = type == "tropical_fish" && (variant & 0xFF) == 1;
     if (type == "tropical_fish") model = loadEntityModel(dataDir_, tropicalLarge ? "minecraft:tropical_fish_large#main" : "minecraft:tropical_fish_small#main", error);
+    if (type == "zombie_nautilus" && variant == 1) model = loadEntityModel(dataDir_, "minecraft:zombie_nautilus_coral#main", error);
     if (!model && baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
@@ -562,10 +566,11 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
             entry.undercoatTexture = std::make_unique<Texture2D>(*undercoatImage, FilterMode::Nearest);
         }
     }
-    if (!baby && (type == "horse" || type == "donkey" || type == "mule" || type == "pig" || type == "strider")) {  // SimpleEquipmentLayer: the saddle
+    if (!baby && (type == "horse" || type == "donkey" || type == "mule" || type == "pig" || type == "strider" || type == "nautilus" || type == "zombie_nautilus")) {  // SimpleEquipmentLayer: the saddle
         std::string saddleError;
-        const auto saddleImage = readPicture("textures/entity/equipment/" + type + "_saddle/saddle.png");
-        if (auto saddle = loadEntityModel(dataDir_, "minecraft:" + type + "#saddle", saddleError); saddle && saddleImage && !saddleImage->empty()) {
+        const std::string wears = type == "zombie_nautilus" ? std::string("nautilus") : type;
+        const auto saddleImage = readPicture("textures/entity/equipment/" + wears + "_saddle/saddle.png");
+        if (auto saddle = loadEntityModel(dataDir_, "minecraft:" + wears + "#saddle", saddleError); saddle && saddleImage && !saddleImage->empty()) {
             entry.saddle = std::move(*saddle);
             entry.saddleTexture = std::make_unique<Texture2D>(*saddleImage, FilterMode::Nearest);
         }

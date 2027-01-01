@@ -165,6 +165,10 @@ float mobEyeHeight(std::string_view species) {
 std::string mobSoundEvent(const Mob& m, std::string_view event) {
     const std::string_view id = m.species->id;
     std::string name = "entity." + std::string(id) + ".";
+    if (id == "nautilus" || id == "zombie_nautilus") {  // Nautilus / ZombieNautilus.get*Sound: a calf has its own, and out of the water they sound different
+        if (id == "nautilus" && m.baby()) name = "entity.baby_nautilus.";
+        return name + std::string(event) + (m.inWater ? "" : "_on_land");
+    }
     if (id == "goat" && m.screaming) name += "screaming.";
     name += std::string(event);
     if ((id == "guardian" || id == "elder_guardian") && !m.inWater) name += "_land";
@@ -233,6 +237,9 @@ std::vector<MobSpecies> buildSpeciesTable() {
         {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"glow_ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
+        // AbstractNautilus.createAttributes; the shell is the loot table's 5 % on the player's kill.
+        {"nautilus", MobKind::Passive, 15.0f, 1.0f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"nautilus_shell", 1, 1, 0.05f, true, 0.0f, 0.0f, 0.06f, 0.01f}}}},
+        {"zombie_nautilus", MobKind::Passive, 15.0f, 1.1f, 3.0f, 16.0f, kMobSwims | kMobAngryWhenHurt, 5, {{{"rotten_flesh", 0, 3, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"dolphin", MobKind::Neutral, 10.0f, 1.2f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"cod", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"axolotl", MobKind::Passive, 14.0f, 1.0f, 2.0f, 16.0f, kMobSwims, 1, {{}}},
         {"frog", MobKind::Passive, 10.0f, 1.0f, 0.0f, 16.0f, kMobSwims | kMobNoFallDamage, 1, {{}}},
@@ -416,7 +423,7 @@ std::vector<MobSpecies> buildSpeciesTable() {
     set("allay", [](MobSpecies& s) { s.path.canOpenDoors = false; });  // FlyingPathNavigation (canFloat true from list above)
     set("wither", [](MobSpecies& s) { s.path.canOpenDoors = false; });
     // Water creatures (AgeableWaterCreature / WaterAnimal / Guardian constructors): WATER 0.
-    for (const char* id : {"guardian", "elder_guardian", "squid", "glow_squid", "dolphin", "cod", "salmon", "pufferfish", "tropical_fish", "tadpole"}) {
+    for (const char* id : {"guardian", "elder_guardian", "squid", "glow_squid", "dolphin", "cod", "salmon", "pufferfish", "tropical_fish", "tadpole", "nautilus", "zombie_nautilus"}) {
         set(id, malus(MobPathKind::Water, 0.0f));
     }
     return table;
@@ -3431,6 +3438,26 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     } else if ((sp.traits & kMobRooted) != 0) {
         m.vx = m.vy = m.vz = 0.0;
     } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
+        if (m.mount.ridden && m.mount.steered && !m.dead()) {  // AbstractNautilus.getRiddenInput: it goes where the rider looks, and a quarter as fast backwards
+            constexpr double kRadians = 3.14159265358979323846 / 180.0;
+            const double yaw = static_cast<double>(m.mount.riderYaw) * kRadians, pitch = static_cast<double>(m.mount.riderPitch) * kRadians;
+            const double ahead = m.mount.ahead > 0.0f ? 1.0 : m.mount.ahead < 0.0f ? -0.5 : 0.0;
+            const double aside = static_cast<double>(m.mount.sideways), speed = 0.0325 * static_cast<double>(sp.speed);
+            const double sy = std::sin(yaw), cy = std::cos(yaw);
+            m.vx += (-sy * std::cos(pitch) * ahead + cy * aside) * speed;
+            m.vz += (cy * std::cos(pitch) * ahead + sy * aside) * speed;
+            m.vy += -std::sin(pitch) * ahead * speed;
+            if (m.mount.boostTime > 0) --m.mount.boostTime;  // (the dash's cooldown of forty ticks)
+            if (m.mount.jumpPending > 0.0f && m.mount.boostTime == 0) {  // executeRidersJump: a dash along the look
+                const double dash = 1.2 * static_cast<double>(m.mount.jumpPending) * static_cast<double>(sp.speed);
+                m.vx += -sy * std::cos(pitch) * dash;
+                m.vz += cy * std::cos(pitch) * dash;
+                m.vy += -std::sin(pitch) * dash;
+                m.mount.boostTime = 40;
+                if (host_.sound) host_.sound(std::string("entity.") + sp.id + ".dash", m.x, m.y, m.z, 1.0f, 1.0f, false);
+            }
+            m.mount.jumpPending = 0.0f;
+        }
         moveBody(level, m, m.vx, m.vy, m.vz, false);
         m.vx *= 0.9;
         m.vy = m.dead() ? m.vy * 0.9 - 0.01 : m.vy * 0.9;

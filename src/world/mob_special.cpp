@@ -150,6 +150,23 @@ void dolphin(MobActs& a) {
     }
 }
 
+// Nautilus: one that was hit goes for whoever did it (NautilusAi's fight activity); otherwise it just swims about.
+void nautilus(MobActs& a) {
+    Mob& m = a.m;
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    if (m.angry > 0) --m.angry;
+    if (m.angry > 0 && !m.tamed && a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 100.0) {
+        a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+        swimTo(a, a.in.player[0], a.in.player[1] + 0.5, a.in.player[2], 0.2);
+        if (a.distSq < 3.0 && m.attackCooldown <= 0) {
+            m.attackCooldown = 40;
+            a.hurtPlayer(m.species->attack, 0.4f);
+        }
+        return;
+    }
+    swimAround(a, 0.1);
+}
+
 // The nearest live creature the test takes, within `range`.
 template <typename Test> Mob* nearestMob(MobActs& a, double range, Test test) {
     Mob* found = nullptr;
@@ -825,6 +842,7 @@ void swimmer(MobActs& a) {
     if (id == "axolotl") return axolotl(a);
     if (id == "frog") return frog(a);
     if (id == "guardian" || id == "elder_guardian") return guardian(a);
+    if (m.inWater && (id == "nautilus" || id == "zombie_nautilus")) return nautilus(a);
     if (id == "tadpole" && ++m.stateTicks >= 24000) {  // Tadpole.ageUp: a frog after twenty minutes
         a.mobs.queueSpawn("frog", m.x, m.y, m.z);
         a.sound("entity.tadpole.grow_up", 0.15f, 1.0f);

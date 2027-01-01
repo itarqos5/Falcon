@@ -1165,10 +1165,10 @@ void GameSession::tickAir() {
                                                                    static_cast<int>(std::floor(player_.z)))).name == "bubble_column";
     // WaterBreathingMobEffect (and a conduit's power) keeps the breath from running out; the air still comes back out of the water.
     if (player_.isUnderWater() && !inBubbles && survivalBars() && !hasEffect("water_breathing") && !hasEffect("conduit_power")) {
-        bool loseAir = true;
+        bool loseAir = !hasEffect("breath_of_the_nautilus");  // (MobEffectUtil.shouldEffectsRefillAirsupply's neighbour: no breath is used)
         const ItemStack& helmet = inventory_.item(Inventory::kHead);
         if (!helmet.isEmpty() && !helmet.enchantments.empty()) {
-            if (const EnchantmentRegistry* registry = enchantments()) {
+            if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && loseAir) {
                 const float oxygen = enchantmentAttribute(helmet, "oxygen_bonus", 0.0f, *registry);
                 loseAir = oxygen <= 0.0f || randomFloat() >= oxygen / (oxygen + 1.0f);
             }

@@ -62,7 +62,7 @@ SpawnCategory spawnCategoryOf(std::string_view species) {
     if (species == "bat") return SpawnCategory::Ambient;
     if (species == "axolotl") return SpawnCategory::Axolotls;
     if (species == "glow_squid") return SpawnCategory::UndergroundWater;
-    if (species == "squid" || species == "dolphin" || species == "nautilus") return SpawnCategory::Water;  // (MobCategory.WATER_CREATURE)
+    if (species == "squid" || species == "dolphin" || species == "nautilus" || species == "zombie_nautilus") return SpawnCategory::Water;  // (MobCategory.WATER_CREATURE)
     if (species == "cod" || species == "salmon" || species == "pufferfish" || species == "tropical_fish") return SpawnCategory::WaterAmbient;
     for (const std::string_view monster : {"zombie", "zombie_villager", "husk", "drowned", "skeleton", "stray", "bogged", "wither_skeleton", "creeper", "spider", "cave_spider", "enderman",
                                            "witch", "slime", "magma_cube", "zombified_piglin", "piglin", "ghast", "blaze", "hoglin", "zoglin", "zombie_horse", "guardian",

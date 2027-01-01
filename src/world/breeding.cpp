@@ -49,6 +49,8 @@ const std::vector<AnimalRule>& animalRules() {
         {"donkey", "horse_food", nullptr, false, 3, true},
         {"mule", "horse_food", nullptr, false, 3, true},
         {"llama", "llama_food", nullptr, false, 3, true},
+        {"nautilus", "nautilus_food", "nautilus_taming_items", true, 3, false},
+        {"zombie_nautilus", nullptr, "nautilus_taming_items", true, 3, false},
     };
     return table;
 }
@@ -141,6 +143,8 @@ AnimalFoods AnimalFoods::builtIn(const ItemRegistry& items) {
     give("armadillo_food", {"spider_eye"});
     give("camel_husk_food", {"rabbit_foot"});
     give("camel_food", {"cactus"});
+    give("nautilus_food", {"cod", "salmon", "cooked_cod", "cooked_salmon", "tropical_fish", "pufferfish", "cod_bucket", "salmon_bucket", "tropical_fish_bucket", "pufferfish_bucket"});
+    give("nautilus_taming_items", {"pufferfish", "pufferfish_bucket"});
     return out;
 }
 

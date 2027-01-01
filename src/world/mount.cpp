@@ -53,10 +53,11 @@ void striderFloat(const Level& level, Mob& m) {
 
 bool isHorseKind(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "llama"; }
 
-bool takesSaddle(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "pig" || species == "strider"; }
+bool takesSaddle(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "pig" || species == "strider" || species.ends_with("nautilus"); }
 
 bool canSaddle(const Mob& m) {
-    return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() && (!isHorseKind(m.species->id) || m.tamed);
+    return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() &&
+           (!(isHorseKind(m.species->id) || std::string_view(m.species->id).ends_with("nautilus")) || m.tamed);
 }
 
 bool takesChest(std::string_view species) { return species == "donkey" || species == "mule" || species == "llama"; }
