@@ -8,9 +8,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <set>
 
 namespace falcon {
 namespace features {
+
+bool inBlockSet(Context& context, const nlohmann::json& set, Block block);  // feature_helpers.cpp
+
 namespace {
 
 int intOf(const nlohmann::json& j, const char* key, int fallback) {
@@ -85,9 +89,14 @@ struct Tree {
         if (context.registry.isAir(block)) return true;
         return context.tags.contains("minecraft:leaves", context.registry.state(block).block);
     }
+    // UpwardsBranchingTrunkPlacer.validTreePos also takes its own `can_grow_through` (the mangrove's roots and mud).
+    const nlohmann::json* growThrough = nullptr;
+    [[nodiscard]] bool trunkValid(int x, int y, int z) const {
+        return valid(x, y, z) || (growThrough != nullptr && inBlockSet(context, *growThrough, context.world.get(x, y, z)));
+    }
     [[nodiscard]] bool isFree(int x, int y, int z) const {
         // TrunkPlacer.isFree: a tree position, or a log (a trunk may pass through another tree's logs).
-        if (valid(x, y, z)) return true;
+        if (trunkValid(x, y, z)) return true;
         const Block block = context.world.get(x, y, z);
         return context.tags.contains("minecraft:logs", context.registry.state(block).block);
     }
@@ -99,7 +108,7 @@ struct Tree {
     // its axis. The axis is that of the step from the limb's START to THIS block (FancyTrunkPlacer.getLogAxis(from, p)),
     // not of the whole limb: a limb that goes up first and out later is upright at its foot.
     bool placeLogAxis(int x, int y, int z, LogAxis axis) {
-        if (!valid(x, y, z)) return false;
+        if (!trunkValid(x, y, z)) return false;
         Block state = logState();
         if (state == Block::Air) return false;  // (a provider this port cannot read: write nothing rather than erase a block)
         if (axis == LogAxis::X) state = context.registry.with(state, "axis", "x");
@@ -545,6 +554,88 @@ void placeBelowTrunk(Context& context, const nlohmann::json& config, int x, int 
     }
 }
 
+// RootPlacer.getPotentiallyWaterloggedState: a root grown in water keeps the water.
+void setRoot(Tree& tree, Block state, int x, int y, int z) {
+    Context& context = tree.context;
+    if (state == Block::Air) return;
+    if (!context.registry.get(state, "waterlogged").empty()) {
+        const bool water = context.registry.type(context.world.get(x, y, z)).name == "water";
+        state = context.registry.with(state, "waterlogged", water ? "true" : "false");
+    }
+    context.world.set(x, y, z, state);
+    tree.decorated.push_back({x, y, z});  // (updateLeaves measures its box over the roots too)
+}
+
+// MangroveRootPlacer: the stilts from the raised trunk down to the ground. The four walks are simulated first and
+// nothing is written unless every one of them ends inside the allowed length.
+bool placeMangroveRoots(Tree& tree, const nlohmann::json& placer, int x, int y, int z, int trunkY) {
+    Context& context = tree.context;
+    const auto placement = placer.find("mangrove_root_placement");
+    const auto provider = placer.find("root_provider");
+    if (placement == placer.end() || provider == placer.end()) return false;
+    const auto through = placement->find("can_grow_through");
+    const int maxLength = intOf(*placement, "max_root_length", 15);
+    const int maxWidth = intOf(*placement, "max_root_width", 8);
+    const float skew = placement->value("random_skew_chance", 0.2f);
+    const auto canPlace = [&](const std::array<int, 3>& at) {
+        if (tree.valid(at[0], at[1], at[2])) return true;
+        return through != placement->end() && inBlockSet(context, *through, context.world.get(at[0], at[1], at[2]));
+    };
+    for (int cursor = y; cursor < trunkY; ++cursor) {
+        if (!canPlace({x, cursor, z})) return false;
+    }
+    std::vector<std::array<int, 3>> roots = {{x, trunkY - 1, z}};
+    for (const auto& direction : kHorizontal) {
+        const int dx = direction[0], dz = direction[1];
+        std::vector<std::array<int, 3>> walk;
+        const std::function<bool(std::array<int, 3>, int)> simulate = [&](std::array<int, 3> at, int length) {
+            if (length == maxLength || static_cast<int>(walk.size()) > maxLength) return false;
+            const std::array<int, 3> below = {at[0], at[1] - 1, at[2]};
+            const std::array<int, 3> side = {at[0] + dx, at[1], at[2] + dz};
+            const int distance = std::abs(at[0] - x) + std::abs(at[1] - trunkY) + std::abs(at[2] - z);
+            std::array<std::array<int, 3>, 2> next{};
+            int count = 1;
+            next[0] = below;
+            if (distance > maxWidth - 3 && distance <= maxWidth) {
+                if (context.random.nextFloat() < skew) {
+                    next[1] = {side[0], side[1] - 1, side[2]};
+                    count = 2;
+                }
+            } else if (distance <= maxWidth && !(context.random.nextFloat() < skew) && context.random.nextBoolean()) {
+                next[0] = side;
+            }
+            for (int i = 0; i < count; ++i) {
+                const std::array<int, 3> step = next[static_cast<std::size_t>(i)];
+                if (!canPlace(step)) continue;
+                walk.push_back(step);
+                if (!simulate(step, length + 1)) return false;
+            }
+            return true;
+        };
+        if (!simulate({x + dx, trunkY, z + dz}, 0)) return false;
+        roots.insert(roots.end(), walk.begin(), walk.end());
+        roots.push_back({x + dx, trunkY, z + dz});
+    }
+    const auto muddyIn = placement->find("muddy_roots_in");
+    const auto muddy = placement->find("muddy_roots_provider");
+    const auto above = placer.find("above_root_placement");
+    for (const auto& root : roots) {
+        const int rx = root[0], ry = root[1], rz = root[2];
+        if (muddyIn != placement->end() && muddy != placement->end() && inBlockSet(context, *muddyIn, context.world.get(rx, ry, rz))) {
+            setRoot(tree, stateOf(*muddy, context.registry, context.random), rx, ry, rz);
+            continue;
+        }
+        if (!canPlace(root)) continue;
+        setRoot(tree, stateOf(*provider, context.registry, context.random), rx, ry, rz);
+        if (above == placer.end() || !(context.random.nextFloat() < above->value("above_root_placement_chance", 0.0f))) continue;
+        const auto moss = above->find("above_root_provider");
+        if (moss != above->end() && context.registry.isAir(context.world.get(rx, ry + 1, rz))) {
+            setRoot(tree, stateOf(*moss, context.registry, context.random), rx, ry + 1, rz);
+        }
+    }
+    return true;
+}
+
 // FancyTrunkPlacer.treeShape: how wide the big oak's crown is at a height.
 float fancyTreeShape(int height, int depth) {
     if (static_cast<float>(depth) < static_cast<float>(height) * 0.3f) return -1.0f;
@@ -557,7 +648,7 @@ float fancyTreeShape(int height, int depth) {
 }
 
 // Direction.Plane.HORIZONTAL.getRandomDirection: nextInt(4) over {NORTH, EAST, SOUTH, WEST}.
-int randomDirection(DecorationRandom& random) { return random.nextInt(4); }
+int randomHorizontal(DecorationRandom& random) { return random.nextInt(4); }
 
 // FancyTrunkPlacer.getLogAxis: the axis a step runs along, from the limb's start to the block just written.
 LogAxis limbAxis(int sx, int sz, int px, int pz) {
@@ -739,6 +830,99 @@ void runDecorators(Context& context, const nlohmann::json& decorators, TreeDecor
                 if (context.random.nextFloat() < probability && context.registry.isAir(context.world.get(pos[0], pos[1], pos[2] + 1))) {
                     hanging(pos[0], pos[1], pos[2] + 1, "north");
                 }
+            }
+        } else if (type == "minecraft:attached_to_leaves") {
+            // AttachedToLeavesDecorator (the mangrove's propagules): the leaves shuffled, each trying one neighbour and
+            // keeping other propagules out of a box round its own.
+            const auto directions = decorator.find("directions");
+            const auto provider = decorator.find("block_provider");
+            if (directions == decorator.end() || !directions->is_array() || directions->empty() || provider == decorator.end()) continue;
+            const float probability = decorator.value("probability", 0.0f);
+            const int radiusXZ = intOf(decorator, "exclusion_radius_xz", 0);
+            const int radiusY = intOf(decorator, "exclusion_radius_y", 0);
+            const int required = intOf(decorator, "required_empty_blocks", 1);
+            std::set<std::array<int, 3>> excluded;
+            std::vector<std::array<int, 3>> shuffled = lists.leaves;
+            for (std::size_t i = shuffled.size(); i > 1; --i) {
+                std::swap(shuffled[i - 1], shuffled[static_cast<std::size_t>(context.random.nextInt(static_cast<std::int32_t>(i)))]);
+            }
+            for (const auto& leaf : shuffled) {
+                const auto pick = static_cast<std::size_t>(context.random.nextInt(static_cast<std::int32_t>(directions->size())));
+                const std::string name = (*directions)[pick].get<std::string>();
+                const int dx = name == "east" ? 1 : (name == "west" ? -1 : 0);
+                const int dy = name == "up" ? 1 : (name == "down" ? -1 : 0);
+                const int dz = name == "south" ? 1 : (name == "north" ? -1 : 0);
+                const std::array<int, 3> at = {leaf[0] + dx, leaf[1] + dy, leaf[2] + dz};
+                if (excluded.count(at) != 0 || !(context.random.nextFloat() < probability)) continue;
+                bool empty = true;
+                for (int step = 1; empty && step <= required; ++step) {
+                    empty = context.registry.isAir(context.world.get(leaf[0] + dx * step, leaf[1] + dy * step, leaf[2] + dz * step));
+                }
+                if (!empty) continue;
+                for (int ox = -radiusXZ; ox <= radiusXZ; ++ox) {
+                    for (int oy = -radiusY; oy <= radiusY; ++oy) {
+                        for (int oz = -radiusXZ; oz <= radiusXZ; ++oz) excluded.insert({at[0] + ox, at[1] + oy, at[2] + oz});
+                    }
+                }
+                const Block state = stateOf(*provider, context.registry, context.random);
+                if (state == Block::Air) continue;
+                context.world.set(at[0], at[1], at[2], state);
+                lists.decorated.push_back(at);
+            }
+        } else if (type == "minecraft:pale_moss") {
+            // PaleMossDecorator: a moss patch on the ground under the tree now and then, and moss hanging under its
+            // logs and leaves, each strand growing on a coin toss.
+            if (lists.logs.empty()) continue;
+            std::vector<std::array<int, 3>> shuffled = lists.logs;
+            for (std::size_t i = shuffled.size(); i > 1; --i) {
+                std::swap(shuffled[i - 1], shuffled[static_cast<std::size_t>(context.random.nextInt(static_cast<std::int32_t>(i)))]);
+            }
+            std::array<int, 3> lowest = shuffled.front();
+            for (const auto& log : shuffled) {
+                if (log[1] < lowest[1]) lowest = log;
+            }
+            if (context.random.nextFloat() < decorator.value("ground_probability", 0.0f)) {
+                (void)placeInline(context, nlohmann::json("minecraft:pale_moss_patch"), lowest[0], lowest[1] + 1, lowest[2]);
+            }
+            const auto hang = [&](const std::vector<std::array<int, 3>>& from, float probability) {
+                for (const auto& pos : from) {
+                    if (!(context.random.nextFloat() < probability)) continue;
+                    int y = pos[1] - 1;
+                    if (!context.registry.isAir(context.world.get(pos[0], y, pos[2]))) continue;
+                    while (context.registry.isAir(context.world.get(pos[0], y - 1, pos[2])) && !(context.random.nextFloat() < 0.5f)) {
+                        if (const auto moss = context.registry.parse("pale_hanging_moss[tip=false]")) context.world.set(pos[0], y, pos[2], *moss);
+                        lists.decorated.push_back({pos[0], y, pos[2]});
+                        --y;
+                    }
+                    if (const auto tip = context.registry.parse("pale_hanging_moss[tip=true]")) context.world.set(pos[0], y, pos[2], *tip);
+                    lists.decorated.push_back({pos[0], y, pos[2]});
+                }
+            };
+            hang(lists.logs, decorator.value("trunk_probability", 0.0f));
+            hang(lists.leaves, decorator.value("leaves_probability", 0.0f));
+        } else if (type == "minecraft:creaking_heart") {
+            // CreakingHeartDecorator: the first log, in a shuffled order, with a log on all six sides of it.
+            if (lists.logs.empty() || !(context.random.nextFloat() < decorator.value("probability", 0.0f))) continue;
+            std::vector<std::array<int, 3>> shuffled = lists.logs;
+            for (std::size_t i = shuffled.size(); i > 1; --i) {
+                std::swap(shuffled[i - 1], shuffled[static_cast<std::size_t>(context.random.nextInt(static_cast<std::int32_t>(i)))]);
+            }
+            for (const auto& log : shuffled) {
+                bool buried = true;
+                static constexpr int kSides[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+                for (const auto& d : kSides) {
+                    const Block block = context.world.get(log[0] + d[0], log[1] + d[1], log[2] + d[2]);
+                    if (!context.tags.contains("minecraft:logs", context.registry.state(block).block)) {
+                        buried = false;
+                        break;
+                    }
+                }
+                if (!buried) continue;
+                if (const auto heart = context.registry.parse("creaking_heart[creaking_heart_state=dormant,natural=true]")) {
+                    context.world.set(log[0], log[1], log[2], *heart);
+                    lists.decorated.push_back(log);
+                }
+                break;
             }
         } else if (type == "minecraft:attached_to_logs") {
             // AttachedToLogsDecorator: the logs in a shuffled order, and for each one a drawn direction (the data's list,
@@ -1036,7 +1220,14 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
     int radius = providerAt(foliagePlacer, "radius", 0).sample(context.random);
     if (foliageType == "minecraft:pine_foliage_placer") radius += context.random.nextInt(std::max(1, trunkHeight + 1));
 
-    const int minY = y, maxY = y + height + 1;
+    // RootPlacer.getTrunkOrigin: a rooted tree's trunk starts above the position, on roots.
+    const auto rootPlacer = config.find("root_placer");
+    const int rootY = y;
+    if (rootPlacer != config.end()) {
+        y += providerAt(*rootPlacer, "trunk_offset_y", 1).sample(context.random);
+        if (const auto through = trunkPlacer.find("can_grow_through"); through != trunkPlacer.end()) tree.growThrough = &*through;
+    }
+    const int minY = std::min(rootY, y), maxY = std::max(rootY, y) + height + 1;
     if (minY < kMinY + 1 || maxY > kMaxY + 1) return false;
     const int free = tree.maxFreeHeight(height, x, y, z);
     if (trace && !context.nearOnly) {
@@ -1044,6 +1235,8 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
                      height, free, foliageHeight, radius);
     }
     if (free < height && (tree.minClipped < 0 || free < tree.minClipped)) return false;
+
+    if (rootPlacer != config.end() && !placeMangroveRoots(tree, *rootPlacer, x, rootY, z, y)) return false;
 
     std::vector<Attachment> attachments;
     // ---- TrunkPlacer.placeTrunk ----
@@ -1093,7 +1286,7 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
     } else if (trunkType == "minecraft:bending_trunk_placer") {
         // BendingTrunkPlacer: a trunk that bends over in its last blocks, with a crown on every log above
         // min_height_for_leaves and one more on each block of the bend.
-        const int dir = randomDirection(context.random);  // (drawn before the soil, and before the bend start)
+        const int dir = randomHorizontal(context.random);  // (drawn before the soil, and before the bend start)
         const int bendStart = free - 1;
         int cx = x, cz = z;
         placeBelowTrunk(context, config, x, y - 1, z, tree.logs);
@@ -1128,7 +1321,7 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
         const int trunkTop = threeBranches ? free : (twoOrMore ? std::max(firstBase, secondBase) + 1 : firstBase + 1);
         for (int i = 0; i < trunkTop; ++i) tree.placeLog(x, y + i, z);
         if (threeBranches) attachments.push_back({x, y + trunkTop, z, 0, 0, false});
-        const int dir = randomDirection(context.random);
+        const int dir = randomHorizontal(context.random);
         const LogAxis axis = kHorizontal[dir][0] != 0 ? LogAxis::X : LogAxis::Z;  // the branch direction's own axis
         const auto branch = [&](int branchDir, int startOffset, bool cutShort) {
             // CherryTrunkPlacer.generateBranch
@@ -1171,7 +1364,7 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
             const int logY = y + i;
             if (tree.placeLog(x, logY, z)) {
                 if (i < free - 1 && context.random.nextFloat() < branchChance) {
-                    const int dir = randomDirection(context.random);
+                    const int dir = randomHorizontal(context.random);
                     const int reach = providerAt(trunkPlacer, "extra_branch_length", 0).sample(context.random);
                     const int start = std::max(0, reach - providerAt(trunkPlacer, "extra_branch_length", 0).sample(context.random) - 1);
                     int steps = providerAt(trunkPlacer, "extra_branch_steps", 1).sample(context.random);
@@ -1202,7 +1395,7 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
         placeBelowTrunk(context, config, x + 1, y - 1, z, tree.logs);
         placeBelowTrunk(context, config, x, y - 1, z + 1, tree.logs);
         placeBelowTrunk(context, config, x + 1, y - 1, z + 1, tree.logs);
-        const int dir = randomDirection(context.random);
+        const int dir = randomHorizontal(context.random);
         const int lean = free - context.random.nextInt(4);
         int steps = 2 - context.random.nextInt(3);
         int cx = x, cz = z;
@@ -1265,7 +1458,7 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
         // second fork only happens when the second direction it draws differs from the first; a repeat returns the
         // trunk as it stands (that is the game's own early return, not a re-roll).
         placeBelowTrunk(context, config, x, y - 1, z, tree.logs);
-        const int dir = randomDirection(context.random);
+        const int dir = randomHorizontal(context.random);
         const int lean = free - context.random.nextInt(4) - 1;
         int steps = 3 - context.random.nextInt(3);
         int cx = x, cz = z;
@@ -1279,7 +1472,7 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
             if (tree.placeLog(cx, y + k, cz)) lastLog = y + k + 1;
         }
         if (lastLog >= 0) attachments.push_back({cx, lastLog, cz, 1, 0, false});
-        const int dir2 = randomDirection(context.random);
+        const int dir2 = randomHorizontal(context.random);
         // A second fork that draws the same direction is no fork at all: the game returns its list as it stands (the
         // draws of the trunk happen either way, which is why this is not a re-roll).
         int forkLean = 0, forkSteps = 0;

@@ -448,6 +448,27 @@ Block stateFromJson(const nlohmann::json& entry, const BlockRegistry& registry, 
             const auto fallback = entry.find("fallback");
             return fallback == entry.end() ? Block::Air : stateFromJson(*fallback, registry, random);
         }
+        if (type == "minecraft:random_block") {
+            // RandomBlockProvider: HolderSet.getRandomElement, one nextInt over the tag in the order its file lists it
+            // (nested tags expanded in place). The coral tags are the only ones the data draws from.
+            static const char* const kCorals[] = {"tube_coral", "brain_coral", "bubble_coral", "fire_coral", "horn_coral",
+                                                  "tube_coral_fan", "brain_coral_fan", "bubble_coral_fan", "fire_coral_fan", "horn_coral_fan"};
+            static const char* const kWallCorals[] = {"tube_coral_wall_fan", "brain_coral_wall_fan", "bubble_coral_wall_fan",
+                                                      "fire_coral_wall_fan", "horn_coral_wall_fan"};
+            const std::string tag = entry.value("blocks", std::string());
+            const char* name = nullptr;
+            if (tag == "#minecraft:corals") name = kCorals[random.nextInt(10)];
+            if (tag == "#minecraft:wall_corals") name = kWallCorals[random.nextInt(5)];
+            return name == nullptr ? Block::Air : registry.parse(name).value_or(Block::Air);
+        }
+        if (type == "minecraft:rotated") {
+            // RotatedBlockProvider: the inner provider's state turned to face the given direction.
+            const auto source = entry.find("state");
+            Block state = source == entry.end() ? Block::Air : stateFromJson(*source, registry, random);
+            const std::string facing = entry.value("direction", std::string());
+            if (state != Block::Air && !facing.empty() && !registry.get(state, "facing").empty()) state = registry.with(state, "facing", facing);
+            return state;
+        }
         // A plain state: {"id": ..., "properties": {...}} (26.x) or {"Name": ..., "Properties": {...}}.
         std::string name = entry.value("id", std::string());
         if (name.empty()) name = entry.value("Name", std::string());
@@ -648,6 +669,13 @@ void readOffset(const Json& j, const HeightBounds&, Modifier& out) {
     if (const auto z = j.find("z"); z != j.end()) out.offZ = parseIntProvider(*z);
 }
 
+void readCuboid(const Json& j, const HeightBounds&, Modifier& out) {
+    if (const auto xz = j.find("xz_size"); xz != j.end()) out.offX = parseIntProvider(*xz);
+    if (const auto y = j.find("y_size"); y != j.end()) out.offY = parseIntProvider(*y);
+    out.includeEdges = j.value("include_edges", true);
+    out.includeInterior = j.value("include_interior", true);
+}
+
 void readFilter(const Json& j, const HeightBounds& bounds, Modifier& out) {
     if (const auto p = j.find("predicate"); p != j.end()) out.predicate = parsePredicate(*p, bounds);
 }
@@ -691,6 +719,7 @@ const Registry<Modifier>& modifierRegistry() {
         {"minecraft:heightmap", {Kind::Heightmap, readHeightmap}},
         {"minecraft:height_range", {Kind::HeightRange, readHeight}},
         {"minecraft:offset", {Kind::Offset, readOffset}},
+        {"minecraft:cuboid", {Kind::Cuboid, readCuboid}},
         {"minecraft:block_predicate_filter", {Kind::BlockPredicate, readFilter}},
         {"minecraft:biome", {Kind::Biome}},
         {"minecraft:surface_water_depth_filter", {Kind::SurfaceWaterDepth, readWaterDepth}},
@@ -1372,6 +1401,23 @@ void emit(Context& context, const Modifier& modifier, Pos pos, std::vector<Pos>&
         case Modifier::Kind::Offset:
             out.push_back({pos.x + modifier.offX.sample(context.random), pos.y + modifier.offY.sample(context.random), pos.z + modifier.offZ.sample(context.random)});
             break;
+        case Modifier::Kind::Cuboid: {
+            // CuboidPlacement.modify: a height, then x and z drawn apart from the same provider; both ends included.
+            const int height = modifier.offY.sample(context.random);
+            const int width = modifier.offX.sample(context.random);
+            const int depth = modifier.offX.sample(context.random);
+            for (int x = 0; x <= width; ++x) {
+                for (int y = 0; y <= height; ++y) {
+                    for (int z = 0; z <= depth; ++z) {
+                        const bool ex = x == 0 || x == width, ey = y == 0 || y == height, ez = z == 0 || z == depth;
+                        if (!modifier.includeEdges && ((ex && ey) || (ez && ey) || (ex && ez))) continue;
+                        if (!modifier.includeInterior && !ex && !ey && !ez) continue;
+                        out.push_back({pos.x + x, pos.y + y, pos.z + z});
+                    }
+                }
+            }
+            break;
+        }
         case Modifier::Kind::BlockPredicate: {
             const bool passes = testPredicate(modifier.predicate, context, pos.x, pos.y, pos.z);
             const bool tracePredicate = g_probes.trace;
@@ -1627,7 +1673,7 @@ namespace {
 
 bool configuredTypeSupported(const std::string& type) {
     static const std::set<std::string> kDone = {
-        "minecraft:tree", "minecraft:random_selector", "minecraft:weighted_random_selector", "minecraft:simple_random_selector",
+        "minecraft:tree", "minecraft:coral_tree", "minecraft:coral_claw", "minecraft:random_selector", "minecraft:weighted_random_selector", "minecraft:simple_random_selector",
         "minecraft:random_boolean_selector", "minecraft:sequence", "minecraft:simple_block", "minecraft:block_column", "minecraft:block_pile",
         "minecraft:block_blob", "minecraft:disk", "minecraft:freeze_top_layer", "minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom",
         "minecraft:bamboo", "minecraft:spring_feature", "minecraft:root_system", "minecraft:no_op", "minecraft:ore", "minecraft:scattered_ore",

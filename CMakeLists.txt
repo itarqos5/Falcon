@@ -604,6 +604,7 @@ add_library(falcon_core
     src/world/feature_lake.cpp
     src/world/feature_iceberg.cpp
     src/world/feature_sculk.cpp
+    src/world/feature_coral.cpp
     src/world/feature_extra.cpp
     src/world/feature_structure.cpp
     src/world/structures.cpp

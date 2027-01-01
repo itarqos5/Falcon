@@ -61,6 +61,8 @@ bool placeConfiguredType(Context& context, std::string_view type, const nlohmann
     if (type == "minecraft:template") return placeTemplateFeature(context, doc, x, y, z);
     if (type == "minecraft:fallen_tree") return placeFallenTree(context, doc, x, y, z);
     if (type == "minecraft:void_start_platform") return placeVoidStartPlatform(context, x, y, z);
+    if (type == "minecraft:coral_tree") return placeCoralTree(context, doc, x, y, z);
+    if (type == "minecraft:coral_claw") return placeCoralClaw(context, doc, x, y, z);
     if (type == "minecraft:random_selector") {
         // RandomSelectorFeature: every entry rolls its own nextFloat and is taken when that roll is under its chance
         // (bytecode: nextFloat, fcmpg, ifge on to the next entry -- not one roll against running totals). The number

@@ -75,6 +75,8 @@ bool placeFreezeTopLayer(Context& context, int chunkX, int chunkZ);
 bool placeRootSystem(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeBamboo(Context& context, int x, int y, int z);
 // feature_ores.cpp
+bool placeCoralTree(Context& context, const nlohmann::json& config, int x, int y, int z);  // feature_coral.cpp
+bool placeCoralClaw(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeOre(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeScatteredOre(Context& context, const nlohmann::json& config, int x, int y, int z);
 // feature_caves.cpp

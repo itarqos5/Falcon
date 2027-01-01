@@ -137,9 +137,10 @@ struct Modifier {
     enum class Kind : std::uint8_t {
         Count, RarityFilter, InSquare, Heightmap, HeightRange, Offset, BlockPredicate, Biome, SurfaceWaterDepth, SurfaceRelative,
         NoiseThresholdCount, NoiseBasedCount, CountOnEveryLayer, EnvironmentScan, RandomChance, RandomlySelected, FixedPlacement,
-        Unsupported
+        Cuboid, Unsupported
     };
     Kind kind = Kind::Unsupported;
+    bool includeEdges = true, includeInterior = true;  // cuboid: its size is offX (x and z) and offY
     IntProvider count, offX, offY, offZ;
     HeightProvider height;
     int heightmap = 0;                 // Heightmap playground: 0 WORLD_SURFACE, 1 OCEAN_FLOOR, 2 MOTION_BLOCKING, 3 .._NO_LEAVES
