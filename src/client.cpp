@@ -1492,7 +1492,7 @@ int Client::run() {
         // The mouse belongs to the game while a world is open and no menu is: it steers. Losing the keyboard focus
         // opens the pause menu, so a game running next to this one is never fought over.
         const bool steering = session != nullptr && dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr;
-        if (steering && !window.background() && !window.focused()) screens.back()->keyPressed(256, 0);
+        if (steering && !window.background() && !window.focused() && gameOptions.pauseOnLostFocus) screens.back()->keyPressed(256, 0);
 
         // Screen changes requested by buttons / Escape; a new top screen is laid out first.
         const bool screenChanged = navigator.apply(screens) || appliedEarly;

@@ -6,6 +6,7 @@
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/game/advancements.hpp"
 #include "falcon/game/chat.hpp"
+#include "falcon/game/debug_entries.hpp"
 #include "falcon/game/command_tree.hpp"
 #include "falcon/game/effect_rules.hpp"
 #include "falcon/game/survival_rules.hpp"
@@ -374,6 +375,11 @@ public:
         switcherRequested_ = false;
         return asked;
     }
+    // F3 held, F3 + F6, and what F3 + F6 edits.
+    [[nodiscard]] bool debugHeld() const { return debugHeld_; }
+    void debugChordUsed() { debugCombo_ = true; }
+    [[nodiscard]] bool consumeDebugOptionsRequest() { return std::exchange(debugOptionsRequested_, false); }
+    [[nodiscard]] DebugEntries& debugEntries() { return debugEntries_; }
     [[nodiscard]] bool advancedTooltips() const { return advancedTooltips_; }
     // The recipe book of the crafting screens: whether it is open, its filter, and what has been unlocked.
     [[nodiscard]] RecipeBookState& recipeBookState() { return recipeBookState_; }
@@ -911,9 +917,16 @@ private:
     void drawSurvivalBars(GuiGraphics& graphics, int guiWidth, int guiHeight);
     // Hud.extractEffects: the effect icons in the top right corner (one column for the beneficial ones, one 26 lower for the rest).
     void drawEffectIcons(GuiGraphics& graphics, int guiWidth);
-    // The debug screen's two columns: the left one is the game (position, world, drawing), the right one the PC and what is looked at.
-    void drawDebugScreen(GuiGraphics& graphics, int guiWidth);
-    [[nodiscard]] std::vector<std::string> debugLinesRight() const;
+    // The debug screen (game_session_f3.cpp): the entries' two columns, and the charts over the bottom of the screen.
+    void drawDebugScreen(GuiGraphics& graphics, int guiWidth, int guiHeight);
+    void debugColumns(std::vector<std::string>& left, std::vector<std::string>& right);
+    void drawDebugCharts(GuiGraphics& graphics, int guiWidth, int guiHeight);
+    void tickDebug(double seconds);
+    void stopProfiling();
+    bool debugTool(int key);
+    [[nodiscard]] bool debugEntryShown(const char* id) const;
+    bool toggleDebugEntry(const char* id);
+    [[nodiscard]] const Mob* lookedAtMob() const;
     void refreshSystemLines();
     void collectDrop(Block broken, int x, int y, int z, const ItemStack& tool, bool correctTool);
     void dropUnsupported(Block gone, int x, int y, int z);  // (a block that lost what held it)
@@ -1475,7 +1488,6 @@ private:
     // What a bound key or mouse button starts when it goes down (everything the game's KeyboardHandler.handleKeybinds does but the debug chords).
     void actionPress(const KeyId& id, int mods);
     [[nodiscard]] Camera camera() const;
-    [[nodiscard]] std::vector<std::string> debugLines() const;
 
     struct Benchmark {
         bool running = false;
@@ -1731,6 +1743,16 @@ private:
     double loadElapsed_ = 0.0;       // seconds spent on the loading screen
     double minLoadSeconds_ = 0.0;    // test hook: hold the loading screen at least this long
     bool showDebug_ = false;
+    DebugEntries debugEntries_;
+    std::array<float, 240> frameSamples_{}, tickSamples_{};  // milliseconds, a frame each (the charts)
+    std::size_t sampleAt_ = 0;
+    bool profilerChart_ = false, fpsChart_ = false, networkChart_ = false, lightmapView_ = false;  // F3 + 1..4
+    double serverTickMs_ = 0.0;
+    bool profiling_ = false;  // F3 + L
+    double profilingLeft_ = 0.0;
+    std::vector<std::array<float, 4>> profile_;
+    double crashHeld_ = -1.0;  // seconds F3 + C has been down
+    bool debugOptionsRequested_ = false;
     bool debugHeld_ = false;            // F3 is down
     bool debugCombo_ = false;           // a chord (F3 + something) was used while it was down: letting go must not toggle the screen
     bool switcherRequested_ = false;

@@ -112,6 +112,7 @@ void GameOptions::save(OptionsFile& f) const {
     f.set("limitPlantDistance", limitPlantDistance);
     f.set("plantDistance", plantDistance);
     f.set("improvedTransparency", improvedTransparency);
+    f.set("pauseOnLostFocus", pauseOnLostFocus);
     f.set("textureFiltering", static_cast<int>(textureFiltering));
     f.set("maxAnisotropyBit", maxAnisotropyBit);
     f.set("weatherRadius", weatherRadius);
@@ -254,6 +255,7 @@ void GameOptions::load(const OptionsFile& f) {
     limitPlantDistance = f.getBool("limitPlantDistance", limitPlantDistance);
     plantDistance = std::clamp(f.getInt("plantDistance", plantDistance), 2, 32);
     improvedTransparency = f.getBool("improvedTransparency", improvedTransparency);
+    pauseOnLostFocus = f.getBool("pauseOnLostFocus", pauseOnLostFocus);
     textureFiltering = readEnum(f, "textureFiltering", textureFiltering, 3);
     maxAnisotropyBit = std::clamp(f.getInt("maxAnisotropyBit", maxAnisotropyBit), 1, 3);
     weatherRadius = std::clamp(f.getInt("weatherRadius", weatherRadius), 3, 10);

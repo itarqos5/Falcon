@@ -138,6 +138,7 @@ struct GameOptions {
     bool limitPlantDistance = false;      // "Limit Plant Distance" (Falcon's own; no preset sets it)
     int plantDistance = 8;                // "Plant Distance" in chunks, never more than the render distance counts
     bool improvedTransparency = false;
+    bool pauseOnLostFocus = true;  // F3 + P
     TextureFiltering textureFiltering = TextureFiltering::None;
     int maxAnisotropyBit = 2;             // 2^n x, n = 1..3
     int weatherRadius = 10;

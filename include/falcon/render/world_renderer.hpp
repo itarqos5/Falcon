@@ -303,6 +303,8 @@ public:
     [[nodiscard]] SpriteRenderer& sprites() { return sprites_; }
     // The light map texture the sprite pass wants (sky light across, block light down), for a caller that begins that pass itself.
     [[nodiscard]] gl::GLuint lightmapTexture() const { return lightmapTex_; }
+    [[nodiscard]] const std::array<std::array<float, 3>, 256>& lightmapTexels() const { return lightmapTexels_; }  // (F3 + 4, F3 + S)
+    [[nodiscard]] bool multiDraw() const { return useMultiDraw_; }
     // The view and projection of the last frame drawn (the world is drawn relative to the camera): for drawing other things in it.
     [[nodiscard]] const Matrix4f& viewProjection() const { return lastViewProj_; }
     // The far plane the last frame was drawn with (a shader pack's depth reconstruction needs it).

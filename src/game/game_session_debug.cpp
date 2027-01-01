@@ -178,12 +178,12 @@ bool GameSession::debugChord(int key) {
     debugCombo_ = false;
     if (keyIs("key.debug.showHitboxes", key)) {
         debugCombo_ = true;
-        showHitboxes_ = !showHitboxes_;
+        showHitboxes_ = toggleDebugEntry("entity_hitboxes");
         debugMessage(lang.get(showHitboxes_ ? "debug.show_hitboxes.on" : "debug.show_hitboxes.off"));
     }
     if (keyIs("key.debug.showChunkBorders", key)) {
         debugCombo_ = true;
-        showChunkBorders_ = !showChunkBorders_;
+        showChunkBorders_ = toggleDebugEntry("chunk_borders");
         debugMessage(lang.get(showChunkBorders_ ? "debug.chunk_boundaries.on" : "debug.chunk_boundaries.off"));
     }
     if (keyIs("key.debug.clearChat", key)) {
@@ -202,12 +202,14 @@ bool GameSession::debugChord(int key) {
         const char* dimension = kDimensions[std::clamp(dimension_, 0, 2)];
         setClipboardText(format("/execute in %s run tp @s %.2f %.2f %.2f %.2f %.2f", dimension, player_.x, player_.y, player_.z, static_cast<double>(player_.yaw), static_cast<double>(player_.pitch)));
         debugMessage(lang.get("debug.copy_location.message"));
+        if (keyIs("key.debug.crash", key)) crashHeld_ = 0.0;
     }
     if (key == GLFW_KEY_Q) {  // F3 + Q: the list
         debugCombo_ = true;
         debugMessage(lang.get("debug.help.message"));
-        for (const char* help : {"debug.reload_chunks.help", "debug.show_hitboxes.help", "debug.chunk_boundaries.help", "debug.clear_chat.help", "debug.copy_location.help", "debug.advanced_tooltips.help",
-                                 "debug.creative_spectator.help", "debug.gamemodes.help", "debug.help.help"}) {
+        for (const char* help : {"debug.reload_chunks.help", "debug.show_hitboxes.help", "debug.copy_location.help", "debug.clear_chat.help", "debug.chunk_boundaries.help",
+                                 "debug.advanced_tooltips.help", "debug.inspect.help", "debug.profiling.help", "debug.creative_spectator.help", "debug.pause_focus.help", "debug.help.help",
+                                 "debug.dump_dynamic_textures.help", "debug.reload_resourcepacks.help", "debug.version.help", "debug.pause.help", "debug.gamemodes.help", "debug.options.help"}) {
             addChatMessage(lang.get(help));
         }
     }

@@ -785,6 +785,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     player_.canFly = info.gameType == 1 || info.gameType == 3;  // creative and spectator
     player_.spectator = info.gameType == 3;
     player_.flying = player_.spectator;
+    debugEntries_.load(services.gameDir / "debug-profile.json");
     // The world's own save: what the player changed comes back as the chunks are made, and the player stands where they left off.
     savePath_ = services.gameDir / "saves" / info.folder / "falcon_save.dat";
     chat_.useHistoryFile(services.gameDir / "command_history.txt");
@@ -1473,7 +1474,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     const double frameSeconds = dt;  // what the game ticks are made from (the catch-up limit is in ticks, not seconds)
     dt = std::min(dt, 0.25);
     systemMemoryAge_ += dt;
-    if (showDebug_ && systemMemoryAge_ >= 1.0) {  // the PC's memory for the debug screen: once a second is plenty
+    if ((showDebug_ || debugEntries_.anyAlwaysOn()) && systemMemoryAge_ >= 1.0) {  // the PC's memory for the debug screen: once a second is plenty
         systemMemory_ = systemMemory();
         systemMemoryAge_ = 0.0;
     }
@@ -1522,7 +1523,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     renderer_.setEffectLight(hasEffect("night_vision") ? 1.0f : 0.0f, effectLightScale());
     // (FALCON_GPU_LOG: measure the world pass even without the debug screen, so a test can read the GPU time per frame)
     static const bool gpuLog = std::getenv("FALCON_GPU_LOG") != nullptr;
-    renderer_.setGpuTiming(showDebug_ || benchmark_.running || gpuLog);
+    renderer_.setGpuTiming(showDebug_ || debugEntries_.anyAlwaysOn() || benchmark_.running || gpuLog);
     renderer_.setSmoothLighting(services_.options.ambientOcclusion);
     renderer_.setCutoutLeaves(services_.options.cutoutLeaves);
     // (at the render distance there is nothing to limit: the chunks just past it, the corners of the view, keep their plants)
@@ -1726,7 +1727,13 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         interact(dt, active);
     }
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
-    if (active || keepTicking) tickPlayer(frameSeconds, active);  // (a pinned camera, for screenshots, freezes the player, not the world)
+    if (active || keepTicking) {  // (a pinned camera, for screenshots, freezes the player, not the world)
+        const auto started = std::chrono::steady_clock::now();
+        tickPlayer(frameSeconds, active);
+        const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        serverTickMs_ += (spent - serverTickMs_) * 0.1;
+    }
+    tickDebug(frameSeconds);
     if (active || keepTicking) tickHud(frameSeconds);
     tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does
@@ -1744,7 +1751,8 @@ bool GameSession::keyIs(const char* action, const KeyId& key) const {
 
 void GameSession::onKey(int key, int mods) {
     modKeyEvent(KeyId::keyboard(key), true);
-    actionPress(KeyId::keyboard(key), mods);
+    // (a chord with F3 is not also the key's own action: F3 + 1 does not choose a slot)
+    if (!debugHeld_) actionPress(KeyId::keyboard(key), mods);
     // The debug key (F3): the debug screen is shown or hidden when it is let go, unless a chord (F3 + H, F3 + F4 ...) was used while it was
     // down (KeyboardHandler: handledDebugKey).
     if (keyIs("key.debug.overlay", key) || keyIs("key.debug.modifier", key)) {
@@ -1769,6 +1777,10 @@ void GameSession::onKey(int key, int mods) {
             }
         }
         if (debugChord(key)) return;
+        if (debugTool(key)) {
+            debugCombo_ = true;
+            return;
+        }
         // F3 + N: spectator mode, and back to the mode before it.
         if (keyIs("key.debug.spectate", key)) {
             debugCombo_ = true;
@@ -1856,7 +1868,9 @@ void GameSession::drawPlayerPreview(GuiGraphics& g, int x0, int y0, int x1, int 
 
 void GameSession::onKeyReleased(int key) {
     modKeyEvent(KeyId::keyboard(key), false);
+    if (keyIs("key.debug.crash", key)) crashHeld_ = -1.0;
     if ((keyIs("key.debug.overlay", key) || keyIs("key.debug.modifier", key)) && debugHeld_) {
+        crashHeld_ = -1.0;
         debugHeld_ = false;
         if (!debugCombo_) showDebug_ = !showDebug_;
         debugCombo_ = false;

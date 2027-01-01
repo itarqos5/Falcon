@@ -622,138 +622,6 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     renderer_.endFrame();
 }
 
-std::vector<std::string> GameSession::debugLines() const {
-    const RenderStats s = renderer_.stats();
-    const auto eye = player_.eye();
-    std::vector<std::string> lines;
-    lines.push_back(format("Falcon " FALCON_VERSION_STRING " (Minecraft 26.4) - %s", info_.name.c_str()));
-    lines.push_back(format("%.0f fps (%.1f ms)  cpu %.1f  gpu %.1f", fps_, frameMillis_, cpuMillis_, renderer_.gpuMillis()));
-    lines.push_back("");
-    const int bx = static_cast<int>(std::floor(player_.x));
-    const int by = static_cast<int>(std::floor(player_.y));
-    const int bz = static_cast<int>(std::floor(player_.z));
-    const bool reducedInfo = services_.options.reducedDebugInfo || gameRuleOn("reduced_debug_info");
-    if (reducedInfo) {  // "Reduced Debug Info": no position, direction or biome, only where in its chunk the player is
-        lines.push_back(format("Chunk-relative: %d %d %d", bx & 15, by & 15, bz & 15));
-    } else {
-        lines.push_back(format("XYZ: %.3f / %.3f / %.3f", player_.x, player_.y, player_.z));
-        lines.push_back(format("Block: %d %d %d   Chunk: %d %d in %d %d", bx, by, bz, bx & 15, bz & 15, chunkOf(bx), chunkOf(bz)));
-        lines.push_back(format("Facing: %s (%.1f / %.1f)", facing(player_.yaw), static_cast<double>(player_.yaw), static_cast<double>(player_.pitch)));
-    }
-    if (activeGenerator() && !reducedInfo) {
-        const std::string_view biome = activeGenerator()->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
-        lines.push_back("Biome: " + std::string(biome));
-    }
-    lines.push_back(format("%s%s%s%s%s%s", player_.flying ? "flying " : "", player_.onGround ? "on ground " : "", player_.inWater ? "in water " : "",
-                           player_.isSwimming() ? "swimming " : "", player_.sprinting ? "sprinting " : "", player_.sneaking ? "sneaking" : ""));
-    lines.push_back(format("Speed: %.2f blocks/s   fall distance: %.1f", std::hypot(player_.x - player_.xo, player_.z - player_.zo) * 20.0, player_.fallDistance));
-    lines.push_back("");
-    lines.push_back(format("Render distance: %d  chunks: %d", renderDistance(), s.chunksLoaded));
-    lines.push_back(format("Sections drawn: %d / %d", s.sectionsDrawn, s.sectionsLoaded));
-    lines.push_back(format("Quads: %zu / %zu", s.quadsDrawn, s.quadsTotal));
-    lines.push_back(format("Jobs waiting: %d  uploads: %d", s.jobsWaiting, s.uploadsThisFrame));
-    lines.push_back(format("Water: %zu waiting (tick %lld)", fluids_.pending(), fluids_.gameTime()));
-    if (mobSim_) lines.push_back(format("Mobs: %zu (%d hostile), shots: %zu", mobSim_->mobs().size(), mobSim_->count(MobKind::Hostile), mobSim_->projectiles().size()));
-    lines.push_back(format("Time: %lld (day %lld), moon phase %d", dayTime_ % daycycle::kTicksPerDay, dayTime_ / daycycle::kTicksPerDay, daycycle::moonPhase(dayTime_)));
-    lines.push_back(format("RAM: %.0f MB  block data %.1f MB", megabytes(processWorkingSetBytes()), megabytes(s.levelBytes)));
-    lines.push_back(format("GPU: meshes %.1f MB, textures %.2f MB", megabytes(s.meshBytes), megabytes(s.textureBytes)));
-    if (services_.options.lodOverlay && services_.options.lodsEnabled && renderer_.lodStats().tilesLoaded + renderer_.lodStats().tilesBuilding > 0) {
-        const LodStats lod = renderer_.lodStats();
-        const double realPercent = lod.totalColumnsDrawn > 0 ? 100.0 * static_cast<double>(lod.realColumnsDrawn) / static_cast<double>(lod.totalColumnsDrawn) : 0.0;
-        lines.push_back(format("LODs: %d tiles drawn of %d (%d building), %d levels, %.1f MB", lod.tilesDrawn, lod.tilesLoaded, lod.tilesBuilding, lod.levels, lod.megabytes));
-        lines.push_back(format("LOD source: %d real (%d full, %d partial), %d pred, %ld/%ld real columns (%.1f%%), cell %d, %d summaries",
-                               lod.realTilesDrawn, lod.fullRealTilesDrawn, lod.partialRealTilesDrawn, lod.predictedTilesDrawn, lod.realColumnsDrawn, lod.totalColumnsDrawn, realPercent,
-                               lod.detailCellMin, lod.realSummaries));
-    }
-    lines.push_back(format("Chunk cache: %zu chunks, %.1f MB", s.cachedChunks, megabytes(s.cacheBytes)));
-    (void)eye;
-    return lines;
-}
-
-// The graphics lines are read once (the OpenGL strings and the card's own memory never change); the window's size is not one of them.
-void GameSession::refreshSystemLines() {
-    if (systemMemory_.total == 0) systemMemory_ = systemMemory();
-    if (!gpuLines_.empty()) return;
-    const auto glString = [](gl::GLenum name) {
-        const char* text = reinterpret_cast<const char*>(gl::GetString(name));
-        return std::string(text != nullptr ? text : "");
-    };
-    gpuVendor_ = glString(gl::VENDOR);
-    const std::string renderer = glString(gl::RENDERER), version = glString(gl::VERSION);
-    gpuLines_.push_back(renderer);
-    if (const auto adapter = findGpuAdapter(renderer); adapter && adapter->dedicatedBytes > 0) gpuLines_.push_back("Video memory: " + formatByteSize(adapter->dedicatedBytes));
-    gpuLines_.push_back(version.rfind("Vulkan", 0) == 0 ? version : "OpenGL " + version);
-}
-
-// The right-hand side (vanilla's too): the program, the PC, the screen and the card, and the block looked at.
-std::vector<std::string> GameSession::debugLinesRight() const {
-    std::vector<std::string> lines;
-    const SystemInfo& pc = systemInfo();
-#if defined(__GNUC__)
-    lines.push_back(format("C++20 (GCC %d.%d.%d), %d bit", __GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__, static_cast<int>(sizeof(void*) * 8)));
-#elif defined(_MSC_VER)
-    lines.push_back(format("C++20 (MSVC %d.%02d), %d bit", _MSC_VER / 100, _MSC_VER % 100, static_cast<int>(sizeof(void*) * 8)));
-#else
-    lines.push_back(format("C++20, %d bit", static_cast<int>(sizeof(void*) * 8)));
-#endif
-    if (systemMemory_.total > 0) {
-        lines.push_back("System RAM: " + formatByteSize(systemMemory_.total) + " (" + formatByteSize(systemMemory_.available) + " free)");
-    }
-    lines.push_back("");
-    if (!pc.cpu.empty()) lines.push_back(format("CPU: %dx %s", pc.logicalProcessors, pc.cpu.c_str()));
-    lines.push_back("OS: " + pc.os);
-    lines.push_back("");
-    lines.push_back(format("Display: %dx%d (%s)", framebufferWidth_, framebufferHeight_, gpuVendor_.c_str()));
-    lines.insert(lines.end(), gpuLines_.begin(), gpuLines_.end());
-    if (target_ && !services_.options.reducedDebugInfo && !gameRuleOn("reduced_debug_info")) {
-        const Block b = renderer_.level().block(target_->x, target_->y, target_->z);
-        lines.push_back("");
-        lines.push_back(format("Targeted Block: %d, %d, %d", target_->x, target_->y, target_->z));
-        const std::string state = registry_->describe(b);  // "oak_log[axis=y]": the name, then one line a property
-        const std::size_t open = state.find('[');
-        lines.push_back("minecraft:" + state.substr(0, open));
-        for (std::size_t at = open == std::string::npos ? state.size() : open + 1; at < state.size();) {
-            std::size_t end = state.find_first_of(",]", at);
-            if (end == std::string::npos) end = state.size();
-            std::string property = state.substr(at, end - at);
-            if (const std::size_t eq = property.find('='); eq != std::string::npos) property.replace(eq, 1, ": ");
-            lines.push_back(property);
-            at = end + 1;
-        }
-    }
-    return lines;
-}
-
-// Draws the two columns, each line on its translucent strip. A right-hand line that would run into the left-hand one of its row is cut with
-// "..." so the two columns never write over each other.
-void GameSession::drawDebugScreen(GuiGraphics& g, int guiWidth) {
-    refreshSystemLines();
-    const std::vector<std::string> left = debugLines();
-    std::vector<int> leftWidth(left.size(), 0);
-    float y = 2.0f;
-    for (std::size_t i = 0; i < left.size(); ++i, y += 10.0f) {
-        if (left[i].empty()) continue;
-        leftWidth[i] = g.textWidth(left[i]);
-        g.fill(1, static_cast<int>(y) - 1, 2 + leftWidth[i] + 1, static_cast<int>(y) + 9, 0x90505050u);
-        g.text(left[i], 2.0f, y, 0xFFE0E0E0u);
-    }
-    const std::vector<std::string> right = debugLinesRight();
-    y = 2.0f;
-    for (std::size_t i = 0; i < right.size(); ++i, y += 10.0f) {
-        std::string line = right[i];
-        if (line.empty()) continue;
-        const int room = guiWidth - 4 - (i < leftWidth.size() && leftWidth[i] > 0 ? leftWidth[i] + 6 : 0);
-        if (g.textWidth(line) > room) {
-            while (line.size() > 1 && g.textWidth(line + "...") > room) line.pop_back();
-            line += "...";
-        }
-        const int w = g.textWidth(line);
-        const int x = guiWidth - 2 - w;
-        g.fill(x - 1, static_cast<int>(y) - 1, x + w + 1, static_cast<int>(y) + 9, 0x90505050u);
-        g.text(line, static_cast<float>(x), y, 0xFFE0E0E0u);
-    }
-}
-
 void GameSession::renderLoading(GuiGraphics& g, int guiWidth, int guiHeight, float deltaTicks) {
     // A world opened on this PC is usually ready in a fraction of a second: the terrain streaming in is the feedback (it is drawn
     // behind this already), so the screen only comes up when the wait would be noticed, or when the game asked for it (a server, a
@@ -881,7 +749,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     drawPlayerList(g, guiWidth);
     drawTitles(g, guiWidth, guiHeight);
 
-    if (showDebug_) drawDebugScreen(g, guiWidth);
+    drawDebugScreen(g, guiWidth, guiHeight);
 
     // The chat: faded on the HUD, full and scrollable when its screen is open (F1 hides it unless it is open).
     if (!hudHidden_ || chatFocused) chat_.render(g, guiWidth, guiHeight, services_.options, chatFocused);

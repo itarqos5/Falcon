@@ -5,6 +5,7 @@
 #include "falcon/game/dialog_screen.hpp"
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/gamemode_switcher_screen.hpp"
+#include "falcon/game/debug_screens.hpp"
 #include "falcon/game/inventory_screen.hpp"
 #include "falcon/game/mod_screen.hpp"
 #include "falcon/game/options_screen.hpp"
@@ -35,6 +36,20 @@ void InGameScreen::render(GuiGraphics& graphics, int, int, const FrameTime& time
 
 bool InGameScreen::keyPressed(int key, int mods) {
     constexpr int kEscape = 256;
+    // F3 is down: every key is a chord (F3 + L is not the advancements, F3 + T not the chat).
+    if (services_.session != nullptr && services_.session->debugHeld()) {
+        if (key == kEscape) {  // F3 + Esc: paused, with no menu
+            services_.session->debugChordUsed();
+            navigator_.push(std::make_unique<DebugPauseScreen>(navigator_));
+            return true;
+        }
+        services_.session->onKey(key, mods);
+        if (services_.session->consumeGameModeSwitcherRequest()) navigator_.push(std::make_unique<GameModeSwitcherScreen>(navigator_, services_));
+        if (services_.session->consumeDebugOptionsRequest()) {
+            navigator_.push(std::make_unique<DebugOptionsScreen>(navigator_, services_, services_.session->debugEntries()));
+        }
+        return true;
+    }
     if (key == kEscape) {
         navigator_.push(std::make_unique<PauseScreen>(navigator_, services_));
         return true;
