@@ -252,8 +252,21 @@ struct ModBridge {
     [[nodiscard]] bool hasWorld() const { return worldOpen && worldOpen(); }
 };
 
+// What is being asked of the mods before the game does it, and what they answered.
+struct ModAsk {
+    int x = 0, y = 0, z = 0;
+    int id = 0;                               // a mob's
+    float amount = 0.0f;                      // health points (2 is a heart): the handler may change it
+    std::string block, item, entity, detail;  // names as the game gives them
+    std::string text;                         // a chat line: the handler may change it
+    bool cancelled = false;
+    bool drops = true;                        // a broken block leaves what it leaves
+};
+
 class ModHost {
 public:
+    // One of the events from kEventBlockBreaking on, put to every mod that listens, in the order they run. True when it may go ahead.
+    bool ask(int event, ModAsk& asked);
     // `folders`: where the .wasm files are, in the order they are taken (the game's own <game dir>/mods, then Falcon's %LOCALAPPDATA%\Falcon\mods; a mod id found in
     // both is taken from the first). `configDir`: where a mod's settings and its on/off flag are kept (<configDir>/<modid>.json).
     ModHost(std::vector<std::filesystem::path> folders, std::filesystem::path configDir);

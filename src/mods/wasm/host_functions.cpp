@@ -1836,6 +1836,51 @@ FALCON_HOST(host_entity_incoming_damage) {
     return nullptr;
 }
 
+// ---- answering the events that ask first (kEventBlockBreaking and on). Outside one of them there is nothing to answer: kErrUnavailable. ----
+FALCON_HOST(host_event_cancel) {
+    FALCON_BEGIN();
+    ModAsk* const asked = mod->asked();
+    if (asked != nullptr) asked->cancelled = args.i32() != 0;
+    *ret = static_cast<std::uint32_t>(asked != nullptr ? kOk : kErrUnavailable);
+    return nullptr;
+}
+
+FALCON_HOST(host_event_is_cancelled) {
+    FALCON_BEGIN();
+    *ret = static_cast<std::uint32_t>(mod->asked() != nullptr && mod->asked()->cancelled ? 1 : 0);
+    return nullptr;
+}
+
+FALCON_HOST(host_event_set_amount) {
+    FALCON_BEGIN();
+    ModAsk* const asked = mod->asked();
+    const float amount = args.f32();
+    if (asked != nullptr && amount >= 0.0f) asked->amount = std::min(amount, 100000.0f);
+    *ret = static_cast<std::uint32_t>(asked == nullptr ? kErrUnavailable : amount >= 0.0f ? kOk : kErrInvalid);
+    return nullptr;
+}
+
+FALCON_HOST(host_event_set_drops) {
+    FALCON_BEGIN();
+    ModAsk* const asked = mod->asked();
+    if (asked != nullptr) asked->drops = args.i32() != 0;
+    *ret = static_cast<std::uint32_t>(asked != nullptr ? kOk : kErrUnavailable);
+    return nullptr;
+}
+
+FALCON_HOST(host_event_set_text) {
+    FALCON_BEGIN();
+    const std::uint32_t ptr = static_cast<std::uint32_t>(args.i32());
+    const std::uint32_t length = static_cast<std::uint32_t>(args.i32());
+    ModAsk* const asked = mod->asked();
+    std::string text;
+    Status status = asked == nullptr ? kErrUnavailable : kOk;
+    if (status == kOk && (length > 256 || !mod->readMemory(memory, memSize, ptr, length, text))) status = kErrRange;
+    if (status == kOk) asked->text = std::move(text);
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
 // ---- emitters (the `particles` permission) ---------------------------------------------------------------------------------------------
 
 // The spec in the mod's memory (api.hpp's EmitterRecord), with the particle's name as the call's own string.
@@ -2471,6 +2516,11 @@ const std::vector<HostFunction>& hostFunctions() {
         {"config_get_flag", "i(ii)", host_config_get_flag},
         {"config_get_text", "i(iiii)", host_config_get_text},
         // what the event being delivered carries
+        {"event_cancel", "i(i)", host_event_cancel},
+        {"event_is_cancelled", "i()", host_event_is_cancelled},
+        {"event_set_amount", "i(f)", host_event_set_amount},
+        {"event_set_drops", "i(i)", host_event_set_drops},
+        {"event_set_text", "i(ii)", host_event_set_text},
         {"event_number", "i(i)", host_event_number},
         {"event_string", "i(iii)", host_event_string},
     };

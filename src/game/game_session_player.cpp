@@ -397,6 +397,17 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_) tickHoppers();
         if (ready_) tickConduits();
         tickRespawnAnchor();
+        if (ready_ && !remote_ && mobSim_) {
+            for (const MobDeath& death : mobSim_->takeDeaths()) {
+                wasm::ModAsk asked;
+                asked.id = death.id;
+                asked.entity = death.species;
+                asked.x = static_cast<int>(std::floor(death.x));
+                asked.y = static_cast<int>(std::floor(death.y));
+                asked.z = static_cast<int>(std::floor(death.z));
+                (void)askMods(wasm::kEventMobDeath, asked);
+            }
+        }
         if (ready_ && !remote_) tickSpawners();
         if (ready_ && !remote_) tickCreakingHearts();
         if (ready_ && !remote_) tickEndGateways();
@@ -812,6 +823,14 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
     // Creative and spectator players cannot be hurt, except that the void and /kill take a creative one (the damage types that bypass invulnerability).
     const bool creativeVoid = kind == DamageKind::OutOfWorld && info_.gameType == 1 && !remote_;
     if ((!survivalBars() && !creativeVoid) || dead_ || amount <= 0.0f) return false;
+    {  // Falcon's own mods may stop the blow or change it, before armour and the rest have their say
+        wasm::ModAsk asked;
+        asked.amount = amount;
+        asked.detail = cause != nullptr ? cause : "";
+        if (!askMods(wasm::kEventPlayerHurting, asked)) return false;
+        amount = asked.amount;
+        if (amount <= 0.0f) return false;
+    }
     // LivingEntity.hurtServer: a damage type with the is_fire tag does nothing to a body with Fire Resistance (a fireball's hit too, not only
     // the burning and the lava).
     if (kind == DamageKind::Fire && hasEffect("fire_resistance")) return false;

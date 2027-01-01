@@ -699,6 +699,15 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.wantsHeld = [this](const Mob& cube, Item held) {
                 return cube.baby() ? held != Item::Air && itemRegistry().item(held).name == "slime_ball" : cube.carried == Block::Air && sulfurArchetypeOf(held) >= 0;
             };
+            mobHost.hurting = [this](int id, const char* species, float& amount) {
+                wasm::ModAsk asked;
+                asked.id = id;
+                asked.entity = species;
+                asked.amount = amount;
+                const bool goes = askMods(wasm::kEventMobHurting, asked);
+                amount = asked.amount;
+                return goes;
+            };
             mobHost.swallow = [this](Mob& cube) {  // (SulfurCube: a grown, empty one takes the block it reaches)
                 if (cube.pickupTimer > 0) {
                     --cube.pickupTimer;
@@ -2073,16 +2082,23 @@ void GameSession::chatInput(const std::string& text) {
     if (text.empty()) return;
     chat_.remember(text);
     if (text[0] == '/' && runModCommand(text.substr(1))) return;  // (a mod's client command)
-    if (wasm::ModHost* wasmHost = wasmMods(); wasmHost != nullptr && text[0] != '/') wasmHost->chatSent(text);  // (kEventChatSent, before it goes out)
+    std::string sent = text;
+    if (wasm::ModHost* wasmHost = wasmMods(); wasmHost != nullptr && text[0] != '/') {
+        wasm::ModAsk asked;
+        asked.text = text;
+        if (!wasmHost->ask(wasm::kEventChatSending, asked) || asked.text.empty() || asked.text[0] == '/') return;
+        sent = asked.text;  // (a server too: it is only the words that are sent)
+        wasmHost->chatSent(sent);
+    }
     if (remote_) {  // on a server it is the server that answers
         if (text[0] == '/') remote_->sendCommand(text.substr(1));
-        else remote_->sendChat(text);
+        else remote_->sendChat(sent);
         return;
     }
     if (text[0] == '/') {
         runCommand(text.substr(1));
     } else {
-        addChatMessage("<" + teamedName(services_.playerName) + "> " + text);
+        addChatMessage("<" + teamedName(services_.playerName) + "> " + sent);
     }
 }
 

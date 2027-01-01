@@ -1124,6 +1124,11 @@ void Mobs::push(int id, float strength, double towardX, double towardZ) {
 bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
+    if (host_.hurting) {
+        const bool goes = host_.hurting(id, m->species->id, amount);
+        m = find(id);  // (the answer may have added mobs, which moves them)
+        if (!goes || m == nullptr || amount <= 0.0f) return false;
+    }
     if (std::string_view(m->species->id) == "cushion") {  // Cushion.dropItem: gone at once, its item left behind
         m->health = 0.0f;
         m->deathTime = 100;
@@ -1187,6 +1192,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->hurtTime = 10;
     }
     m->health -= applied;
+    if (m->health <= 0.0f) deaths_.push_back({m->id, m->species->id, m->x, m->y, m->z});
     const std::string_view kind = m->species->id;
     if (byPlayer && !m->tamed && kind != "creeper" && kind != "end_crystal") ownerFoe_ = m->id;
     // Guardian.hurtServer: its spines answer a blow struck by hand (knockback is what tells one from an arrow or the world's own harm).

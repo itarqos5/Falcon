@@ -1583,6 +1583,25 @@ void testModHost() {
     // Something that is not a .wasm at all is left alone.
     writeFile(mods / "notes.txt", Bytes{0x68, 0x69});
 
+    {  // version 3: a mod that cancels whatever it is asked, and one that was not allowed to hear the question
+        const fs::path askers = root / "askers";
+        Bytes body;
+        pushI32(body, 1);
+        call(body, 0);  // falcon.event_cancel(1)
+        drop(body);
+        pushI32(body, 0);
+        body.push_back(0x0B);  // end
+        const std::vector<Import> imports{{"falcon", "event_cancel", {kI32}}};
+        writeFile(askers / "asker.wasm", buildModule(R"({"id":"asker","api_version":3,"permissions":["events"]})", body, imports));
+        writeFile(askers / "deaf.wasm", buildModule(R"({"id":"deaf","api_version":3,"permissions":[]})", body, imports));
+        ModHost asking({askers}, root / "config");
+        asking.scan();
+        ModAsk asked;
+        CHECK(!asking.ask(kEventBlockBreaking, asked) && asked.cancelled);
+        ModAsk chat;
+        CHECK(asking.ask(kEventChatSending, chat));  // (neither asked for `chat`)
+    }
+
     ModHost host({mods}, root / "config");
     host.scan();
     CHECK(host.mods().size() == 5);  // (the .txt is not a mod)

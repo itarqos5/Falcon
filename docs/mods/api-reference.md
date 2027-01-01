@@ -367,3 +367,7 @@ While a mod's `falcon_on_event` runs, the details of that event can be read:
 | `event_string` | `i(iii)` | 0 the text (a chat line, or a command's arguments), 1 who said it, 2 a block id, 3 an item id, 4 a detail (a dimension's or a screen's name), 5 what a mod calls its own entity; then `ptr`, `cap`. Returns the length written. |
 
 [events.md](events.md) says which of them each event sets.
+
+## Answering the events that ask first (API version 3)
+
+`event_cancel`, `event_is_cancelled`, `event_set_amount`, `event_set_drops` and `event_set_text`: [events.md](events.md#events-that-ask-first-api-version-3).

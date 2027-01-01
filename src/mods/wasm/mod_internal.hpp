@@ -127,6 +127,8 @@ public:
     // ---- the damage of the event being delivered -------------------------------------------------------------------------------------------
     // A mod that wants a blow on its entity to land differently calls entity_incoming_damage from the event: it is kept here, and the client reads it back
     // once the handler has answered (kEventEntityHurt and kEventEntityAttacked only).
+    void setAsk(ModAsk* asked) { ask_ = asked; }  // (the question the event being delivered may answer)
+    [[nodiscard]] ModAsk* asked() const { return ask_; }
     void setIncomingDamage(float amount);
     [[nodiscard]] float incomingDamage() const { return incomingDamage_; }  // (negative: it never said)
 
@@ -213,6 +215,7 @@ private:
     std::map<int, ModEmitterSpec> emitters_;    // its emitters, by id
     std::set<std::string> dataKeys_;             // the keys it has put in the world's store (maxDataKeys)
     int worldWritesThisTick_ = 0, dataWritesThisTick_ = 0, playerWritesThisTick_ = 0, entitySpawnsThisTick_ = 0;
+    ModAsk* ask_ = nullptr;
     float incomingDamage_ = -1.0f;  // (negative: the handler has not said what gets through, so the blow lands as it was)
 
     int event_ = -1;

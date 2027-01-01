@@ -1471,6 +1471,9 @@ private:
     [[nodiscard]] wasm::ModBridge wasmBridge();
     // The mods, unless one is already running: a host call that comes back to the world (a mod placing a block, say) must not deliver an event into it again.
     [[nodiscard]] wasm::ModHost* wasmMods();
+    [[nodiscard]] bool askMods(int event, wasm::ModAsk& asked);  // false: a mod cancelled it. Never asked in a server's world.
+    [[nodiscard]] bool modsAllowUse(const ItemStack& held, const std::array<double, 3>& eye, const std::array<double, 3>& look, double entityReach);
+    bool useCancelled_ = false;  // a mod cancelled this press of the use button: nothing happens until it is let go
     // What a mod may change and ask of the world (world/mod_world.hpp), made the first time it is asked for and then kept: every write of it goes
     // through the systems that own the world, under the caps a mod cannot lift (game_session_mod_world.cpp).
     [[nodiscard]] ModWorld& modWorld();

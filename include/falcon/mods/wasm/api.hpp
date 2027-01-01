@@ -31,7 +31,8 @@ namespace falcon::wasm {
 // cannot tell, and a mod that does is refused when it loads, by a client this old, with "it imports falcon.hud_item, which this client does not have" - the
 // same clear answer a newer api_version gets). Adding a *field* to a record would not be: an older client reads the record's size and silently defaults every
 // field past it, so a record only ever grows inside one version number's calls, never across one.
-inline constexpr int kApiVersion = 2;
+// 3: the events that ask before the game acts (kEventBlockBreaking and the ones after it), which a mod may cancel or change.
+inline constexpr int kApiVersion = 3;
 
 // The only import module a mod may name, and the only export the client calls.
 inline constexpr const char* kHostModule = "falcon";
@@ -104,7 +105,19 @@ enum Event : std::int32_t {
     kEventEntityAttacked = 20, // the player hit it (kFieldAmount): the blow may be changed the same way before it lands
     kEventEntityDeath = 21,    // it died (kFieldSource: what did it, a ModDamageNumber)
     kEventExplosion = 22,      // something exploded (kFieldX/Y/Z, kFieldPower in hundredths of a heart's worth of power: a TNT is 4.00)
-    kEventCount = 23,
+    // Version 3: asked before the game does it (ModAsk, mod_host.hpp). The handler may call event_cancel, and for some event_set_amount,
+    // event_set_text or event_set_drops; each later mod sees what the earlier ones left.
+    kEventBlockBreaking = 23,  // the player is breaking a block (kFieldX/Y/Z, kTextBlock): cancel, or no drops
+    kEventBlockPlacing = 24,   // ... putting one down (kFieldX/Y/Z, kTextBlock): cancel
+    kEventUseBlock = 25,       // right click on a block (kFieldX/Y/Z, kTextBlock, kTextItem in hand): cancel
+    kEventUseItem = 26,        // right click with an item (kTextItem): cancel. A mod's own item does its own thing from here.
+    kEventUseEntity = 27,      // right click on a mob (a0 and kFieldTag its id, kTextEntity, kTextItem): cancel
+    kEventAttackEntity = 28,   // the player hits a mob (a0 its id, kTextEntity, kFieldAmount): cancel or change
+    kEventPlayerHurting = 29,  // the player is about to be hurt (kFieldAmount before armour, kTextDetail the cause): cancel or change
+    kEventMobHurting = 30,     // a mob is about to be hurt (a0 its id, kTextEntity, kFieldAmount): cancel or change
+    kEventChatSending = 31,    // a line about to be sent (kTextText): cancel or change
+    kEventMobDeath = 32,       // a mob died (a0 its id, kTextEntity, kFieldX/Y/Z): nothing to change
+    kEventCount = 33,
 };
 
 // What the numbers of an event are. Which ones are set depends on the event (see Event above).

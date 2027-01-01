@@ -222,8 +222,16 @@ void GameSession::attackMob(int id) {
             victimBox = m.box();
         }
     }
-    const MeleeResult result = blowDamage(true, species);
+    MeleeResult result = blowDamage(true, species);
     if (result.skipped) return;
+    {
+        wasm::ModAsk asked;
+        asked.id = id;
+        asked.entity = species;
+        asked.amount = result.damage;
+        if (!askMods(wasm::kEventAttackEntity, asked)) return;
+        result.damage = asked.amount;
+    }
     const YawDir look = yawDirection(player_.yaw);
     if (result.sprintKnockback) playWorldSound("entity.player.attack.knockback", SoundSource::Players, 1.0f, 1.0f);
     float healthBefore = 0.0f;
@@ -432,6 +440,19 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     // it off. It has to run while the string is still there. (On a server the break is the server's: it disarms the line and this client is told.)
     if (redstone_ && !remote_ && !registry_->isAir(broken)) {
         redstone_->playerWillDestroy(x, y, z, inventory_.selectedItem().type().name == "shears");
+    }
+    // Falcon's own mods may keep the block where it is, or have it leave nothing (kEventBlockBreaking).
+    wasm::ModAsk asked;
+    asked.x = x;
+    asked.y = y;
+    asked.z = z;
+    if (!registry_->isAir(broken)) {
+        asked.block = registry_->type(broken).name;
+        if (!askMods(wasm::kEventBlockBreaking, asked)) {
+            swingArm();
+            return;
+        }
+        survival = survival && asked.drops;
     }
     // (what a pot's sides are, read before the block and what it holds are gone: a shattered one drops them)
     std::string sherds;
@@ -782,6 +803,12 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
     }
+    if (!use) useCancelled_ = false;
+    if (use && freshUse && !modsAllowUse(useStack, eye, look, entityReach)) {  // (Falcon's own mods may take the click for themselves)
+        useCancelled_ = true;
+        swingArm(useOffHand);
+    }
+    if (useCancelled_) return;
     if (remote_ && attackReady()) {  // a player or mob under the crosshair, nearer than what is behind it, is hit (not dug at): the server is told, the arm swings, the attack timer starts over
         const int entity = entityUnderCrosshair(eye, look, std::min(entityReach, target_ ? target_->distance : entityReach));
         if (entity >= 0) {
@@ -1545,6 +1572,14 @@ void GameSession::interact(double dt, bool active) {
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);
             if (registry_->isAir(placed) || !roomAbove || !stands) return false;
+            {
+                wasm::ModAsk asked;
+                asked.x = place[0];
+                asked.y = place[1];
+                asked.z = place[2];
+                asked.block = registry_->type(placed).name;
+                if (!askMods(wasm::kEventBlockPlacing, asked)) return true;  // (the click is taken; nothing goes down and nothing is used up)
+            }
             if (tall) {  // a tall plant or a door is two blocks: the upper half first, so the lower one finds its other half
                 renderer_.setBlock(place[0], place[1] + 1, place[2], support_->upperHalf(placed));
             }

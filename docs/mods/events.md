@@ -90,6 +90,29 @@ no function of the mod's.
 **`kEventExplosion`** - something went off: TNT, a creeper, a bed in the Nether, or a mod's own `world_explode`. The power is the game's own number in hundredths (a
 TNT is 400), and field 3 is how many blocks the bang destroyed. It is delivered by the client when the physics has finished the bang, once per bang.
 
+## Events that ask first (API version 3)
+
+These are delivered **before** the game does the thing, and the handler may answer with a host call. Every mod that listens hears it in load order and sees what the
+earlier ones left (`event_is_cancelled`; `event_cancel(0)` takes a cancel back). They need the `events` permission (`chat` for the chat one) and are not asked in a
+server's world, where the server decides (chat excepted).
+
+| Event | Number | What it carries | What may be done |
+|---|---|---|---|
+| `kEventBlockBreaking` | 23 | x, y, z; block | cancel; `event_set_drops(0)` |
+| `kEventBlockPlacing` | 24 | x, y, z; block | cancel |
+| `kEventUseBlock` | 25 | x, y, z; block; the item in hand | cancel |
+| `kEventUseItem` | 26 | the item | cancel: **how a mod's item gets its own right click** |
+| `kEventUseEntity` | 27 | `a0` the mob's id; its type; the item | cancel |
+| `kEventAttackEntity` | 28 | `a0` id; type; damage | cancel, `event_set_amount` |
+| `kEventPlayerHurting` | 29 | damage before armour; the cause (string 4) | cancel, `event_set_amount` |
+| `kEventMobHurting` | 30 | `a0` id; type; damage | cancel, `event_set_amount` |
+| `kEventChatSending` | 31 | the line | cancel, `event_set_text` |
+| `kEventMobDeath` | 32 | `a0` id; type; x, y, z | nothing: it has happened |
+
+Damage in field 3 is in hundredths; `event_set_amount` takes health points (2.0 is a heart). The answers are `event_cancel(i32) -> i32`,
+`event_is_cancelled() -> i32`, `event_set_amount(f32) -> i32`, `event_set_drops(i32) -> i32` and `event_set_text(ptr, len) -> i32`; outside these events they answer
+`-5` (unavailable). Right click asks once a press, and a cancelled press does nothing until the button is let go.
+
 ## The order of events
 
 At start-up: `kEventInit` (for every mod, in the order the mods were loaded, dependencies first) - then `kEventScreenOpened` for the first screen. With a world open,

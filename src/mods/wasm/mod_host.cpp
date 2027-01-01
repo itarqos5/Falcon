@@ -152,6 +152,7 @@ std::uint32_t permissionForEvent(int event) {
             return kPermCommands;
         case kEventChatReceived:
         case kEventChatSent:
+        case kEventChatSending:
             return kPermChat;
         case kEventModEntityTick:
             return kPermDisplays;  // (a mod without displays has no entity to tick, but the group is what it belongs to)
@@ -1529,6 +1530,29 @@ void ModHost::entityDeath(const std::string& owner, int id, int tag, int killer)
         impl_->fire(*mod, kEventEntityDeath, id, tag);
         return;
     }
+}
+
+bool ModHost::ask(int event, ModAsk& asked) {
+    if (event < kEventBlockBreaking || event >= kEventCount) return true;
+    const auto named = [](const std::string& id) { return id.empty() || id.find(':') != std::string::npos ? id : "minecraft:" + id; };
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || !mod->wants(event)) continue;
+        mod->setEventNumber(kFieldX, asked.x);
+        mod->setEventNumber(kFieldY, asked.y);
+        mod->setEventNumber(kFieldZ, asked.z);
+        mod->setEventNumber(kFieldTag, asked.id);
+        mod->setEventNumber(kFieldAmount, static_cast<std::int32_t>(asked.amount * 100.0f));  // (hundredths, as everywhere else)
+        mod->setEventText(kTextBlock, named(asked.block));
+        mod->setEventText(kTextItem, named(asked.item));
+        mod->setEventText(kTextEntity, named(asked.entity));
+        mod->setEventText(kTextDetail, asked.detail);
+        mod->setEventText(kTextText, asked.text);
+        mod->setAsk(&asked);
+        impl_->fire(*mod, event, asked.id);
+        if (item.mod) item.mod->setAsk(nullptr);
+    }
+    return !asked.cancelled;
 }
 
 void ModHost::exploded(double x, double y, double z, float power, int blocks) {

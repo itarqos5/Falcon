@@ -67,8 +67,8 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
 - **The sender of a chat line is empty**: the packet Falcon reads keeps the display text only.
 - **Numbers are 32 bits.** There is no `i64` in the ABI: a damage arrives in hundredths of a heart, and a mod that needs a 64-bit value carries it as two numbers.
 - **One export**: `falcon_on_event`. A mod cannot expose functions for another mod to call; there is no cross-mod API on this side.
-- **A mod cannot stop an event.** It hears a block being broken, it cannot cancel it or change the drop. It **can** change a blow its own entity takes
-  (`entity_incoming_damage`), which is the one place the ABI lets it answer with a number the client then obeys.
+- **Only some events can be stopped** (the ones that ask first, [events.md](events.md)), only in the player's own worlds, and a drop can be suppressed but not
+  replaced (cancel, set the block and spawn the item instead). A pet's or an arrow's blow on a mob asks; a mob's own fall or burning may too.
 - **Some events are not fired yet**: `kEventItemUsed` is delivered when the player *starts using* the item in hand (a bow, food, a spyglass), not for every right click;
   and there is no event for a block being *used* (a chest opened, a lever flipped) and none for a mob the game owns being hurt or dying (only a mod's own entities have
   those).

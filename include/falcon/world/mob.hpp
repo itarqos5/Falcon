@@ -417,7 +417,16 @@ struct Projectile {
 };
 
 // What the world gives and takes: the session sets it up once.
+// A mob that died, for who wants to hear of it (Mobs::takeDeaths).
+struct MobDeath {
+    int id;
+    const char* species;
+    double x, y, z;
+};
+
 struct MobsHost {
+    // Asked before a mob is hurt: false and it is not. The amount may be changed.
+    std::function<bool(int id, const char* species, float& amount)> hurting;
     std::function<void(const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile)> sound;
     std::function<void(float amount, double fromX, double fromZ, float knockback)> hurtPlayer;
     std::function<void(double x, double y, double z, float power)> explode;
@@ -505,6 +514,7 @@ class Mobs {
 public:
     explicit Mobs(MobsHost host, std::uint64_t seed = 0);
     [[nodiscard]] const MobsHost& host() const { return host_; }
+    [[nodiscard]] std::vector<MobDeath> takeDeaths() { return std::exchange(deaths_, {}); }
 
     // Puts a mob in the world; null for a type that is not in the table.
     Mob* spawn(const std::string& type, double x, double y, double z, bool persistent = false);
@@ -659,6 +669,7 @@ private:
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
     bool playerSurvives_ = true;       // in survival or adventure at the last tick (a creative player's blow drops no cushion)
+    std::vector<MobDeath> deaths_;
     double playerSpeed_ = 0.0;         // how far they walked in the last tick (what shoves a sulfur cube)
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
     int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)

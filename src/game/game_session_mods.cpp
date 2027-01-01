@@ -369,6 +369,31 @@ void GameSession::renderModHud(GuiGraphics& g, int guiWidth, int guiHeight) {
 // The same hooks as the VM's mods, beside them: a tick, the HUD, the keys. The difference is where the code runs - inside an interpreter with no way out of its own
 // memory (docs/mods/sandbox.md) - and that what a mod may touch of the world is exactly what is set in the bridge below.
 
+bool GameSession::askMods(int event, wasm::ModAsk& asked) {
+    wasm::ModHost* host = remote_ ? nullptr : wasmMods();
+    return host == nullptr || host->ask(event, asked);
+}
+
+// The right click, put to the mods before anything answers it: on the mob under the crosshair, else the block, and then the item in the hand.
+bool GameSession::modsAllowUse(const ItemStack& held, const std::array<double, 3>& eye, const std::array<double, 3>& look, double entityReach) {
+    wasm::ModAsk asked;
+    if (!held.isEmpty()) asked.item = held.type().name;
+    const double reach = std::min(entityReach, target_ ? target_->distance : entityReach);
+    const int mobId = mobSim_ ? mobSim_->pick(eye, look, reach, nullptr) : -1;
+    if (const Mob* mob = mobId >= 0 ? mobSim_->find(mobId) : nullptr; mob != nullptr) {
+        asked.id = mobId;
+        asked.entity = mob->species->id;
+        if (!askMods(wasm::kEventUseEntity, asked)) return false;
+    } else if (target_) {
+        asked.x = target_->x;
+        asked.y = target_->y;
+        asked.z = target_->z;
+        asked.block = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
+        if (!askMods(wasm::kEventUseBlock, asked)) return false;
+    }
+    return asked.item.empty() || askMods(wasm::kEventUseItem, asked);
+}
+
 wasm::ModHost* GameSession::wasmMods() {
     std::shared_ptr<wasm::ModHost>& host = services_.wasmMods;
     if (!host || !host->runtimeAvailable() || host->busy()) return nullptr;
