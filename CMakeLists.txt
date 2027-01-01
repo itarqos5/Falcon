@@ -1076,7 +1076,7 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
             VALUE \"FileVersion\", \"${PROJECT_VERSION}\"
             VALUE \"ProductVersion\", \"${PROJECT_VERSION}\"
             VALUE \"CompanyName\", \"Falcon project\"
-            VALUE \"LegalCopyright\", \"Copyright (c) 2026 Literal and Falcon contributors. Falcon License.\"
+            VALUE \"LegalCopyright\", \"Copyright (c) 2026 Literal and the Falcon contributors. GPL-3.0.\"
             VALUE \"Comments\", \"https://github.com/itarqos5/Falcon\"
         }
     }

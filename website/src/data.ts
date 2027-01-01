@@ -4,7 +4,7 @@
 export const VERSION = '1.5.2';
 export const REPO = 'https://github.com/itarqos5/Falcon';
 export const RELEASE = 'https://github.com/itarqos5/Falcon/releases/latest';
-export const LICENSE = 'Source available';
+export const LICENSE = 'GPL-3.0';
 
 // The files of the latest GitHub release, by the names the release workflow gives them.
 export type Download = {
@@ -349,5 +349,5 @@ export const faq = [
   },
   { q: 'Why does the sign-in page say “Minecraft”?', a: 'Falcon uses the Minecraft launcher’s public sign-in identity, as other third-party launchers do, so no registration is needed. Falcon is not an approved application of Mojang’s, and Mojang could change what that identity accepts.' },
   { q: 'Can I use it on a server?', a: 'It joins servers of version 26.3. Some servers kick unknown clients and anti-cheat plugins may object to it; use it at your own risk.' },
-  { q: 'Where is the code?', a: 'On GitHub. It is source available: using the code needs permission.' },
+  { q: 'Where is the code?', a: 'On GitHub. It is open source under the GPL 3.0, and anything built on its code has to keep the attribution.' },
 ];

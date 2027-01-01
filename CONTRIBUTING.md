@@ -97,8 +97,8 @@ distribute anybody else's work.
 
 ## Licence
 
-Pull requests are welcome, and forking to prepare one needs no permission. Falcon is source available under
-the [Falcon License](LICENSE). By opening a pull request you agree that Literal may distribute your contribution under it,
+Pull requests are welcome, and forking to prepare one needs no permission. Falcon is under the
+[GNU GPL 3.0](LICENSE) with the attribution term in [NOTICE](NOTICE). By opening a pull request you agree that Literal may distribute your contribution under it,
 and may license it to others or under a later version of it. You keep your copyright. If you are contributing
 on behalf of an employer, or the change includes something you did not write, say so in the pull
 request before it is merged.

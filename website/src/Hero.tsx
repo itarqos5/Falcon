@@ -36,7 +36,7 @@ export function Hero() {
           <span aria-hidden="true">/</span>
           <a href={REPO} target="_blank" rel="noreferrer" className="meta-link">
             <GitHub />
-            Source available
+            Open source (GPL-3.0)
           </a>
         </p>
 
