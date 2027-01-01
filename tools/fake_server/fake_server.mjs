@@ -88,13 +88,17 @@ const frame = (id, body) => { const inner = Buffer.concat([new W().varint(id).bu
 // The light of a chunk: an open sky at `sky` and none from blocks. A layer below the world and one above it are in the masks too.
 function lightData(sky) {
   const w = new W();
-  const allLayers = (1n << 26n) - 1n;
-  w.varint(1).i64(allLayers);   // the sky layers that follow
-  w.varint(0);                  // no block light to send
-  w.varint(0);                  // no empty sky layers
-  w.varint(1).i64(allLayers);   // every block layer is dark
-  const v = (sky & 15) * 17;    // (both nibbles of a byte)
-  for (let i = 0; i < 26; i++) w.raw(Buffer.alloc(2048, v));
+  // ByteBufCodecs.BIT_SET: a count of bytes, then BitSet.toByteArray. 26 layers fill three bytes and two bits.
+  const allLayers = [0xff, 0xff, 0xff, 0x03];
+  const mask = (bytes) => w.varint(bytes.length).raw(bytes);
+  mask(allLayers);  // the sky layers that follow
+  mask([]);         // no block light to send
+  mask([]);         // no empty sky layers
+  mask(allLayers);  // every block layer is dark
+  const v = (sky & 15) * 17;  // (both nibbles of a byte)
+  w.varint(26);
+  for (let i = 0; i < 26; i++) w.varint(2048).raw(Buffer.alloc(2048, v));
+  w.varint(0);
   return w.buf();
 }
 function lightUpdatePacket(cx, cz, sky) {
@@ -111,7 +115,9 @@ function chunkPacket(cx, cz, block = process.env.FALCON_MP_FLOOR || 'grass_block
     data.u8(0).varint(biome);               // biomes: a single value
   }
   const body = new W().i32(cx).i32(cz).varint(0).varint(data.b.length).raw(data.b);
-  body.varint(0);  // no block entities
+  // One chest under the floor, as a server writes it (ClientboundLevelChunkPacketData.BlockEntityInfo): where in the chunk, the type, then the tag itself.
+  body.varint(1).u8(0x11).i16(-62).varint(1);
+  body.u8(10).u8(8).i16(2).raw(Buffer.from('id')).i16(15).raw(Buffer.from('minecraft:chest')).u8(0);
   // (a dim sky shows whether the client took this light or worked out its own)
   body.raw(lightData(Number(process.env.FALCON_MP_LIGHT || 15)));
   return frame(46, body.buf());

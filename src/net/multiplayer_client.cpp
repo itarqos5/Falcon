@@ -105,9 +105,9 @@ bool readBlockEntities(Reader& r, int cx, int cz, std::vector<ChunkBlockEntity>&
         const int xz = r.u8();
         const int y = r.i16();
         r.varint();  // the type of the block entity
-        if (!r.boolean()) continue;
+        // ByteBufCodecs.OPTIONAL_COMPOUND_TAG: the tag itself, or a lone TAG_End for none (no yes/no byte in front).
         NbtTag data = readNetworkNbt(r);
-        if (r.ok) out.push_back({cx * 16 + (xz >> 4), y, cz * 16 + (xz & 15), std::move(data)});
+        if (r.ok && data.type == NbtTag::Type::Compound) out.push_back({cx * 16 + (xz >> 4), y, cz * 16 + (xz & 15), std::move(data)});
     }
     return r.ok;
 }
