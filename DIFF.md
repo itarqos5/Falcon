@@ -8,9 +8,6 @@ What the code does have is not proven to match the game: much of it has never be
 - The **Superflat** and **Single Biome** editors have no item icons. Superflat worlds get no structures or decoration, and keep plains sky and grass colours.
 - **Saved Hotbars** creative tab lists nothing.
 - No **Realms** and no **LAN** world discovery.
-- No **quick actions** (G) or **social interactions** (P) screens; the keys are listed in Controls only.
-- No **Tab** keyboard focus navigation.
-- The accessibility guide link and the Xbox settings button do nothing.
 - F3 is partial: no allocation rate, network rates read 0, the profiler chart has three slices, the ping chart is empty, dump textures writes only the lightmap, and local difficulty, sound and targeted-tag entries are missing.
 - Worlds saved by Minecraft are read in part: no entities, player position only in the Overworld, no LZ4-compressed or oversized (`.mcc`) chunks.
 
