@@ -407,6 +407,7 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
         for (const std::string& s : suggestions_.list) widest = std::max(widest, g.textWidth(s));
         const int x = std::clamp(listX, 0, std::max(0, width_ - widest - 1));
         const int bottom = height_ - 15, top = bottom - count * kRowHeight;
+        listLeft_ = x - 1, listTop_ = top, listRight_ = x + widest + 1, listBottom_ = bottom;
         g.fill(x - 1, top, x + widest + 1, bottom, kListBackground);
         for (int i = 0; i < count; ++i) {
             const int index = firstShown_ + i;
@@ -431,6 +432,15 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
 // A click in the log: the piece of text under the mouse says what to do with it (ContainerEventHandler / Style.clickEvent).
 bool ChatScreen::mouseClicked(double x, double y, int button) {
     if (button != 0 || services_.session == nullptr) return Screen::mouseClicked(x, y, button);
+    // SuggestionsList.mouseClicked: a click on a word of the list takes it.
+    if (!suggestions_.list.empty() && !hidden_ && x >= listLeft_ && x < listRight_ && y >= listTop_ && y < listBottom_) {
+        const int index = firstShown_ + static_cast<int>(y - listTop_) / kRowHeight;
+        if (index >= 0 && index < static_cast<int>(suggestions_.list.size())) {
+            selected_ = index;
+            applySuggestion();
+        }
+        return true;
+    }
     const Font& guiFont = font_ != nullptr ? *font_ : font();
     const TextMeasure measure = [&guiFont](std::string_view text, bool bold) { return guiFont.width(text, bold); };
     const ChatClick click = services_.session->chat().clickAt(static_cast<int>(x), static_cast<int>(y), height_, services_.options, measure);
