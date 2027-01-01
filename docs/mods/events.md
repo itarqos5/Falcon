@@ -113,6 +113,21 @@ Damage in field 3 is in hundredths; `event_set_amount` takes health points (2.0 
 `event_is_cancelled() -> i32`, `event_set_amount(f32) -> i32`, `event_set_drops(i32) -> i32` and `event_set_text(ptr, len) -> i32`; outside these events they answer
 `-5` (unavailable). Right click asks once a press, and a cancelled press does nothing until the button is let go.
 
+## A screen of the mod's own
+
+With the `screens` permission: `screen_open(title ptr, len)`, then `screen_button(id, x, y, width, height, label ptr, len)` and `screen_slot(slot, x, y)` (one of the
+player's inventory slots, which the player can then pick from and put into; it needs `player` too), in GUI units (`hud_size`). `screen_close()` takes it away, and
+Escape always does. One mod's screen is up at a time (`-5` while it is another's).
+
+| Event | Number | |
+|---|---|---|
+| `kEventScreenButton` | 34 | `a0` the button's id |
+| `kEventScreenClick` | 35 | a click elsewhere: `a0` the mouse button, fields 0/1 where |
+| `kEventScreenDraw` | 36 | each frame: fields 0/1 the mouse; draw with the `hud_` calls |
+| `kEventScreenClosed` | 37 | it went away |
+
+A screen says "Mod: <id>" in its corner. There is no text box: a mod cannot ask the player to type something into it.
+
 ## Talking to another mod
 
 `mod_call(id ptr, id len, message ptr, message len, reply ptr, reply cap)` delivers `kEventModMessage` (33) to the mod with that id, at once: string 0 is the

@@ -850,6 +850,8 @@ add_library(falcon_core
     src/game/game_session_displays.cpp
     src/game/game_session_signs.cpp
     src/game/game_session_mod_entities.cpp
+    src/game/game_session_mod_screens.cpp
+    src/game/wasm_mod_screen.cpp
     src/game/fps_test.cpp
     src/game/game_session_debug.cpp
     src/game/game_session_mods.cpp

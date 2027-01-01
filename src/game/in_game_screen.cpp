@@ -12,6 +12,7 @@
 #include "falcon/game/options_screen.hpp"
 #include "falcon/game/progress_screens.hpp"
 #include "falcon/game/sign_edit_screen.hpp"
+#include "falcon/game/wasm_mod_screen.hpp"
 #include "falcon/jvm/mod_runtime.hpp"
 
 namespace falcon {
@@ -29,6 +30,7 @@ void InGameScreen::render(GuiGraphics& graphics, int, int, const FrameTime& time
     if (services_.session->consumeSignEditRequest()) navigator_.push(std::make_unique<SignEditScreen>(navigator_, services_));
     if (services_.session->consumeCommandEditRequest()) navigator_.push(std::make_unique<CommandEditScreen>(navigator_, services_));
     services_.session->renderHud(graphics, width_, height_);
+    if (services_.session->takeWasmScreen()) navigator_.push(std::make_unique<WasmModScreen>(navigator_, services_));
     if (auto dialog = services_.session->takeDialog()) {
         const std::uint32_t generation = services_.session->dialogGeneration();
         navigator_.push(std::make_unique<DialogScreen>(navigator_, services_, std::move(dialog), generation));

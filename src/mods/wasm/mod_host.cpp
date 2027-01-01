@@ -156,6 +156,11 @@ std::uint32_t permissionForEvent(int event) {
             return kPermChat;
         case kEventModMessage:
             return kPermMods;
+        case kEventScreenButton:
+        case kEventScreenClick:
+        case kEventScreenDraw:
+        case kEventScreenClosed:
+            return kPermScreens;
         case kEventModEntityTick:
             return kPermDisplays;  // (a mod without displays has no entity to tick, but the group is what it belongs to)
         case kEventEntityTick:
@@ -1579,6 +1584,33 @@ bool ModHost::ask(int event, ModAsk& asked) {
         if (item.mod) item.mod->setAsk(nullptr);
     }
     return !asked.cancelled;
+}
+
+void ModHost::screenEvent(const std::string& owner, int event, int a0, int x, int y) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(event)) continue;
+        mod->setEventNumber(kFieldX, x);
+        mod->setEventNumber(kFieldY, y);
+        impl_->fire(*mod, event, a0);
+        return;
+    }
+}
+
+std::vector<HudCommand> ModHost::screenDraw(const std::string& owner, int mouseX, int mouseY) {
+    for (Impl::Found& item : impl_->found) {
+        Mod* mod = item.mod.get();
+        if (mod == nullptr || mod->entry().manifest.id != owner || !mod->wants(kEventScreenDraw)) continue;
+        mod->clearHud();  // (the HUD of this frame is drawn already: this list is the screen's)
+        mod->setEventNumber(kFieldX, mouseX);
+        mod->setEventNumber(kFieldY, mouseY);
+        impl_->fire(*mod, kEventScreenDraw);
+        if (!item.mod) return {};
+        std::vector<HudCommand> drawn = mod->hud();
+        mod->clearHud();
+        return drawn;
+    }
+    return {};
 }
 
 void ModHost::exploded(double x, double y, double z, float power, int blocks) {

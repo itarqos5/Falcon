@@ -1934,6 +1934,85 @@ FALCON_HOST(host_item_data_get) {
     return nullptr;
 }
 
+// ---- a screen of the mod's own (the `screens` permission) ---------------------------------------------------------------------------
+// The session's spec when this mod may touch it: free, or already its own.
+ModScreenSpec* screenOf(Mod* mod, std::int32_t& status, bool opening) {
+    status = mod->requirePermission(kPermScreens);
+    if (status != kOk) return nullptr;
+    const ModBridge* bridge = mod->bridge();
+    ModScreenSpec* spec = bridge != nullptr && bridge->screen && bridge->hasWorld() ? bridge->screen() : nullptr;
+    if (spec == nullptr) status = kErrUnavailable;
+    else if (spec->owner != mod->entry().manifest.id && !(opening && spec->owner.empty())) status = kErrUnavailable;
+    return status == kOk ? spec : nullptr;
+}
+
+FALCON_HOST(host_screen_open) {
+    FALCON_BEGIN();
+    const std::uint32_t ptr = static_cast<std::uint32_t>(args.i32()), length = static_cast<std::uint32_t>(args.i32());
+    std::int32_t status = kOk;
+    ModScreenSpec* spec = screenOf(mod, status, true);
+    std::string title;
+    if (spec != nullptr && (length > 128 || !mod->readMemory(memory, memSize, ptr, length, title))) status = kErrRange;
+    if (spec != nullptr && status == kOk) {
+        spec->owner = mod->entry().manifest.id;
+        spec->title = std::move(title);
+        spec->buttons.clear();
+        spec->slots.clear();
+        ++spec->revision;
+    }
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
+FALCON_HOST(host_screen_button) {
+    FALCON_BEGIN();
+    ModScreenButton button;
+    button.id = args.i32();
+    button.x = std::clamp(args.i32(), -4096, 4096);
+    button.y = std::clamp(args.i32(), -4096, 4096);
+    button.width = std::clamp(args.i32(), 20, 400);
+    button.height = std::clamp(args.i32(), 12, 40);
+    const std::uint32_t ptr = static_cast<std::uint32_t>(args.i32()), length = static_cast<std::uint32_t>(args.i32());
+    std::int32_t status = kOk;
+    ModScreenSpec* spec = screenOf(mod, status, false);
+    if (spec != nullptr && (length > 128 || !mod->readMemory(memory, memSize, ptr, length, button.label))) status = kErrRange;
+    if (spec != nullptr && status == kOk && spec->buttons.size() >= 64) status = kErrFull;
+    if (spec != nullptr && status == kOk) {
+        spec->buttons.push_back(std::move(button));
+        ++spec->revision;
+    }
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
+FALCON_HOST(host_screen_slot) {
+    FALCON_BEGIN();
+    ModScreenSlot slot;
+    slot.slot = args.i32();
+    slot.x = std::clamp(args.i32(), -4096, 4096);
+    slot.y = std::clamp(args.i32(), -4096, 4096);
+    std::int32_t status = kOk;
+    ModScreenSpec* spec = screenOf(mod, status, false);
+    // A slot moves items about, so it needs the player too.
+    if (spec != nullptr) status = mod->requirePermission(kPermPlayer);
+    if (spec != nullptr && status == kOk && (slot.slot < 0 || slot.slot > 40)) status = kErrInvalid;
+    if (spec != nullptr && status == kOk && spec->slots.size() >= 64) status = kErrFull;
+    if (spec != nullptr && status == kOk) {
+        spec->slots.push_back(slot);
+        ++spec->revision;
+    }
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
+FALCON_HOST(host_screen_close) {
+    FALCON_BEGIN();
+    std::int32_t status = kOk;
+    if (ModScreenSpec* spec = screenOf(mod, status, false)) spec->owner.clear();  // (the screen leaves on its next frame)
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
 // ---- emitters (the `particles` permission) ---------------------------------------------------------------------------------------------
 
 // The spec in the mod's memory (api.hpp's EmitterRecord), with the particle's name as the call's own string.
@@ -2569,6 +2648,10 @@ const std::vector<HostFunction>& hostFunctions() {
         {"config_get_flag", "i(ii)", host_config_get_flag},
         {"config_get_text", "i(iiii)", host_config_get_text},
         // what the event being delivered carries
+        {"screen_open", "i(ii)", host_screen_open},
+        {"screen_button", "i(iiiiiii)", host_screen_button},
+        {"screen_slot", "i(iii)", host_screen_slot},
+        {"screen_close", "i()", host_screen_close},
         {"mod_call", "i(iiiiii)", host_mod_call},
         {"item_data_set", "i(iiiii)", host_item_data_set},
         {"item_data_get", "i(iiiii)", host_item_data_get},

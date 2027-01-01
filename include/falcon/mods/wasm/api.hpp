@@ -63,7 +63,8 @@ inline constexpr std::uint32_t kPermPlayer = 1u << 12;    // read and write the 
 inline constexpr std::uint32_t kPermEntities = 1u << 13;
 // 3: talking to other mods. Both ends ask for it, so a mod cannot be made to act for one the player did not expect it to hear.
 inline constexpr std::uint32_t kPermMods = 1u << 14;
-inline constexpr std::uint32_t kPermAll = (1u << 15) - 1;
+inline constexpr std::uint32_t kPermScreens = 1u << 15;  // open a screen of its own: it takes the mouse until it is closed
+inline constexpr std::uint32_t kPermAll = (1u << 16) - 1;
 
 enum Status : std::int32_t {
     kOk = 0,
@@ -120,7 +121,11 @@ enum Event : std::int32_t {
     kEventChatSending = 31,    // a line about to be sent (kTextText): cancel or change
     kEventMobDeath = 32,       // a mob died (a0 its id, kTextEntity, kFieldX/Y/Z): nothing to change
     kEventModMessage = 33,     // another mod's mod_call (kTextText the message, kTextDetail its id): answer with event_set_text
-    kEventCount = 34,
+    kEventScreenButton = 34,  // a button of the mod's screen was pressed (a0 its id)
+    kEventScreenClick = 35,   // a click elsewhere on it (a0 the mouse button, kFieldX/Y where)
+    kEventScreenDraw = 36,    // each frame it is shown (kFieldX/Y the mouse): draw on it with the hud_ calls
+    kEventScreenClosed = 37,  // it went away
+    kEventCount = 38,
 };
 
 // What the numbers of an event are. Which ones are set depends on the event (see Event above).

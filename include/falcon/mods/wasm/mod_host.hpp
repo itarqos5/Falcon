@@ -151,6 +151,21 @@ struct ModWorldHit {
     std::string block;
 };
 
+// A mod's screen as it asked for it. One at a time; an empty owner is none.
+struct ModScreenButton {
+    int id = 0, x = 0, y = 0, width = 0, height = 0;
+    std::string label;
+};
+struct ModScreenSlot {
+    int slot = 0, x = 0, y = 0;  // one of the player's own (0..40, as player_slot), shown 18 x 18
+};
+struct ModScreenSpec {
+    std::string owner, title;
+    std::vector<ModScreenButton> buttons;
+    std::vector<ModScreenSlot> slots;
+    std::uint32_t revision = 0;  // goes up when the widgets change
+};
+
 // What a mod may reach of the game. The client fills this in while a world is open and clears it when the world closes; an entry that is not set answers
 // kErrUnavailable. A mod only ever passes numbers and strings across: it never sees a Falcon object, and every call of these lands on the game thread.
 struct ModBridge {
@@ -189,6 +204,7 @@ struct ModBridge {
     std::function<bool(double vx, double vy, double vz)> setVelocity;
     // What a slot of the inventory holds (0-8 the hotbar, 9-35 the rest, 36-39 the armour, 40 the off hand): 0 for an empty one, -1 for a slot that is not
     // there, 1 with `item` and `count` filled in.
+    std::function<ModScreenSpec*()> screen;  // the session's one mod screen
     std::function<int(int slot, std::string& item, int& count)> playerSlot;
     // A mod's own text on the stack in a slot, kept in the item's custom_data component: -1 no such slot, 0 nothing there, 1 read.
     std::function<int(int slot, const std::string& key, std::string& value)> itemData;
@@ -271,6 +287,9 @@ class ModHost {
 public:
     // One of the events from kEventBlockBreaking on, put to every mod that listens, in the order they run. True when it may go ahead.
     bool ask(int event, ModAsk& asked);
+    // For the one mod whose screen is up: a button, a click or its closing; and a frame of it, answering what the mod drew.
+    void screenEvent(const std::string& owner, int event, int a0, int x, int y);
+    [[nodiscard]] std::vector<HudCommand> screenDraw(const std::string& owner, int mouseX, int mouseY);
     // `folders`: where the .wasm files are, in the order they are taken (the game's own <game dir>/mods, then Falcon's %LOCALAPPDATA%\Falcon\mods; a mod id found in
     // both is taken from the first). `configDir`: where a mod's settings and its on/off flag are kept (<configDir>/<modid>.json).
     ModHost(std::vector<std::filesystem::path> folders, std::filesystem::path configDir);

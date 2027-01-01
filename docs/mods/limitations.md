@@ -51,9 +51,9 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
   of; the game's mobs it summoned are only known by the id `world_spawn_mob` answered).
 - **No ticking of its own**: no block ticks, no scheduled work, no timers. A mod works from `kEventTick`/`kEventFrame` and counts frames itself. (A block that asks to
   tick every game tick is the one exception, and the client calls the mod for it - that half is the VM mods' (`block_behaviours.hpp`), not yet a wasm event.)
-- **No screens of its own.** A mod cannot open a screen or add a button to one (the JVM mods can add a button; that is the VM's API, not this one). `kEventScreenOpened`
-  tells it a screen opened, and a click is not a thing it can hear.
-- **No mouse or scroll input** other than the keys it binds.
+- **A mod's screen is simple**: buttons, the player's own inventory slots, clicks and drawing ([events.md](events.md)). No text box, no scrolling, no slots of the
+  mod's own (a mod block with a container title is the way to keep items), and nothing is added to the game's own screens.
+- **No scroll or mouse input outside its screen** other than the keys it binds.
 - **No text formatting helpers**: chat and HUD text are plain UTF-8; the game's `§`-codes go through as they are, and there is no `Text.translatable` for a mod's own
   keys (a mod can read its language file itself with `config_*` - it cannot ship one that Falcon merges).
 - **No network, ever** - not a limitation to be lifted, but the point ([sandbox.md](sandbox.md)). A mod that wants data from the internet needs a separate tool to

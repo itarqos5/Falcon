@@ -535,6 +535,7 @@ wasm::ModBridge GameSession::wasmBridge() {
         return turn ? player.teleport(x, y, z, yaw, pitch) : player.teleport(x, y, z);
     };
     bridge.setVelocity = [this](double vx, double vy, double vz) { return modPlayer().setVelocity(vx, vy, vz); };
+    bridge.screen = [this] { return &wasmScreen_; };
     bridge.playerSlot = [this](int slot, std::string& item, int& count) -> int {
         if (slot < 0 || slot > 40) return -1;  // (the inventory's own slots: 0-8 the hotbar, 9-35 the rest, 36-39 worn, 40 the off hand)
         const ItemStack stack = modPlayer().itemInSlot(slot);
@@ -840,9 +841,13 @@ void GameSession::renderWasmModHud(GuiGraphics& g, int guiWidth, int guiHeight) 
     wasmGuiHeight_ = guiHeight;
     host->setGuiSize(guiWidth, guiHeight);  // (the space a mod places things in: hud_size answers it)
     host->frame(partialTick_);
+    drawWasmCommands(g, host->hud());
+}
+
+void GameSession::drawWasmCommands(GuiGraphics& g, const std::vector<wasm::HudCommand>& commands) {
     const auto round = [](float v) { return static_cast<int>(std::lround(v)); };
     static std::set<std::string> missing;  // (a picture a mod names that is not there is looked for once)
-    for (const wasm::HudCommand& command : host->hud()) {
+    for (const wasm::HudCommand& command : commands) {
         switch (command.kind) {
             case wasm::HudCommand::Kind::Rect:
                 g.fill(round(command.x0), round(command.y0), round(command.x1), round(command.y1), command.color);

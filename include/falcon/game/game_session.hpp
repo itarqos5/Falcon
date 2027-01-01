@@ -371,6 +371,14 @@ public:
     void setGameType(int gameType);
     // True once after F3 + F4 asked for the game mode switcher: the in-game screen opens it.
     // ---- signs (game_session_signs.cpp) ----
+    // A Falcon mod's screen (game_session_mod_screens.cpp, wasm_mod_screen.cpp).
+    [[nodiscard]] bool takeWasmScreen();  // a mod has asked for one that is not up yet
+    [[nodiscard]] const wasm::ModScreenSpec& wasmScreen() const { return wasmScreen_; }
+    void wasmScreenPressed(int id);
+    void wasmScreenClicked(double x, double y, int button);
+    void closeWasmScreen();
+    void renderWasmScreen(GuiGraphics& graphics, int width, int height, int mouseX, int mouseY);
+    void renderWasmCarried(GuiGraphics& graphics, int mouseX, int mouseY);
     [[nodiscard]] bool consumeSignEditRequest() { return std::exchange(signEditRequested_, false); }
     [[nodiscard]] bool signEditValid() const;  // the sign being written is still there and in reach
     [[nodiscard]] std::array<std::string, 4> signEditLines() const;
@@ -1471,6 +1479,10 @@ private:
     [[nodiscard]] wasm::ModBridge wasmBridge();
     // The mods, unless one is already running: a host call that comes back to the world (a mod placing a block, say) must not deliver an event into it again.
     [[nodiscard]] wasm::ModHost* wasmMods();
+    wasm::ModScreenSpec wasmScreen_;
+    bool wasmScreenShown_ = false;
+    ItemStack wasmCarried_;  // on the cursor of a mod's screen
+    void drawWasmCommands(GuiGraphics& graphics, const std::vector<wasm::HudCommand>& commands);
     [[nodiscard]] bool askMods(int event, wasm::ModAsk& asked);  // false: a mod cancelled it. Never asked in a server's world.
     [[nodiscard]] bool modsAllowUse(const ItemStack& held, const std::array<double, 3>& eye, const std::array<double, 3>& look, double entityReach);
     bool useCancelled_ = false;  // a mod cancelled this press of the use button: nothing happens until it is let go
