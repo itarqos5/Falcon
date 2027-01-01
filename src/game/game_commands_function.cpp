@@ -159,6 +159,7 @@ FunctionRun GameSession::runFunction(const std::string& id, const NbtTag* argume
 void GameSession::tickFunctions() {
     updateObjectives();
     tickBorder();
+    finishLookups();
     const CommandOrigin spawn{spawn_[0], spawn_[1], spawn_[2], 0.0f, 0.0f};
     // The server runs these, not a player: there is no @s.
     const auto run = [&](const std::string& id) { runFunction(id, nullptr, false, 0, spawn); };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <future>
 #include <utility>
 
 #include "falcon/assets/resource_manager.hpp"
@@ -1583,6 +1584,8 @@ private:
     long long profileStartTick_ = -1;                   // /debug start (-1: not running)
     std::chrono::steady_clock::time_point profileStart_{};
     std::ofstream* trace_ = nullptr;                    // /debug function: where runFunction writes
+    std::vector<std::future<std::pair<bool, std::string>>> lookups_;  // /fetchprofile requests under way: found, what to say
+    void finishLookups();
     std::map<std::pair<int, int>, std::weak_ptr<const BiomeGrid>> biomeApplied_;
     void applyBiomeEdits();
     std::shared_ptr<const struct Dialog> dialogRequest_;

@@ -2,6 +2,10 @@
 
 #include "command_runner.hpp"
 
+#include "falcon/platform/http.hpp"
+
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -9,6 +13,108 @@
 #include <fstream>
 
 namespace falcon {
+
+namespace {
+
+// "01234567-89ab-..." (dashes optional) as the int array NBT keeps a UUID in; empty when it is not 32 hex digits.
+std::string uuidInts(std::string id) {
+    id.erase(std::remove(id.begin(), id.end(), '-'), id.end());
+    if (id.size() != 32 || id.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return {};
+    std::string out = "[I;";
+    for (int i = 0; i < 4; ++i) {
+        const auto part = static_cast<std::uint32_t>(std::stoul(id.substr(static_cast<std::size_t>(i) * 8, 8), nullptr, 16));
+        out += (i > 0 ? "," : "") + std::to_string(static_cast<std::int32_t>(part));
+    }
+    return out + "]";
+}
+
+// ResolvableProfile as SNBT. Strings here come from Mojang's servers: quotes and backslashes are escaped all the same.
+std::string quoted(const std::string& s) {
+    std::string out = "\"";
+    for (const char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    return out + "\"";
+}
+
+// What /fetchprofile answers with: the message with its four clickable parts.
+std::string profileAnswer(const std::string& line, const std::string& profile, const std::array<std::string, 4>& labels) {
+    const std::string head = "{player:" + profile + ",hat:true}";
+    const std::array<std::pair<const char*, std::string>, 4> clicks = {{{"copy_to_clipboard", profile},
+                                                                       {"run_command", "/give @s minecraft:player_head[profile=" + profile + "]"},
+                                                                       {"run_command", "/summon minecraft:mannequin ~ ~ ~ {profile:" + profile + "}"},
+                                                                       {"copy_to_clipboard", head}}};
+    nlohmann::json out = nlohmann::json::array({line});
+    for (std::size_t i = 0; i < clicks.size(); ++i) {
+        const auto& [action, value] = clicks[i];
+        out.push_back(" ");
+        out.push_back({{"text", "[" + labels[i] + "]"}, {"color", "green"}, {"click_event", {{"action", action}, {std::string(action) == "run_command" ? "command" : "value", value}}}});
+    }
+    return out.dump();
+}
+
+}  // namespace
+
+// FetchProfileCommand: an account's public profile, by name or id, asked of Mojang's servers without waiting for them here.
+void CommandRunner::fetchProfileCommand() {
+    const std::array<std::string, 4> labels = {tr("commands.fetchprofile.copy_component"), tr("commands.fetchprofile.give_item"),
+                                               tr("commands.fetchprofile.summon_mannequin"), tr("commands.fetchprofile.copy_text", {"Head"})};
+    const bool byName = has("name"), byEntity = has("entity");
+    std::string asked, kind;
+    if (byEntity) {
+        const std::vector<Target> picked = targets(arg("entity"));
+        if (picked.empty()) return;
+        if (!picked.front().player) return fail(tr("commands.fetchprofile.no_profile", {picked.front().name}));
+        kind = "entity";
+        asked = s.services_.playerName;
+    } else {
+        kind = byName ? "name" : "id";
+        asked = arg(kind);
+    }
+    const std::string success = tr("commands.fetchprofile." + kind + ".success", {asked, ""});
+    const std::string failure = tr("commands.fetchprofile." + (byEntity ? "name" : kind) + ".failure", {asked});
+    const std::string uuid = byEntity ? s.services_.playerUuid : byName ? std::string() : asked;
+    const bool nameOk = !asked.empty() && asked.size() <= 16 && std::all_of(asked.begin(), asked.end(), [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; });
+    if (byName && !nameOk) return fail(failure);
+    s.lookups_.push_back(std::async(std::launch::async, [asked, uuid, byName, byEntity, success, failure, labels]() -> std::pair<bool, std::string> {
+        std::string id = uuid;
+        if (byName || (byEntity && id.empty())) {
+            const HttpAnswer answer = httpsRequest("GET", "api.mojang.com", "/users/profiles/minecraft/" + asked);
+            const nlohmann::json j = nlohmann::json::parse(answer.body, nullptr, false);
+            if (answer.status != 200 || !j.is_object()) return {false, failure};
+            id = j.value("id", std::string());
+        }
+        id.erase(std::remove(id.begin(), id.end(), '-'), id.end());
+        if (uuidInts(id).empty()) return {false, failure};
+        const HttpAnswer answer = httpsRequest("GET", "sessionserver.mojang.com", "/session/minecraft/profile/" + id + "?unsigned=false");
+        const nlohmann::json j = nlohmann::json::parse(answer.body, nullptr, false);
+        if (answer.status != 200 || !j.is_object()) return {false, failure};
+        std::string profile = "{id:" + uuidInts(id) + ",name:" + quoted(j.value("name", std::string())) + ",properties:[";
+        bool first = true;
+        for (const nlohmann::json& p : j.value("properties", nlohmann::json::array())) {
+            if (!p.is_object()) continue;
+            profile += std::string(first ? "" : ",") + "{name:" + quoted(p.value("name", std::string())) + ",value:" + quoted(p.value("value", std::string()));
+            if (p.contains("signature")) profile += ",signature:" + quoted(p.value("signature", std::string()));
+            profile += "}";
+            first = false;
+        }
+        return {true, profileAnswer(success, profile + "]}", labels)};
+    }));
+}
+
+void GameSession::finishLookups() {
+    for (std::size_t i = 0; i < lookups_.size();) {
+        if (lookups_[i].wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            ++i;
+            continue;
+        }
+        const auto [found, text] = lookups_[i].get();
+        if (found) addChatComponent(text);
+        else addChatMessage(std::string(kSection) + "c" + text);
+        lookups_.erase(lookups_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
 
 // VersionCommand.dumpVersion: the values of the 26.3 version.json.
 void CommandRunner::versionCommand() {
