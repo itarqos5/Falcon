@@ -282,6 +282,8 @@ public:
     void showDialog(const std::string& text);
     // Minecraft.getQuickActionsDialog (the G key): the dialogs tagged quick_actions, if a data pack names any.
     void openQuickActions();
+    // "inventory.hotbarInfo" / "hotbarSaved" with their two key names filled in: the activator and the number key of `row`.
+    [[nodiscard]] std::string hotbarText(const char* translation, const char* activator, int row) const;
     // The players of a server, for the social interactions screen; whose chat is hidden is kept for the session only.
     [[nodiscard]] std::vector<net::TabEntry> onlinePlayers() const;
     [[nodiscard]] bool chatHidden(const net::Uuid& id) const;

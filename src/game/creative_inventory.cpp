@@ -93,7 +93,9 @@ void CreativeInventory::refreshItems() {
     } else if (tab_->type == CreativeTabType::Category) {
         for (const CreativeEntry& e : tab_->entries) items.push_back(e.stack);
     }
-    // (the saved hotbars of the "Saved Hotbars" tab are not kept: it lists nothing)
+    else if (tab_->type == CreativeTabType::Hotbar) {
+        items = savedHotbars_;
+    }
     picker_.setItems(std::move(items));
     scrollOffs_ = 0.0f;
 }
@@ -153,6 +155,8 @@ void CreativeInventory::slotClicked(const SlotView* view, int slotId, int button
     if (type == ClickType::Throw && !player_.canDrop) return;
     ContainerMenu& menu = activeMenu();
     Inventory& inventory = *player_.inventory;
+    // (CustomData CREATIVE_SLOT_LOCK: the note in an empty saved hotbar)
+    if (slot != nullptr && tab_->type == CreativeTabType::Hotbar && !hotbarHint_.empty() && slot->hasItem() && plainText(slot->getItem().customName) == hotbarHint_) return;
 
     if (slot == nullptr && !isInventoryTab() && type != ClickType::QuickCraft) {
         // Beside the window with a stack on the cursor: throw it (the whole stack with the left button, one with the right).

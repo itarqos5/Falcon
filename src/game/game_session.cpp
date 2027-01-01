@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/game/saved_hotbars.hpp"
 #include "falcon/world/flat_settings.hpp"
 #include "falcon/world/vanilla_world.hpp"
 #include "falcon/util/log.hpp"
@@ -1797,6 +1798,14 @@ void GameSession::onKey(int key, int mods) {
     }
 }
 
+std::string GameSession::hotbarText(const char* translation, const char* activator, int row) const {
+    std::string line = services_.language.get(translation);
+    for (const std::string& action : {std::string(activator), format("key.hotbar.%d", row + 1)}) {
+        if (const std::size_t at = line.find("%s"); at != std::string::npos) line.replace(at, 2, keyDisplayName(services_.options.keyBindings.key(keyMappingIndex(action)), services_.language));
+    }
+    return line;
+}
+
 // KeyboardHandler.handleKeybinds, but for the debug chords (which onKey reads a keyboard key for): the hotbar slots, the two toggles, picking a block, throwing
 // an item, the perspective, and the swap with the offhand. A mouse button reaches the same actions through here, which is how a side button put on a hotbar
 // slot selects it.
@@ -1804,8 +1813,24 @@ void GameSession::actionPress(const KeyId& id, int mods) {
     const HeldSends held(remote_.get());  // (a key's packets leave with the next tick: see update)
     for (int slot = 0; slot < 9; ++slot) {
         if (info_.gameType != 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {
-            inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
-            syncHeldSlot();
+            const bool saving = isDown("key.saveToolbarActivator"), loading = isDown("key.loadToolbarActivator");
+            if (!creative() || (!saving && !loading)) {
+                inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
+                syncHeldSlot();
+                continue;
+            }
+            // CreativeModeInventoryScreen.handleHotbarLoadOrSave
+            SavedHotbars hotbars = SavedHotbars::load(services_.gameDir);
+            SavedHotbars::Hotbar& saved = hotbars.rows[static_cast<std::size_t>(slot)];
+            if (loading) {
+                for (int i = 0; i < 9; ++i) {
+                    inventory_.setItem(i, saved[static_cast<std::size_t>(i)]);
+                }
+            } else {
+                for (int i = 0; i < 9; ++i) saved[static_cast<std::size_t>(i)] = inventory_.item(i);
+                hotbars.save(services_.gameDir);
+                overlays_.showActionBar({TextSpan{hotbarText("inventory.hotbarSaved", "key.loadToolbarActivator", slot)}});
+            }
         }
     }
     if (services_.options.toggleCrouch && keyIs("key.sneak", id)) sneakLatched_ = !sneakLatched_;

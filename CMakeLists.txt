@@ -794,6 +794,7 @@ add_library(falcon_core
     src/game/game_commands_dialog.cpp
     src/game/dialog_screen.cpp
     src/game/social_screen.cpp
+    src/game/saved_hotbars.cpp
     src/game/game_commands_data.cpp
     src/game/game_commands_function.cpp
     src/game/game_commands_item.cpp

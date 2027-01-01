@@ -54,6 +54,12 @@ public:
     CreativeInventory(InventoryMenu& inventoryMenu, MenuPlayer player, const CreativeTabs& tabs);
 
     [[nodiscard]] const CreativeTab& tab() const { return *tab_; }
+    // What the Saved Hotbars tab lists (SavedHotbars::tabItems); a paper bearing `hint` only says how to save and cannot be taken.
+    void setSavedHotbars(std::vector<ItemStack> items, std::string hint) {
+        savedHotbars_ = std::move(items);
+        hotbarHint_ = std::move(hint);
+        refreshItems();
+    }
     // CreativeModeInventoryScreen.selectTab.
     void selectTab(const CreativeTab& tab);
     [[nodiscard]] const CreativeTabs& tabs() const { return tabs_; }
@@ -91,6 +97,8 @@ private:
     void moveCarriedTo(ContainerMenu& from, ContainerMenu& to);
 
     const CreativeTabs& tabs_;
+    std::vector<ItemStack> savedHotbars_;
+    std::string hotbarHint_;
     InventoryMenu& inventory_;
     MenuPlayer player_;
     CreativePickerMenu picker_;

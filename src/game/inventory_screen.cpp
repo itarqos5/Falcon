@@ -1,4 +1,5 @@
 #include "falcon/game/inventory_screen.hpp"
+#include "falcon/game/saved_hotbars.hpp"
 
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/item_names.hpp"
@@ -106,6 +107,8 @@ CreativeScreen::CreativeScreen(ScreenNavigator& navigator, ScreenServices& servi
     tabs_ = currentCreativeTabs();
     if (!tabs_) tabs_ = CreativeTabs::makeMinimal(itemRegistry());
     logic_ = std::make_unique<CreativeInventory>(session().inventoryMenu(), session().inventoryMenu().player(), *tabs_);
+    const std::string hint = services_.session->hotbarText("inventory.hotbarInfo", "key.saveToolbarActivator", 0);
+    logic_->setSavedHotbars(SavedHotbars::load(services_.gameDir).tabItems(hint), hint);
     if (const CreativeTab* last = tabs_->find(g_lastTab); last != nullptr && last->visible) logic_->selectTab(*last);
 }
 
