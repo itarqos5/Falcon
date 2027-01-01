@@ -2,6 +2,7 @@
 #include "falcon/util/log.hpp"
 
 #include "falcon/game/options_video_screens.hpp"
+#include "falcon/ui/confirm_screen.hpp"
 #include "falcon/util/text_util.hpp"
 
 #include <algorithm>
@@ -93,7 +94,7 @@ void ChatOptionsScreen::addOptions() {
 void AccessibilityOptionsScreen::addFooter(const ListScreenLayout&) {
     // Two 150x20 buttons, 8 apart: the guide link and Done.
     const auto footer = layout::footerRow(width_, height_, 2, metrics::kButtonWidth);
-    addButton(text("options.accessibility.link"), footer[0], [] { notImplemented("accessibility guide"); });
+    addButton(text("options.accessibility.link"), footer[0], [this] { navigator_.push(confirmLinkScreen(navigator_, "https://aka.ms/MinecraftJavaAccessibility")); });
     addButton(text("gui.done"), footer[1], [this] { onClose(); });
 }
 
@@ -217,9 +218,8 @@ void OnlineOptionsScreen::addOptions() {
     };
     presence->active = false;
     addPair(std::move(notification), std::move(presence));
-    addBig(makeLink("options.online.xboxSettings", kBigWidth, [] {
-        notImplemented("xbox settings");
-        return std::unique_ptr<Screen>();
+    addBig(makeLink("options.online.xboxSettings", kBigWidth, [this] {
+        return confirmLinkScreen(navigator_, "https://aka.ms/MinecraftJavaXboxPrivacyAndSafety");
     }));
 
     addHeader(text("options.online.servers.header"));

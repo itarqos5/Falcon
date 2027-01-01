@@ -22,6 +22,11 @@ public:
 
     void render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) override;
     void onClose() override { answer(false); }
+    // A third button between the two (ConfirmLinkScreen's Copy to Clipboard): it does its work and then answers no.
+    void setMiddle(std::string label, std::function<void()> action) {
+        middleLabel_ = std::move(label);
+        middle_ = std::move(action);
+    }
 
 protected:
     void init() override;
@@ -35,10 +40,15 @@ private:
     std::string noLabel_;
     std::function<void(bool)> callback_;
     std::vector<std::string> lines_;
+    std::string middleLabel_;
+    std::function<void()> middle_;
     int messageX_ = 0;
     int messageY_ = 0;
     int titleX_ = 0;
     int titleY_ = 0;
 };
+
+// ConfirmLinkScreen.confirmLinkNow for an address the game itself names: open it in the browser, copy it, or neither.
+[[nodiscard]] std::unique_ptr<Screen> confirmLinkScreen(ScreenNavigator& navigator, const std::string& url);
 
 }  // namespace falcon

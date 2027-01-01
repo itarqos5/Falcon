@@ -1,5 +1,7 @@
 #include "falcon/ui/confirm_screen.hpp"
 
+#include "falcon/platform/clipboard.hpp"
+#include "falcon/platform/dialog.hpp"
 #include "falcon/text/text_layout.hpp"
 
 #include <algorithm>
@@ -47,9 +49,29 @@ void ConfirmScreen::init() {
     messageY_ = ly + 17;
 
     const int rowY = ly + 17 + 9 * lines + 8 + 16;
-    const auto row = layout::centeredRow(layoutWidth, rowY, {kButtonWidth, kButtonWidth}, kButtonGap);
-    addButton(yesLabel_, {lx + row[0].x, row[0].y, row[0].width, row[0].height}, [this] { answer(true); });
-    addButton(noLabel_, {lx + row[1].x, row[1].y, row[1].width, row[1].height}, [this] { answer(false); });
+    if (middle_) {
+        const auto row = layout::centeredRow(layoutWidth, rowY, {100, 100, 100}, kButtonGap);
+        addButton(yesLabel_, {lx + row[0].x, row[0].y, row[0].width, row[0].height}, [this] { answer(true); });
+        addButton(middleLabel_, {lx + row[1].x, row[1].y, row[1].width, row[1].height}, [this] {
+            middle_();
+            answer(false);
+        });
+        addButton(noLabel_, {lx + row[2].x, row[2].y, row[2].width, row[2].height}, [this] { answer(false); });
+    } else {
+        const auto row = layout::centeredRow(layoutWidth, rowY, {kButtonWidth, kButtonWidth}, kButtonGap);
+        addButton(yesLabel_, {lx + row[0].x, row[0].y, row[0].width, row[0].height}, [this] { answer(true); });
+        addButton(noLabel_, {lx + row[1].x, row[1].y, row[1].width, row[1].height}, [this] { answer(false); });
+    }
+}
+
+std::unique_ptr<Screen> confirmLinkScreen(ScreenNavigator& navigator, const std::string& url) {
+    UiContext& ui = navigator.ui();
+    auto screen = std::make_unique<ConfirmScreen>(navigator, ui.text("chat.link.confirmTrusted"), url, ui.text("chat.link.open"), ui.text("gui.cancel"),
+                                                  [url](bool open) {
+                                                      if (open) openWebAddress(url);
+                                                  });
+    screen->setMiddle(ui.text("chat.copy"), [url] { setClipboardText(url); });
+    return screen;
 }
 
 void ConfirmScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) {
