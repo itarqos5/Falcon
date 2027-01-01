@@ -169,7 +169,8 @@ private:
 // One of Falcon's own mods in the list: its name and version, a badge for what state it is in, and the reason it is not running when there is one.
 class WasmRow : public ScrollList::Entry {
 public:
-    WasmRow(const Font& font, const wasm::ModEntry& mod, int width) : Entry(kRowHeight), name_(mod.manifest.name), version_(mod.manifest.version) {
+    WasmRow(ModsScreen& screen, std::size_t index, const Font& font, const wasm::ModEntry& mod, int width)
+        : Entry(kRowHeight), screen_(screen), index_(index), name_(mod.manifest.name), version_(mod.manifest.version) {
         switch (mod.state) {
             case wasm::ModState::Loaded:
                 badge_ = {"Running", 0xFF0E3A1Eu, 0xFF2B7C4Bu};
@@ -185,17 +186,18 @@ public:
                 break;
         }
         const std::string summary = mod.state == wasm::ModState::Loaded ? (mod.manifest.description.empty() ? "A Falcon mod (WebAssembly)" : mod.manifest.description) : mod.reason;
-        lines_ = wrapText(font, summary.substr(0, summary.find('\n')), std::max(20, width - 8));
+        lines_ = wrapText(font, summary.substr(0, summary.find('\n')), std::max(20, width - kIconSize - 11));
         while (lines_.size() > 2) lines_.pop_back();
     }
 
     void render(GuiGraphics& graphics, const Rect& r, int, int, const ScrollList::RowState&) override {
         const Font& font = graphics.font();
-        const int textX = r.x + 4;
+        graphics.blit(screen_.wasmIconTexture(index_, graphics), r.x + 2, r.y + 2, 0.0f, 0.0f, kIconSize, kIconSize, kIconSize, kIconSize);
+        const int textX = r.x + kIconSize + 5;
         std::string title = name_;
         if (!version_.empty()) title += " " + version_;
         const int badgeWidth = font.width(badge_.text) + 6;
-        graphics.text(ellipsize(font, title, std::max(20, r.width - badgeWidth - 12)), static_cast<float>(textX), static_cast<float>(r.y + 3), kModWhite);
+        graphics.text(ellipsize(font, title, std::max(20, r.width - badgeWidth - kIconSize - 13)), static_cast<float>(textX), static_cast<float>(r.y + 3), kModWhite);
         const int badgeX = r.x + r.width - badgeWidth - 6;
         graphics.fill(badgeX, r.y + 2, badgeX + badgeWidth, r.y + 2 + kBadgeHeight, badge_.outline);
         graphics.fill(badgeX + 1, r.y + 3, badgeX + badgeWidth - 1, r.y + kBadgeHeight + 1, badge_.fill);
@@ -206,6 +208,8 @@ public:
     }
 
 private:
+    ModsScreen& screen_;
+    std::size_t index_;
     std::string name_, version_;
     ModsScreen::Badge badge_;
     std::vector<std::string> lines_;
@@ -288,6 +292,7 @@ void ModsScreen::reloadModResources() {
 // Falcon's own mods, as the host has them now (after a scan, an enable or a reload).
 void ModsScreen::refreshWasm() {
     wasmMods_.clear();
+    wasmIcons_.clear();  // (a reload may have changed one)
     if (services_.wasmMods) wasmMods_ = services_.wasmMods->mods();
     if (wasmSelected_ >= static_cast<int>(wasmMods_.size())) wasmSelected_ = wasmMods_.empty() ? -1 : 0;
     if (wasmSelected_ < 0 && !wasmMods_.empty()) wasmSelected_ = 0;
@@ -354,6 +359,18 @@ const Texture2D& ModsScreen::iconTexture(std::size_t index, GuiGraphics& graphic
             else mods_[index].info.icon.clear();  // (not a picture: the plain one from now on)
         }
         if (icons_[index]) return *icons_[index];
+    }
+    return graphics.textures().get("misc/unknown_pack.png");
+}
+
+const Texture2D& ModsScreen::wasmIconTexture(std::size_t index, GuiGraphics& graphics) {
+    wasmIcons_.resize(wasmMods_.size());
+    if (index < wasmMods_.size() && !wasmMods_[index].icon.empty()) {
+        if (!wasmIcons_[index]) {
+            if (const auto image = decodePng(wasmMods_[index].icon); image && !image->empty()) wasmIcons_[index] = std::make_unique<Texture2D>(*image, FilterMode::Linear);
+            else wasmMods_[index].icon.clear();
+        }
+        if (wasmIcons_[index]) return *wasmIcons_[index];
     }
     return graphics.textures().get("misc/unknown_pack.png");
 }
@@ -453,7 +470,7 @@ void ModsScreen::populateWasm() {
         const std::string haystack = lowered(mod.manifest.name + " " + mod.manifest.id + " " + mod.manifest.description + " " + mod.manifest.author);
         if (!filter_.empty() && haystack.find(filter_) == std::string::npos) continue;
         wasmShown_.push_back(i);
-        list_->addEntry<WasmRow>(font(), mod, std::max(20, list_->width - 8));
+        list_->addEntry<WasmRow>(*this, i, font(), mod, std::max(20, list_->width - 8));
     }
     int row = -1;
     for (std::size_t k = 0; k < wasmShown_.size(); ++k) {
@@ -663,9 +680,7 @@ void ModsScreen::renderWasm(GuiGraphics& graphics) {
     if (wasmSelected_ < 0 || static_cast<std::size_t>(wasmSelected_) >= wasmMods_.size()) return;
     const wasm::ModEntry& mod = wasmMods_[static_cast<std::size_t>(wasmSelected_)];
     const Font& f = font();
-    graphics.fill(l.headerX, l.headerY, l.headerX + kIconSize, l.headerY + kIconSize, 0xFF1E1E1Eu);
-    const std::string mark = "W";
-    graphics.text(mark, static_cast<float>(l.headerX + (kIconSize - f.width(mark)) / 2), static_cast<float>(l.headerY + 12), kModWhite);
+    graphics.blit(wasmIconTexture(static_cast<std::size_t>(wasmSelected_), graphics), l.headerX, l.headerY, 0.0f, 0.0f, kIconSize, kIconSize, kIconSize, kIconSize);
     const int textX = l.headerX + 36, maxWidth = std::max(20, l.paneWidth - 36 - 4);
     Badge state{"Running", 0xFF0E3A1Eu, 0xFF2B7C4Bu};
     if (mod.state == wasm::ModState::Disabled) state = {"Off", 0xFF2A2A2Au, 0xFF4B4B4Bu};

@@ -54,6 +54,7 @@ public:
     [[nodiscard]] const std::vector<Listed>& mods() const { return mods_; }
     // The mod's icon as a texture (made on first use); the "unknown pack" picture when it has none.
     [[nodiscard]] const Texture2D& iconTexture(std::size_t index, GuiGraphics& graphics);
+    [[nodiscard]] const Texture2D& wasmIconTexture(std::size_t index, GuiGraphics& graphics);
     [[nodiscard]] ScreenServices& services() { return services_; }
 
     // The small boxes after a mod's name ("Client", "Not compatible" ...): the text and its two colours.
@@ -88,6 +89,7 @@ private:
     ScreenServices& services_;
     std::vector<Listed> mods_;
     std::vector<std::unique_ptr<Texture2D>> icons_;  // by mod; made when first drawn
+    std::vector<std::unique_ptr<Texture2D>> wasmIcons_;  // the same for Falcon's own mods
     std::vector<std::optional<jvm::ModReport>> reports_;  // by mod: what the VM found in its start-up code (made when the mod is first selected)
     std::vector<wasm::ModEntry> wasmMods_;  // Falcon's own mods, as the host last reported them
     ModsLayout layout_;

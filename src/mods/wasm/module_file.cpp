@@ -68,6 +68,19 @@ void readLimits(Cursor& c, std::uint32_t& min, std::uint32_t& max, bool& hasMax)
 
 }  // namespace
 
+bool usableIcon(const std::vector<std::uint8_t>& png) {
+    static constexpr std::uint8_t kHead[16] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    if (png.size() < 24 || png.size() > kMaxIconBytes) return false;
+    for (std::size_t i = 0; i < 16; ++i) {
+        if (png[i] != kHead[i]) return false;
+    }
+    const auto side = [&](std::size_t at) {
+        return (static_cast<std::uint32_t>(png[at]) << 24) | (static_cast<std::uint32_t>(png[at + 1]) << 16) | (static_cast<std::uint32_t>(png[at + 2]) << 8) | png[at + 3];
+    };
+    const std::uint32_t width = side(16), height = side(20);
+    return width > 0 && height > 0 && width <= kMaxIconSide && height <= kMaxIconSide;
+}
+
 ModuleFile inspectModule(const std::uint8_t* data, std::size_t size) {
     ModuleFile module;
     if (data == nullptr || size < 8) {
@@ -96,6 +109,9 @@ ModuleFile inspectModule(const std::uint8_t* data, std::size_t size) {
                 const std::string name = section.str();
                 if (section.ok && name == kManifestSection) {
                     module.manifestJson.assign(reinterpret_cast<const char*>(section.p), section.left());
+                } else if (section.ok && name == kIconSection && section.left() <= kMaxIconBytes) {
+                    std::vector<std::uint8_t> png(section.p, section.end);
+                    if (usableIcon(png)) module.icon = std::move(png);
                 }
                 break;
             }

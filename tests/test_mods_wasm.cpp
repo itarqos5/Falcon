@@ -1524,6 +1524,26 @@ void testSandbox() {
     const Bytes bare = buildModule("", goodBody(), {});
     CHECK(inspectModule(bare).manifestJson.empty());
 
+    // An icon: a PNG in "falcon.icon", turned away when it is not one or is too large a picture.
+    const auto withIcon = [&](std::uint32_t side, std::uint8_t first) {
+        Bytes png{first, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+        for (int twice = 0; twice < 2; ++twice) {
+            for (int shift = 24; shift >= 0; shift -= 8) png.push_back(static_cast<std::uint8_t>(side >> shift));
+        }
+        Bytes module = good;  // (the section, appended: id 0, its length, its name, its bytes)
+        const std::string name = kIconSection;
+        module.push_back(0);
+        module.push_back(static_cast<std::uint8_t>(1 + name.size() + png.size()));
+        module.push_back(static_cast<std::uint8_t>(name.size()));
+        module.insert(module.end(), name.begin(), name.end());
+        module.insert(module.end(), png.begin(), png.end());
+        return inspectModule(module);
+    };
+    CHECK(info.icon.empty());
+    CHECK(withIcon(64, 0x89).error.empty() && withIcon(64, 0x89).icon.size() == 24);
+    CHECK(withIcon(100000, 0x89).icon.empty());
+    CHECK(withIcon(64, 0x00).icon.empty());
+
     // A file that is not a module, and one cut short.
     const Bytes junk{0x00, 0x01, 0x02};
     CHECK(!inspectModule(junk).error.empty());

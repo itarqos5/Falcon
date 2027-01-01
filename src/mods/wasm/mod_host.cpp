@@ -35,6 +35,19 @@ void writeConfigFile(const std::filesystem::path& file, const nlohmann::json& js
     out << json.dump(2) << '\n';
 }
 
+// pack.png of the assets folder beside a mod (<mods>/<id>/), when it is usable as its icon.
+std::vector<unsigned char> packIcon(const std::filesystem::path& folder, const std::string& id) {
+    if (id == "." || id == "..") return {};
+    const std::filesystem::path file = folder / id / "pack.png";
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec || size == 0 || size > kMaxIconBytes) return {};
+    std::ifstream in(file, std::ios::binary);
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)) || !usableIcon(bytes)) return {};
+    return bytes;
+}
+
 // Whether a mod starts switched on: the player's saved answer, or on for one that has never been seen (a mod in the folder is one they installed).
 bool savedEnabled(const std::filesystem::path& file) {
     const nlohmann::json json = readConfigFile(file);
@@ -1253,6 +1266,8 @@ void ModHost::scan() {
         if (refusal.empty()) {
             if (auto manifest = parseManifest(module.manifestJson, error)) {
                 item.entry.manifest = std::move(*manifest);
+                item.entry.icon = module.icon;
+                if (item.entry.icon.empty()) item.entry.icon = packIcon(file.parent_path(), item.entry.manifest.id);
                 if (item.entry.manifest.apiVersion > kApiVersion) {
                     refusal = "it is for api version " + std::to_string(item.entry.manifest.apiVersion) + ", and this client speaks " + std::to_string(kApiVersion);
                 } else if (!hasRuntime) {

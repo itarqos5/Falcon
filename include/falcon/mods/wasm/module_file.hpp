@@ -14,6 +14,15 @@ namespace falcon::wasm {
 
 inline constexpr const char* kManifestSection = "falcon.mod";
 
+// A mod's icon: the PNG in its "falcon.icon" custom section, or else pack.png in its assets folder.
+inline constexpr const char* kIconSection = "falcon.icon";
+inline constexpr std::size_t kMaxIconBytes = 256 * 1024;
+inline constexpr std::uint32_t kMaxIconSide = 512;
+
+// Whether these bytes may be shown as an icon: a PNG no larger than the above. Read from the header alone, so a small file that would unpack
+// into a huge picture is turned away before anything decodes it.
+[[nodiscard]] bool usableIcon(const std::vector<std::uint8_t>& png);
+
 struct ModuleImport {
     std::string module, name;  // "falcon", "hud_text"
     unsigned kind = 0;         // 0 function, 1 table, 2 memory, 3 global
@@ -25,6 +34,7 @@ struct ModuleFile {
     std::vector<ModuleImport> imports;
     std::string manifestJson;  // the bytes of the "falcon.mod" custom section, empty when it has none
     std::vector<std::string> exports;
+    std::vector<std::uint8_t> icon;  // the "falcon.icon" custom section, empty when it has none or it is not usable
     bool hasMemory = false;
     std::uint32_t memoryPagesMin = 0;  // linear memory declared (64 KiB pages)
     std::uint32_t memoryPagesMax = 0;  // 0 when the module sets no maximum: it could ask for all the machine's memory

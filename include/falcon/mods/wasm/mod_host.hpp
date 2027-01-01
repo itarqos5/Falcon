@@ -30,6 +30,7 @@ enum class ModState {
 struct ModEntry {
     Manifest manifest;
     std::filesystem::path file;
+    std::vector<unsigned char> icon;  // a PNG, empty when the mod has none
     std::vector<std::string> imports;  // the host functions it imports, by name
     std::vector<std::string> exports;
     ModState state = ModState::Disabled;

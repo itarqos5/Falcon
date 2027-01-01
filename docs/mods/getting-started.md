@@ -30,6 +30,17 @@ Everything else is optional: imports from the `falcon` module ([api-reference.md
 | `name`, `version`, `author`, `description` | no | shown in the Mods screen. |
 | `depends` | no | ids of other mods to load first. A missing one is a log line, not a failure. |
 
+## An icon
+
+The Mods screen shows a mod's icon beside its name. Give it one by putting a PNG in a custom section named `falcon.icon`, so that the `.wasm` file carries it:
+
+```sh
+llvm-objcopy --add-section=falcon.icon=icon.png mod.wasm   # (wasm-tools or any tool that adds a custom section does as well)
+```
+
+A mod that already brings a resource pack can leave that out: `<modid>/pack.png` beside the `.wasm` file is used instead. Either way the PNG is at most
+512 x 512 and 256 KiB (64 x 64 is plenty); anything else is ignored and the mod gets the plain icon.
+
 A module with no manifest, a manifest that is not JSON, or one without a legal `id` is listed in the Mods screen as *Refused* with the reason, and never runs.
 
 ## From C
