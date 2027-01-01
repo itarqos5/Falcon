@@ -41,10 +41,10 @@ Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.6
 ## Mobs and AI
 
 - The AI is Falcon's own, not the game's goal and brain system, so behaviour differs in detail everywhere.
-- The cushion object is not there. The mannequin does not draw its description, hidden skin layers or main hand; a nautilus has no body armour or inventory screen; redstone does not light a sulfur cube's TNT, and one holding a block cannot be bucketed. None of the four has been watched in game.
+- The mannequin does not draw its description, hidden skin layers or main hand; a nautilus has no body armour or inventory screen; redstone does not light a sulfur cube's TNT, and one holding a block cannot be bucketed. None of the four, nor the cushion, has been watched in game.
 - No **raids** or pillager waves.
 - **Villagers**: no farming or food sharing, no bed claiming, no gossip or reputation, and no offers for treasure maps, dyed armor, potions or stew.
-- A **creaking heart** only makes its sound; it does not bring out a creaking.
+- A **creaking heart** brings out a creaking, without the comparator signal or the particle trails between them.
 - Status effects on mobs are limited to instant health and damage, regeneration, poison, wither, speed and slowness, plus the four effects that act on death or when hurt.
 - The **Ender Dragon** takes full damage on every part.
 - Mobs do not trample farmland, and there are no spawn costs.
