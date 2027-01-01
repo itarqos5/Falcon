@@ -1230,6 +1230,15 @@ Camera GameSession::camera() const {
         const float tilt = std::sin(left * left * left * left * 3.1415927f) * 14.0f * static_cast<float>(services_.options.damageTiltStrength);
         c.bobRollDegrees += hurtDirection_ == 0.0f ? -tilt : tilt;
     }
+    // Camera.alignWithEntity: lying in a bed, the view is along it towards its foot, a little higher, wherever the mouse points.
+    if (sleeping_ && perspective_ == 0) {
+        int dx = 0, dz = 0;
+        float facingYaw = 0.0f;
+        if (bedFacing(registry_->get(renderer_.level().block(sleepBed_[0], sleepBed_[1], sleepBed_[2]), "facing"), dx, dz, facingYaw)) {
+            c.look = {facingYaw - 180.0f, 0.0f};
+            c.y += 0.15;
+        }
+    }
     // F5 (Camera.setup): from behind or in front, four blocks away along the view, brought closer where a block would be in the way (the nearest
     // hit of eight rays from the corners of a small box round the eye); in front the camera looks back at the player.
     if (perspective_ != 0 && ready_) {

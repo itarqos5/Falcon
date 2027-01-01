@@ -119,6 +119,9 @@ struct FunctionRun {
     std::string error, argument;    // a language key and the macro argument it is about
 };
 
+// A bed's or another block's `facing`: its step along x and z, and Direction.toYRot. False for a facing that is not level.
+bool bedFacing(std::string_view facing, int& dx, int& dz, float& yaw);
+
 class GameSession {
     friend struct CommandRunner;
     friend class ModPlayer;
@@ -197,6 +200,9 @@ public:
     void requestCommandSuggestions(const std::string& textWithoutSlash);
     bool takeCommandSuggestions(int& start, int& length, std::vector<std::string>& list);
     [[nodiscard]] bool gameRuleOn(const std::string& rule) const;
+    // The bed screen (InBedChatScreen): whether the player lies in one, and its Leave Bed button.
+    [[nodiscard]] bool sleeping() const { return sleeping_; }
+    void leaveBed();
     void addChatMessage(const std::string& text);
     void addChatMessage(const StyledText& text);
     void addChatComponent(const std::string& json);  // the same for a text component, whose click and hover events work
@@ -1848,11 +1854,17 @@ private:
     // A bed: the player lies still, the screen fades black, the clock skips to morning and then the
     // player stands up (ServerPlayer.startSleepInBed, without the multiplayer wake rules).
     bool sleeping_ = false;
-    int sleepTicks_ = 0;
+    int sleepCounter_ = 0;  // Player.sleepCounter: up to 100 lying down, then on to 110 while the dark lifts
     bool wokeAfterLongSleep_ = false;  // set on the tick the player gets up after a full night's sleep; the mobs see it once
-    bool sleepSpawnSet_ = false;
-    std::array<double, 3> sleepBed_{};
+    bool spawnBed_ = false;            // the personal spawn is a bed: a death looks for it and stands the player up beside it
+    std::array<int, 3> sleepBed_{};    // the head of the bed lain in
+    // Sleeping (AbstractBedBlock.useWithoutItem, ServerPlayer.startSleepInBed, Player.tick / stopSleepInBed, LivingEntity.stopSleeping).
+    bool useBed(int x, int y, int z);  // a right click on a block; false when it is no bed
     void beginSleep(int x, int y, int z);
+    void wakeUp(bool forceful);
+    void tickSleep();
+    [[nodiscard]] int skyDarken() const;  // Level.skyDarken, with the weather
+    [[nodiscard]] std::array<double, 3> bedStandUpPosition(int x, int y, int z, int dx, int dz, float yaw) const;
     double breakCooldown_ = 0.0;
     // Minecraft.missTime, in seconds while it is above zero: a click at air (or an empty target) stops attack and digging for ten ticks, or until the attack button is let go.
     double missCooldown_ = 0.0;

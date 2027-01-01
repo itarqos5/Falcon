@@ -290,6 +290,7 @@ struct RemoteHandler {
     std::function<void(int slot, const ItemStack&, bool animate)> inventorySlot;  // a slot of the player's own inventory (numbered as Inventory is: 0-8 hotbar, 36-39 boots to helmet, 40 offhand)
     std::function<void(const std::string& event, int source, double x, double y, double z, float volume, float pitch)> sound;  // a sound event ("block.stone.place") at a place
     std::function<void(int type, int x, int y, int z, int data)> levelEvent;                                                      // a world event (2001: a block is broken, `data` its state)
+    std::function<void(bool inBed, int x, int y, int z)> selfSleeping;  // the player's own LivingEntity.SLEEPING_POS_ID
     std::function<void(int flags)> selfFlags;  // the flags every entity has, of the player: bit 0 on fire, bit 1 sneaking, bit 3 sprinting, bit 7 gliding
     // A container that is not the player's own: the server opens one (its id, the number of its menu type in the registry, its title), says what its slots hold (the menu's own
     // numbering: the container's slots, then the player's 27 and the hotbar), the numbers it shows (a furnace's fire), and closes it. `cursor` is the stack on the cursor.
@@ -469,6 +470,7 @@ public:
     // flying speed: this version's packet does not carry it.
     void sendAbilities(bool flying);
     void sendFallFlying();                      // the player opens their elytra (ServerboundPlayerCommandPacket START_FALL_FLYING)
+    void sendStopSleeping();                    // the Leave Bed button (ServerboundPlayerCommandPacket STOP_SLEEPING)
     void sendTickEnd();
     void sendPlayerLoaded();
     void sendChat(const std::string& text);

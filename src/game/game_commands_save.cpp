@@ -57,7 +57,7 @@ void GameSession::saveCommandData() const {
                       {"start", border_.startTick}, {"end", border_.endTick}, {"damage", border_.damagePerBlock}, {"safeZone", border_.safeZone},
                       {"warningBlocks", border_.warningBlocks}, {"warningTime", border_.warningTime}};
     if (spawnSet_) root["spawn"] = {{"x", spawn_[0]}, {"y", spawn_[1]}, {"z", spawn_[2]}, {"personal", personalSpawn_}, {"yaw", spawnYaw_},
-                                  {"dimension", spawnDimension_}, {"anchor", spawnAnchor_}};
+                                  {"dimension", spawnDimension_}, {"anchor", spawnAnchor_}, {"bed", spawnBed_}};
     for (const ScheduledFunction& entry : scheduled_) root["scheduled"].push_back({{"id", entry.id}, {"when", entry.when}});
     for (const auto& [id, tag] : storage_) root["storage"][id] = toSnbt(tag);
     for (const auto& [name, t] : teams_) {
@@ -141,6 +141,7 @@ void GameSession::loadCommandData() {
             spawnDimension_ = std::clamp(spawn->value("dimension", 0), 0, 2);
             spawnSet_ = true;
             spawnAnchor_ = spawn->value("anchor", false);
+            spawnBed_ = spawn->value("bed", false);
             if (!personalSpawn_) worldSpawn_ = spawn_;
         }
         for (const json& v : root.value("scheduled", json::array())) scheduled_.push_back({v.value("id", std::string()), v.value("when", 0LL)});

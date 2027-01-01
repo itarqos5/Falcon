@@ -58,19 +58,105 @@ void GameSession::tickFovModifier() {
     fovModifier_ = std::clamp(fovModifier_ + (target - fovModifier_) * 0.5f, 0.1f, 1.5f);
 }
 
+int GameSession::skyDarken() const {
+    if (dimension_ != 0) return 0;
+    const double ticks = static_cast<double>(dayTime_);
+    float level = 15.0f - (timeline_ ? timeline_->sky(ticks) : daycycle::sky(ticks)).darkSteps;
+    // WeatherAttributes: rain, then thunder, each pulls the sky light towards 4 by its own share (Level.getThunderLevel is thunder times rain).
+    const float thunder = weather_.thunderLevel * weather_.rainLevel, rain = weather_.rainLevel - thunder;
+    if (rain > 0.0f) level += rain * 0.3125f * (4.0f - level);
+    if (thunder > 0.0f) level += thunder * 0.52734375f * (4.0f - level);
+    return static_cast<int>(15.0f - level);
+}
+
+// LivingEntity.startSleeping at the head of a bed: the body goes an eighth above the bed's top and both halves are marked as taken.
 void GameSession::beginSleep(int x, int y, int z) {
+    const Block bed = renderer_.level().block(x, y, z);
+    const bool straw = registry_->type(bed).name == "straw_bed";
+    int dx = 0, dz = 0;
+    float facingYaw = 0.0f;
+    bedFacing(registry_->get(bed, "facing"), dx, dz, facingYaw);
     sleeping_ = true;
-    advancementEvent("slept_in_bed");
-    // AbstractBedBlock.getSleptInBedStatType: a straw bed counts as sleep_in_straw_bed, every other bed as sleep_in_bed.
-    addStat(registry_->type(renderer_.level().block(x, y, z)).name == "straw_bed" ? "custom/sleep_in_straw_bed" : "custom/sleep_in_bed");
-    sleepTicks_ = 0;
-    sleepSpawnSet_ = false;
-    sleepBed_ = {x + 0.5, y + 1.0, z + 0.5};
-    player_.setPosition(x + 0.5, y + 0.5625, z + 0.5);  // the bed's top
+    sleepCounter_ = 0;
+    sleepBed_ = {x, y, z};
+    addStat(straw ? "custom/sleep_in_straw_bed" : "custom/sleep_in_bed");  // (AbstractBedBlock.getSleptInBedStatType)
+    setBlock(x, y, z, registry_->with(bed, "occupied", "true"));
+    const Block foot = renderer_.level().block(x - dx, y, z - dz);
+    if (registry_->type(foot).name == registry_->type(bed).name) setBlock(x - dx, y, z - dz, registry_->with(foot, "occupied", "true"));
+    if (ridingLocalBoat()) dismountLocalBoat();
+    if (ridingLocalMinecart()) dismountLocalMinecart();
+    if (ridingMobId_ >= 0) dismountMob();
+    player_.setPosition(x + 0.5, y + (straw ? 0.25 : 0.5625) + 0.125, z + 0.5);  // (getSleepHeight: a straw bed lies lower)
     player_.vx = player_.vy = player_.vz = 0.0;
+    player_.fallDistance = 0.0;
     player_.fallFlying = false;
     player_.flying = false;
+    player_.sneaking = false;
     player_.setSleeping(true);
+}
+
+// LivingEntity.stopSleeping with Player.stopSleepInBed: the bed is free again, a straw bed falls apart, and the player stands up beside it
+// looking back at it. A forced wake (hurt, the bed gone) has no fade out.
+void GameSession::wakeUp(bool forceful) {
+    if (!sleeping_) return;
+    sleeping_ = false;
+    sleepCounter_ = forceful ? 0 : 100;
+    player_.setSleeping(false);
+    const auto [x, y, z] = sleepBed_;
+    const Block bed = renderer_.level().block(x, y, z);
+    const std::string name = registry_->type(bed).name;
+    if (!name.ends_with("_bed")) return;
+    int dx = 0, dz = 0;
+    float facingYaw = 0.0f;
+    bedFacing(registry_->get(bed, "facing"), dx, dz, facingYaw);
+    const Block foot = renderer_.level().block(x - dx, y, z - dz);
+    const bool whole = registry_->type(foot).name == name;
+    if (name == "straw_bed") {  // (BedRule.destroyOnLeave)
+        const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+        playWorldSound("block.straw_bed.break_leave", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        setBlock(x, y, z, Block::Air);
+        if (whole) setBlock(x - dx, y, z - dz, Block::Air);
+    } else {
+        setBlock(x, y, z, registry_->with(bed, "occupied", "false"));
+        if (whole) setBlock(x - dx, y, z - dz, registry_->with(foot, "occupied", "false"));
+    }
+    const std::array<double, 3> at = bedStandUpPosition(x, y, z, dx, dz, player_.yaw);
+    const float look = static_cast<float>(std::atan2(z + 0.5 - at[2], x + 0.5 - at[0]) * 180.0 / 3.14159265358979323846) - 90.0f;
+    player_.setPosition(at[0], at[1], at[2]);
+    player_.yaw = player_.yawO = look;
+    player_.pitch = player_.pitchO = 0.0f;
+}
+
+void GameSession::leaveBed() {
+    if (!sleeping_) return;
+    if (remote_) remote_->sendStopSleeping();  // (the server wakes the player and says so)
+    else wakeUp(false);
+}
+
+// A tick of lying in bed, and of the dark lifting afterwards (Player.tick, ServerLevel's sleeping players).
+void GameSession::tickSleep() {
+    if (!sleeping_) {
+        if (sleepCounter_ > 0 && ++sleepCounter_ >= 110) sleepCounter_ = 0;
+        return;
+    }
+    sleepCounter_ = std::min(100, sleepCounter_ + 1);
+    player_.tickLyingDown();
+    if (remote_) return;
+    const auto [x, y, z] = sleepBed_;
+    if (!registry_->type(renderer_.level().block(x, y, z)).name.ends_with("_bed")) {  // (LivingEntity.checkBedExists)
+        wakeUp(true);
+    } else if (dimension_ != 0 || skyDarken() < 4) {  // (it is day: nobody can sleep any longer)
+        wakeUp(false);
+    } else if (sleepCounter_ >= 100 && std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) <= 100) {
+        // SleepStatus: more than 100 % of the players can never be in bed, so that rule keeps the night.
+        if (gameRuleOn("advance_time")) setDayTime((dayTime() / 24000 + 1) * 24000);  // (ClockTimeMarkers.WAKE_UP_FROM_SLEEP)
+        wakeUp(false);
+        wokeAfterLongSleep_ = true;
+        if (gameRuleOn("advance_weather") && weather_.raining) {  // (ServerLevel.resetWeatherCycle)
+            weather_.raining = weather_.thundering = false;
+            weather_.rainTime = weather_.thunderTime = 0;
+        }
+    }
 }
 
 // BlockState.getFellFromLocation for a climbable: the FellFromLocation id that names it in the death message (the ladder, vines, the two vines of the
@@ -126,23 +212,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 player_.vx = player_.vy = player_.vz = 0.0;
             }
         }
-        if (sleeping_) {  // the player lies still while the clock and the world go on
-            ++sleepTicks_;
-            if (!sleepSpawnSet_ && sleepTicks_ >= 20) {  // (the bed is the spawn point as soon as it is lain in)
-                spawn_ = sleepBed_;
-                spawnDimension_ = 0;
-                spawnSet_ = personalSpawn_ = true;
-                spawnAnchor_ = false;
-                sleepSpawnSet_ = true;
-            }
-            if (sleepTicks_ >= 100) {  // Player.isSleepingLongEnough
-                // SleepStatus: more than 100 % of the players can never be in bed, so the night is not skipped.
-                if (std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) <= 100) setDayTime((dayTime() / 24000 + 1) * 24000);
-                sleeping_ = false;
-                wokeAfterLongSleep_ = true;
-                player_.setSleeping(false);
-            }
-        }
+        tickSleep();  // (a sleeper lies still while the clock and the world go on)
         bool jumpedThisTick = false;
         if (!pinnedPose_ && !sleeping_) {  // (a pinned camera, for screenshots, freezes the player; the world goes on)
             const double vx = player_.vx, vy = player_.vy, vz = player_.vz;  // (what it was going at, for a splash)
@@ -463,7 +533,7 @@ void GameSession::tickMobs() {
     in.playerTargetable = !dead_ && (info_.gameType == 0 || info_.gameType == 2);
     in.playerSleeping = sleeping_;
     in.playerHasHero = hasEffect("hero_of_the_village");
-    in.playerBed = sleepBed_;
+    in.playerBed = {sleepBed_[0] + 0.5, sleepBed_[1] + 1.0, sleepBed_[2] + 0.5};
     in.playerWokeLongSleep = wokeAfterLongSleep_;
     wokeAfterLongSleep_ = false;
     for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
@@ -831,6 +901,7 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         amount = asked.amount;
         if (amount <= 0.0f) return false;
     }
+    if (sleeping_ && !remote_) wakeUp(true);  // (LivingEntity.hurtServer: a blow gets a sleeper out of bed)
     // LivingEntity.hurtServer: a damage type with the is_fire tag does nothing to a body with Fire Resistance (a fireball's hit too, not only
     // the burning and the lava).
     if (kind == DamageKind::Fire && hasEffect("fire_resistance")) return false;
@@ -1170,7 +1241,7 @@ void GameSession::respawn() {
     player_.fallDistance = 0.0;
     player_.lastFallDamage = 0;
     stepClock_ = StepClock();
-    anchorSpendPending_ = spawnAnchor_;
+    anchorSpendPending_ = spawnAnchor_ || (personalSpawn_ && spawnBed_);
     if (dimension_ != spawnDimension_) travelTo(spawnDimension_, spawn_[0], spawn_[1], spawn_[2], false);
 }
 

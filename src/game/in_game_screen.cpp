@@ -23,6 +23,10 @@ void InGameScreen::render(GuiGraphics& graphics, int, int, const FrameTime& time
         return;
     }
     if (services_.session == nullptr) return;
+    if (services_.session->sleeping()) {  // (Minecraft.tick: a sleeper with no screen open gets the bed's)
+        navigator_.push(std::make_unique<ChatScreen>(navigator_, services_, std::string(), true));
+        return;
+    }
     if (!services_.session->ready()) {
         services_.session->renderLoading(graphics, width_, height_, time.deltaTicks);  // "Loading terrain..." until the world is ready
         return;

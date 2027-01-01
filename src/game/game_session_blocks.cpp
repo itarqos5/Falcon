@@ -1081,6 +1081,14 @@ void GameSession::interact(double dt, bool active) {
     if (attackReady() && !creative() && info_.gameType < 2) digSurvival(dt, freshPress);
     // SignBlock.useWithoutItem / useItemOn: a sign takes the click, with an empty hand too (sneaking with something in the hand puts it down instead,
     // and a hanging sign hangs under another). Writing and dyeing need the right to build. On a server the click has gone to it already.
+    // A bed takes the click before the item in the hand does (sneaking with something in the hand puts that down instead). On a server the
+    // click has gone to it already.
+    if (use && placeCooldown_ <= 0.0 && !remote_ && target_ && info_.gameType != 3 && !(player_.sneaking && !useStack.isEmpty()) &&
+        useBed(target_->x, target_->y, target_->z)) {
+        swingArm(useOffHand);
+        placeCooldown_ = kPlaceDelay;
+        return;
+    }
     if (use && placeCooldown_ <= 0.0 && !remote_ && target_ && info_.gameType < 2 && !(player_.sneaking && !useStack.isEmpty()) &&
         isSignBlockName(registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name) &&
         !(!useStack.isEmpty() && useStack.type().name.ends_with("_hanging_sign") && target_->face == kDown) && useSign(useStack, *target_)) {
@@ -1313,24 +1321,6 @@ void GameSession::interact(double dt, bool active) {
         if (bucketName == "glass_bottle" && fillBottle(useStack, useOffHand)) {
             placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
-            return;
-        }
-    }
-    // At night a bed sets the respawn and skips to
-    // morning (the sleeping pose and the fade are not drawn).
-    if (target_ && !remote_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "_bed") &&
-        !(player_.sneaking && !useStack.isEmpty())) {
-        if (dimension_ != 0) {
-            explodeBed(target_->x, target_->y, target_->z);
-            swingArm(useOffHand);
-            placeCooldown_ = kPlaceDelay;
-            return;
-        }
-        const long long t = ((dayTime() % 24000) + 24000) % 24000;
-        if (t >= 12542 && t < 23460) {
-            beginSleep(target_->x, target_->y, target_->z);
-            swingArm(useOffHand);
-            placeCooldown_ = kPlaceDelay;
             return;
         }
     }

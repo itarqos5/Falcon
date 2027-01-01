@@ -16,7 +16,8 @@ namespace falcon {
 class ChatScreen : public Screen {
 public:
     // `initial` is what the box starts with: empty for the Chat key, "/" for the Command key.
-    ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std::string initial);
+    // `inBed`: InBedChatScreen, with a Leave Bed button; it stays open after a line is sent and goes when the player is up.
+    ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std::string initial, bool inBed = false);
 
     void render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) override;
     bool mouseClicked(double x, double y, int button) override;
@@ -34,7 +35,7 @@ public:
     void onClose() override;
 
 protected:
-    void init() override {}
+    void init() override;
 
 private:
     void send();
@@ -50,6 +51,7 @@ private:
     [[nodiscard]] std::size_t suggestionEndChars() const;
 
     ScreenServices& services_;
+    bool inBed_ = false;
     std::u32string input_;
     std::size_t cursor_ = 0;
     std::size_t highlight_ = 0;  // the other end of what is selected (the caret again: nothing)

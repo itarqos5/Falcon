@@ -517,6 +517,18 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             pose.attackProgress = hand_.swingProgress(partialTick_, hand_.swingOffHand());
             pose.swingOffHand = hand_.swingOffHand();
             pose.crouching = player_.sneaking;
+            if (sleeping_) {  // laid out along the bed, turned by the way it faces (LivingEntityRenderer.sleepDirectionToRotation)
+                int dx = 0, dz = 0;
+                float facingYaw = 0.0f;
+                if (bedFacing(registry_->get(renderer_.level().block(sleepBed_[0], sleepBed_[1], sleepBed_[2]), "facing"), dx, dz, facingYaw)) {
+                    pose.sleeping = pose.hasBed = true;
+                    pose.crouching = false;
+                    pose.sleepYaw = dz > 0 ? 90.0f : dx < 0 ? 0.0f : dz < 0 ? 270.0f : 180.0f;
+                    pose.bedStepX = dx;
+                    pose.bedStepZ = dz;
+                    pose.headYaw = pose.headPitch = 0.0f;
+                }
+            }
             pose.invisible = hasEffect("invisibility");  // (the game draws no body for an invisible player: only what is in their hands is seen)
             pose.riding = ridingLocalBoat() || ridingLocalMinecart() || ridingMobId_ >= 0;  // (sitting on the boat or in the cart: the legs go forward)
             pose.ageTicks = playerAgeTicks_ + partialTick_;
@@ -788,11 +800,11 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     // The chat: faded on the HUD, full and scrollable when its screen is open (F1 hides it unless it is open).
     if (!hudHidden_ || chatFocused) chat_.render(g, guiWidth, guiHeight, services_.options, chatFocused);
 
-    if (sleeping_) {  // the sleep fade: in over the first second, held, out over the last
-        const float t = static_cast<float>(sleepTicks_) / 20.0f;
-        const float fade = t < 1.0f ? t : (t < 4.0f ? 1.0f : std::max(0.0f, 5.0f - t));
-        const auto alpha = static_cast<std::uint32_t>(std::lround(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
-        if (alpha > 0) g.fill(0, 0, guiWidth, guiHeight, alpha << 24);
+    if (sleepCounter_ > 0) {  // Hud.extractSleepOverlay: down over five seconds, and up again in half a second
+        const float ticks = static_cast<float>(sleepCounter_);
+        const float amount = ticks <= 100.0f ? ticks / 100.0f : 1.0f - (ticks - 100.0f) / 10.0f;
+        const auto alpha = static_cast<std::uint32_t>(220.0f * std::clamp(amount, 0.0f, 1.0f));
+        if (alpha > 0) g.fill(0, 0, guiWidth, guiHeight, alpha << 24 | 0x101020u);
     }
 }
 

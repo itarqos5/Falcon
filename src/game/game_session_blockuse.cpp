@@ -67,6 +67,7 @@ bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
     spawn_ = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
     spawnDimension_ = 1;
     spawnSet_ = personalSpawn_ = spawnAnchor_ = true;  // (kept with the world, as the player's own)
+    spawnBed_ = false;
     spawnYaw_ = player_.yaw;
     playWorldSound("block.respawn_anchor.set_spawn", SoundSource::Blocks, 1.0f, 1.0f, &where);
     addChatMessage(services_.language.get("block.minecraft.set_spawn"));
@@ -81,6 +82,14 @@ void GameSession::tickRespawnAnchor() {
     if (!renderer_.level().isLoaded(x, z)) return;
     anchorSpendPending_ = false;
     const Block anchor = renderer_.level().block(x, y, z);
+    if (spawnBed_ && !spawnAnchor_ && registry_->type(anchor).name.ends_with("_bed")) {
+        int dx = 0, dz = 0;
+        float facingYaw = 0.0f;
+        bedFacing(registry_->get(anchor, "facing"), dx, dz, facingYaw);
+        const std::array<double, 3> at = bedStandUpPosition(x, y, z, dx, dz, spawnYaw_);
+        player_.setPosition(at[0], at[1], at[2]);
+        return;
+    }
     const int charges = registry_->type(anchor).name == "respawn_anchor" ? std::atoi(std::string(registry_->get(anchor, "charges")).c_str()) : 0;
     if (charges > 0) {
         setBlock(x, y, z, registry_->with(anchor, "charges", std::to_string(charges - 1)));
@@ -89,7 +98,7 @@ void GameSession::tickRespawnAnchor() {
         return;
     }
     addChatMessage(services_.language.get("block.minecraft.spawn.not_valid"));
-    spawnSet_ = personalSpawn_ = spawnAnchor_ = false;
+    spawnSet_ = personalSpawn_ = spawnAnchor_ = spawnBed_ = false;
     spawn_ = worldSpawn_;
     spawnDimension_ = 0;
     if (dimension_ != 0) {
@@ -98,6 +107,151 @@ void GameSession::tickRespawnAnchor() {
         player_.setPosition(spawn_[0], spawn_[1], spawn_[2]);
         holdForLoading();
     }
+}
+
+namespace {
+
+// DismountHelper's floor under a cell: the top of its own shape, or of the block below where that reaches up into it.
+std::optional<double> floorHeight(const CollisionShapes& shapes, const Level& level, int x, int y, int z) {
+    if (const VoxelShape own = shapes.shape(level.block(x, y, z)); !own.empty()) {
+        const double top = own.bounds().maxY;
+        return top < 1.0 ? std::optional<double>(top) : std::nullopt;
+    }
+    const VoxelShape below = shapes.shape(level.block(x, y - 1, z));
+    if (below.empty() || below.bounds().maxY < 1.0) return std::nullopt;
+    const double top = below.bounds().maxY - 1.0;
+    return top < 1.0 ? std::optional<double>(top) : std::nullopt;
+}
+
+bool hurtsToStandOn(const std::string& name) {
+    return name == "fire" || name == "soul_fire" || name == "lava" || name == "magma_block" || name.ends_with("campfire") || name == "wither_rose" ||
+           name == "sweet_berry_bush" || name == "cactus" || name == "powder_snow";
+}
+
+// Monster and its subclasses, which keep a player from sleeping while one is near (slimes, phantoms, ghasts and hoglins are no Monster).
+bool keepsAwake(const Mob& mob) {
+    if (mob.species == nullptr || mob.dead()) return false;
+    static constexpr std::string_view kMonsters[] = {
+        "zombie", "husk", "drowned", "zombie_villager", "skeleton", "stray", "bogged", "parched", "wither_skeleton", "creeper", "spider", "cave_spider",
+        "enderman", "endermite", "silverfish", "witch", "pillager", "vindicator", "evoker", "illusioner", "ravager", "vex", "blaze", "guardian",
+        "elder_guardian", "piglin", "piglin_brute", "zoglin", "breeze", "creaking", "warden", "wither", "giant"};
+    const std::string_view id = mob.species->id;
+    if (id == "zombified_piglin") return mob.angry > 0;
+    return std::find(std::begin(kMonsters), std::end(kMonsters), id) != std::end(kMonsters);
+}
+
+}  // namespace
+
+bool bedFacing(std::string_view facing, int& dx, int& dz, float& yaw) {
+    dx = facing == "east" ? 1 : facing == "west" ? -1 : 0;
+    dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+    yaw = facing == "north" ? 180.0f : facing == "west" ? 90.0f : facing == "east" ? 270.0f : 0.0f;  // (Direction.toYRot)
+    return dx != 0 || dz != 0;
+}
+
+// AbstractBedBlock.findStandUpPosition: the cells round the bed, the side the sleeper was not looking to first, safe ones before any.
+std::array<double, 3> GameSession::bedStandUpPosition(int x, int y, int z, int dx, int dz, float yaw) const {
+    const double radians = static_cast<double>(yaw) * 3.14159265358979323846 / 180.0;
+    int sx = -dz, sz = dx;  // (forward turned clockwise)
+    if (sx * -std::sin(radians) + sz * std::cos(radians) > 0.0) {
+        sx = -sx;
+        sz = -sz;
+    }
+    const std::array<std::array<int, 2>, 12> offsets = {{{sx, sz}, {sx - dx, sz - dz}, {sx - dx * 2, sz - dz * 2}, {-dx * 2, -dz * 2},
+                                                         {-sx - dx * 2, -sz - dz * 2}, {-sx - dx, -sz - dz}, {-sx, -sz}, {-sx + dx, -sz + dz},
+                                                         {dx, dz}, {sx + dx, sz + dz}, {0, 0}, {-dx, -dz}}};
+    const auto& level = renderer_.level();
+    for (const bool careful : {true, false}) {
+        for (const auto& [ox, oz] : offsets) {
+            const int bx = x + ox, bz = z + oz;
+            const std::optional<double> floor = floorHeight(collisionShapes(), level, bx, y, bz);
+            if (!floor) continue;
+            if (careful && (hurtsToStandOn(registry_->type(level.block(bx, y, bz)).name) ||
+                            (*floor <= 0.0 && hurtsToStandOn(registry_->type(level.block(bx, y - 1, bz)).name)))) {
+                continue;
+            }
+            const double feet = y + *floor;
+            if (!aabbCollides(level, {bx + 0.2, feet, bz + 0.2, bx + 0.8, feet + 1.8, bz + 0.8})) return {bx + 0.5, feet, bz + 0.5};
+        }
+    }
+    return {x + 0.5, y + 1.1, z + 0.5};
+}
+
+// AbstractBedBlock.useWithoutItem, then ServerPlayer.startSleepInBed. The head half decides; where the dimension's bed rule destroys a bed
+// (the Nether and the End) it does, and elsewhere a click sets the respawn point and, in the dark, lays the player down.
+bool GameSession::useBed(int x, int y, int z) {
+    Block bed = renderer_.level().block(x, y, z);
+    const std::string name = registry_->type(bed).name;
+    if (!name.ends_with("_bed")) return false;
+    int dx = 0, dz = 0;
+    float facingYaw = 0.0f;
+    bedFacing(registry_->get(bed, "facing"), dx, dz, facingYaw);
+    if (registry_->get(bed, "part") != "head") {
+        x += dx;
+        z += dz;
+        bed = renderer_.level().block(x, y, z);
+        if (registry_->type(bed).name != name || registry_->get(bed, "part") != "head") return true;
+    }
+    const bool straw = name == "straw_bed";
+    if (dimension_ != 0) {
+        if (straw) {  // (StrawBedBlock.destroyOnUse: it only falls apart)
+            const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+            playWorldSound("block.straw_bed.break_leave", SoundSource::Blocks, 1.0f, 1.0f, &where);
+            setBlock(x, y, z, Block::Air);
+            setBlock(x - dx, y, z - dz, Block::Air);
+        } else {
+            explodeBed(x, y, z);
+        }
+        return true;
+    }
+    const auto say = [this](const char* key) { overlays_.showActionBar(services_.language.get(key)); };
+    if (registry_->get(bed, "occupied") == "true") {
+        say("block.minecraft.bed.occupied");
+        return true;
+    }
+    if (sleeping_ || dead_) return true;
+    const auto reachable = [&](int bx, int bz) {
+        return std::abs(player_.x - (bx + 0.5)) <= 3.0 && std::abs(player_.y - y) <= 2.0 && std::abs(player_.z - (bz + 0.5)) <= 3.0;
+    };
+    if (!reachable(x, z) && !reachable(x - dx, z - dz)) {
+        say("block.minecraft.bed.too_far_away");
+        return true;
+    }
+    const auto suffocates = [&](int bx, int by, int bz) {
+        const StateInfo& info = registry_->state(renderer_.level().block(bx, by, bz));
+        return info.has(kStateOpaqueCube) && info.has(kStateFullCollision);
+    };
+    if (suffocates(x, y + 1, z) || suffocates(x - dx, y + 1, z - dz)) {
+        say("block.minecraft.bed.obstructed");
+        return true;
+    }
+    // A straw bed never takes the respawn point (its rule's can_set_spawn is "never").
+    if (!straw) {
+        const std::array<double, 3> at = {x + 0.5, y + 1.0, z + 0.5};
+        if (!spawnBed_ || !personalSpawn_ || spawn_ != at || spawnDimension_ != 0) addChatMessage(services_.language.get("block.minecraft.set_spawn"));
+        spawn_ = at;
+        spawnDimension_ = 0;
+        spawnYaw_ = player_.yaw;
+        spawnSet_ = personalSpawn_ = spawnBed_ = true;
+        spawnAnchor_ = false;
+    }
+    if (skyDarken() < 4) {
+        say("block.minecraft.bed.no_sleep");
+        return true;
+    }
+    if (!creative() && mobSim_ != nullptr) {
+        for (const Mob& mob : mobSim_->mobs()) {
+            if (std::abs(mob.x - (x + 0.5)) < 8.0 + mob.width / 2.0 && std::abs(mob.z - (z + 0.5)) < 8.0 + mob.width / 2.0 && mob.y < y + 5.0 &&
+                mob.y + mob.height > y - 5.0 && keepsAwake(mob)) {
+                say("block.minecraft.bed.not_safe");
+                return true;
+            }
+        }
+    }
+    beginSleep(x, y, z);
+    if (!straw) advancementEvent("slept_in_bed");
+    if (std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) > 100) say("sleep.not_possible");
+    return true;
 }
 
 // BedBlock.useWithoutItem where nobody can sleep (the Nether, the End): both halves go and the bed blows up, power 5, with fire.

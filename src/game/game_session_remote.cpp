@@ -689,6 +689,13 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         else inventoryMenu_->setCarried(stack);
     };
     h.selfFlags = [this](int flags) { selfOnFire_ = (flags & 1) != 0; };
+    h.selfSleeping = [this](bool inBed, int x, int y, int z) {
+        if (inBed == sleeping_) return;
+        sleeping_ = inBed;
+        sleepCounter_ = inBed ? 0 : 100;
+        if (inBed) sleepBed_ = {x, y, z};
+        player_.setSleeping(inBed);
+    };
     h.sound = [this](const std::string& event, int source, double x, double y, double z, float volume, float pitch) {
         const std::array<double, 3> at = {x, y, z};
         playWorldSound(event, static_cast<SoundSource>(std::clamp(source, 0, kSoundSourceCount - 1)), volume, pitch, &at);

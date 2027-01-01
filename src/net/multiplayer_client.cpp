@@ -1533,6 +1533,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                     const bool present = r.boolean();
                     int bx = 0, by = 0, bz = 0;
                     if (present) unpackBlockPos(r.i64(), bx, by, bz);
+                    if (entity == selfEntity_ && r.ok && h.selfSleeping) h.selfSleeping(present, bx, by, bz);
                     if (who != nullptr && r.ok) {
                         who->hasSleepPos = present;
                         who->sleepX = bx;
@@ -2410,6 +2411,15 @@ void MultiplayerClient::sendFallFlying() {
     Writer w;
     w.varint(selfEntity_);
     w.varint(6);  // START_FALL_FLYING (after STOP_SLEEPING, START/STOP_SPRINTING, START/STOP_RIDING_JUMP, OPEN_INVENTORY)
+    w.varint(0);
+    connection_.send(42, w.data);
+}
+
+void MultiplayerClient::sendStopSleeping() {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.varint(selfEntity_);
+    w.varint(0);  // STOP_SLEEPING
     w.varint(0);
     connection_.send(42, w.data);
 }

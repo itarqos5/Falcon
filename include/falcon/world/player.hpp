@@ -144,6 +144,16 @@ public:
     void toggleFlying();
     // A bed: the lying pose and, on waking, standing again.
     void setSleeping(bool sleeping);
+    // A tick without movement, for a sleeper: the camera goes on easing down to the lying eye height (Camera.tick).
+    void tickLyingDown() {
+        cameraEyeHeightOld_ = cameraEyeHeight_;
+        cameraEyeHeight_ += (eyeHeight_ - cameraEyeHeight_) * 0.5f;
+        xo = x;
+        yo = y;
+        zo = z;
+        yawO = yaw;
+        pitchO = pitch;
+    }
     [[nodiscard]] int takeFallDamage() {
         const int d = lastFallDamage;
         lastFallDamage = 0;

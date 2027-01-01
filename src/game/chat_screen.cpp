@@ -56,8 +56,15 @@ std::size_t utf16OffsetToChars(std::string_view text, std::size_t offset) {
 }
 }  // namespace
 
-ChatScreen::ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std::string initial)
-    : Screen(navigator), services_(services) {
+void ChatScreen::init() {
+    if (!inBed_) return;
+    addButton(services_.language.get("multiplayer.stopSleeping"), {width_ / 2 - 100, height_ - 40, 200, 20}, [this] {
+        if (services_.session != nullptr) services_.session->leaveBed();
+    });
+}
+
+ChatScreen::ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std::string initial, bool inBed)
+    : Screen(navigator), services_(services), inBed_(inBed) {
     for (const char32_t cp : decodeUtf8(initial)) input_.push_back(cp);
     cursor_ = highlight_ = input_.size();
     draft_ = initial;
@@ -68,6 +75,7 @@ ChatScreen::ChatScreen(ScreenNavigator& navigator, ScreenServices& services, std
 }
 
 void ChatScreen::onClose() {
+    if (inBed_ && services_.session != nullptr) services_.session->leaveBed();
     if (services_.session != nullptr) {
         ChatComponent& chat = services_.session->chat();
         chat.resetScroll();
@@ -87,6 +95,14 @@ void ChatScreen::send() {
     if (services_.session != nullptr && !text.empty()) {
         services_.session->chatInput(text);
         sent_ = true;
+    }
+    if (inBed_) {  // (ChatScreen's closeOnSubmit is off for the bed screen: the box is emptied and stays)
+        input_.clear();
+        cursor_ = highlight_ = 0;
+        historyPos_ = -1;
+        sent_ = false;
+        refreshCommand();
+        return;
     }
     onClose();
 }
@@ -321,7 +337,18 @@ std::string ChatScreen::coloredInput() const {
 }
 
 void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime& time) {
+    // InBedChatScreen.onPlayerWokeUp: gone with the sleep, unless a line is half typed (then it is the ordinary chat).
+    if (inBed_ && services_.session != nullptr && !services_.session->sleeping()) {
+        if (input_.empty()) {
+            onClose();
+            return;
+        }
+        inBed_ = false;
+        setFocus(nullptr);
+        widgets_.clear();
+    }
     font_ = &g.font();
+    if (inBed_) Screen::render(g, mouseX, mouseY, time);
     // The server's answer to the last command_suggestion (it is on its way for a couple of frames): the game replaces the list it worked out with what the
     // server knows, which is how the players online and the entities a selector names complete.
     if (services_.session != nullptr && !input_.empty() && input_[0] == U'/') {
@@ -432,6 +459,7 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
 // A click in the log: the piece of text under the mouse says what to do with it (ContainerEventHandler / Style.clickEvent).
 bool ChatScreen::mouseClicked(double x, double y, int button) {
     if (button != 0 || services_.session == nullptr) return Screen::mouseClicked(x, y, button);
+    if (inBed_ && Screen::mouseClicked(x, y, button)) return true;
     // SuggestionsList.mouseClicked: a click on a word of the list takes it.
     if (!suggestions_.list.empty() && !hidden_ && x >= listLeft_ && x < listRight_ && y >= listTop_ && y < listBottom_) {
         const int index = firstShown_ + static_cast<int>(y - listTop_) / kRowHeight;
