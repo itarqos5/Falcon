@@ -5,25 +5,21 @@ What the code does have is not proven to match the game: much of it has never be
 
 ## Menus
 
-- **Re-Create** a world is a stub.
-- Create New World has no **Customize** editors (Superflat, Single Biome) and no **Debug** world type.
+- The **Superflat** and **Single Biome** editors have no item icons. Superflat worlds get no structures or decoration, and keep plains sky and grass colours.
 - **Saved Hotbars** creative tab lists nothing.
 - No **Realms** and no **LAN** world discovery.
 - No **quick actions** (G) or **social interactions** (P) screens; the keys are listed in Controls only.
 - No **Tab** keyboard focus navigation.
 - The accessibility guide link and the Xbox settings button do nothing.
-- F3 chords listed but not handled: crash, debug options, dump textures, dump version, reload resource packs, profiling, the three charts, lightmap, improved transparency, pause on lost focus, copy recreate command.
-- A Minecraft world's region files are not read: it opens as a newly generated world with the same seed.
+- F3 is partial: no allocation rate, network rates read 0, the profiler chart has three slices, the ping chart is empty, dump textures writes only the lightmap, and local difficulty, sound and targeted-tag entries are missing.
+- Worlds saved by Minecraft are read in part: no entities, player position only in the Overworld, no LZ4-compressed or oversized (`.mcc`) chunks.
 
 ## Terrain
 
 Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.61 %, End 99.99 %. Most blocks are air or stone, so this flatters the details.
 
 - **Villages generate empty**: no villagers and no iron golems. No structure template places its mobs (also no shulkers in End cities).
-- **Coral reefs** are not generated.
-- **Mangroves have no roots** (`mangrove_root_placer`) and no hanging propagules (`attached_to_leaves`).
-- The **pale moss** tree decorator is missing.
-- Hand-built approximations instead of the game's layout: desert pyramid, jungle temple, swamp hut, woodland mansion, ocean monument, trail ruins, abandoned camps, buried treasure.
+- The jungle temple is still a hand-built approximation. The game's pieces are used for the other temples, the monument, the mansion, trail ruins and camps, but they place no witch, cat, elder guardian, evoker or vindicator, and trail ruins' suspicious gravel holds no brushing loot.
 - Structure processors not ported: block ageing (mossy and cracked ruined portals) and lava submersion.
 - Nether fossils do not reshape the ground around them.
 - LODs show the surface only, without mineshafts, trial chambers or ancient cities.
