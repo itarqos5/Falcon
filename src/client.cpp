@@ -1004,6 +1004,8 @@ int Client::run() {
             if (button == 0) leftDown = true;
             screens.back()->mouseClicked(x, y, button);
         } else if (action == kRelease) {
+            // A phone hands over a whole flick between two frames, before the per-frame drag has seen it move: a slider would stay where the finger went down.
+            if (button == 0 && leftDown && touch != nullptr) screens.back()->mouseDragged(x, y);
             if (button == 0) leftDown = false;
             screens.back()->mouseReleased(x, y, button);
         }
