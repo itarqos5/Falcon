@@ -136,6 +136,7 @@ struct CommandRunner {
                  name == "op" || name == "deop" || name == "setidletimeout" || name == "stop" || name == "save-on" || name == "save-off" || name == "publish" ||
                  name == "unpublish" || name == "transfer" || name == "list") needs = "a server";
         else if (name == "waypoint") needs = "waypoints";
+        else if (name == "test") needs = "the game test framework";
         else if (name == "ride" || name == "swing") needs = "an entity's own riding and animation";
         else if (name == "place") needs = "the feature and template placement";
         else if (name == "fillbiome") needs = "a biome over a whole volume";
@@ -540,6 +541,9 @@ struct CommandRunner {
     [[nodiscard]] std::set<std::string> biomesNamed(const std::string& text, int depth = 0) const;
     void worldBorderCommand();
     void swingCommand();
+    void versionCommand();
+    void debugCommand();
+    void forceloadCommand();
     void rideCommand();
     void reloadCommand();
     void datapackCommand();

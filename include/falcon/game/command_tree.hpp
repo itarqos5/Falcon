@@ -34,7 +34,8 @@ struct CommandNode {
 class CommandTree {
 public:
     // Reads <gameDataDir>/commands.json. Null and `error` when it is missing or unusable.
-    [[nodiscard]] static std::shared_ptr<const CommandTree> loadFromGameData(const std::filesystem::path& gameDataDir, std::string& error);
+    // `integrated` leaves out what only a dedicated server registers (and /jfr, there being no JVM), as in a singleplayer world of the game's.
+    [[nodiscard]] static std::shared_ptr<const CommandTree> loadFromGameData(const std::filesystem::path& gameDataDir, std::string& error, bool integrated = false);
 
     [[nodiscard]] const CommandNode& root() const { return root_; }
     [[nodiscard]] const CommandNode* resolve(const std::vector<std::string>& path) const;

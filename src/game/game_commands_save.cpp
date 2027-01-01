@@ -51,6 +51,7 @@ void GameSession::saveCommandData() const {
         root["biomes"].push_back({{"dimension", dimension}, {"x", cx}, {"z", cz}, {"cells", cells}});
     }
     root["teamSidebars"] = teamSidebars_;
+    for (const auto& [dimension, x, z] : forcedChunks_) root["forced"].push_back({dimension, x, z});
     root["border"] = {{"x", border_.x}, {"z", border_.z}, {"from", border_.from}, {"to", border_.to},
                       {"start", border_.startTick}, {"end", border_.endTick}, {"damage", border_.damagePerBlock}, {"safeZone", border_.safeZone},
                       {"warningBlocks", border_.warningBlocks}, {"warningTime", border_.warningTime}};
@@ -101,6 +102,10 @@ void GameSession::loadCommandData() {
         for (const json& v : root.value("biomes", json::array())) {
             biomeEdits_[{v.value("dimension", 0), v.value("x", 0), v.value("z", 0)}] = v.value("cells", std::map<int, std::string>());
         }
+        for (const json& v : root.value("forced", json::array())) {
+            if (v.is_array() && v.size() == 3) forcedChunks_.insert({v[0].get<int>(), v[1].get<int>(), v[2].get<int>()});
+        }
+        applyForcedChunks();
         const json objectives = root.value("objectives", json::object());
         for (const auto& [name, v] : objectives.items()) {
             Objective& o = objectives_[name];

@@ -455,7 +455,7 @@ std::string smartTail(const CommandTree& tree, const CommandNode& n, bool cheats
 
 bool parseCommandRange(const std::string& text, bool integer, double& lo, double& hi) { return parseRangeText(text, integer, lo, hi); }
 
-std::shared_ptr<const CommandTree> CommandTree::loadFromGameData(const std::filesystem::path& gameDataDir, std::string& error) {
+std::shared_ptr<const CommandTree> CommandTree::loadFromGameData(const std::filesystem::path& gameDataDir, std::string& error, bool integrated) {
     std::ifstream in(gameDataDir / "commands.json", std::ios::binary);
     if (!in) {
         error = "commands.json is missing";
@@ -469,6 +469,13 @@ std::shared_ptr<const CommandTree> CommandTree::loadFromGameData(const std::file
     auto tree = std::make_shared<CommandTree>();
     tree->root_ = std::move(*readNode("", doc, false));
     tree->root_.kind = CommandNode::Kind::Root;
+    if (integrated) {  // Commands' constructor: what `includeDedicated` guards
+        static constexpr const char* kDedicated[] = {"ban", "ban-ip", "banlist", "deop", "jfr", "op", "pardon", "pardon-ip", "perf", "setidletimeout", "stop", "transfer", "whitelist"};
+        auto& children = tree->root_.children;
+        children.erase(std::remove_if(children.begin(), children.end(), [](const std::unique_ptr<CommandNode>& c) {
+            return std::any_of(std::begin(kDedicated), std::end(kDedicated), [&](const char* name) { return c->name == name; });
+        }), children.end());
+    }
     // "run" ends the modifiers of /execute and starts a command of its own; the export writes it as a plain word, so it is marked here.
     const std::function<void(CommandNode&)> mark = [&](CommandNode& n) {
         if (n.name == "run" && n.kind == CommandNode::Kind::Literal && n.children.empty() && !n.executable && n.redirect.empty()) n.redirectsToRoot = true;

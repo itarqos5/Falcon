@@ -133,11 +133,16 @@ FunctionRun GameSession::runFunction(const std::string& id, const NbtTag* argume
     ++functionDepth_;
     ++quietCommands_;  // (a function's commands give no feedback)
     out.ran = true;
+    // DebugCommand.Tracer: "[F] id size=n", then each command with its result, indented by how deep it ran.
+    const std::string indent(static_cast<std::size_t>(functionDepth_) * 4, ' ');
+    if (trace_ != nullptr) *trace_ << indent << "[F] " << id << " size=" << commands.size() << '\n';
     for (const std::string& command : commands) {
         if (commandsInFunction_ >= limit) break;
         ++commandsInFunction_;
         ++out.commands;
-        runCommandAs(command, selfIsPlayer, selfMob, origin, 0);
+        if (trace_ != nullptr) *trace_ << indent << "[C] " << command << '\n';
+        const std::optional<int> value = runCommandAs(command, selfIsPlayer, selfMob, origin, 0);
+        if (trace_ != nullptr && value) *trace_ << indent << "[R = " << *value << "] " << command << '\n';
         if (functionReturn_) {
             out.returned = *functionReturn_;
             out.hasReturn = true;

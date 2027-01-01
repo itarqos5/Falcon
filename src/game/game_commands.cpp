@@ -126,6 +126,13 @@ void CommandRunner::run() {
         return say(tr(off ? "commands.save.disabled" : "commands.save.enabled"));
     }
     if (command == "swing") return swingCommand();
+    if (command == "version") return versionCommand();
+    if (command == "debug") return debugCommand();
+    if (command == "forceload") return forceloadCommand();
+    // Falcon's worlds are never open to others, which is what these three answer in a game that is not.
+    if (command == "kick") return fail(tr("commands.kick.singleplayer.failed"));
+    if (command == "publish") return fail(tr("commands.publish.failed"));
+    if (command == "unpublish") return fail(tr("commands.unpublish.notPublished"));
     if (command == "ride") return rideCommand();
     if (command == "time") return timeCommand();
     if (command == "effect") return effectCommand();
@@ -554,6 +561,30 @@ std::vector<std::string> CommandRunner::scoreHolders(const std::string& text) {
     return names;
 }
 
+namespace {
+
+// A "styled" number format, kept as \x01 and the style's formatting codes: the number is drawn after them. (A hex colour is not kept.)
+std::string styledFormat(const std::string& text) {
+    static constexpr const char* kColours[16] = {"black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
+                                                 "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white"};
+    std::string out = "\x01";
+    const std::optional<NbtTag> style = parseSnbt(text);
+    if (!style) return out;
+    if (const NbtTag* colour = style->get("color")) {
+        for (int i = 0; i < 16; ++i) {
+            if (colour->text == kColours[i]) out += std::string(kSection) + "0123456789abcdef"[i];
+        }
+    }
+    static constexpr std::pair<const char*, char> kFlags[5] = {{"bold", 'l'}, {"italic", 'o'}, {"underlined", 'n'}, {"strikethrough", 'm'}, {"obfuscated", 'k'}};
+    for (const auto& [key, code] : kFlags) {
+        const NbtTag* flag = style->get(key);
+        if (flag != nullptr && (flag->isInteger() ? flag->integer != 0 : flag->real != 0.0)) out += std::string(kSection) + code;
+    }
+    return out;
+}
+
+}  // namespace
+
 // scoreboard objectives add|list|remove|modify displayname, scoreboard players set|add|remove|get|list|reset|operation (ScoreboardCommand).
 void CommandRunner::scoreboardCommand() {
     const auto componentText = [this](const std::string& text) { return plainText(component(text)); };
@@ -612,8 +643,8 @@ void CommandRunner::scoreboardCommand() {
         if (has("modify") && has("numberformat")) {
             GameSession::Objective* o = objectiveNamed(name);
             if (o == nullptr) return;
-            if (has("styled")) return unsupported("/scoreboard numberformat styled");
-            if (has("fixed")) o->format = componentText(arg("contents"));
+            if (has("styled")) o->format = styledFormat(arg("style"));
+            else if (has("fixed")) o->format = componentText(arg("contents"));
             else if (has("blank")) o->format = std::string();
             else o->format.reset();
             return say(tr(o->format ? "commands.scoreboard.objectives.modify.objectiveFormat.set" : "commands.scoreboard.objectives.modify.objectiveFormat.clear", {name}));
@@ -625,9 +656,9 @@ void CommandRunner::scoreboardCommand() {
         GameSession::Objective* o = objectiveNamed(arg("objective"));
         if (holders.empty() || o == nullptr) return;
         const bool naming = has("name");
-        if (has("styled")) return unsupported("/scoreboard numberformat styled");
         std::optional<std::string> value;
-        if (naming && find("name") != nullptr) value = componentText(arg("name"));
+        if (has("styled")) value = styledFormat(arg("style"));
+        else if (naming && find("name") != nullptr) value = componentText(arg("name"));
         else if (has("fixed")) value = componentText(arg("contents"));
         else if (has("blank")) value = std::string();
         std::map<std::string, std::string>& kept = naming ? o->names : o->formats;

@@ -653,7 +653,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         }
         {
             std::string commandError;
-            commands_ = CommandTree::loadFromGameData(dataRoot_, commandError);
+            commands_ = CommandTree::loadFromGameData(dataRoot_, commandError, /*integrated=*/true);
             if (!commands_) falcon::log::line("commands: %s (the chat cannot run commands)\n", commandError.c_str());
         }
         {

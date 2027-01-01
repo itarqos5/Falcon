@@ -370,6 +370,8 @@ bool GameSession::takeCommandSuggestions(int& start, int& length, std::vector<st
 
 bool GameSession::connectRemote(const std::string& host, int port, const std::string& username, std::string& error) {
     remote_ = std::make_unique<net::MultiplayerClient>(*registry_);
+    std::string treeError;  // a server's players may have what a singleplayer world has not
+    if (auto full = CommandTree::loadFromGameData(dataRoot_, treeError)) commands_ = std::move(full);
     remote_->setClientInformation(clientInformationFromOptions());
     {  // the account (a server in online mode asks for it); without a token only a server that does not check accounts can be joined
         net::Account account;
@@ -1717,7 +1719,9 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
             const auto named = objective.names.find(owner);
             lines.push_back({parseLegacyFormatting(named != objective.names.end() ? named->second : teamedName(owner)), value});
             const auto own = objective.formats.find(owner);
-            written.push_back(own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format);
+            std::optional<std::string> format = own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format;
+            if (format && !format->empty() && format->front() == '\x01') format = format->substr(1) + std::to_string(value);
+            written.push_back(std::move(format));
         }
     } else {
         if (remote_->sidebarObjective().empty()) return;

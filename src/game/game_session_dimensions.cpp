@@ -173,6 +173,7 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         if (!regions.empty()) world.saved = std::make_shared<SavedRegions>(regions);
     }
     renderer_.enterDimension(std::move(world));
+    applyForcedChunks();
     particles_.clear();  // (they belonged to the dimension that was just left)
     renderer_.setEdits(dim.edits);
     edits_ = dim.edits;  // (the world's edits as far as the rest of the session goes: the debug screen, the saving)
@@ -231,6 +232,14 @@ float GameSession::fogBrightness(const Camera& cam) const {
     const float bottom = dimension_ == 0 ? static_cast<float>(kMinY) : 0.0f;
     const float dark = std::clamp((range + bottom - static_cast<float>(cam.y)) / range, 0.0f, 1.0f);
     return (1.0f - dark) * (1.0f - dark);
+}
+
+void GameSession::applyForcedChunks() {
+    std::vector<ChunkPos> here;
+    for (const auto& [dimension, x, z] : forcedChunks_) {
+        if (dimension == dimension_) here.push_back(ChunkPos{x, z});
+    }
+    renderer_.setForcedChunks(std::move(here));
 }
 
 void GameSession::applyAtmosphere(daycycle::Sky& sky, const Camera& cam) {

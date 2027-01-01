@@ -1578,6 +1578,11 @@ private:
     std::unordered_set<ChunkPos, ChunkPosHash> lootScanned_;     // loaded chunks whose Chunk::pendingLoot has been moved into storages_
     // What /fillbiome set: by dimension and chunk, the biome of each changed cell; and the grid each loaded chunk was last given.
     std::map<std::tuple<int, int, int>, std::map<int, std::string>> biomeEdits_;
+    std::set<std::tuple<int, int, int>> forcedChunks_;  // /forceload: dimension, chunk x, chunk z
+    void applyForcedChunks();                           // tells the renderer which of this dimension's chunks to keep
+    long long profileStartTick_ = -1;                   // /debug start (-1: not running)
+    std::chrono::steady_clock::time_point profileStart_{};
+    std::ofstream* trace_ = nullptr;                    // /debug function: where runFunction writes
     std::map<std::pair<int, int>, std::weak_ptr<const BiomeGrid>> biomeApplied_;
     void applyBiomeEdits();
     std::shared_ptr<const struct Dialog> dialogRequest_;

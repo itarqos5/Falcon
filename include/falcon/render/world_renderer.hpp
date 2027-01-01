@@ -194,6 +194,12 @@ public:
     void setSky(const daycycle::Sky& sky) { skyState_ = sky; }
     // ClientLevel.ClientLevelData.getHorizonHeight: a flat world's horizon is its bottom, not y 63, so no dark disc stands under its sky.
     void setFlatWorld(bool flat) { flatWorld_ = flat; }
+    // /forceload: chunks loaded and kept whatever the render distance.
+    void setForcedChunks(std::vector<ChunkPos> chunks) {
+        forced_ = std::move(chunks);
+        lastRadius_ = -1;  // (the next update asks for what is missing)
+    }
+    std::vector<ChunkPos> forced_;
     [[nodiscard]] bool flatWorld() const { return flatWorld_; }
     // The level's game time in ticks (GlobalSettingsUniform: GameTime = (ticks % 24000) / 24000): scrolls the End portal's starfield.
     void setGameTime(double ticks);

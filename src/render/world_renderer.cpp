@@ -1773,13 +1773,16 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         for (const auto& [pos, d2] : zoomOrder_) {
             if (level_.chunk(pos) == nullptr && !chunkRequested_.contains(pos)) requestChunk(pos, static_cast<float>(d2));
         }
+        for (const ChunkPos& pos : forced_) {
+            if (level_.chunk(pos) == nullptr && !chunkRequested_.contains(pos)) requestChunk(pos, 0.0f);
+        }
         // Let go of what is now too far away (the chunks of the zoom stay while it lasts).
         std::vector<ChunkPos> unload;
         const int keep = streamRadius(renderDistance) * streamRadius(renderDistance);
         for (const auto& [pos, chunk] : level_.chunks()) {
             const int dx = pos.x - pcx;
             const int dz = pos.z - pcz;
-            if (dx * dx + dz * dz > keep && !inZoom(pos, true)) unload.push_back(pos);
+            if (dx * dx + dz * dz > keep && !inZoom(pos, true) && std::find(forced_.begin(), forced_.end(), pos) == forced_.end()) unload.push_back(pos);
         }
         for (const ChunkPos& pos : unload) {
             dropSections(pos);
