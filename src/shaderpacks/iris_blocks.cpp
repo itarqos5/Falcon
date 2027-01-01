@@ -1,3 +1,4 @@
+#include "falcon/shaderpacks/iris_programs.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 
 #include "falcon/util/log.hpp"
@@ -48,8 +49,27 @@ std::string blockName(std::string_view value) {
 // every one of its states.
 std::shared_ptr<const IrisBlockIds> resolvedTable(IrisBlockIds ids) {
     ids.byBlock.assign(blockRegistry().blocks().size(), 0);
-    for (const auto& [name, id] : ids.named) {
-        if (const std::optional<int> block = blockRegistry().findBlock(name)) ids.byBlock[static_cast<std::size_t>(*block)] = id;
+    for (const auto& [written, id] : ids.named) {
+        // "redstone_torch:lit=true": a block has one id here, so a name written for a state counts when that is the block's default one
+        // (Bliss lights "grass_block:snowy=true" differently, which must not reach every grass block).
+        std::string_view name = written, states;
+        if (const std::size_t equals = name.find('='); equals != std::string_view::npos) {
+            if (const std::size_t colon = name.rfind(':', equals); colon != std::string_view::npos) {
+                states = name.substr(colon + 1);
+                name = name.substr(0, colon);
+            }
+        }
+        const std::optional<int> block = blockRegistry().findBlock(name);
+        if (!block) continue;
+        bool applies = true;
+        while (applies && !states.empty()) {
+            const std::size_t colon = states.find(':');
+            const std::string_view one = states.substr(0, colon);
+            const std::size_t equals = one.find('=');
+            applies = equals != std::string_view::npos && blockRegistry().get(blockRegistry().defaultState(*block), one.substr(0, equals)) == one.substr(equals + 1);
+            states = colon == std::string_view::npos ? std::string_view() : states.substr(colon + 1);
+        }
+        if (applies) ids.byBlock[static_cast<std::size_t>(*block)] = id;
     }
     ids.resolved = true;
     const std::size_t named = static_cast<std::size_t>(std::count_if(ids.byBlock.begin(), ids.byBlock.end(), [](std::uint16_t id) { return id != 0; }));
@@ -62,7 +82,8 @@ std::shared_ptr<const IrisBlockIds> resolvedTable(IrisBlockIds ids) {
 std::shared_ptr<const IrisBlockIds> readIrisBlockIds(const ShaderPacks& packs, const ShaderPackInfo& pack) {
     IrisBlockIds ids;
     ids.packName = pack.name;
-    const auto props = packs.readShaderFile(pack, "shaders/block.properties");
+    // (with its "#if MC_VERSION >= 11300" sections resolved: BSL's 1.12 names would otherwise take over the modern ones)
+    const auto props = preprocessedProperties(packs, pack, "block.properties");
     if (!props) return std::make_shared<const IrisBlockIds>(std::move(ids));
 
     // A line the pack wraps with a trailing '\' goes on into the next one: BSL writes its longer
@@ -76,11 +97,13 @@ std::shared_ptr<const IrisBlockIds> readIrisBlockIds(const ShaderPacks& packs, c
             std::string piece = props->substr(pos, end == std::string::npos ? std::string::npos : end - pos);
             pos = end == std::string::npos ? props->size() + 1 : end + 1;
             const std::string_view trimmed = trim(piece);
-            if (!trimmed.empty() && trimmed.back() == '\\') {
-                pending.append(trimmed.substr(0, trimmed.size() - 1));
+            constexpr std::string_view kWrap = "FALCON_WRAP";  // (see preprocessedProperties)
+            if (trimmed.ends_with(kWrap)) {
+                pending.append(trimmed.substr(0, trimmed.size() - kWrap.size()));
                 pending.push_back(' ');
                 continue;
             }
+            if (trimmed.empty() && !pending.empty()) continue;  // (a directive that stood between the parts of an entry)
             pending.append(piece);
             entries.push_back(std::move(pending));
             pending.clear();
@@ -88,6 +111,7 @@ std::shared_ptr<const IrisBlockIds> readIrisBlockIds(const ShaderPacks& packs, c
         if (!pending.empty()) entries.push_back(std::move(pending));
     }
 
+    std::vector<std::pair<std::string, std::uint16_t>> stateful;  // the names written for one state of a block
     for (std::string& entry : entries) {
         std::string_view line(entry);
         if (const std::size_t comment = line.find('#'); comment != std::string_view::npos) line = line.substr(0, comment);
@@ -122,11 +146,13 @@ std::shared_ptr<const IrisBlockIds> readIrisBlockIds(const ShaderPacks& packs, c
             while (stop < names.size() && names[stop] != ' ' && names[stop] != '\t' && names[stop] != ',') ++stop;
             if (stop > at) {
                 const std::string name = blockName(names.substr(at, stop - at));
-                ids.named.emplace_back(name, static_cast<std::uint16_t>(id));
+                // (the last id given stays: names written for a state go in first, so a plain one wins)
+                (name.find('=') == std::string::npos ? ids.named : stateful).emplace_back(name, static_cast<std::uint16_t>(id));
             }
             at = stop + 1;
         }
     }
+    ids.named.insert(ids.named.begin(), stateful.begin(), stateful.end());
     // The pack is read before the game's blocks are (a pack is applied at startup): then the names
     // are looked up as soon as they are there, in resolveInstalledIrisBlockIds().
     if (ids.named.empty() || !hasBlockRegistry()) return std::make_shared<const IrisBlockIds>(std::move(ids));

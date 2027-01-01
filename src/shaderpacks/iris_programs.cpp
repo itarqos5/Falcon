@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <sstream>
@@ -850,8 +851,10 @@ namespace {
 
 // shaders.properties as Iris reads it: the #if blocks chosen and the pack's own options (the #defines its
 // sources offer, at their defaults) put in. Every other "#" line is a comment.
-std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const ShaderPackInfo& pack) {
-    const std::optional<std::string> raw = packs.readShaderFile(pack, "shaders/shaders.properties");
+}  // namespace
+
+std::optional<std::string> preprocessedProperties(const ShaderPacks& packs, const ShaderPackInfo& pack, const char* file) {
+    const std::optional<std::string> raw = packs.readShaderFile(pack, std::string("shaders/") + file);
     if (!raw) return std::nullopt;
     std::map<std::string, std::string> defines = environment(ProgramSpec{}, false);
     // An option is a "#define NAME value // [choices]", or a bare "#define NAME" that #ifdef asks for.
@@ -885,11 +888,22 @@ std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const Sh
             words >> word;
             if (std::find(std::begin(kDirectives), std::end(kDirectives), word) == std::end(kDirectives)) line.clear();
         }
+        // A wrapped entry's '\' is marked, not left to the preprocessor: it would join a following "#else" or "#endif" to the
+        // line and lose it (Bliss wraps a line right before one). The reader of the file joins the marked lines.
+        if (std::strcmp(file, "block.properties") == 0 && !trimmed.starts_with("#")) {
+            if (const std::size_t last = line.find_last_not_of(" \t\r"); last != std::string::npos && line[last] == '\\') line.replace(last, std::string::npos, " FALCON_WRAP");
+        }
         kept += line;
         kept += '\n';
     }
     GlslPreprocessor preprocessor([&kept](const std::string&) { return std::optional<std::string>(kept); }, defines);
-    return preprocessor.run("shaders.properties").source;
+    return preprocessor.run(file).source;
+}
+
+namespace {
+
+std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+    return preprocessedProperties(packs, pack, "shaders.properties");
 }
 
 }  // namespace

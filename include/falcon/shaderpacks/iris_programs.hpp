@@ -112,6 +112,8 @@ struct IrisProperties {
 [[nodiscard]] std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack);
 
 // Custom textures declared in shaders/shaders.properties (texture.<sampler> or texture.<stage>.<sampler>).
+// A properties file of the pack's shaders folder with its #if/#ifdef sections resolved against the pack's options.
+[[nodiscard]] std::optional<std::string> preprocessedProperties(const ShaderPacks& packs, const ShaderPackInfo& pack, const char* file);
 [[nodiscard]] std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const ShaderPackInfo& pack);
 
 // The source to hand to the compiler for one stage of a program: Iris's declarations of the
