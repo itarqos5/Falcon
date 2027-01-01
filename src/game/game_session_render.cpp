@@ -351,6 +351,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     }
     renderer_.setEnvironmentFog(fogStart, fogEnd);
     renderer_.setSky(skyNow);
+    if (remote_) renderer_.setFlatWorld(remote_->flatWorld());
     renderer_.setGameTime(skyTime);
     renderer_.setLevelGameTime(static_cast<double>(gameTime_));
     {

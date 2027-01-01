@@ -128,7 +128,7 @@ public:
     ~WorldRenderer();
     // A world saved by Minecraft: its chunks are read from here, and the generator makes only those it has not. Set before any chunk job.
     void setSavedChunks(std::shared_ptr<const SavedRegions> saved) { saved_ = std::move(saved); }
-    void setFlatColumn(std::vector<Block> column) { generator_.setFlatColumn(std::move(column)); }  // (Superflat; before any chunk job)
+    void setFlatColumn(std::vector<Block> column) { generator_.setFlatColumn(std::move(column)); flatWorld_ = true; }  // (Superflat; before any chunk job)
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;
 
@@ -191,6 +191,8 @@ public:
     }
     // The sky of this moment (world/day_cycle.hpp): its colours, the sun, the moon, the stars, and how much of the sky's light the night takes away. Call every frame.
     void setSky(const daycycle::Sky& sky) { skyState_ = sky; }
+    // ClientLevel.ClientLevelData.getHorizonHeight: a flat world's horizon is its bottom, not y 63, so no dark disc stands under its sky.
+    void setFlatWorld(bool flat) { flatWorld_ = flat; }
     // The level's game time in ticks (GlobalSettingsUniform: GameTime = (ticks % 24000) / 24000): scrolls the End portal's starfield.
     void setGameTime(double ticks);
     // The level's total game time in ticks (Level.getGameTime), not wrapped to a day: block-entity animations
@@ -582,6 +584,7 @@ private:
     gl::GLint skyForward_ = -1, skyRight_ = -1, skyUp_ = -1, skyTan_ = -1, skyHorizon_ = -1, skyZenith_ = -1;
     gl::GLint skySunDir_ = -1, skyAngle_ = -1, skyStars_ = -1, skyGlow_ = -1, skyMoon_ = -1, skyVoid_ = -1, skyCelestial_ = -1;
     daycycle::Sky skyState_;
+    bool flatWorld_ = false;
     // The clouds and the world's little quads (a broken block's bits): the game's own cloud picture and, drawing the clouds, the cells of it that
     // are cloud (alpha 10 and over, as CloudRenderer reads it) and a white texel to shade the faces of each cell with.
     SpriteRenderer sprites_;

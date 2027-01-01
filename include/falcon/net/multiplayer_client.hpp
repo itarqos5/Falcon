@@ -418,6 +418,7 @@ public:
     [[nodiscard]] bool closed() const { return phase_ == Phase::Closed; }
     [[nodiscard]] const std::string& closeReason() const { return closeReason_; }
     [[nodiscard]] int selfEntity() const { return selfEntity_; }
+    [[nodiscard]] bool flatWorld() const { return flatWorld_; }
     [[nodiscard]] const Uuid& selfId() const { return selfId_; }
     [[nodiscard]] const std::map<int, RemotePlayer>& players() const { return players_; }
     [[nodiscard]] RemotePlayer* entity(int id) {
@@ -535,6 +536,7 @@ private:
     std::string username_;
     Uuid selfId_{};
     int selfEntity_ = -1;
+    bool flatWorld_ = false;  // from the login and respawn packets
     int playerType_ = -1;  // the entity type number of a player
     int itemType_ = -1;    // and of an item
     std::map<int, std::string> mobTypes_;

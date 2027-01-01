@@ -125,7 +125,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Uniform4f(skyGlow_, skyState_.glow[0], skyState_.glow[1], skyState_.glow[2], skyState_.glow[3]);
         gl::Uniform1f(skyMoon_, skyState_.moonPhase);
     }
-    const bool voidBelow = !underwater_ && camera.y < 63.0 && (skyState_.sunDir[0] != 0.0f || skyState_.sunDir[1] != 0.0f);  // (only where there is a day)
+    const bool voidBelow = !underwater_ && camera.y < (flatWorld_ ? static_cast<double>(kMinY) : 63.0) && (skyState_.sunDir[0] != 0.0f || skyState_.sunDir[1] != 0.0f);  // (only where there is a day)
     gl::Uniform1f(skyVoid_, voidBelow ? 1.0f : 0.0f);
     // (stars below nothing marks the End: the shader draws the game's sky picture, which stands where the sun and moon's does elsewhere)
     if (skyState_.endSky && !underwater_ && endSky_.id() != 0) {
