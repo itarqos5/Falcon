@@ -224,6 +224,71 @@ void GameSession::completeArrival() {
 }
 
 // The sky the camera sees in the Nether and the End: no sun, no moon; a fog colour that comes from the biome in the Nether and is fixed in the End.
+float GameSession::fogBrightness(const Camera& cam) const {
+    if (hasEffect("blindness") || hasEffect("darkness")) return 0.0f;
+    // ClientLevelData.voidDarknessOnsetRange: over the last 32 blocks above the bottom of the world (1 in a flat one).
+    const float range = renderer_.flatWorld() ? 1.0f : 32.0f;
+    const float bottom = dimension_ == 0 ? static_cast<float>(kMinY) : 0.0f;
+    const float dark = std::clamp((range + bottom - static_cast<float>(cam.y)) / range, 0.0f, 1.0f);
+    return (1.0f - dark) * (1.0f - dark);
+}
+
+void GameSession::applyAtmosphere(daycycle::Sky& sky, const Camera& cam) {
+    const auto mix = [](std::array<float, 3>& into, const std::array<float, 3>& to, float t) {
+        for (std::size_t i = 0; i < 3; ++i) into[i] += (to[i] - into[i]) * t;
+    };
+    const worldgen::OverworldGenerator* gen = activeGenerator();
+    if (dimension_ == 0 && gen != nullptr) {
+        // A biome's sky_color and fog_color take the place of the dimension's (#78a7ff, #c0d8ff), under the same hour of the day.
+        const std::array<float, 3> baseSky{120.0f / 255.0f, 167.0f / 255.0f, 1.0f}, baseFog{192.0f / 255.0f, 216.0f / 255.0f, 1.0f};
+        std::array<float, 3> skyScale{}, fogScale{};
+        for (int dz = -16; dz <= 16; dz += 16) {
+            for (int dx = -16; dx <= 16; dx += 16) {
+                const WaterFog& b = waterFogs_.forBiome(
+                    gen->biomeNameAt(static_cast<int>(std::floor(cam.x)) + dx, static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)) + dz));
+                for (std::size_t i = 0; i < 3; ++i) {
+                    skyScale[i] += (b.sky ? (*b.sky)[i] / baseSky[i] : 1.0f) / 9.0f;
+                    fogScale[i] += (b.fog ? (*b.fog)[i] / baseFog[i] : 1.0f) / 9.0f;
+                }
+            }
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(now - atmosphereAt_).count();
+        atmosphereAt_ = now;
+        const float blend = static_cast<float>(1.0 - std::exp(-std::max(0.0, seconds) / 2.0));  // (a long gap, as on entering, takes it all at once)
+        mix(biomeSkyScale_, skyScale, blend);
+        mix(biomeFogScale_, fogScale, blend);
+        for (std::size_t i = 0; i < 3; ++i) {
+            sky.zenith[i] *= biomeSkyScale_[i];
+            sky.horizon[i] *= biomeFogScale_[i];
+        }
+    }
+    const int chunks = renderDistance();
+    if (dimension_ == 0) {
+        if (chunks >= 4) {
+            // Looking towards the sun at dawn or dusk, the fog takes its colour.
+            const float towards = static_cast<float>(cam.look.forward()[0]) * (sky.sunDir[0] < 0.0f ? -1.0f : 1.0f);
+            if (towards > 0.0f && sky.glow[3] > 0.0f) mix(sky.horizon, {sky.glow[0], sky.glow[1], sky.glow[2]}, towards * sky.glow[3]);
+        }
+        // The shorter the render distance, the more of the sky's colour the fog has (sky_fog_end_distance is 512 blocks).
+        const float end = std::min(512.0f / 16.0f, static_cast<float>(chunks));
+        mix(sky.horizon, sky.zenith, 1.0f - std::pow(std::clamp(0.25f + 0.75f * end / 32.0f, 0.25f, 1.0f), 0.25f));
+    }
+    const float brightness = fogBrightness(cam);
+    for (float& c : sky.horizon) c *= brightness;
+    if (hasEffect("blindness") || hasEffect("darkness")) {  // the fog closes in over the sky too
+        sky.zenith = sky.horizon;
+        sky.glow = {0.0f, 0.0f, 0.0f, 0.0f};
+        sky.sunDir = {0.0f, 0.0f, 0.0f};
+        sky.stars = 0.0f;
+    } else if (hasEffect("night_vision")) {  // brightened until its strongest channel is full
+        const float top = std::max({sky.horizon[0], sky.horizon[1], sky.horizon[2]});
+        if (top > 0.0f) {
+            for (float& c : sky.horizon) c /= top;
+        }
+    }
+}
+
 daycycle::Sky GameSession::dimensionSky(const Camera& cam) const {
     daycycle::Sky sky;
     sky.sunDir = {0.0f, 0.0f, 0.0f};

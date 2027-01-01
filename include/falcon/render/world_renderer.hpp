@@ -177,7 +177,8 @@ public:
     // render distance's terrain fog, whichever ends first.
     [[nodiscard]] std::array<float, 2> fogRange(float renderDistanceBlocks) const {
         if (underwater_) return {waterFogStart_, waterFogEnd_};
-        return {std::min(envFogStart_, renderDistanceBlocks * 0.6f), std::min(envFogEnd_, renderDistanceBlocks)};
+        if (envFogEnd_ >= renderDistanceBlocks) return {renderDistanceBlocks * 0.6f, renderDistanceBlocks};
+        return {std::min(envFogStart_, renderDistanceBlocks * 0.6f), envFogEnd_};
     }
     // The Brightness option (0..1) that lifts the dark end of the light map.
     void setBrightness(float brightness) { brightness_ = brightness; }
@@ -193,6 +194,7 @@ public:
     void setSky(const daycycle::Sky& sky) { skyState_ = sky; }
     // ClientLevel.ClientLevelData.getHorizonHeight: a flat world's horizon is its bottom, not y 63, so no dark disc stands under its sky.
     void setFlatWorld(bool flat) { flatWorld_ = flat; }
+    [[nodiscard]] bool flatWorld() const { return flatWorld_; }
     // The level's game time in ticks (GlobalSettingsUniform: GameTime = (ticks % 24000) / 24000): scrolls the End portal's starfield.
     void setGameTime(double ticks);
     // The level's total game time in ticks (Level.getGameTime), not wrapped to a day: block-entity animations

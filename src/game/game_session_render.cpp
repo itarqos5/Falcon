@@ -305,7 +305,9 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                                                   : std::string_view();
         const WaterFog& fog = waterFogs_.forBiome(biome);
         const float vision = waterVision(waterVisionTicks_, true);
-        renderer_.setUnderwater(true, underwaterFogColor(fog.color, vision), kWaterFogStart, underwaterFogEnd(fog.endFactor, vision));
+        std::array<float, 3> color = underwaterFogColor(fog.color, vision);
+        for (float& c : color) c *= fogBrightness(cam);
+        renderer_.setUnderwater(true, color, kWaterFogStart, underwaterFogEnd(fog.endFactor, vision));
     } else {
         // LavaFogEnvironment and PowderedSnowFogEnvironment: with the eyes inside, nothing but their own fog, a block or two deep.
         const int ex = static_cast<int>(std::floor(cam.x)), ey = static_cast<int>(std::floor(cam.y)), ez = static_cast<int>(std::floor(cam.z));
@@ -339,9 +341,34 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     const double skyTime = static_cast<double>(dayTime_) + (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time") ? 0.0 : partialTick_ * timeRate_);
     daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
     if (dimension_ == 0) weather::applyToSky(skyNow, weather_);
+    applyAtmosphere(skyNow, cam);
     // The fog of the dimension, and the one blindness and darkness pull in to a few blocks (FogRenderer.setupFog gives blindness a fog from 5 blocks out; darkness
     // is close behind it). Whichever ends first is the one the world fades into, so this is set as the dimension's own fog.
     float fogStart = dimension_ == 1 ? 10.0f : 1.0e9f, fogEnd = dimension_ == 1 ? 96.0f : 2.0e9f;
+    if (dimension_ == 0) {
+        // The atmosphere's own fog, 0 to 1024 blocks, which rain draws in (AtmosphericFogEnvironment.setupFog). Not over the LODs, which it would swallow.
+        const int x = static_cast<int>(std::floor(cam.x)), y = static_cast<int>(std::floor(cam.y)), z = static_cast<int>(std::floor(cam.z));
+        const auto now = std::chrono::steady_clock::now();
+        const float ticks = std::min(20.0f, std::chrono::duration<float>(now - rainFogAt_).count() * 20.0f);
+        rainFogAt_ = now;
+        // (the game reads the sky light at the camera; here: nothing overhead)
+        bool open = ready_;
+        for (int up = 1; open && weather_.rainLevel > 0.0f && up <= 32; ++up) open = registry_->isAir(renderer_.level().block(x, y + up, z));
+        const float target = open ? weather_.rainLevel * (precipitationAt(x, y, z) == weather::Precipitation::None ? 0.5f : 1.0f) : 0.0f;
+        rainFog_ += (target - rainFog_) * std::min(1.0f, ticks * 0.2f);
+        if (!services_.options.lodsEnabled) {
+            fogStart = -160.0f * rainFog_;
+            fogEnd = 1024.0f - 256.0f * rainFog_;
+        }
+    } else if (dimension_ == 2 && mobSim_ != nullptr) {
+        // The dragon's boss bar makes the world foggy while the fight is on (BossEvent.shouldCreateWorldFog).
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.dead() && std::string_view(m.species->id) == "ender_dragon") {
+                fogStart = 10.0f;
+                fogEnd = 96.0f;
+            }
+        }
+    }
     if (hasEffect("blindness")) {
         fogStart = 1.0f;
         fogEnd = 5.0f;

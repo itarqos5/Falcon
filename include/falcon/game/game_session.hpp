@@ -1367,8 +1367,14 @@ private:
     [[nodiscard]] const worldgen::OverworldGenerator* activeGenerator() const;
     [[nodiscard]] std::filesystem::path dimensionSavePath(int dimension) const;
     [[nodiscard]] daycycle::Sky dimensionSky(const Camera& cam) const;
+    // FogRenderer and AtmosphericFogEnvironment over the sky of the hour: the biome's colours, the sunset in the fog, blindness, the dark under the world.
+    void applyAtmosphere(daycycle::Sky& sky, const Camera& cam);
+    [[nodiscard]] float fogBrightness(const Camera& cam) const;  // 1, down to 0 (black) for blindness, darkness and the void
     mutable std::array<float, 3> fogSmooth_{};  // the Nether's fog as it is now: it moves towards the fog of the biomes round the camera, it does not jump
     mutable bool fogSmoothSet_ = false;
+    std::array<float, 3> biomeSkyScale_{1.0f, 1.0f, 1.0f}, biomeFogScale_{1.0f, 1.0f, 1.0f};  // the biomes' colours over the dimension's, eased
+    std::chrono::steady_clock::time_point atmosphereAt_{}, rainFogAt_{};
+    float rainFog_ = 0.0f;  // AtmosphericFogEnvironment.rainFogMultiplier
     mutable std::chrono::steady_clock::time_point fogSmoothAt_;
     [[nodiscard]] bool isBlockNamed(Block b, const char* name) const;
     [[nodiscard]] bool portalEmpty(Block b) const;
