@@ -727,7 +727,7 @@ void GameSession::interact(double dt, bool active) {
     const std::string mainName = mainStack.isEmpty() ? std::string() : mainStack.type().name;
     bool mainUse = false;
     if (!mainStack.isEmpty()) {
-        mainUse = mainStack.type().blockIndex >= 0 || (mainStack.type().consumable && canConsume(mainStack)) || mainStack.type().armorSlot != EquipSlot::None ||
+        mainUse = mainStack.type().blockIndex >= 0 || (mainStack.type().consumable && canConsume(mainStack)) || mainStack.type().armorSlot != EquipSlot::None || mainName == "elytra" ||
                   !mainStack.type().spawnEntityOrDerived().empty();
         static const char* const kUseItems[] = {"compass", "spyglass", "goat_horn", "firework_rocket", "flint_and_steel", "fire_charge", "ender_eye", "bucket", "water_bucket",
                                                 "lava_bucket", "milk_bucket", "powder_snow_bucket", "shield", "trident", "bow", "crossbow", "fishing_rod", "lead", "brush",
@@ -1184,7 +1184,8 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         // Equippable.swapWithEquipmentSlot: armor used in the hand (aimed at a block or at the air) goes on, and what was worn there comes into the hand.
-        const EquipSlot armorSlot = useStack.type().armorSlot;
+        // (an elytra has no armour of its own, so only its equippable component says it goes on the chest)
+        const EquipSlot armorSlot = useStack.type().name == "elytra" ? EquipSlot::Chest : useStack.type().armorSlot;
         if (armorSlot == EquipSlot::Head || armorSlot == EquipSlot::Chest || armorSlot == EquipSlot::Legs || armorSlot == EquipSlot::Feet) {
             const int slot = armorSlot == EquipSlot::Head ? Inventory::kHead : armorSlot == EquipSlot::Chest ? Inventory::kChest : armorSlot == EquipSlot::Legs ? Inventory::kLegs : Inventory::kFeet;
             ItemStack& worn = inventory_.item(slot);
