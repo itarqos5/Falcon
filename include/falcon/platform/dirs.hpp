@@ -18,4 +18,8 @@ namespace falcon {
 // Falcon's own folder for what it keeps: the launcher's downloads, resource packs, the chat keys.
 [[nodiscard]] std::optional<std::filesystem::path> falconDataDir();
 
+// Where the files a player may want to get at are kept (mods, the downloaded game files): FALCON_SHARED_DIR when set (Android, a folder in shared
+// storage), else falconDataDir(). Sign-ins and other secrets never go here.
+[[nodiscard]] std::optional<std::filesystem::path> falconSharedDir();
+
 }  // namespace falcon

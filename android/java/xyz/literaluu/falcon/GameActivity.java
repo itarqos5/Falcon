@@ -38,7 +38,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         System.loadLibrary("falcon_game");
     }
 
-    private native int nativeRun(byte[] home, byte[] roots, byte[][] arguments, byte[] token);
+    private native int nativeRun(byte[] home, byte[] roots, byte[] shared, byte[][] arguments, byte[] token);
     private native void nativeSurface(android.view.Surface surface);
     private native void nativeTouch(int phase, int finger, float x, float y);
     private native void nativeKey(int key, boolean down, int mods);
@@ -149,8 +149,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             finish();
             return;
         }
+        String folder = getIntent().getStringExtra("shared");
+        final byte[] shared = LauncherActivity.utf8(folder != null ? folder : "");
         game = new Thread(null, () -> {
-            nativeRun(home, roots, arguments, LauncherActivity.utf8(token));
+            nativeRun(home, roots, shared, arguments, LauncherActivity.utf8(token));
             runOnUiThread(this::ended);
         }, "game", 16 * 1024 * 1024);  // (world generation recurses far deeper than a thread's usual megabyte)
         game.start();

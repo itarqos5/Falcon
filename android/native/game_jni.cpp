@@ -38,12 +38,13 @@ void forwardOutput() {
 
 extern "C" {
 
-JNIEXPORT jint JNICALL Java_xyz_literaluu_falcon_GameActivity_nativeRun(JNIEnv* env, jobject activity, jbyteArray home, jbyteArray roots, jobjectArray arguments, jbyteArray token) {
+JNIEXPORT jint JNICALL Java_xyz_literaluu_falcon_GameActivity_nativeRun(JNIEnv* env, jobject activity, jbyteArray home, jbyteArray roots, jbyteArray shared, jobjectArray arguments, jbyteArray token) {
     JavaVM* vm = nullptr;
     env->GetJavaVM(&vm);
     jobject self = env->NewGlobalRef(activity);
 
     setenv("HOME", fromBytes(env, home).c_str(), 1);
+    if (const std::string folder = fromBytes(env, shared); !folder.empty()) setenv("FALCON_SHARED_DIR", folder.c_str(), 1);
     setenv("SSL_CERT_FILE", fromBytes(env, roots).c_str(), 1);
     setenv("FALCON_GLES", "1", 1);
     setenv("FALCON_MC_TOKEN", fromBytes(env, token).c_str(), 1);  // (main() takes it out again)

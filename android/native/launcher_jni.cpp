@@ -34,13 +34,14 @@ void toActivity(const char* method, const std::string& text) {
 extern "C" {
 
 // Called each time the activity is made: the App outlives it, only what it talks to changes.
-JNIEXPORT void JNICALL Java_xyz_literaluu_falcon_LauncherActivity_nativeStart(JNIEnv* env, jobject activity, jbyteArray home, jbyteArray roots) {
+JNIEXPORT void JNICALL Java_xyz_literaluu_falcon_LauncherActivity_nativeStart(JNIEnv* env, jobject activity, jbyteArray home, jbyteArray roots, jbyteArray shared) {
     env->GetJavaVM(&g_vm);
     if (g_activity != nullptr) env->DeleteGlobalRef(g_activity);
     g_activity = env->NewGlobalRef(activity);
     if (g_app != nullptr) return;
 
     setenv("HOME", fromBytes(env, home).c_str(), 1);
+    if (const std::string folder = fromBytes(env, shared); !folder.empty()) setenv("FALCON_SHARED_DIR", folder.c_str(), 1);
     setenv("SSL_CERT_FILE", fromBytes(env, roots).c_str(), 1);
     falcon::android::Host host;
     host.openUrl = [](const std::string& url) { toActivity("openUrl", url); };

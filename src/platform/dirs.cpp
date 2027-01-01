@@ -16,6 +16,10 @@ std::optional<std::filesystem::path> environmentPath(const char* name) {
 }  // namespace
 
 std::optional<std::filesystem::path> minecraftDir() {
+#ifdef __ANDROID__
+    // (worlds, packs and settings sit beside the mods)
+    if (const auto shared = environmentPath("FALCON_SHARED_DIR")) return *shared / "minecraft";
+#endif
 #ifdef _WIN32
     if (const auto appData = environmentPath("APPDATA")) return *appData / ".minecraft";
     return std::nullopt;
@@ -27,6 +31,13 @@ std::optional<std::filesystem::path> minecraftDir() {
     if (const auto home = environmentPath("HOME")) return *home / ".minecraft";
     return std::nullopt;
 #endif
+}
+
+std::optional<std::filesystem::path> falconSharedDir() {
+#ifdef __ANDROID__
+    if (const auto shared = environmentPath("FALCON_SHARED_DIR")) return *shared;
+#endif
+    return falconDataDir();
 }
 
 std::optional<std::filesystem::path> falconDataDir() {

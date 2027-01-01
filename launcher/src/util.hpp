@@ -39,4 +39,7 @@ void openInBrowser(const std::string& url);
 // Shows a folder in the file manager.
 void openFolder(const std::filesystem::path& folder);
 
+// dataRoot(), or on Android the folder in shared storage a player can open: mods and game files. Nothing secret goes there.
+[[nodiscard]] std::filesystem::path sharedRoot();
+
 }  // namespace launcher

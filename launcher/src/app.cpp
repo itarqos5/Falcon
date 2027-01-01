@@ -205,7 +205,7 @@ fs::path clientLogFile() {
 }  // namespace
 
 App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClient)
-    : http_(http), options_(std::move(options)), hooks_(std::move(hooks)), client_(bundledClient), auth_(http, options_.clientId), files_(http, dataRoot() / "game", options_.tables), modrinth_(http) {
+    : http_(http), options_(std::move(options)), hooks_(std::move(hooks)), client_(bundledClient), auth_(http, options_.clientId), files_(http, sharedRoot() / "game", options_.tables), modrinth_(http) {
     const bool mock = options_.mock || !options_.mockState.empty();
     // The shader pack the client last had on (it keeps the choice in falcon_options.txt). Read now so the
     // Shaders tab starts on the truth instead of showing every installed pack as enabled.
@@ -1286,7 +1286,7 @@ double mockSpeed() {
 
 }  // namespace
 
-fs::path App::modsDir() const { return dataRoot() / "mods"; }
+fs::path App::modsDir() const { return sharedRoot() / "mods"; }
 
 fs::path App::modsIndexFile() const { return dataRoot() / "mods.json"; }
 

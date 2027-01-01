@@ -106,6 +106,13 @@ std::string narrow(std::wstring_view wide) {
 
 #endif
 
+fs::path sharedRoot() {
+#ifdef __ANDROID__
+    if (const auto shared = falcon::falconSharedDir()) return *shared;
+#endif
+    return dataRoot();
+}
+
 fs::path dataRoot() {
     if (const char* home = std::getenv("FALCON_LAUNCHER_HOME"); home != nullptr && *home != '\0') return fs::path(widen(home));
 #ifdef _WIN32

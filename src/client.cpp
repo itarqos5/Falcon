@@ -345,7 +345,7 @@ int Client::run() {
     // they never touch the real folder.
     const std::filesystem::path gameDir = options_.gameDir ? *options_.gameDir : minecraftDir().value_or(".minecraft");
     // The mods start first, beside everything else: what they add (blocks, items, keys, assets) has to be in the game's tables before the world opens.
-    const std::filesystem::path modsDir = options_.modsDir ? *options_.modsDir : options_.gameDir ? gameDir / "mods" : falconDataDir().value_or(std::filesystem::path(".")) / "mods";
+    const std::filesystem::path modsDir = options_.modsDir ? *options_.modsDir : options_.gameDir ? gameDir / "mods" : falconSharedDir().value_or(std::filesystem::path(".")) / "mods";
     // Falcon's own mods: the .wasm files beside the resource packs (Falcon's own folder too, the way the packs are looked for in both). They are read from their
     // bytes and started in an interpreter that can reach nothing but the host functions (mods/wasm/mod_host.hpp, docs/mods/sandbox.md); a mod's own settings and
     // its on/off flag are kept in config/ next to saves/.
