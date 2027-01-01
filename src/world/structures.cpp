@@ -78,7 +78,7 @@ struct Entry {
     int radius;
 };
 
-constexpr int kSurface = 0, kSeaFloor = 1, kUnderground = 2, kBeach = 3, kNether = 4, kEndIsland = 5, kJigsaw = 6, kNetherFossil = 7, kPortal = 8;
+constexpr int kSurface = 0, kSeaFloor = 1, kUnderground = 2, kBeach = 3, kNether = 4, kEndIsland = 5, kJigsaw = 6, kNetherFossil = 7, kPortal = 8, kFree = 9;  // Free: the biome is asked, the builder judges the ground
 
 // The game's eighteen abandoned camps: one jigsaw structure a biome, on one shared grid.
 const char* const kCamps[] = {"abandoned_camp_bamboo_jungle", "abandoned_camp_birch_forest", "abandoned_camp_cherry_grove", "abandoned_camp_dappled_forest",
@@ -93,14 +93,14 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
     : root_(std::move(dataRoot)), generator_(generator), registry_(registry), seed_(seed), dimension_(dimension) {
     // The Overworld's structures. The stronghold is not here: it is on its rings, not on a grid (see placeStrongholds below).
     const Entry overworld[] = {
-        {"desert_pyramid", "desert_pyramids", kSurface, 11},
+        {"desert_pyramid", "desert_pyramids", kFree, 24},
         {"igloo", "igloos", kSurface, 5},
         {"village_plains", "villages", kJigsaw, 88},
         {"village_desert", "villages", kJigsaw, 88},
         {"village_savanna", "villages", kJigsaw, 88},
         {"village_snowy", "villages", kJigsaw, 88},
         {"village_taiga", "villages", kJigsaw, 88},
-        {"swamp_hut", "swamp_huts", kSurface, 7},
+        {"swamp_hut", "swamp_huts", kFree, 10},
         {"ruined_portal", "ruined_portals", kPortal, 32},
         {"ruined_portal_desert", "ruined_portals", kPortal, 32},
         {"ruined_portal_jungle", "ruined_portals", kPortal, 32},
@@ -119,7 +119,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         {"monument", "ocean_monuments", kSeaFloor, 30},
         {"ocean_ruin_cold", "ocean_ruins", kSeaFloor, 49},
         {"ocean_ruin_warm", "ocean_ruins", kSeaFloor, 49},
-        {"buried_treasure", "buried_treasures", kBeach, 4},
+        {"buried_treasure", "buried_treasures", kFree, 10},
         // The game's own jigsaw structures: pieces laid out by JigsawPlacement at the structure's own start position
         // (worldgen/structure_jigsaw_place.cpp). The chambers and cities reach 116 blocks out; an outpost reaches 80.
         {"trial_chambers", "trial_chambers", kJigsaw, 132},

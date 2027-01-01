@@ -107,7 +107,7 @@ private:
     // the Nether (the fortress stands at a fixed height there) or on the ground of one of the End's outer islands.
     // Jigsaw: a structure whose pieces are laid out from its own data (the trial chambers, the ancient cities): its
     // start_height puts it, not a heightmap, so the surface gates do not apply to it.
-    enum class Anchor { Surface, SeaFloor, Underground, Beach, Nether, EndIsland, Jigsaw, NetherFossil, Portal };
+    enum class Anchor { Surface, SeaFloor, Underground, Beach, Nether, EndIsland, Jigsaw, NetherFossil, Portal, Free };
 
     struct Kind;
     struct Forced {
@@ -116,6 +116,8 @@ private:
     };
 
     // What a building writes through: blocks by the offset from the middle of its footprint, and the ground of a column.
+    struct GamePiece;  // a StructurePiece of the game (src/world/structure_piece.hpp)
+
     struct Placer {
         const Structures& self;
         Chunk& chunk;

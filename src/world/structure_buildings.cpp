@@ -28,94 +28,7 @@ Block named(const BlockRegistry& registry, const char* name) { return registry.p
 
 }  // namespace
 
-// The desert pyramid (the game's is 21 blocks square, three tiers of sandstone steps, a hidden room under it): a stepped block of
-// sandstone on levelled ground, a treasure room at its foot with four chests, and a shaft from the top down into it.
-void Structures::pyramid(Placer& at) const {
-    const Block sandstone = registry_.parse("sandstone").value_or(Block::Air);
-    const Block cut = registry_.parse("cut_sandstone").value_or(sandstone);
-    const Block chiseled = registry_.parse("chiseled_sandstone").value_or(cut);
-    const Block chest = registry_.parse("chest").value_or(Block::Air);
-    if (registry_.isAir(sandstone)) return;
-    // The ground under the footprint: the pyramid stands on the LOWEST of it and the terrain above is left alone. Levelling every
-    // column to one height used to cut a hillside down to the base (a cliff around a flat plateau) and to raise a sandstone plinth
-    // where the ground fell away. A site whose foot would be buried too deep in a slope is not built on at all.
-    constexpr int kMaxRelief = 4;  // (blocks of ground variation the pyramid's foot may sink into)
-    int oy = at.groundAt(0, 0), highest = oy;
-    for (int z = -10; z <= 10; ++z) {
-        for (int x = -10; x <= 10; ++x) {
-            const int ground = at.groundAt(x, z);
-            oy = std::min(oy, ground);
-            highest = std::max(highest, ground);
-        }
-    }
-    if (highest - oy > kMaxRelief) return;
-    // Three tiers: 21 wide and three blocks tall, 15 wide, 9 wide, then a small cap.
-    at.box(-10, oy, -10, 10, oy + 2, 10, sandstone);
-    at.box(-7, oy + 3, -7, 7, oy + 5, 7, sandstone);
-    at.box(-4, oy + 6, -4, 4, oy + 8, 4, cut);
-    at.box(-2, oy + 9, -2, 2, oy + 10, 2, cut);
-    at.box(-1, oy + 11, -1, 1, oy + 11, 1, chiseled);
-    // The cut edges of each tier, so the steps read as steps.
-    for (const int tier : {3, 6, 9}) {
-        const int half = tier == 3 ? 7 : tier == 6 ? 4 : 2;
-        for (int i = -half; i <= half; ++i) {
-            at.put(i, oy + tier, -half, cut);
-            at.put(i, oy + tier, half, cut);
-            at.put(-half, oy + tier, i, cut);
-            at.put(half, oy + tier, i, cut);
-        }
-    }
-    // The treasure room: a 7 by 7 chamber in the foot of the pyramid, with a chest in each corner.
-    at.hollow(-3, oy + 1, -3, 3, oy + 3, 3);
-    at.box(-3, oy, -3, 3, oy, 3, sandstone);
-    if (!registry_.isAir(chest)) {
-        for (const auto& [x, z] : {std::pair{-2, -2}, std::pair{2, -2}, std::pair{-2, 2}, std::pair{2, 2}}) {
-            at.put(x, oy + 1, z, chest);
-            at.lootAt(x, oy + 1, z, "chests/desert_pyramid");
-        }
-    }
-    // The shaft: three blocks square from the top of the pyramid down into the room, with its neck one block wide at the top.
-    at.hollow(0, oy + 4, 0, 0, oy + 11, 0);
-    at.hollow(-1, oy + 4, -1, 1, oy + 4, 1);
-    at.box(0, oy + 12, 0, 0, oy + 12, 0, chiseled);  // (the cap, broken open by the shaft)
-    at.clear(0, oy + 12, 0);
-}
 
-// A village, from the game's own pieces (worldgen/structure_jigsaw.hpp): the town-centre template that its structure file
-// names, its houses, streets and terminators drawn from the game's template pools and joined through their jigsaw blocks,
-// turned as the game turns them and processed as its processor lists say. The old hand-made village below stays as the
-// fallback for a data set that has no templates at all (a bare install), so a village still appears there.
-// The witch hut (a hut on legs over the water of a swamp): a floor of spruce on four posts, walls with a doorway, a roof of spruce
-// stepping up to a point, and a cauldron and a crafting table inside. The game's is where a witch lives; here it is the hut alone.
-void Structures::swampHut(Placer& at) const {
-    const Block log = named(registry_, "spruce_log");
-    const Block plank = named(registry_, "spruce_planks");
-    const Block stair = named(registry_, "spruce_stairs");
-    const Block cauldron = named(registry_, "cauldron");
-    const Block table = named(registry_, "crafting_table");
-    if (registry_.isAir(plank) || registry_.isAir(log)) return;
-    const int floor = at.oy + 1;
-    for (const auto& [x, z] : {std::pair{-3, -3}, std::pair{3, -3}, std::pair{-3, 3}, std::pair{3, 3}}) at.post(x, floor - 1, z, log);  // (the legs, down into the water)
-    at.box(-3, floor, -3, 3, floor, 3, plank);
-    at.hollow(-2, floor + 1, -2, 2, floor + 3, 2);
-    for (int y = floor + 1; y <= floor + 2; ++y) {
-        at.box(-3, y, -3, 3, y, 3, plank);
-        at.hollow(-2, y, -2, 2, y, 2);
-        at.box(-3, y, -3, -3, y, -3, log);
-        at.box(3, y, 3, 3, y, 3, log);
-        at.box(-3, y, 3, -3, y, 3, log);
-        at.box(3, y, -3, 3, y, -3, log);
-    }
-    at.clear(0, floor + 1, 3);
-    at.clear(0, floor + 2, 3);  // (the doorway)
-    roofEdge(at, -4, -4, 4, 4, floor + 3, "spruce_stairs", plank);
-    roofEdge(at, -2, -2, 2, 2, floor + 4, "spruce_stairs", plank);
-    at.box(-1, floor + 5, -1, 1, floor + 5, 1, plank);
-    at.box(0, floor + 6, 0, 0, floor + 6, 0, plank);
-    if (!registry_.isAir(cauldron)) at.put(1, floor + 1, 1, cauldron);
-    if (!registry_.isAir(table)) at.put(-1, floor + 1, -1, table);
-    (void)stair;
-}
 
 // A woodland mansion: a keep of dark oak twenty by sixteen and three floors tall, with a doorway at the front, windows, and rooms
 // inside parted by walls of planks. The game's mansion is far bigger and made of many templates; this is the same wood and shape.
@@ -272,20 +185,4 @@ void Structures::monument(Placer& at) const {
         }
     }
 }
-
-// Buried treasure: a chest under the sand of a beach, which is what the game buries (it is found by following a treasure map; here
-// it is simply under the sand, four blocks down, in the middle of a beach).
-void Structures::buriedTreasure(Placer& at) const {
-    const Block chest = named(registry_, "chest");
-    const Block sand = named(registry_, "sand");
-    if (registry_.isAir(chest)) return;
-    const int oy = at.oy;
-    at.put(0, oy - 3, 0, chest);
-    at.lootAt(0, oy - 3, 0, "chests/buried_treasure");
-    at.clear(0, oy - 2, 0);
-    at.put(0, oy - 1, 0, sand);
-    at.put(0, oy, 0, sand);
-    at.put(0, oy + 1, 0, sand);
-}
-
 }  // namespace falcon
