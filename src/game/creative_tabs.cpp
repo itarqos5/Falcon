@@ -279,6 +279,17 @@ std::shared_ptr<const CreativeTabs> CreativeTabs::extended(const CreativeTabs& b
     for (const ExtraEntry& e : extra) {
         ExtraStatus status = ExtraStatus::UnknownItem;
         if (const auto item = items.find(e.item)) {
+            if (!e.tabTitle.empty() && out->find(e.tab) == nullptr) {  // ten to a page: five along the top, five below
+                const auto own = static_cast<int>(std::count_if(out->tabs_.begin(), out->tabs_.end(), [](const CreativeTab& t) { return t.page > 0; }));
+                CreativeTab tab;
+                tab.id = e.tab;
+                tab.page = 1 + own / 10;
+                tab.top = own % 10 < 5;
+                tab.column = own % 5;
+                tab.title = e.tabTitle;
+                tab.icon = ItemStack(*item, 1);
+                out->tabs_.push_back(std::move(tab));
+            }
             const std::optional<Item> after = anchor(e.after);
             const std::optional<Item> before = anchor(e.before);
             status = ExtraStatus::UnknownTab;

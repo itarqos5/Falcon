@@ -360,6 +360,7 @@ enum ItemText : std::int32_t {
     kItemTextSpawnEntity = 2,    // a spawn egg's entity type ("zombie")
     kItemTextConsumeAnimation = 3,  // "eat" or "drink"
     kItemTextConsumeSound = 4,
+    kItemTextCreativeTab = 5,
 };
 
 // The numbers the cooking kinds go by (CookingKind, world/recipes.hpp).
@@ -536,6 +537,7 @@ struct ModEffect {
 
 // An item a mod registered (ExtraItem, world/item_registry.hpp): its model comes from the mod's own assets folder, assets/<modid>/items/<name>.json.
 struct ModItemDef {
+    std::string creativeTab;   // "" for ingredients, "minecraft:combat", or "examplemod:gems" (a tab of the mod's own)
     std::string id;            // "examplemod:ruby"
     std::string blockId;       // the block it places, when it is a block item (empty otherwise)
     int maxStack = 64;

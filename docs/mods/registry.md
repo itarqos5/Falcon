@@ -83,8 +83,9 @@ tint of its own per item: [limitations.md](limitations.md).
 
 ## Where the items are listed
 
-A mod's items go into the **Ingredients** tab of the creative inventory, and into the **Search** tab under their translated name and their id. Which tab a mod wants
-them in is not in the API yet.
+A mod's items go into the **Search** tab under their translated name and their id, and into one category tab: **Ingredients** unless `item_set_text` 5 names another.
+That may be one of the game's (`minecraft:combat`) or one of the mod's own (`examplemod:gems`), made from the first item put in it, named by the translation
+`itemGroup.examplemod.gems`. The mods' tabs are on further pages, turned with the arrows above the window.
 
 ## What a block a mod made can do
 

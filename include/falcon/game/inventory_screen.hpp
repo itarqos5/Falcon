@@ -79,6 +79,10 @@ private:
     [[nodiscard]] bool insideScrollbar(double x, double y) const;
     void scrollTo(double mouseY);
     [[nodiscard]] std::string tabName(const CreativeTab& tab) const;
+    [[nodiscard]] bool shown(const CreativeTab& tab) const { return tab.visible && (tab.type != CreativeTabType::Category || tab.page == page_); }
+    [[nodiscard]] int lastPage() const;
+    bool turnPage(double x, double y);  // a click on the arrows above the window (there when mods have tabs of their own)
+    int page_ = 0;
 
     std::shared_ptr<const CreativeTabs> tabs_;
     std::unique_ptr<CreativeInventory> logic_;

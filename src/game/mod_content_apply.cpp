@@ -235,11 +235,19 @@ std::vector<CreativeTabs::ExtraEntry> modCreativeEntries(const wasm::ModHost* ho
     std::vector<CreativeTabs::ExtraEntry> out;
     if (host == nullptr) return out;
     for (const wasm::ModItemDef& item : host->items()) {
-        // Where a .wasm mod's items are listed: the ingredients tab (a block or an item made by hand is a building thing), and the search tab under what the
-        // language or the mod calls it. A mod cannot say which tab it wants yet (docs/mods/limitations.md).
+        // Where a .wasm mod's items are listed: the tab it names (one of the game's, or "<its id>:<name>", a tab of its own), else the ingredients tab; and
+        // the search tab under what the language or the mod calls it.
         const auto [ns, path] = split(item.id);
         const std::string key = (item.blockId.empty() ? "item." : "block.") + ns + "." + path;
-        out.push_back({"minecraft:ingredients", item.id, language.get(key)});
+        CreativeTabs::ExtraEntry entry{"minecraft:ingredients", item.id, language.get(key)};
+        if (const auto [tabNs, tabPath] = split(item.creativeTab); tabNs == "minecraft" && !item.creativeTab.empty()) {
+            entry.tab = item.creativeTab;
+        } else if (tabNs == ns && !tabPath.empty()) {
+            const std::string title = "itemGroup." + ns + "." + tabPath;
+            entry.tab = item.creativeTab;
+            entry.tabTitle = language.get(title) == title ? tabPath : language.get(title);
+        }
+        out.push_back(std::move(entry));
     }
     return out;
 }

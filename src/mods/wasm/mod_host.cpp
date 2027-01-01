@@ -391,6 +391,7 @@ std::int32_t Mod::itemText(int handle, int which, const std::string& text) {
         case kItemTextSpawnEntity: item.spawnEntity = value.substr(0, 128); break;
         case kItemTextConsumeAnimation: item.consumeAnimation = value.empty() ? "eat" : value.substr(0, 32); break;
         case kItemTextConsumeSound: item.consumeSound = value.empty() ? "entity.generic.eat" : value.substr(0, 128); break;
+        case kItemTextCreativeTab: item.creativeTab = value.substr(0, 128); break;
         default: return kErrInvalid;
     }
     return kOk;

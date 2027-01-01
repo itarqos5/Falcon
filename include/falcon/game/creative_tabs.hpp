@@ -25,6 +25,7 @@ struct CreativeTab {
     CreativeTabType type = CreativeTabType::Category;
     bool top = true;             // the row above the window (else below it)
     int column = 0;              // 0..6 along that row
+    int page = 0;                // 0: the game's tabs; 1 on: tabs of mods' own (the other kinds of tab show on every page)
     std::string title;           // the English name in the file
     std::string translationKey;  // "itemGroup.buildingBlocks"
     ItemStack icon;
@@ -57,6 +58,7 @@ public:
         std::string displayName;
         std::string after{};   // "minecraft:apple": put it after that item in the tab ("" for the end)
         std::string before{};  // "minecraft:apple": put it before that item (wins over `after` when both name something the tab lists)
+        std::string tabTitle{};  // when set and `tab` is not there, a tab of the mod's own is made with this name
     };
     // What became of one ExtraEntry (see CreativeTabs::extended). Every entry is also put into the search tab, where it is listed once.
     enum class ExtraStatus : std::uint8_t {

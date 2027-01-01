@@ -21,7 +21,6 @@ An honest list, so that nobody has to find these out by trying. Everything in [a
   (`registries.json`, the loot tables, the recipes). What it can read is one block at a time in the world (`world_block`, `world_block_state`), by coordinates, and the
   names it registers are checked where the tables are built.
 - **Data is shipped, not generated**: tags, loot tables and worldgen go in the mod's `data/` folder ([registry.md](registry.md)); a mod cannot write them from code.
-- **A creative tab of its own** is not in the API: a mod's items go to Ingredients and Search.
 
 ## The new systems' edges
 

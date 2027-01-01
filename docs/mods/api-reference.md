@@ -89,7 +89,7 @@ blob of a mod's memory.
 | `block_set_text` | `i(iiii)` | `handle`, `which` (0 the sound set `"stone"`, 1 the block a `Spread` random tick turns into, 2 a `Tree` tick's species, 3 the container's title key), `ptr`, `len` |
 | `block_add_drop` | `i(iiiiif)` | `handle`, the item's id (`ptr`, `len`), min, max, chance (0..1): one line of the block's drop table (up to 16) |
 | `item_define` | `i(iiii)` | the `ItemDefRecord` (`ptr`, `len`), then the item's name (`ptr`, `len`). Returns its handle, or a status |
-| `item_set_text` | `i(iiii)` | `handle`, `which` (0 what is left after using it, 1 what repairs it at an anvil, 2 a spawn egg's entity, 3 the eating animation, 4 its sound), `ptr`, `len` |
+| `item_set_text` | `i(iiii)` | `handle`, `which` (0 what is left after using it, 1 what repairs it at an anvil, 2 a spawn egg's entity, 3 the eating animation, 4 its sound, 5 its creative tab), `ptr`, `len` |
 | `item_add_tool_rule` | `i(iiifi)` | `handle`, the block tag it is about (`ptr`, `len`), speed (`-1`: the rule says nothing about the speed), and 1/0/-1 for "gets drops from them" |
 | `item_add_effect` | `i(iiiiiif)` | `handle`, the effect's id (`ptr`, `len`), duration in ticks, amplifier (0 is level I), flags (bit 0 shows its icon), chance (0..1) |
 
@@ -389,6 +389,10 @@ world: with `kEventUseBlock` and `kEventTick` that is a block entity. It is remo
 `item_data_set(slot, key ptr, key len, value ptr, value len)` and `item_data_get(slot, key ptr, key len, ptr, cap)` keep text on the stack in that slot (0..40, as
 `player_slot`). It is saved with the item in its `custom_data` component. A key is the mod's own: another mod cannot read or overwrite it through the API. An empty
 value removes the key. Stacks whose data differs do not merge.
+
+## A screen of the mod's own - permission `screens`
+
+`screen_open`, `screen_button`, `screen_slot` and `screen_close`, with their events: [events.md](events.md).
 
 ## Answering the events that ask first (API version 3)
 

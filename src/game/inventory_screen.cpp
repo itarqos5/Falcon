@@ -109,7 +109,10 @@ CreativeScreen::CreativeScreen(ScreenNavigator& navigator, ScreenServices& servi
     logic_ = std::make_unique<CreativeInventory>(session().inventoryMenu(), session().inventoryMenu().player(), *tabs_);
     const std::string hint = services_.session->hotbarText("inventory.hotbarInfo", "key.saveToolbarActivator", 0);
     logic_->setSavedHotbars(SavedHotbars::load(services_.gameDir).tabItems(hint), hint);
-    if (const CreativeTab* last = tabs_->find(g_lastTab); last != nullptr && last->visible) logic_->selectTab(*last);
+    if (const CreativeTab* last = tabs_->find(g_lastTab); last != nullptr && last->visible) {
+        logic_->selectTab(*last);
+        page_ = last->page;
+    }
 }
 
 void CreativeScreen::init() { ContainerScreen::init(); }
@@ -121,6 +124,21 @@ std::vector<SlotView> CreativeScreen::slotViews() { return logic_->slotViews(); 
 std::string CreativeScreen::tabName(const CreativeTab& tab) const {
     if (!tab.translationKey.empty()) return services_.language.get(tab.translationKey);
     return tab.title;
+}
+
+int CreativeScreen::lastPage() const {
+    int last = 0;
+    for (const CreativeTab& tab : tabs_->tabs()) last = std::max(last, tab.page);
+    return last;
+}
+
+bool CreativeScreen::turnPage(double x, double y) {
+    const double px = x - leftPos_, py = y - topPos_;
+    if (lastPage() == 0 || py < -46 || py >= -34) return false;
+    if (px >= 0 && px < 12) page_ = page_ > 0 ? page_ - 1 : lastPage();
+    else if (px >= imageWidth_ - 12 && px < imageWidth_) page_ = page_ < lastPage() ? page_ + 1 : 0;
+    else return false;
+    return true;
 }
 
 int CreativeScreen::tabX(const CreativeTab& tab) const { return tab.alignedRight() ? imageWidth_ - 27 * (7 - tab.column) + 1 : 27 * tab.column; }
@@ -135,8 +153,9 @@ bool CreativeScreen::hasClickedOutside(double x, double y) const {
     const bool outside = ContainerScreen::hasClickedOutside(x, y);
     if (!outside) return false;
     for (const CreativeTab& tab : tabs_->tabs()) {
-        if (tab.visible && tabHit(tab, x - leftPos_, y - topPos_)) return false;
+        if (shown(tab) && tabHit(tab, x - leftPos_, y - topPos_)) return false;
     }
+    if (lastPage() > 0 && y - topPos_ >= -46 && y - topPos_ < -34 && x >= leftPos_ && x < leftPos_ + imageWidth_) return false;
     return true;
 }
 
@@ -180,7 +199,14 @@ void CreativeScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
     }
     // The tabs that are not open go behind the window, the open one in front of it.
     for (const CreativeTab& tab : tabs_->tabs()) {
-        if (tab.visible && &tab != &selected) drawTab(g, tab, mouseX, mouseY);
+        if (shown(tab) && &tab != &selected) drawTab(g, tab, mouseX, mouseY);
+    }
+    if (lastPage() > 0) {
+        const float y = static_cast<float>(topPos_ - 44);
+        g.text("<", static_cast<float>(leftPos_ + 3), y, kWhite);
+        g.text(">", static_cast<float>(leftPos_ + imageWidth_ - 8), y, kWhite);
+        const std::string label = std::to_string(page_ + 1) + "/" + std::to_string(lastPage() + 1);
+        g.text(label, static_cast<float>(leftPos_ + (imageWidth_ - g.textWidth(label)) / 2), y, kWhite);
     }
     const char* texture = selected.type == CreativeTabType::Search ? "tab_item_search.png" : selected.type == CreativeTabType::Inventory ? "tab_inventory.png" : "tab_items.png";
     g.blit(g.textures().get(std::string("gui/container/creative_inventory/") + texture), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256);
@@ -250,8 +276,9 @@ std::vector<TooltipLine> CreativeScreen::tooltipLines(const SlotView& view) {
 
 bool CreativeScreen::mouseClicked(double x, double y, int button) {
     if (button == 0) {
+        if (turnPage(x, y)) return true;
         for (const CreativeTab& tab : tabs_->tabs()) {
-            if (tab.visible && tabHit(tab, x - leftPos_, y - topPos_)) return true;  // (the tab opens when the button is released)
+            if (shown(tab) && tabHit(tab, x - leftPos_, y - topPos_)) return true;  // (the tab opens when the button is released)
         }
         if (!logic_->isInventoryTab() && insideScrollbar(x, y)) {
             scrolling_ = logic_->canScroll();
@@ -266,7 +293,7 @@ void CreativeScreen::mouseReleased(double x, double y, int button) {
     if (button == 0) {
         scrolling_ = false;
         for (const CreativeTab& tab : tabs_->tabs()) {
-            if (tab.visible && tabHit(tab, x - leftPos_, y - topPos_)) {
+            if (shown(tab) && tabHit(tab, x - leftPos_, y - topPos_)) {
                 logic_->selectTab(tab);
                 g_lastTab = tab.id;
                 return;
