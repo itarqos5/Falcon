@@ -210,7 +210,7 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
         at.lootAtWorld(x, y, z, table, seed, seed != 0);
     };
     (void)worldgen::placeTemplate(*templ, piece.processors, registry_, nullptr, zero[0], zero[1], zero[2], piece.rotation, target,
-                                  piece.mirror ? 2 : 0, palette);
+                                  piece.mirror ? 2 : piece.leftRight ? 1 : 0, palette);
     // Data markers (structure_block[mode=DATA]) are skipped by placeTemplate with the other structure blocks; the game's
     // pieces handle them after placing: each metadata names a chest (and the loot table it gets) or an entity. The chest
     // half is done here, for the pieces that come through stampPiece: the igloo's hidden chest, a shipwreck's or the
@@ -226,8 +226,9 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
             const std::string& stateText = templ->palette[block.palette];
             if (stateText.rfind("minecraft:structure_block", 0) != 0 || block.tag < 0) continue;
             if (upper(templ->tags[static_cast<std::size_t>(block.tag)].getString("mode")) != "DATA") continue;
-            const int bx = piece.mirror != 0 ? -block.x : block.x;
-            const std::array<int, 3> local = worldgen::rotateAboutCorner(bx, block.y, block.z, piece.rotation & 3);
+            const int bx = piece.mirror ? -block.x : block.x;
+            const int bz = piece.leftRight ? -block.z : block.z;
+            const std::array<int, 3> local = worldgen::rotateAboutCorner(bx, block.y, bz, piece.rotation & 3);
             const int wx = zero[0] + local[0], wy = zero[1] + local[1], wz = zero[2] + local[2];
             const int lx = wx - at.ox, lz = wz - at.oz;
             const std::string meta = templ->tags[static_cast<std::size_t>(block.tag)].getString("metadata");

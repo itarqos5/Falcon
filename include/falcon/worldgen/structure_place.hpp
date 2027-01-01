@@ -106,7 +106,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
 
 // BlockState.mirror(Mirror) for the one mirror the game's structures use: FRONT_BACK, which flips the x axis (a stair's
 // facing east becomes west, its left shape a right one, an iron bar's east connection its west one).
-[[nodiscard]] Block mirrorBlockState(const BlockRegistry& registry, Block state);
+[[nodiscard]] Block mirrorBlockState(const BlockRegistry& registry, Block state, bool leftRight = false);
 
 // ---- turning a template ---------------------------------------------------------------------------------------------------
 // StructureTemplate.transform(pos, Mirror.NONE, rotation, BlockPos.ZERO): a position turned about the template's corner.

@@ -613,6 +613,7 @@ add_library(falcon_core
     src/world/structure_nether_end.cpp
     src/world/data_packs.cpp
     src/world/structure_buildings.cpp
+    src/world/structure_mansion.cpp
     src/world/structure_monument.cpp
     src/world/structure_piece.cpp
     src/world/structure_temples.cpp

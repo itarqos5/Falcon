@@ -970,7 +970,7 @@ void Structures::monument(Placer& at) const {
         Piece piece{at, registry_};
         piece.stand(baseX + x, baseY + roomY * 4, baseZ + z, facing, width * 8, height * 4, depth * 8);
         // (a room with nothing in this chunk draws nothing)
-        if (piece.maxX < chunkX * 16 || piece.minX > chunkX * 16 + 15 || piece.maxZ < chunkZ * 16 || piece.minZ > chunkZ * 16 + 15) continue;
+        if (piece.maxX < at.chunkX * 16 || piece.minX > at.chunkX * 16 + 15 || piece.maxZ < at.chunkZ * 16 || piece.minZ > at.chunkZ * 16 + 15) continue;
         const Hall hall{piece, palette};
         // (the game draws these from the chunk's decoration random; here from the room's own place)
         worldgen::JavaRandom own(worldgen::positionSeed(piece.minX, piece.minY, piece.minZ) ^ seed_);

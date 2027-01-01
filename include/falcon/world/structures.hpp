@@ -234,6 +234,7 @@ private:
         worldgen::TemplateProcessors processors;
         int rotation = 0;                       // Rotation ordinal: 0 none, 1 clockwise 90, 2 half, 3 counterclockwise 90
         bool mirror = false;                    // Mirror.FRONT_BACK, which flips the template's x before the turn
+        bool leftRight = false;                 // Mirror.LEFT_RIGHT, which flips its z
         int x = 0, y = 0, z = 0;                // templatePosition: the corner the template is turned about
         std::array<int, 3> pivot{0, 0, 0};      // StructurePlaceSettings.getRotationPivot
         // CappedProcessor (the ocean ruins' suspicious sand): at most `cap` of the piece's blocks that are `from` become

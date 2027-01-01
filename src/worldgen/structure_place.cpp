@@ -204,8 +204,25 @@ std::int64_t positionSeed(int x, int y, int z) {
 
 // Mirror.FRONT_BACK, which is the mirror the game's structures use: it flips the x axis, so a state's east and west swap and
 // a stair's handedness turns over (Mirror.getRotation is a half turn for the blocks that face along that axis).
-Block mirrorBlockState(const BlockRegistry& registry, Block state) {
+Block mirrorBlockState(const BlockRegistry& registry, Block state, bool leftRight) {
     Block out = state;
+    if (const std::string_view hinge = registry.get(out, "hinge"); !hinge.empty()) out = registry.with(out, "hinge", hinge == "left" ? "right" : "left");
+    if (leftRight) {  // north and south change places; a stair's shape turns with it only when it faces into the mirror
+        if (const std::string_view facing = registry.get(out, "facing"); facing == "north" || facing == "south") {
+            out = registry.with(out, "facing", facing == "north" ? "south" : "north");
+            const std::string_view shape = registry.get(out, "shape");
+            if (shape == "inner_left") out = registry.with(out, "shape", "inner_right");
+            else if (shape == "inner_right") out = registry.with(out, "shape", "inner_left");
+            else if (shape == "outer_left") out = registry.with(out, "shape", "outer_right");
+            else if (shape == "outer_right") out = registry.with(out, "shape", "outer_left");
+        }
+        const std::string north(registry.get(out, "north")), south(registry.get(out, "south"));
+        if (!north.empty() && !south.empty()) {
+            out = registry.with(out, "north", south);
+            out = registry.with(out, "south", north);
+        }
+        return out;
+    }
     if (const std::string_view facing = registry.get(out, "facing"); facing == "east" || facing == "west") {
         out = registry.with(out, "facing", facing == "east" ? "west" : "east");
     }
@@ -240,8 +257,9 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
     const std::vector<std::string>& states = templ.allPalettes.size() > 1 ? templ.allPalettes[static_cast<std::size_t>(palette) % templ.allPalettes.size()] : templ.palette;
     for (const StructureTemplate::Block& block : templ.blocks) {
         // StructureTemplate.transform mirrors the position before it turns it (Mirror.FRONT_BACK: x = -x).
-        const int bx = mirror != 0 ? -block.x : block.x;
-        const std::array<int, 3> local = rotateAboutCorner(bx, block.y, block.z, quarter);
+        const int bx = mirror == 2 ? -block.x : block.x;
+        const int bz = mirror == 1 ? -block.z : block.z;
+        const std::array<int, 3> local = rotateAboutCorner(bx, block.y, bz, quarter);
         const int x = zeroX + local[0], y = zeroY + local[1], z = zeroZ + local[2];
         const std::string& paletteText = states[block.palette];
         // BlockIgnoreProcessor.STRUCTURE_BLOCK: a structure block is never placed.
@@ -295,7 +313,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
         if (capped) written.push_back({x, y, z, state});
         // StructurePlaceSettings' processors run on the template's own state; the world state written is the mirrored and
         // turned one (Mirror then Rotation, as the game orders them).
-        if (mirror != 0) state = mirrorBlockState(registry, state);
+        if (mirror != 0) state = mirrorBlockState(registry, state, mirror == 1);
         const Block placedState = rotateBlockState(registry, state, quarter);
         target.set(x, y, z, placedState);
         // A block entity's NBT travels with the block it was written on; a jigsaw connector's NBT belongs to the connector.

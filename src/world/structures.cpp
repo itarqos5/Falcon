@@ -107,7 +107,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         {"ruined_portal_swamp", "ruined_portals", kPortal, 32},
         {"ruined_portal_mountain", "ruined_portals", kPortal, 32},
         {"ruined_portal_ocean", "ruined_portals", kPortal, 32},
-        {"mansion", "woodland_mansions", kSurface, 15},
+        {"mansion", "woodland_mansions", kFree, 80},
         {"jungle_pyramid", "jungle_temples", kSurface, 9},
         {"trail_ruins", "trail_ruins", kJigsaw, 96},
         {"mineshaft", "mineshafts", kUnderground, 10},
