@@ -9,6 +9,7 @@
 #include "falcon/game/overlays.hpp"
 #include "falcon/net/bytes.hpp"
 #include "falcon/net/crypto.hpp"
+#include "falcon/net/lan_scanner.hpp"
 #include "falcon/net/last_seen.hpp"
 #include "falcon/net/multiplayer_client.hpp"
 #include "falcon/net/server_commands.hpp"
@@ -1740,6 +1741,11 @@ void test_nbt_text_components() {
 }
 
 int main() {
+    {  // LanServerPinger's announcement
+        const auto world = falcon::net::parseLanAnnouncement("[MOTD]Ann - New World[/MOTD][AD]54321[/AD]", "192.168.1.5");
+        CHECK(world && world->motd == "Ann - New World" && world->address == "192.168.1.5:54321");
+        CHECK(!falcon::net::parseLanAnnouncement("[MOTD]no port[/MOTD]", "192.168.1.5"));
+    }
     test_varints();
     test_reader_runs_out();
     test_item_stacks();

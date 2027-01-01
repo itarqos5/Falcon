@@ -733,6 +733,7 @@ add_library(falcon_core
     src/worldgen/structure_stronghold_place.cpp
     src/worldgen/java_random.cpp
     src/net/server_pinger.cpp
+    src/net/lan_scanner.cpp
     src/net/connection.cpp
     src/net/protocol_data.cpp
     src/net/multiplayer_client.cpp

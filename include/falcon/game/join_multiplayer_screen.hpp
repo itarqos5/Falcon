@@ -1,6 +1,7 @@
 #pragma once
 
 #include "falcon/game/screen_services.hpp"
+#include "falcon/net/lan_scanner.hpp"
 #include "falcon/net/server_pinger.hpp"
 #include "falcon/ui/rect.hpp"
 #include "falcon/ui/screen.hpp"
@@ -67,7 +68,9 @@ private:
     ScreenServices& services_;
     ServerList servers_;
     std::map<const ServerEntry*, std::shared_ptr<ServerPing>> pings_;
-    std::vector<std::shared_ptr<ServerEntry>> shown_;  // the list's rows, in order
+    std::vector<std::shared_ptr<ServerEntry>> shown_;  // the list's rows, in order; under them the scanning row and the LAN worlds
+    std::vector<std::shared_ptr<ServerEntry>> lanShown_;
+    net::LanScanner lan_;
     std::optional<std::pair<int, int>> pendingSwap_;   // applied between frames: a row must not rebuild the list it is in
 
     ScrollList* list_ = nullptr;

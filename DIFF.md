@@ -6,7 +6,7 @@ What the code does have is not proven to match the game: much of it has never be
 ## Menus
 
 - Superflat worlds get no structures or decoration, and keep plains sky and grass colours.
-- No **Realms** and no **LAN** world discovery.
+- No **Realms**. LAN worlds are found and joined, but a Falcon world cannot be opened to LAN.
 - F3 is partial: no allocation rate, network rates read 0, the profiler chart has three slices, the ping chart is empty, dump textures writes only the lightmap, and local difficulty, sound and targeted-tag entries are missing.
 - Worlds saved by Minecraft are read in part: no entities, player position only in the Overworld, no LZ4-compressed or oversized (`.mcc`) chunks.
 

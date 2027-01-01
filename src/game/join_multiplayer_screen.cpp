@@ -50,6 +50,40 @@ const char* pingSprite(std::int64_t ms) {
     return "server_list/ping_1";
 }
 
+// LANHeader: the row that says the network is being listened to, with LoadingDotsText under it.
+class ScanningRow : public ScrollList::Entry {
+public:
+    explicit ScanningRow(std::string text) : Entry(kServerRowHeight), text_(std::move(text)) {}
+    void render(GuiGraphics& g, const Rect& r, int, int, const ScrollList::RowState&) override {
+        static constexpr const char* kDots[4] = {"O o o", "o O o", "o o O", "o O o"};
+        const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const char* dots = kDots[millis / 300 % 4];
+        const int y = r.y + r.height / 2 - 4;
+        g.text(text_, static_cast<float>(r.x + (r.width - g.textWidth(text_)) / 2), static_cast<float>(y), kWhite);
+        g.text(dots, static_cast<float>(r.x + (r.width - g.textWidth(dots)) / 2), static_cast<float>(y + 9), 0xFF808080u);
+    }
+
+private:
+    std::string text_;
+};
+
+// NetworkServerEntry: a world somebody on the network has opened.
+class LanRow : public ScrollList::Entry {
+public:
+    LanRow(std::string title, std::string motd, std::string address)
+        : Entry(kServerRowHeight), title_(std::move(title)), motd_(std::move(motd)), address_(std::move(address)) {}
+    void render(GuiGraphics& g, const Rect& r, int, int, const ScrollList::RowState&) override {
+        const float x = static_cast<float>(r.x + kContentPadding + kIconSize + 3);
+        const int y = r.y + kContentPadding;
+        g.text(title_, x, static_cast<float>(y + 1), kWhite);
+        g.text(motd_, x, static_cast<float>(y + 12), 0xFF808080u);
+        g.text(address_, x, static_cast<float>(y + 23), 0xFF808080u);
+    }
+
+private:
+    std::string title_, motd_, address_;
+};
+
 // One server in the list.
 class ServerRow : public ScrollList::Entry {
 public:
@@ -313,7 +347,9 @@ void JoinMultiplayerScreen::forgetPing(const ServerEntry* server) {
 std::shared_ptr<ServerEntry> JoinMultiplayerScreen::selectedServer() const {
     if (list_ == nullptr) return nullptr;
     const int index = list_->selectedIndex();
-    return index >= 0 && index < static_cast<int>(shown_.size()) ? shown_[static_cast<std::size_t>(index)] : nullptr;
+    if (index >= 0 && index < static_cast<int>(shown_.size())) return shown_[static_cast<std::size_t>(index)];
+    const int lan = index - static_cast<int>(shown_.size()) - 1;  // (the scanning row between is not a server)
+    return lan >= 0 && lan < static_cast<int>(lanShown_.size()) ? lanShown_[static_cast<std::size_t>(lan)] : nullptr;
 }
 
 void JoinMultiplayerScreen::fillRows() {
@@ -329,17 +365,31 @@ void JoinMultiplayerScreen::fillRows() {
     for (std::size_t i = 0; i < shown_.size(); ++i) {
         list_->addEntry<ServerRow>(shown_[i], static_cast<int>(i), static_cast<int>(shown_.size()), context);
     }
+    list_->addEntry<ScanningRow>(services_.language.get("lanServer.scanning"));
+    std::vector<std::shared_ptr<ServerEntry>> lan;
+    for (const net::LanWorld& world : lan_.worlds()) {
+        auto entry = std::make_shared<ServerEntry>();
+        entry->name = services_.language.get("lanServer.title");
+        entry->ip = world.address;
+        list_->addEntry<LanRow>(entry->name, world.motd, world.address);
+        lan.push_back(std::move(entry));
+    }
     for (std::size_t i = 0; i < shown_.size(); ++i) {
         if (keep && shown_[i] == keep) list_->setSelectedIndex(static_cast<int>(i));
     }
+    for (std::size_t i = 0; i < lan.size(); ++i) {
+        if (keep && lan[i]->ip == keep->ip) list_->setSelectedIndex(static_cast<int>(shown_.size() + 1 + i));
+    }
+    lanShown_ = std::move(lan);
     updateButtons();
 }
 
 void JoinMultiplayerScreen::updateButtons() {
-    const bool any = selectedServer() != nullptr;
-    if (join_ != nullptr) join_->active = any;
-    if (edit_ != nullptr) edit_->active = any;
-    if (delete_ != nullptr) delete_->active = any;
+    const auto selected = selectedServer();
+    const bool saved = selected && std::find(shown_.begin(), shown_.end(), selected) != shown_.end();  // (a LAN world is not edited)
+    if (join_ != nullptr) join_->active = selected != nullptr;
+    if (edit_ != nullptr) edit_->active = saved;
+    if (delete_ != nullptr) delete_->active = saved;
 }
 
 void JoinMultiplayerScreen::join(const std::shared_ptr<ServerEntry>& server) {
@@ -468,6 +518,7 @@ void JoinMultiplayerScreen::render(GuiGraphics& graphics, int mouseX, int mouseY
         fillRows();
         list_->select(to, /*scrollIntoView=*/true);  // the moved server stays selected
     }
+    if (lan_.poll()) fillRows();
     ui().drawBackdrop(graphics, width_, height_, time.deltaTicks);
     Screen::render(graphics, mouseX, mouseY, time);
 }
