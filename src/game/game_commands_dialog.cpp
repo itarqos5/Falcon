@@ -218,6 +218,13 @@ void CommandRunner::dialogCommand() {
     say(tr("commands.dialog.show.single", {s.services_.playerName}));
 }
 
+void GameSession::openQuickActions() {
+    CommandRunner runner(*this);
+    const std::vector<Json> tagged = runner.dialogsNamed("#minecraft:quick_actions", 0);
+    if (tagged.size() == 1) (void)runner.openDialog(tagged[0].is_string() ? tagged[0].get<std::string>() : tagged[0].dump());
+    if (tagged.size() > 1) (void)runner.openDialog("minecraft:quick_actions");
+}
+
 // A button's show_dialog.
 void GameSession::showDialog(const std::string& text) {
     CommandRunner runner(*this);

@@ -1574,6 +1574,31 @@ void GameSession::drawNameTags(GuiGraphics& g, int guiWidth, int guiHeight, cons
 // up to twenty, each with the head from their own skin (when the connection is encrypted, as the game does), the name (italic for a spectator, dimmed) and the ping bars, then the footer.
 // The score column of a list objective (hearts, numbers) is not drawn: the scoreboard is not followed.
 // (FALCON_TEST_TAB=1: shows the list with made-up players, with no server, for a look at the layout; a test aid.)
+// DefaultPlayerSkin.DEFAULT_SKINS (slim ones first, then wide)
+namespace {
+constexpr const char* kDefaultSkins[9] = {"alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"};
+}  // namespace
+
+std::vector<net::TabEntry> GameSession::onlinePlayers() const { return remote_ ? remote_->tabList(1000) : std::vector<net::TabEntry>(); }
+bool GameSession::chatHidden(const net::Uuid& id) const { return remote_ && remote_->chatHidden(id); }
+void GameSession::setChatHidden(const net::Uuid& id, bool hidden) {
+    if (remote_) remote_->setChatHidden(id, hidden);
+}
+bool GameSession::isSelf(const net::Uuid& id) const { return remote_ && remote_->selfId() == id; }
+
+void GameSession::drawFace(GuiGraphics& g, const net::TabEntry& e, int x, int y, int size) const {
+    const Texture2D* skin = nullptr;
+    if (const net::SkinInfo* own = remote_ != nullptr ? remote_->skinOf(e.id) : nullptr) {
+        if (const auto texture = skinTextures_.find(own->hash); texture != skinTextures_.end()) skin = texture->second.get();
+    }
+    if (skin == nullptr) {
+        const int index = net::defaultSkinOf(e.id);
+        skin = &g.textures().get(std::string("entity/player/") + (index < 9 ? "slim/" : "wide/") + kDefaultSkins[index % 9] + ".png");
+    }
+    g.blit(*skin, x, y, 8.0f, 8.0f, size, size, 8, 8, 64, 64);
+    if (e.hat) g.blit(*skin, x, y, 40.0f, 8.0f, size, size, 8, 8, 64, 64);
+}
+
 void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
     static const bool testTab = std::getenv("FALCON_TEST_TAB") != nullptr;
     if (!testTab && (!remote_ || !isDown("key.playerlist"))) return;
@@ -1636,7 +1661,6 @@ void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
         ++y;
     }
     g.fill(guiWidth / 2 - totalWidth / 2 - 1, y - 1, guiWidth / 2 + totalWidth / 2 + 1, y + rows * 9, kPanel);
-    static constexpr const char* kDefaultSkins[9] = {"alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"};
     for (int i = 0; i < playerCount; ++i) {
         const net::TabEntry& e = list[static_cast<std::size_t>(i)];
         const int column = i / rows, row = i % rows;
@@ -1645,16 +1669,7 @@ void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
         g.fill(x, ey, x + columnWidth, ey + 8, 0x20FFFFFFu);
         const int columnLeft = x;
         if (showHeads) {  // PlayerFaceRenderer.draw: the face, then the hat layer over it
-            const Texture2D* skin = nullptr;
-            if (const net::SkinInfo* own = remote_ != nullptr ? remote_->skinOf(e.id) : nullptr) {
-                if (const auto texture = skinTextures_.find(own->hash); texture != skinTextures_.end()) skin = texture->second.get();
-            }
-            if (skin == nullptr) {
-                const int index = net::defaultSkinOf(e.id);
-                skin = &g.textures().get(std::string("entity/player/") + (index < 9 ? "slim/" : "wide/") + kDefaultSkins[index % 9] + ".png");
-            }
-            g.blit(*skin, x, ey, 8.0f, 8.0f, 8, 8, 64, 64);
-            if (e.hat) g.blit(*skin, x, ey, 40.0f, 8.0f, 8, 8, 64, 64);
+            drawFace(g, e, x, ey, 8);
             x += 9;
         }
         const std::uint32_t alpha = e.gameMode == 3 ? 0x91000000u : 0xFF000000u;  // (a spectator's name is dimmed: -1862270977)

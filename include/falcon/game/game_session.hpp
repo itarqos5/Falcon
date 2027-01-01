@@ -280,6 +280,14 @@ public:
     [[nodiscard]] std::uint32_t dialogGeneration() const { return dialogGeneration_; }
     void runDialogCommand(const std::string& text) { runCommand(text); }  // a dialog button's run_command
     void showDialog(const std::string& text);
+    // Minecraft.getQuickActionsDialog (the G key): the dialogs tagged quick_actions, if a data pack names any.
+    void openQuickActions();
+    // The players of a server, for the social interactions screen; whose chat is hidden is kept for the session only.
+    [[nodiscard]] std::vector<net::TabEntry> onlinePlayers() const;
+    [[nodiscard]] bool chatHidden(const net::Uuid& id) const;
+    void setChatHidden(const net::Uuid& id, bool hidden);
+    [[nodiscard]] bool isSelf(const net::Uuid& id) const;
+    void drawFace(GuiGraphics& g, const net::TabEntry& player, int x, int y, int size) const;  // PlayerFaceRenderer.draw
     // Main thread, between frames, after the resource packs in use changed: everything this world keeps of the old ones is read again.
     void reloadResources();
     // The player in the inventory screens (the game's extractEntityInInventoryFollowsMouse): the player model in the box (x0, y0)-(x1, y1) of the

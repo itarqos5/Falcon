@@ -1,6 +1,7 @@
 #include "falcon/game/in_game_screen.hpp"
 
 #include "falcon/game/chat_screen.hpp"
+#include "falcon/game/social_screen.hpp"
 #include "falcon/game/command_edit_screen.hpp"
 #include "falcon/game/dialog_screen.hpp"
 #include "falcon/game/game_session.hpp"
@@ -79,6 +80,18 @@ bool InGameScreen::keyPressed(int key, int mods) {
         // The advancements open on their own key too (L in the game's defaults), not only from the pause menu.
         if (services_.session->ready() && services_.session->keyIs("key.advancements", key)) {
             navigator_.push(std::make_unique<AdvancementsScreen>(navigator_, services_));
+            return true;
+        }
+        if (services_.session->ready() && services_.session->keyIs("key.quickActions", key)) {
+            services_.session->openQuickActions();
+            return true;
+        }
+        if (services_.session->ready() && services_.session->keyIs("key.socialInteractions", key)) {
+            if (services_.session->isRemote()) {
+                navigator_.push(std::make_unique<SocialScreen>(navigator_, services_));
+            } else {  // (the game's words for a world of one's own, over the hotbar)
+                services_.session->overlays().showActionBar({TextSpan{text("multiplayer.socialInteractions.not_available")}});
+            }
             return true;
         }
         services_.session->onKey(key, mods);

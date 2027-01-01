@@ -472,6 +472,12 @@ public:
     void sendTickEnd();
     void sendPlayerLoaded();
     void sendChat(const std::string& text);
+    // PlayerSocialManager: the players whose chat messages are not shown.
+    [[nodiscard]] bool chatHidden(const Uuid& id) const { return std::find(hiddenChat_.begin(), hiddenChat_.end(), id) != hiddenChat_.end(); }
+    void setChatHidden(const Uuid& id, bool hidden) {
+        std::erase(hiddenChat_, id);
+        if (hidden) hiddenChat_.push_back(id);
+    }
     void sendCommand(const std::string& textWithoutSlash);
     // ServerboundCommandSuggestionPacket (15): ask the server to complete the command text being typed (without its slash). The answer comes back under
     // the same number; a server that does not answer is not waited for (the client's own completion is shown until then).
@@ -537,6 +543,7 @@ private:
     Uuid selfId_{};
     int selfEntity_ = -1;
     bool flatWorld_ = false;  // from the login and respawn packets
+    std::vector<Uuid> hiddenChat_;
     int playerType_ = -1;  // the entity type number of a player
     int itemType_ = -1;    // and of an item
     std::map<int, std::string> mobTypes_;

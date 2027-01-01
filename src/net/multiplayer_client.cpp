@@ -1610,7 +1610,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 }
                 line.push_back(TextSpan{"> " + content});
             }
-            if (r.ok && h.chat) h.chat(line, false);
+            if (r.ok && h.chat && !chatHidden(sender)) h.chat(line, false);
             break;
         }
         case 106: {  // set_health
