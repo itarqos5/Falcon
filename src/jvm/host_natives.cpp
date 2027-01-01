@@ -48,12 +48,15 @@ bool inside(const fs::path& child, const fs::path& root) {
     return c == r || c.rfind(r + "/", 0) == 0;
 }
 
-// A path a mod names, made absolute (relative ones are in the game folder) and checked: the game folder may be read and written, the mods folder only read. Anything else is not there.
+// A path a mod names, made absolute (relative ones are in the game folder) and checked: <game>/config and <game>/mod_data may be read and written, the mods
+// folder only read. Anything else is not there: the game folder itself can hold a launcher's account files and their tokens, which no mod may see.
 bool allowedPath(Vm& v, const std::string& text, bool write, fs::path& out) {
     fs::path p(text);
     if (p.is_relative()) p = fs::path(v.host.gameDir) / p;
     out = p.lexically_normal();
-    return inside(out, v.host.gameDir) || (!write && inside(out, v.host.modsDir));
+    if (v.host.gameDir.empty()) return !write && inside(out, v.host.modsDir);
+    const fs::path game(v.host.gameDir);
+    return inside(out, (game / "config").generic_string()) || inside(out, (game / "mod_data").generic_string()) || (!write && inside(out, v.host.modsDir));
 }
 
 Object* byteArray(Vm& v, const std::vector<char>& bytes) {
