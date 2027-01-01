@@ -10,6 +10,10 @@ Additional term, under section 7(b) of the GNU General Public License version 3:
     If you distribute Falcon, a fork of it, or any work containing its code, you must preserve this attribution in the source
     and in any credits or About screen that your version has.
 
+Additional term, under section 7(c):
+
+    You must not misrepresent the origin of Falcon, and modified versions must be clearly marked as different from the original.
+
 The attribution is:
 
     Copyright (c) 2026 Literal and the Falcon contributors (https://github.com/itarqos5/Falcon)
