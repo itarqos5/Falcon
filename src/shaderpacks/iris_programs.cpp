@@ -962,6 +962,11 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
             else props.conditions[program] = std::string(value);
             continue;
         }
+        if (key == "shadow.culling") {  // (false: the pack's shadow map must hold what the camera cannot see)
+            bool on = true;
+            if (readOnOff(value, on)) props.switches[key] = on;
+            continue;
+        }
         if (key.rfind("blend.", 0) == 0) {
             std::string name = key.substr(6);
             int buffer = -1;

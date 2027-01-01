@@ -2481,6 +2481,22 @@ void IrisPipeline::beginShadow() {
     gl::Disable(gl::BLEND);
     gl::Disable(gl::CULL_FACE);  // (a wall casts its shadow on both sides)
     inShadow_ = true;
+    // A shadow falls away from the light. A section wholly outside one of the view's planes, with the light such that its shadow only goes
+    // further out, shades nothing that is seen (Iris's advanced shadow culling). Not for a pack that says otherwise, or one that builds
+    // voxels from what the shadow pass draws (those have compute programs).
+    shadowClipCount_ = 0;
+    if (packSwitch("shadow.culling") && computes_.empty()) {
+        const Matrix4f view = frame_.projection * frame_.view;
+        const float toLight[3] = {shadowView_.m[2], shadowView_.m[6], shadowView_.m[10]};
+        for (const auto& [row, sign] : {std::pair{0, 1.0f}, std::pair{0, -1.0f}, std::pair{1, 1.0f}, std::pair{1, -1.0f}, std::pair{2, 1.0f}}) {
+            std::array<float, 4> plane{};
+            for (int i = 0; i < 4; ++i) plane[static_cast<std::size_t>(i)] = view.m[i * 4 + 3] + sign * view.m[i * 4 + row];
+            const float length = std::sqrt(plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]);
+            if (length < 1.0e-6f) continue;
+            for (float& value : plane) value /= length;
+            if (plane[0] * toLight[0] + plane[1] * toLight[1] + plane[2] * toLight[2] >= 0.0f) shadowClip_[static_cast<std::size_t>(shadowClipCount_++)] = plane;
+        }
+    }
     beginTiming(shadowTiming_);
 }
 
@@ -2492,6 +2508,10 @@ bool IrisPipeline::shadowCasterVisible(float x, float y, float z) const {
     const Matrix4f m = shadowProjection_ * shadowView_;
     const float cx = x + 8.0f, cy = y + 8.0f, cz = z + 8.0f;
     constexpr float kRadius = 15.0f;  // (half the section's diagonal, a little over)
+    for (int i = 0; i < shadowClipCount_; ++i) {
+        const auto& p = shadowClip_[static_cast<std::size_t>(i)];
+        if (p[0] * cx + p[1] * cy + p[2] * cz + p[3] < -kRadius - 2.0f) return false;  // (a little over: leaves wave, water bobs)
+    }
     const auto clip = [&](int row) {
         return m.m[row] * cx + m.m[4 + row] * cy + m.m[8 + row] * cz + m.m[12 + row];
     };

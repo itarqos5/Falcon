@@ -508,6 +508,9 @@ private:
     Matrix4f shadowView_ = Matrix4f::identity();
     float sunTilt_ = 0.0f;  // sunPathRotation, radians
     Matrix4f shadowProjection_ = Matrix4f::identity();
+    // The camera's sides and near plane (x, y, z, d; normalised, inside is positive) that shadows cannot cross back over, this frame.
+    std::array<std::array<float, 4>, 5> shadowClip_{};
+    int shadowClipCount_ = 0;
     gl::GLuint shadowFbo_ = 0;
     gl::GLuint shadowDepth1Fbo_ = 0;
     gl::GLuint atlas_ = 0;
