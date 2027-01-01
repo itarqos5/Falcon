@@ -130,6 +130,7 @@ void CommandRunner::run() {
     if (command == "debug") return debugCommand();
     if (command == "forceload") return forceloadCommand();
     if (command == "fetchprofile") return fetchProfileCommand();
+    if (command == "waypoint") return waypointCommand();
     // Falcon's worlds are never open to others, which is what these three answer in a game that is not.
     if (command == "kick") return fail(tr("commands.kick.singleplayer.failed"));
     if (command == "publish") return fail(tr("commands.publish.failed"));
@@ -2026,8 +2027,31 @@ void CommandRunner::lootCommand() {
 // The attributes Falcon simulates are the ones a PlayerAttributes holds (world/player.hpp); anything else is the game's "has no attribute". The
 // modifiers are left out: the effects own theirs (GameSession::applyEffectAttributes rewrites them every time an effect comes or goes).
 void CommandRunner::attributeCommand() {
-    if (!picksPlayer(arg("target"))) return;
     const std::string id = stripNamespace(arg("attribute"));
+    if (id == "waypoint_transmit_range") {  // what makes a mob show on the locator bar
+        const std::vector<Target> picked = targets(arg("target"));
+        if (picked.empty()) return;
+        Mob* m = picked.front().player || s.mobSim_ == nullptr ? nullptr : s.mobSim_->find(picked.front().mobId);
+        if (!picked.front().player && m == nullptr) return;
+        double& range = m != nullptr ? m->waypointRange : s.waypointRange_;
+        const std::string name = m != nullptr ? picked.front().name : s.services_.playerName;
+        const double scale = find("scale") != nullptr ? std::atof(arg("scale").c_str()) : 1.0;
+        const char* key = "commands.attribute.value.get.success";
+        if (has("modifier")) return fail("Falcon cannot add attribute modifiers from a command yet: the effects own them (see applyEffectAttributes)");
+        if (has("base")) {
+            key = "commands.attribute.base_value.get.success";
+            if (has("set")) {
+                range = std::clamp(std::atof(arg("value").c_str()), 0.0, 60000000.0);
+                key = "commands.attribute.base_value.set.success";
+            } else if (has("reset")) {
+                range = m != nullptr ? 0.0 : 60000000.0;
+                key = "commands.attribute.base_value.reset.success";
+            }
+        }
+        result = static_cast<int>(range * scale);
+        return say(tr(key, {"minecraft:" + id, name, decimals(range * scale)}));
+    }
+    if (!picksPlayer(arg("target"))) return;
     struct Named {
         const char* name;
         double PlayerAttributes::*field;

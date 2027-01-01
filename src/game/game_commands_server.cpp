@@ -116,6 +116,59 @@ void GameSession::finishLookups() {
     }
 }
 
+// WaypointCommand: who transmits a waypoint (the player, and mobs given the attribute), and how theirs look.
+void CommandRunner::waypointCommand() {
+    static constexpr const char* kDimensions[3] = {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"};
+    const std::string where = kDimensions[s.dimension_];
+    if (has("list")) {
+        std::vector<std::pair<std::string, std::optional<std::uint32_t>>> found;
+        if (s.waypointRange_ > 0.0) found.emplace_back(s.services_.playerName, s.waypointColor_);
+        if (s.mobSim_ != nullptr) {
+            for (const Target& t : targets("@e", false)) {
+                const Mob* m = t.player ? nullptr : s.mobSim_->find(t.mobId);
+                if (m != nullptr && m->waypointRange > 0.0) found.emplace_back(t.name, m->waypointColor);
+            }
+        }
+        if (found.empty()) return say(tr("commands.waypoint.list.empty", {where}));
+        std::string names;
+        for (const auto& [name, colour] : found) names += (names.empty() ? "" : ", ") + name;
+        result = static_cast<int>(found.size());
+        return say(tr("commands.waypoint.list.success", {std::to_string(found.size()), where, names}));
+    }
+    const std::vector<Target> picked = targets(arg("waypoint"));
+    if (picked.empty()) return;
+    std::optional<std::uint32_t>* colour = &s.waypointColor_;
+    std::string* style = &s.waypointStyle_;
+    if (!picked.front().player) {
+        Mob* m = s.mobSim_ != nullptr ? s.mobSim_->find(picked.front().mobId) : nullptr;
+        if (m == nullptr) return;
+        colour = &m->waypointColor;
+        style = &m->waypointStyle;
+    }
+    if (has("style")) {
+        *style = has("set") ? arg("style") : std::string();
+        return say(tr("commands.waypoint.modify.style"));
+    }
+    if (has("reset")) {
+        colour->reset();
+        return say(tr("commands.waypoint.modify.color.reset"));
+    }
+    const std::string text = arg("color");
+    if (has("hex")) {
+        if (text.empty() || text.size() > 6 || text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return fail(tr("argument.hexcolor.invalid", {text}));
+        *colour = static_cast<std::uint32_t>(std::stoul(text, nullptr, 16));
+    } else {
+        static constexpr std::pair<const char*, std::uint32_t> kTeam[16] = {
+            {"black", 0x000000}, {"dark_blue", 0x0000AA}, {"dark_green", 0x00AA00}, {"dark_aqua", 0x00AAAA}, {"dark_red", 0xAA0000}, {"dark_purple", 0xAA00AA},
+            {"gold", 0xFFAA00}, {"gray", 0xAAAAAA}, {"dark_gray", 0x555555}, {"blue", 0x5555FF}, {"green", 0x55FF55}, {"aqua", 0x55FFFF}, {"red", 0xFF5555},
+            {"light_purple", 0xFF55FF}, {"yellow", 0xFFFF55}, {"white", 0xFFFFFF}};
+        for (const auto& [name, rgb] : kTeam) {
+            if (text == name) *colour = rgb;
+        }
+    }
+    say(tr("commands.waypoint.modify.color", {text}));
+}
+
 // VersionCommand.dumpVersion: the values of the 26.3 version.json.
 void CommandRunner::versionCommand() {
     s.addChatMessage(tr("commands.version.header"));

@@ -1586,6 +1586,11 @@ private:
     std::ofstream* trace_ = nullptr;                    // /debug function: where runFunction writes
     std::vector<std::future<std::pair<bool, std::string>>> lookups_;  // /fetchprofile requests under way: found, what to say
     void finishLookups();
+    std::optional<std::uint32_t> waypointColor_;  // the player's own waypoint, as /waypoint modify left it
+    std::string waypointStyle_;
+    double waypointRange_ = 60000000.0;           // the player's waypoint_transmit_range
+    // LocatorBar: where the experience bar is, when something else transmits a waypoint. False when nothing does.
+    bool drawLocatorBar(GuiGraphics& g, int guiWidth, int left, int top);
     std::map<std::pair<int, int>, std::weak_ptr<const BiomeGrid>> biomeApplied_;
     void applyBiomeEdits();
     std::shared_ptr<const struct Dialog> dialogRequest_;

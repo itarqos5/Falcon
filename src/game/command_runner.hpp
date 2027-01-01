@@ -545,6 +545,7 @@ struct CommandRunner {
     void debugCommand();
     void forceloadCommand();
     void fetchProfileCommand();
+    void waypointCommand();
     void rideCommand();
     void reloadCommand();
     void datapackCommand();

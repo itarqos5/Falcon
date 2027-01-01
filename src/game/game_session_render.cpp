@@ -1021,7 +1021,7 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.
     if (showsJumpBar()) {  // (on a saddled horse the jump bar stands where the experience does)
         drawJumpBar(g, guiWidth, guiHeight);
-    } else {
+    } else if (!drawLocatorBar(g, guiWidth, l.xpLeft, l.xpTop)) {
         g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);
         if (const int filled = experienceFillWidth(vitals_.progress); filled > 0) {
             g.pushScissor(l.xpLeft, l.xpTop, l.xpLeft + filled, l.xpTop + 5);
@@ -1036,6 +1036,41 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, std::pair{-1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{0.0f, -1.0f}}) g.text(level, x + dx, y + dy, 0xFF000000u, false);
         g.text(level, x, y, 0xFF80FF20u, false);
     }
+}
+
+bool GameSession::drawLocatorBar(GuiGraphics& g, int guiWidth, int left, int top) {
+    if (mobSim_ == nullptr || !gameRuleOn("locator_bar")) return false;
+    bool any = false;
+    const auto eye = player_.eye();
+    const double halfFov = static_cast<double>(services_.options.fov) * fovModifier_ * 0.5;
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.waypointRange <= 0.0) continue;
+        const double dx = m.x - eye[0], dy = m.y - eye[1], dz = m.z - eye[2];
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (distance >= m.waypointRange) continue;
+        if (!any) g.blitSprite("hud/locator_bar_background", left, top, 182, 5);
+        any = true;
+        double angle = std::fmod(std::atan2(-dx, dz) * 180.0 / 3.14159265358979 - static_cast<double>(player_.yaw), 360.0);
+        if (angle >= 180.0) angle -= 360.0;
+        if (angle < -180.0) angle += 360.0;
+        if (angle <= -60.0 || angle > 60.0) continue;
+        // WaypointStyle.sprite: by distance, from the first dot at 128 blocks to the last at 332.
+        const int dot = distance < 128.0 ? 0 : distance >= 332.0 ? 3 : 1 + static_cast<int>((distance - 128.0) / (332.0 - 128.0) * 2.0);
+        const std::string sprite = m.waypointStyle.find("bowtie") != std::string::npos ? "hud/locator_bar_dot/bowtie" : "hud/locator_bar_dot/default_" + std::to_string(dot);
+        std::uint32_t colour = m.waypointColor.value_or(static_cast<std::uint32_t>(m.id) * 0x9E3779B1u >> 8);
+        if (!m.waypointColor) {  // ARGB.setBrightness(..., 0.9)
+            const int high = std::max({static_cast<int>(colour >> 16 & 255), static_cast<int>(colour >> 8 & 255), static_cast<int>(colour & 255), 1});
+            std::uint32_t bright = 0;
+            for (const int shift : {16, 8, 0}) bright |= static_cast<std::uint32_t>(static_cast<int>(colour >> shift & 255) * 229 / high) << shift;
+            colour = bright;
+        }
+        const int x = (guiWidth - 9 + 1) / 2 + static_cast<int>(std::floor(angle * 173.0 / 2.0 / 60.0));
+        g.blitSprite(sprite, x, top - 2, 9, 9, 0xFF000000u | colour);
+        const double rise = std::atan2(dy, std::hypot(dx, dz)) * 180.0 / 3.14159265358979 + static_cast<double>(player_.pitch);
+        if (rise > halfFov) g.blitSprite("hud/locator_bar_arrow_up", x + 1, top - 6, 7, 5);
+        else if (rise < -halfFov) g.blitSprite("hud/locator_bar_arrow_down", x + 1, top + 6, 7, 5);
+    }
+    return any;
 }
 
 // Hud.extractEffects: the effect icons in the top right corner, the beneficial ones in one column and everything else 26 lower in a second, 25 apart across and
