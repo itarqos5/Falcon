@@ -196,7 +196,7 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 if (randomInt(20) != 0 && std::max(gy, 63) > top) continue;
                 if (!registry.state(level.block(gx, gy - 1, gz)).has(kStateWater)) continue;  // (the water under the spot)
             }
-            if (in.dimension == 0 && id != "endermite" && id != "silverfish" && id != "guardian") {  // Monster.isDarkEnoughToSpawnMonsters: no block light at all, and the sky's under what the night leaves
+            if (in.dimension == 0 && id != "endermite" && id != "silverfish" && id != "guardian" && id != "sulfur_cube") {  // Monster.isDarkEnoughToSpawnMonsters: no block light at all, and the sky's under what the night leaves
                 const int effective = std::max(0, sky - static_cast<int>(std::lround(in.darkSteps)));
                 // Monster.checkSurfaceMonstersSpawnRules: a husk or a parched needs the sky to see the spot (canSeeSky, taken as full sky light).
                 if ((id == "husk" || id == "parched") && sky < 15) continue;

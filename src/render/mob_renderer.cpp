@@ -106,6 +106,7 @@ constexpr MobSpec kMobs[] = {
     {"silverfish", "silverfish", "silverfish/silverfish", 's', 1.0f, 0.4f, 0.3f},
     {"endermite", "endermite", "endermite/endermite", 's', 1.0f, 0.4f, 0.3f},
     {"slime", "slime", "slime/slime", 's', 1.0f, 0.52f, 0.52f},  // (the smallest: a bigger one is drawn and boxed by its size)
+    {"sulfur_cube", "sulfur_cube", "sulfur_cube/sulfur_cube_inner", 's', 1.0f, 0.98f, 0.98f},
     {"magma_cube", "magma_cube", "slime/magmacube", 's', 1.0f, 0.52f, 0.52f},
     {"squid", "squid", "squid/squid", 's', 1.0f, 0.8f, 0.8f},
     {"glow_squid", "glow_squid", "squid/glow_squid", 's', 1.0f, 0.8f, 0.8f},
@@ -498,6 +499,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     const bool tropicalLarge = type == "tropical_fish" && (variant & 0xFF) == 1;
     if (type == "tropical_fish") model = loadEntityModel(dataDir_, tropicalLarge ? "minecraft:tropical_fish_large#main" : "minecraft:tropical_fish_small#main", error);
     if (type == "zombie_nautilus" && variant == 1) model = loadEntityModel(dataDir_, "minecraft:zombie_nautilus_coral#main", error);
+    if (type == "sulfur_cube") model = loadEntityModel(dataDir_, baby ? "minecraft:sulfur_cube_small#inner" : "minecraft:sulfur_cube#inner", error);  // (SulfurCubeInnerLayer)
     if (!model && baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
@@ -607,6 +609,14 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
             entry.chargeTexture->bind(0);  // (the swirl slides round: it has to repeat)
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
+        }
+    }
+    if (type == "sulfur_cube") {  // the shell (SulfurCubeRenderer's own model), with its own picture
+        std::string outerError;
+        const auto shell = readPicture(baby ? "textures/entity/sulfur_cube/sulfur_cube_outer_small.png" : "textures/entity/sulfur_cube/sulfur_cube_outer.png");
+        if (auto outer = loadEntityModel(dataDir_, baby ? "minecraft:sulfur_cube_small#main" : "minecraft:sulfur_cube#main", outerError); outer && shell && !shell->empty()) {
+            entry.outer = std::move(*outer);
+            entry.outerTexture = std::make_unique<Texture2D>(*shell, FilterMode::Nearest);
         }
     }
     if (type == "slime") {  // the see-through shell round the little one (SlimeOuterLayer)
@@ -980,8 +990,11 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (EntityPart* arm = model.find("right_arm")) arm->rotation = {-0.5f, arm->rotation[1], 0.05f};
         if (EntityPart* arm = model.find("left_arm")) arm->rotation = {-0.5f, arm->rotation[1], -0.05f};
     }
+    if (type == "sulfur_cube" && pose.carrying) model.children.clear();  // (the block takes the inside's place)
     // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
-    const double k = static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
+    // (SulfurCubeRenderer.scale: its size, halved again when grown, comes to one either way; the cube sits 0.9175 or 1.1775 up in its own space)
+    const double k = type == "sulfur_cube" ? 1.0 : static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
+    const double drop = type == "sulfur_cube" ? -1.501 + (pose.baby ? 1.1775 : 0.9175) : -1.501;
     Xf entity;
     if (loaded.kind == 'B') {  // BoatRenderer: up by 0.375, turned about Y, rocking where it was hit, the model's y-down mirrored space flipped, and a quarter turn
         entity = mul(scaling({-1.0, -1.0, 1.0}), rotY(90.0 * static_cast<double>(kDegrees)));
@@ -1006,7 +1019,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             sx = (1.0 + f * 0.4) * shiver;
             sy = (1.0 + f * 0.1) / shiver;
         }
-        entity = mul(scaling({-k * sx, -k * sy, k * sx}), translation({0.0, -1.501, 0.0}));
+        entity = mul(scaling({-k * sx, -k * sy, k * sx}), translation({0.0, drop, 0.0}));
         if (pose.death > 0.0f && loaded.kind != 'D') {  // Down on its side over the first second
             const float f = std::min(std::sqrt(std::min((pose.death - 1.0f) / 20.0f * 1.6f, 1.6f)), 1.0f);
             entity = mul(rotZ(static_cast<double>(f) * 90.0 * static_cast<double>(kDegrees)), entity);
@@ -1033,6 +1046,16 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         hands->carried[13] = held.t.y;
         hands->carried[14] = held.t.z;
         hands->carried[15] = 1.0;
+        if (type == "sulfur_cube") {  // SulfurCubeInnerLayer: the block in the middle, turned over
+            const double half = pose.baby ? 0.5 : 1.0;
+            const Xf inside = mul(entity, mul(rotX(180.0 * deg), mul(scaling({half, half, half}), translation({-0.5, -0.518, -0.5}))));
+            for (int c = 0; c < 3; ++c) {
+                for (int r = 0; r < 3; ++r) hands->carried[static_cast<std::size_t>(c * 4 + r)] = inside.m[r][c];
+            }
+            hands->carried[12] = inside.t.x;
+            hands->carried[13] = inside.t.y;
+            hands->carried[14] = inside.t.z;
+        }
     }
     if (hands != nullptr) {  // where the arms are, in the same form PlayerBodyRenderer hands its own over: what a held item is placed from
         const auto column = [](const Xf& f, std::array<double, 16>& out) {
@@ -1348,7 +1371,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::Enable(gl::BLEND);
         // (the shader writes an opaque alpha, so the shell is mixed by its own colour: what is behind shows through, tinted)
         gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
+        const bool holding = type == "sulfur_cube" && pose.carrying;
+        if (holding) gl::DepthMask(gl::FALSE_);  // (the block is drawn after the mob, and has to show through)
         draw(list, loaded.outerTexture ? *loaded.outerTexture : *loaded.texture, 1.0f, 1.0f, 1.0f);
+        if (holding) gl::DepthMask(gl::TRUE_);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::Disable(gl::BLEND);
     }

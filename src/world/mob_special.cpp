@@ -1,6 +1,7 @@
 // The wits of the species that do not fit the shared ones (walk, strike, shoot): each is a short form of the game's goals for it.
 #include "mob_brain.hpp"
 
+#include "falcon/world/sulfur_cube.hpp"
 #include "falcon/world/block_registry.hpp"
 
 #include <algorithm>
@@ -19,9 +20,33 @@ float yawTowards(double dx, double dz) { return static_cast<float>(std::atan2(-d
 // AbstractCubeMob's move control: it sits, then hops towards the player (or anywhere), more often when it hunts; a touch is its attack.
 void cube(MobActs& a) {
     Mob& m = a.m;
+    const bool sulfur = std::string_view(m.species->id) == "sulfur_cube";
+    if (sulfur) {
+        if (!m.baby() && m.size < 2) a.mobs.setCubeSize(m, 2);  // (SulfurCube.ageBoundaryReached)
+        if (a.mobs.host().swallow) a.mobs.host().swallow(m);
+        if (m.ignited) {  // SulfurCube.tickFuse, and its explosion
+            const SulfurArchetype& kind = kSulfurArchetypes[static_cast<std::size_t>(std::clamp(m.variant - 1, 0, static_cast<int>(kSulfurArchetypes.size()) - 1))];
+            if (--m.stateTicks <= 0) {
+                m.health = 0.0f;
+                m.deathTime = 100;
+                if (a.mobs.host().explode) a.mobs.host().explode(m.x, m.y + 0.0625, m.z, kind.power);
+                const double dist = std::sqrt(a.dx * a.dx + a.dy * a.dy + a.dz * a.dz), reach = static_cast<double>(kind.power) * 2.0;
+                if (a.in.playerTargetable && dist < reach) {
+                    const double impact = 1.0 - dist / reach;
+                    a.hurtPlayer(static_cast<float>((impact * impact + impact) / 2.0 * 7.0 * static_cast<double>(kind.power) + 1.0), 0.4f);
+                }
+                return;
+            }
+        }
+        if (m.variant > 0) {  // (with a block inside it has no mind of its own)
+            m.moveSpeed = 0.0f;
+            a.lookAhead();
+            return;
+        }
+    }
     const bool magma = std::string_view(m.species->id) == "magma_cube";
     const double range = static_cast<double>(m.species->follow);
-    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && a.canSeePlayer();
+    const bool hunting = !sulfur && a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && a.canSeePlayer();
     m.target = hunting ? 1 : 0;
     if (m.attackCooldown > 0) --m.attackCooldown;
     if (hunting) {
@@ -47,6 +72,8 @@ void cube(MobActs& a) {
     }
     // Slime.isDealsDamage: the smallest slime is harmless, the smallest magma cube is not.
     const double reach = static_cast<double>(m.width) * 0.6 + 0.3;
+    // (the grown one comes after what it can swallow, the baby after slime balls)
+    if (sulfur && a.distSq < 64.0 && a.mobs.host().wantsHeld && (a.mobs.host().wantsHeld(m, a.in.playerHolds[0]) || a.mobs.host().wantsHeld(m, a.in.playerHolds[1]))) m.yaw = yawTowards(a.dx, a.dz);
     if (hunting && (magma || m.size > 1) && m.attackCooldown <= 0 && a.dx * a.dx + a.dz * a.dz < reach * reach && std::abs(a.dy) < static_cast<double>(m.height)) {
         m.attackCooldown = 20;
         a.hurtPlayer(static_cast<float>(magma ? m.size + 2 : m.size), 0.4f);
@@ -220,7 +247,7 @@ void axolotl(MobActs& a) {
 void frog(MobActs& a) {
     Mob& m = a.m;
     if (m.stateTicks > 0) --m.stateTicks;
-    Mob* prey = nearestMob(a, 6.0, [](const Mob& o) { return o.size == 1 && (o.species->traits & kMobCube) != 0; });
+    Mob* prey = nearestMob(a, 6.0, [](const Mob& o) { return o.size == 1 && (o.species->traits & kMobCube) != 0 && std::string_view(o.species->id) != "sulfur_cube"; });
     if (prey != nullptr) {
         const double x = prey->x - m.x, z = prey->z - m.z;
         a.turnBody(yawTowards(x, z), 30.0f);

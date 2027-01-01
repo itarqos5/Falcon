@@ -298,6 +298,7 @@ struct Mob {
     int fuse = 0;         // creeper: ticks of swelling, 0..30
     int fuseDir = -1;     // +1 swelling, -1 calming
     bool charged = false; // a creeper lightning struck (Creeper's powered flag): twice the blast, and what it kills may leave its head
+    int pickupTimer = 0;  // a sheared sulfur cube: the ticks it leaves blocks on the ground alone
     bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     Block carried = Block::Air;  // the block an enderman is walking about with
     std::array<int, 3> bed{-1, -1, -1};  // where a villager sleeps tonight (found again each night, not saved)
@@ -411,6 +412,9 @@ struct MobsHost {
     std::function<void(const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile)> sound;
     std::function<void(float amount, double fromX, double fromZ, float knockback)> hurtPlayer;
     std::function<void(double x, double y, double z, float power)> explode;
+    // A sulfur cube looking for a block on the ground to take in, and whether it comes after what is held out.
+    std::function<void(Mob& cube)> swallow;
+    std::function<bool(const Mob& cube, Item held)> wantsHeld;
     // A non-destructive blast at a point (WindChargedMobEffect's death burst): it pushes what is near and breaks no block.
     std::function<void(double x, double y, double z, float radius)> windBurst;
     // The player's shield is up towards a blow from (fromX, fromZ): asked before hurtPlayer, so what the blow would have left on them (poison,
@@ -491,6 +495,7 @@ struct MobTick {
 class Mobs {
 public:
     explicit Mobs(MobsHost host, std::uint64_t seed = 0);
+    [[nodiscard]] const MobsHost& host() const { return host_; }
 
     // Puts a mob in the world; null for a type that is not in the table.
     Mob* spawn(const std::string& type, double x, double y, double z, bool persistent = false);
@@ -644,6 +649,7 @@ private:
     int nextId_ = 1;
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
+    double playerSpeed_ = 0.0;         // how far they walked in the last tick (what shoves a sulfur cube)
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
     int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)
     bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head

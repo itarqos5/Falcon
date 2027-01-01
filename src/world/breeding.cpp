@@ -1,4 +1,5 @@
 #include "falcon/world/breeding.hpp"
+#include "falcon/world/sulfur_cube.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -189,6 +190,9 @@ AnimalFoods AnimalFoods::load(const fs::path& gameDataDir, const ItemRegistry& i
         if (ids.empty()) continue;
         out.define(rule.food, std::move(ids));
         ++read;
+    }
+    for (const SulfurArchetype& kind : kSulfurArchetypes) {  // (what a sulfur cube swallows)
+        if (std::vector<std::uint16_t> ids = resolve(kind.tag, 0); !ids.empty()) out.define(kind.tag, std::move(ids));
     }
     if (read == 0) error = "no animal food tags in " + root.string();
     return out;

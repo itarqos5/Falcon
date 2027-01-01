@@ -67,7 +67,7 @@ SpawnCategory spawnCategoryOf(std::string_view species) {
     for (const std::string_view monster : {"zombie", "zombie_villager", "husk", "drowned", "skeleton", "stray", "bogged", "wither_skeleton", "creeper", "spider", "cave_spider", "enderman",
                                            "witch", "slime", "magma_cube", "zombified_piglin", "piglin", "ghast", "blaze", "hoglin", "zoglin", "zombie_horse", "guardian",
                                            "phantom", "parched", "frostbite", "silverfish", "endermite", "pillager", "vindicator", "evoker", "illusioner", "piglin_brute", "ravager", "vex", "wither", "shulker", "creaking",
-                                           "breeze", "elder_guardian", "warden"}) {
+                                           "breeze", "elder_guardian", "warden", "sulfur_cube"}) {
         if (species == monster) return SpawnCategory::Monster;
     }
     return SpawnCategory::Creature;

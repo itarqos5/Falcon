@@ -259,6 +259,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         held.shrink(1);
         if (held.isEmpty()) held = ItemStack();
     };
+    if (species == "sulfur_cube" && useOnSulfurCube(*mob, offhand)) return true;
 
     // Sheep.shear: shears on a sheep with its wool on give one to three wool of its colour, and it is left shorn until it has eaten some grass. A lamb
     // has none to give.

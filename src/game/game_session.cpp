@@ -696,6 +696,23 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.explode = [this](double x, double y, double z, float power) {
                 if (physics_) physics_->explode(x, y, z, power);
             };
+            mobHost.wantsHeld = [this](const Mob& cube, Item held) {
+                return cube.baby() ? held != Item::Air && itemRegistry().item(held).name == "slime_ball" : cube.carried == Block::Air && sulfurArchetypeOf(held) >= 0;
+            };
+            mobHost.swallow = [this](Mob& cube) {  // (SulfurCube: a grown, empty one takes the block it reaches)
+                if (cube.pickupTimer > 0) {
+                    --cube.pickupTimer;
+                    return;
+                }
+                if (cube.baby() || cube.carried != Block::Air || cube.age % 10 != 0) return;
+                for (ItemEntity& e : itemEntities_.items()) {
+                    if (e.stack.isEmpty() || std::abs(e.x - cube.x) > 1.0 || std::abs(e.z - cube.z) > 1.0 || std::abs(e.y - cube.y) > 1.0 || sulfurArchetypeOf(e.stack.item) < 0) continue;
+                    const Item item = e.stack.item;
+                    e.stack.shrink(1);
+                    giveCubeBlock(cube, item);
+                    return;
+                }
+            };
             mobHost.shieldBlocks = [this](double fromX, double fromZ) { return blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw); };
             mobHost.arrowEffects = [this](const std::vector<MobEffectSpec>& effects) {  // (also a splash potion's, which no shield turns)
                 for (const MobEffectSpec& spec : effects) addEffect(spec.id, spec.duration, spec.amplifier, spec.showIcon);

@@ -1008,6 +1008,10 @@ private:
     bool useCauldron(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
     // MobBucketItem.use: a bucket with a fish in it puts the fish back into the water that is looked at, and the empty bucket is left in the
     // hand. False when there is no source of water within reach.
+    bool useOnSulfurCube(Mob& mob, bool offhand);
+    bool placeSulfurCube(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
+    [[nodiscard]] int sulfurArchetypeOf(Item item) const;  // -1: not something a sulfur cube swallows
+    void giveCubeBlock(Mob& mob, Item item);
     bool placeFish(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
     // Bucketable.bucketPlayer (AbstractFish.mobInteract): a water bucket on a fish takes it, and the bucket of that fish is left in the hand.
     // False when the mob is not a fish or the hand holds something else.

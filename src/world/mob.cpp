@@ -1,4 +1,5 @@
 #include "falcon/world/mob.hpp"
+#include "falcon/world/sulfur_cube.hpp"
 
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/util/log.hpp"
@@ -234,6 +235,8 @@ std::vector<MobSpecies> buildSpeciesTable() {
         {"silverfish", MobKind::Hostile, 8.0f, 0.25f, 1.0f, 16.0f, 0, 5, {{}}},
         {"endermite", MobKind::Hostile, 8.0f, 0.25f, 2.0f, 16.0f, 0, 3, {{}}},
         {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
+        // SulfurCube: never does harm; its size 2 has four hearts and its babies (size 1) two.
+        {"sulfur_cube", MobKind::Passive, 8.0f, 0.4f, 0.0f, 8.0f, kMobCube, 1, {{}}},
         {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"glow_ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
@@ -308,7 +311,7 @@ std::vector<MobSpecies> buildSpeciesTable() {
     // FloatGoal(FloatGoal sets navigation.canFloat) / explicit setCanFloat in the constructor or createNavigation.
     for (const char* id : {"pig", "cow", "sheep", "chicken", "creeper", "spider", "cave_spider", "mooshroom", "wolf", "horse", "donkey", "mule",
                            "goat", "fox", "ocelot", "cat", "llama", "polar_bear", "panda", "rabbit", "wandering_trader", "pillager", "evoker",
-                           "illusioner", "witch", "vindicator", "ravager", "enderman", "silverfish", "endermite", "slime", "magma_cube", "vex",
+                           "illusioner", "witch", "vindicator", "ravager", "enderman", "silverfish", "endermite", "slime", "magma_cube", "sulfur_cube", "vex",
                            "skeleton_horse", "zombie_horse", "camel", "armadillo", "sniffer", "allay", "wither", "creaking", "warden", "parrot",
                            "bee", "villager"}) {
         set(id, floatGoal);
@@ -952,13 +955,20 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     rollEquipment(m);
-    if ((species->traits & kMobCube) != 0) setCubeSize(m, 1 << randomInt(3));  // (Slime.finalizeSpawn: 1, 2 or 4)
+    if ((species->traits & kMobCube) != 0) setCubeSize(m, std::string_view(species->id) == "sulfur_cube" ? 2 : 1 << randomInt(3));  // (Slime.finalizeSpawn: 1, 2 or 4)
     mobs_.push_back(std::move(m));
     return &mobs_.back();
 }
 
 void Mobs::setCubeSize(Mob& m, int size) const {
     m.size = std::clamp(size, 1, 127);
+    if (std::string_view(m.species->id) == "sulfur_cube") {  // SulfurCube.setSize: four points a size, and the small one is a baby
+        m.health = m.baseHealth = 4.0f * static_cast<float>(m.size);
+        m.baseSpeed = 0.2f + 0.1f * static_cast<float>(m.size);
+        m.width = m.height = 0.49f * static_cast<float>(m.size);
+        m.growingAge = m.size > 1 ? 0 : kAnimalBabyAge;
+        return;
+    }
     const float f = static_cast<float>(m.size);
     m.baseHealth = f * f;
     m.health = m.baseHealth;
@@ -1122,6 +1132,21 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         if (m->stateTicks > 0) return false;  // (WitherBoss: nothing hurts it while it forms)
         worn.points += 4.0f;
     }
+    // SulfurCube.hurtServer: with a block inside, a blow or a shot does not harm it, it sends it flying (SulfurCube.knockback).
+    if (std::string_view(m->species->id) == "sulfur_cube" && m->variant > 0 && (byPlayer || knockback > 0.0f)) {
+        const SulfurArchetype& kind = kSulfurArchetypes[static_cast<std::size_t>(std::clamp(m->variant - 1, 0, static_cast<int>(kSulfurArchetypes.size()) - 1))];
+        const double away = std::hypot(m->x - fromX, m->z - fromZ);
+        const double force = std::sqrt(static_cast<double>(amount)) * (1.0 - static_cast<double>(kind.knockbackResistance));
+        if (away > 1.0e-4) {
+            const double flat = std::min(128.0, force * static_cast<double>(kind.horizontalPower) * 0.4);
+            m->vx += (m->x - fromX) / away * flat;
+            m->vz += (m->z - fromZ) / away * flat;
+        }
+        m->vy += std::min(128.0, force * static_cast<double>(kind.verticalPower) * 1.2);
+        m->hurtTime = 10;
+        if (host_.sound) host_.sound(std::string("entity.sulfur_cube.") + kind.name + ".hit", m->x, m->y + 0.5, m->z, 1.0f, 1.0f, false);
+        return true;
+    }
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
     if (std::string_view(m->species->id) == "armadillo" && m->action > 0.5f) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (rolled up: Armadillo.hurtServer)
     if (applied <= 0.0f) return false;
@@ -1241,8 +1266,10 @@ void Mobs::die(Mob& m) {
         // AbstractCubeMob.remove: a big one breaks into two to four of half its size. Their loot tables: a slime's ball only from the smallest, a magma
         // cube's cream only from the bigger ones.
         const bool magma = std::string_view(m.species->id) == "magma_cube";
+        const bool sulfur = std::string_view(m.species->id) == "sulfur_cube";
         loot = magma ? m.size > 1 : m.size == 1;
-        for (int i = 0, n = m.size > 1 ? 2 + randomInt(3) : 0; i < n; ++i) {
+        // (SulfurCube.getSplitCount: always two babies, and none from one that was about to explode)
+        for (int i = 0, n = m.size <= 1 || (sulfur && m.ignited) ? 0 : sulfur ? 2 : 2 + randomInt(3); i < n; ++i) {
             const double half = static_cast<double>(m.width) * 0.25;
             queueSpawn(m.species->id, m.x + (i % 2 == 0 ? -half : half), m.y + 0.5, m.z + (i / 2 == 0 ? -half : half), m.size / 2);
         }
@@ -1326,7 +1353,7 @@ void Mobs::die(Mob& m) {
     bodyDied(m.x, m.y, m.z, m.height, effectIdsOf(m.effects), mobGriefing_);
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
     // ExperienceOrb.award); it is not added to the bar from here.
-    const int points = (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? m.species->xp * 5 / 2 : m.species->xp) : m.species->xp == 0 ? 0 : 1 + randomInt(3);  // (0 pays nothing: a bat, an allay, a creaking has no experience in the game)
+    const int points = std::string_view(m.species->id) == "sulfur_cube" ? (m.size > 1 ? 1 + randomInt(2) : 0) : (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? m.species->xp * 5 / 2 : m.species->xp) : m.species->xp == 0 ? 0 : 1 + randomInt(3);  // (0 pays nothing: a bat, an allay, a creaking has no experience in the game)
     if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
     if (byPlayer && host_.entityDied) host_.entityDied(m.x, m.y, m.z);
 }
@@ -3437,6 +3464,33 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.z += m.vz;
     } else if ((sp.traits & kMobRooted) != 0) {
         m.vx = m.vy = m.vz = 0.0;
+    } else if (std::string_view(sp.id) == "sulfur_cube" && m.variant > 0 && !m.dead()) {  // a ball: it bounces, slides and floats as its block makes it
+        const SulfurArchetype& kind = kSulfurArchetypes[static_cast<std::size_t>(std::clamp(m.variant - 1, 0, static_cast<int>(kSulfurArchetypes.size()) - 1))];
+        // SulfurCube.playerPush
+        const double dx = m.x - in.player[0], dz = m.z - in.player[2], flat = std::hypot(dx, dz);
+        const bool touching = flat < 1.3 && in.player[1] <= m.y + static_cast<double>(m.height) && in.player[1] + static_cast<double>(in.playerHeight) > m.y;
+        if (touching && flat > 1.0e-4) {
+            const double give = std::max(0.0, 1.0 - static_cast<double>(kind.knockbackResistance));
+            const double push = std::clamp(playerSpeed_ * 2.0 * 0.3, 0.0, 0.5);
+            m.vx += dx / flat * give * push;
+            m.vz += dz / flat * give * push;
+            if (m.onGround) m.vy += give * 0.3 * push;
+        }
+        if (touching && kind.contactDamage > 0.0f && in.playerTargetable && m.age % 10 == 0 && host_.hurtPlayer) host_.hurtPlayer(kind.contactDamage, m.x, m.z, 0.0f);
+        const bool grounded = m.onGround;
+        const double bx = m.vx, by = m.vy, bz = m.vz;
+        moveBody(level, m, m.vx, m.vy, m.vz, false);
+        const double bounce = std::min(1.0, static_cast<double>(kind.bounciness));
+        if (bx != 0.0 && m.vx == 0.0) m.vx = -bx * bounce;
+        if (bz != 0.0 && m.vz == 0.0) m.vz = -bz * bounce;
+        if (!grounded && m.onGround && by < -0.15) m.vy = -by * bounce;
+        // LivingEntity.computeModifiedFriction
+        const auto modified = [](double friction, float modifier) { return std::clamp(1.0 - (1.0 - friction) * static_cast<double>(modifier), 0.0, 1.0); };
+        const double ground = m.onGround ? modified(static_cast<double>(blockRegistry().state(level.block(fl(m.x), fl(m.y - 0.500001), fl(m.z))).friction), kind.friction) : 1.0;
+        m.vy = (m.vy - (m.inWater && kind.buoyant ? -0.02 : 0.08)) * modified(m.inWater ? 0.8 : 0.98, m.inWater ? 1.0f : kind.airDrag);
+        m.vx *= ground * modified(m.inWater ? 0.8 : 0.91, m.inWater ? 1.0f : kind.airDrag);
+        m.vz *= ground * modified(m.inWater ? 0.8 : 0.91, m.inWater ? 1.0f : kind.airDrag);
+        m.fallDistance = 0.0;
     } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
         if (m.mount.ridden && m.mount.steered && !m.dead()) {  // AbstractNautilus.getRiddenInput: it goes where the rider looks, and a quarter as fast backwards
             constexpr double kRadians = 3.14159265358979323846 / 180.0;
@@ -4029,6 +4083,7 @@ void Mobs::tick(const MobTick& in) {
     }
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
     ++tickCount_;
+    playerSpeed_ = std::hypot(in.player[0] - playerAt_[0], in.player[2] - playerAt_[1]);
     playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
     for (Mob& m : mobs_) m.jockeyed = false;

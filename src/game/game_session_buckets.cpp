@@ -91,6 +91,7 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
     // A cauldron takes a bucket before the fluid behind it does (AbstractCauldronBlock.useItemOn), and a bucket that holds a fish puts the fish
     // back into the water instead of pouring anything (MobBucketItem.use).
     if (useCauldron(eye, look, offhand)) return true;
+    if (name == "sulfur_cube_bucket") return placeSulfurCube(eye, look, offhand);
     if (!fishSpeciesOfBucket(name).empty()) return placeFish(eye, look, offhand);
     const Level& level = renderer_.level();
     // March along the look until something is hit: the cell and the one before it (which says which face).
