@@ -127,6 +127,9 @@ public:
     // ---- the damage of the event being delivered -------------------------------------------------------------------------------------------
     // A mod that wants a blow on its entity to land differently calls entity_incoming_damage from the event: it is kept here, and the client reads it back
     // once the handler has answered (kEventEntityHurt and kEventEntityAttacked only).
+    // mod_call: set by the host, which knows the other mods. The length of the answer, or a status.
+    std::function<std::int32_t(Mod& from, const std::string& to, const std::string& message, std::string& reply)> caller;
+    bool running = false;  // an event of this mod's is on the stack: it is not entered a second time
     void setAsk(ModAsk* asked) { ask_ = asked; }  // (the question the event being delivered may answer)
     [[nodiscard]] ModAsk* asked() const { return ask_; }
     void setIncomingDamage(float amount);

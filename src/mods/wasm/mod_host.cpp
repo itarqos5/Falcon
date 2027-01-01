@@ -154,6 +154,8 @@ std::uint32_t permissionForEvent(int event) {
         case kEventChatSent:
         case kEventChatSending:
             return kPermChat;
+        case kEventModMessage:
+            return kPermMods;
         case kEventModEntityTick:
             return kPermDisplays;  // (a mod without displays has no entity to tick, but the group is what it belongs to)
         case kEventEntityTick:
@@ -1127,6 +1129,27 @@ struct ModHost::Impl {
         }
     }
 
+    // One mod asks another: delivered at once as kEventModMessage, and what the other answered with event_set_text is the reply.
+    std::int32_t call(Mod& from, const std::string& to, const std::string& message, std::string& reply) {
+        if (depth >= 4) return kErrUnavailable;  // (a chain of calls ends somewhere)
+        for (Found& item : found) {
+            if (item.entry.manifest.id != to) continue;
+            Mod* mod = item.mod.get();
+            if (mod == nullptr || !mod->wants(kEventModMessage)) return kErrUnavailable;
+            if (mod == &from || mod->running) return kErrUnavailable;
+            ModAsk asked;
+            asked.text = message;
+            mod->setEventText(kTextText, message);
+            mod->setEventText(kTextDetail, from.entry().manifest.id);
+            mod->setAsk(&asked);
+            fire(*mod, kEventModMessage);
+            if (item.mod) item.mod->setAsk(nullptr);
+            reply = asked.answered ? asked.text : std::string();
+            return static_cast<std::int32_t>(reply.size());
+        }
+        return kErrInvalid;  // (no such mod)
+    }
+
     // Loads the module of an entry that is already known good (the sandbox was checked when the folder was scanned).
     bool load(Found& item) {
         std::string error;
@@ -1138,6 +1161,7 @@ struct ModHost::Impl {
         }
         auto mod = std::make_unique<Mod>(item.entry, configFileFor(configDir, item.entry.manifest.id), limits);
         mod->setBridge(&bridge);
+        mod->caller = [this](Mod& from, const std::string& to, const std::string& message, std::string& reply) { return call(from, to, message, reply); };
         if (!mod->load(std::move(*bytes), hostFunctions(), error)) {
             // A module that traps while starting is Trapped (it ran); anything else never ran, so it is Refused.
             item.entry.state = mod->entry().state == ModState::Trapped ? ModState::Trapped : ModState::Refused;
@@ -1208,7 +1232,9 @@ struct ModHost::Impl {
     // Every call into a module goes through here, so that the game can tell (busy()) that it must not start another one.
     std::int32_t fire(Mod& mod, int event, std::int32_t a0 = 0, std::int32_t a1 = 0) {
         ++depth;
+        mod.running = true;
         const std::int32_t result = mod.fire(event, a0, a1);
+        mod.running = false;
         --depth;
         return result;
     }

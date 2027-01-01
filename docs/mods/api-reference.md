@@ -368,6 +368,16 @@ While a mod's `falcon_on_event` runs, the details of that event can be read:
 
 [events.md](events.md) says which of them each event sets.
 
+## Other mods - permission `mods`
+
+`mod_call` `i(iiiiii)`: [events.md](events.md#talking-to-another-mod).
+
+## A mod's data on an item - permission `player`
+
+`item_data_set(slot, key ptr, key len, value ptr, value len)` and `item_data_get(slot, key ptr, key len, ptr, cap)` keep text on the stack in that slot (0..40, as
+`player_slot`). It is saved with the item in its `custom_data` component. A key is the mod's own: another mod cannot read or overwrite it through the API. An empty
+value removes the key. Stacks whose data differs do not merge.
+
 ## Answering the events that ask first (API version 3)
 
 `event_cancel`, `event_is_cancelled`, `event_set_amount`, `event_set_drops` and `event_set_text`: [events.md](events.md#events-that-ask-first-api-version-3).

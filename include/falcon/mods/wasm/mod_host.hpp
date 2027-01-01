@@ -190,6 +190,9 @@ struct ModBridge {
     // What a slot of the inventory holds (0-8 the hotbar, 9-35 the rest, 36-39 the armour, 40 the off hand): 0 for an empty one, -1 for a slot that is not
     // there, 1 with `item` and `count` filled in.
     std::function<int(int slot, std::string& item, int& count)> playerSlot;
+    // A mod's own text on the stack in a slot, kept in the item's custom_data component: -1 no such slot, 0 nothing there, 1 read.
+    std::function<int(int slot, const std::string& key, std::string& value)> itemData;
+    std::function<bool(int slot, const std::string& key, const std::string& value)> setItemData;  // an empty value takes it off
     // How worn what a slot holds is: -1 for a slot that is not there, 0 for an empty one (`damage` and `maxDamage` are then both 0 - an empty slot is not a
     // worn one, so a mod loops over the armour without special-casing it), 1 with the wear and the item's own maximum (0 for an item that cannot be damaged).
     std::function<int(int slot, int& damage, int& maxDamage)> playerSlotDamage;
@@ -261,6 +264,7 @@ struct ModAsk {
     std::string text;                         // a chat line: the handler may change it
     bool cancelled = false;
     bool drops = true;                        // a broken block leaves what it leaves
+    bool answered = false;                    // event_set_text was called
 };
 
 class ModHost {

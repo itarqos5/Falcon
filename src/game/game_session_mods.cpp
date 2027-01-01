@@ -1,7 +1,9 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/game/item_render.hpp"
+#include "falcon/game/snbt.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/components.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -541,6 +543,27 @@ wasm::ModBridge GameSession::wasmBridge() {
         const std::string& id = stack.type().name;
         item = id.find(':') == std::string::npos ? "minecraft:" + id : id;
         return 1;
+    };
+    // custom_data: {"<modid>:<key>":"value", ...} beside whatever else the component holds.
+    bridge.itemData = [this](int slot, const std::string& key, std::string& value) -> int {
+        if (slot < 0 || slot > 40) return -1;
+        const ItemStack stack = modPlayer().itemInSlot(slot);
+        const auto data = parseSnbt(componentValue(stack.components, "custom_data"));
+        if (stack.isEmpty() || !data || !data->contains(key)) return 0;
+        value = data->getString(key);
+        return 1;
+    };
+    bridge.setItemData = [this](int slot, const std::string& key, const std::string& value) {
+        if (slot < 0 || slot > 40) return false;
+        ItemStack stack = modPlayer().itemInSlot(slot);
+        if (stack.isEmpty()) return false;
+        NbtTag data = parseSnbt(componentValue(stack.components, "custom_data")).value_or(NbtTag::compound());
+        if (data.type != NbtTag::Type::Compound) data = NbtTag::compound();
+        std::erase_if(data.fields, [&](const auto& field) { return field.first == key; });
+        if (!value.empty()) data.put(key, NbtTag::ofString(value));
+        stack.components = data.fields.empty() ? withoutComponent(stack.components, "custom_data") : withComponent(stack.components, "custom_data", toSnbt(data));
+        if (stack.components.size() > 32768) return false;  // (a stack is not a data store)
+        return modPlayer().replaceSlot(slot, stack).has_value();
     };
     bridge.playerSlotDamage = [this](int slot, int& damage, int& maxDamage) -> int {
         if (slot < 0 || slot > 40) return -1;

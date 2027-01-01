@@ -61,7 +61,9 @@ inline constexpr std::uint32_t kPermPlayer = 1u << 12;    // read and write the 
 // 2: a real mod entity (a hitbox, health and physics) is behind its own bit as well: the displays bit covers a model the mod moves itself, this one covers a
 // thing the world ticks and the player can hit.
 inline constexpr std::uint32_t kPermEntities = 1u << 13;
-inline constexpr std::uint32_t kPermAll = (1u << 14) - 1;
+// 3: talking to other mods. Both ends ask for it, so a mod cannot be made to act for one the player did not expect it to hear.
+inline constexpr std::uint32_t kPermMods = 1u << 14;
+inline constexpr std::uint32_t kPermAll = (1u << 15) - 1;
 
 enum Status : std::int32_t {
     kOk = 0,
@@ -117,7 +119,8 @@ enum Event : std::int32_t {
     kEventMobHurting = 30,     // a mob is about to be hurt (a0 its id, kTextEntity, kFieldAmount): cancel or change
     kEventChatSending = 31,    // a line about to be sent (kTextText): cancel or change
     kEventMobDeath = 32,       // a mob died (a0 its id, kTextEntity, kFieldX/Y/Z): nothing to change
-    kEventCount = 33,
+    kEventModMessage = 33,     // another mod's mod_call (kTextText the message, kTextDetail its id): answer with event_set_text
+    kEventCount = 34,
 };
 
 // What the numbers of an event are. Which ones are set depends on the event (see Event above).

@@ -113,6 +113,13 @@ Damage in field 3 is in hundredths; `event_set_amount` takes health points (2.0 
 `event_is_cancelled() -> i32`, `event_set_amount(f32) -> i32`, `event_set_drops(i32) -> i32` and `event_set_text(ptr, len) -> i32`; outside these events they answer
 `-5` (unavailable). Right click asks once a press, and a cancelled press does nothing until the button is let go.
 
+## Talking to another mod
+
+`mod_call(id ptr, id len, message ptr, message len, reply ptr, reply cap)` delivers `kEventModMessage` (33) to the mod with that id, at once: string 0 is the
+message, string 4 the caller's id. Its handler answers with `event_set_text`, and `mod_call` returns the reply's length (0: no answer). Both mods need the `mods`
+permission; `-3` means there is no such mod, `-5` that it cannot be called (not running, not permitted, or already in the chain). A message and a reply are
+at most 1024 bytes. What an API looks like inside the text is up to the mod that offers it: **treat a message as untrusted**, whoever sent it.
+
 ## The order of events
 
 At start-up: `kEventInit` (for every mod, in the order the mods were loaded, dependencies first) - then `kEventScreenOpened` for the first screen. With a world open,

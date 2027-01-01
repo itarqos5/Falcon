@@ -1875,8 +1875,61 @@ FALCON_HOST(host_event_set_text) {
     ModAsk* const asked = mod->asked();
     std::string text;
     Status status = asked == nullptr ? kErrUnavailable : kOk;
-    if (status == kOk && (length > 256 || !mod->readMemory(memory, memSize, ptr, length, text))) status = kErrRange;
-    if (status == kOk) asked->text = std::move(text);
+    if (status == kOk && (length > kMaxHostString || !mod->readMemory(memory, memSize, ptr, length, text))) status = kErrRange;
+    if (status == kOk) {
+        asked->text = std::move(text);
+        asked->answered = true;
+    }
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
+// ---- talking to other mods (the `mods` permission) ----------------------------------------------------------------------------------
+FALCON_HOST(host_mod_call) {
+    FALCON_BEGIN();
+    const std::uint32_t idPtr = static_cast<std::uint32_t>(args.i32()), idLen = static_cast<std::uint32_t>(args.i32());
+    const std::uint32_t msgPtr = static_cast<std::uint32_t>(args.i32()), msgLen = static_cast<std::uint32_t>(args.i32());
+    const std::uint32_t outPtr = static_cast<std::uint32_t>(args.i32()), outCap = static_cast<std::uint32_t>(args.i32());
+    std::int32_t status = mod->requirePermission(kPermMods);
+    std::string id, message, reply;
+    if (status == kOk && (idLen > 64 || msgLen > kMaxHostString || !mod->readMemory(memory, memSize, idPtr, idLen, id) || !mod->readMemory(memory, memSize, msgPtr, msgLen, message))) status = kErrRange;
+    if (status == kOk) status = mod->caller ? mod->caller(*mod, id, message, reply) : kErrUnavailable;
+    if (status >= 0) status = mod->writeMemory(memory, memSize, outPtr, outCap, reply);
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
+// ---- a mod's data on an item (the `player` permission): each mod has its own keys, and cannot name another's ------------------------
+FALCON_HOST(host_item_data_set) {
+    FALCON_BEGIN();
+    const int slot = args.i32();
+    const std::uint32_t keyPtr = static_cast<std::uint32_t>(args.i32()), keyLen = static_cast<std::uint32_t>(args.i32());
+    const std::uint32_t valPtr = static_cast<std::uint32_t>(args.i32()), valLen = static_cast<std::uint32_t>(args.i32());
+    std::int32_t status = mod->requirePermission(kPermPlayer);
+    std::string key, value;
+    if (status == kOk && (keyLen == 0 || keyLen > 64 || valLen > kMaxHostString || !mod->readMemory(memory, memSize, keyPtr, keyLen, key) || !mod->readMemory(memory, memSize, valPtr, valLen, value))) status = kErrRange;
+    if (status == kOk) status = mod->countPlayerWrite();
+    const ModBridge* bridge = mod->bridge();
+    if (status == kOk && (bridge == nullptr || !bridge->setItemData || !bridge->hasWorld())) status = kErrUnavailable;
+    if (status == kOk) status = bridge->setItemData(slot, mod->entry().manifest.id + ":" + key, value) ? kOk : kErrInvalid;
+    *ret = static_cast<std::uint32_t>(status);
+    return nullptr;
+}
+
+FALCON_HOST(host_item_data_get) {
+    FALCON_BEGIN();
+    const int slot = args.i32();
+    const std::uint32_t keyPtr = static_cast<std::uint32_t>(args.i32()), keyLen = static_cast<std::uint32_t>(args.i32());
+    const std::uint32_t outPtr = static_cast<std::uint32_t>(args.i32()), outCap = static_cast<std::uint32_t>(args.i32());
+    std::int32_t status = mod->requirePermission(kPermPlayer);
+    std::string key, value;
+    if (status == kOk && (keyLen == 0 || keyLen > 64 || !mod->readMemory(memory, memSize, keyPtr, keyLen, key))) status = kErrRange;
+    const ModBridge* bridge = mod->bridge();
+    if (status == kOk && (bridge == nullptr || !bridge->itemData || !bridge->hasWorld())) status = kErrUnavailable;
+    if (status == kOk) {
+        const int found = bridge->itemData(slot, mod->entry().manifest.id + ":" + key, value);
+        status = found < 0 ? kErrInvalid : mod->writeMemory(memory, memSize, outPtr, outCap, value);
+    }
     *ret = static_cast<std::uint32_t>(status);
     return nullptr;
 }
@@ -2516,6 +2569,9 @@ const std::vector<HostFunction>& hostFunctions() {
         {"config_get_flag", "i(ii)", host_config_get_flag},
         {"config_get_text", "i(iiii)", host_config_get_text},
         // what the event being delivered carries
+        {"mod_call", "i(iiiiii)", host_mod_call},
+        {"item_data_set", "i(iiiii)", host_item_data_set},
+        {"item_data_get", "i(iiiii)", host_item_data_get},
         {"event_cancel", "i(i)", host_event_cancel},
         {"event_is_cancelled", "i()", host_event_is_cancelled},
         {"event_set_amount", "i(f)", host_event_set_amount},
