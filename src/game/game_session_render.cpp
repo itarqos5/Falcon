@@ -647,6 +647,10 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         }
     }
     if (!handWithWorld) drawHand();
+    if (ready_ && !postEffectIds_.empty() && services_.graphicsApi == GraphicsApi::OpenGL && !gl::glesMode()) {  // (GameRenderer: over the level and the hand, under the HUD)
+        if (!postEffects_) postEffects_ = std::make_unique<PostEffects>(resources_);
+        postEffects_->apply(postEffectIds_, framebufferWidth, framebufferHeight, services_.options.menuBackgroundBlurriness);
+    }
     renderer_.endFrame();
 }
 

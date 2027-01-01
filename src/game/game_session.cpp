@@ -1433,6 +1433,7 @@ void GameSession::loadBreakImages() {
 void GameSession::reloadResources() {
     renderer_.reloadResources();
     itemIcons_.reload();
+    if (postEffects_) postEffects_->reload();
     hand_.reload();
     particles_.reload();
     modWorldDraw_.reload();

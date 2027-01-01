@@ -131,6 +131,7 @@ void CommandRunner::run() {
     if (command == "forceload") return forceloadCommand();
     if (command == "fetchprofile") return fetchProfileCommand();
     if (command == "waypoint") return waypointCommand();
+    if (command == "posteffect") return postEffectCommand();
     // Falcon's worlds are never open to others, which is what these three answer in a game that is not.
     if (command == "kick") return fail(tr("commands.kick.singleplayer.failed"));
     if (command == "publish") return fail(tr("commands.publish.failed"));

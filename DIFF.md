@@ -32,9 +32,11 @@ Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.6
 
 ## Commands
 
-- Server administration: `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `kick`, `op`, `deop`, `whitelist`, `publish`, `unpublish`, `stop`, `setidletimeout`, `transfer`.
-- Also missing: `debug`, `jfr`, `perf`, `test`, `fetchprofile`, `version`, `posteffect`, `waypoint`, `forceload`.
-- A few argument forms are refused, such as a styled scoreboard number format and some `data modify` sources.
+- `/test` (the game test framework: test instance blocks and its runner) is not there.
+- `/publish` always fails: there is no integrated server to open to others.
+- `/posteffect` changes the picture on OpenGL only, not on Vulkan or Direct3D.
+- `data`/`team`/`attribute`: attribute modifiers cannot be added by a command.
+- A styled number format keeps named colours and text styles, not hex colours.
 
 ## Mobs and AI
 

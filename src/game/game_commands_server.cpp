@@ -116,6 +116,33 @@ void GameSession::finishLookups() {
     }
 }
 
+// PostEffectCommand: the player's post effects, by the ids of assets/<ns>/post_effect.
+void CommandRunner::postEffectCommand() {
+    if (!picksPlayer(arg(has("list") ? "target" : "targets"))) return;
+    const std::string name = s.services_.playerName;
+    std::vector<std::string>& on = s.postEffectIds_;
+    if (has("list")) {
+        if (on.empty()) return say(tr("commands.posteffect.list.empty", {name}));
+        std::string names;
+        for (const std::string& id : on) names += (names.empty() ? "" : ", ") + id;
+        result = static_cast<int>(on.size());
+        return say(tr("commands.posteffect.list.success", {name, std::to_string(on.size()), names}));
+    }
+    if (has("clear")) {
+        if (on.empty()) return fail(tr("commands.posteffect.clear.failed"));
+        on.clear();
+        return say(tr("commands.posteffect.clear.success.single", {name}));
+    }
+    std::string id = arg("posteffect");
+    if (id.find(':') == std::string::npos) id = "minecraft:" + id;
+    const auto found = std::find(on.begin(), on.end(), id);
+    const bool add = has("add");
+    if (add == (found != on.end())) return fail(tr(add ? "commands.posteffect.add.failed" : "commands.posteffect.remove.failed"));
+    if (add) on.push_back(id);
+    else on.erase(found);
+    say(tr(std::string("commands.posteffect.") + (add ? "add" : "remove") + ".success.single", {id, name}));
+}
+
 // WaypointCommand: who transmits a waypoint (the player, and mobs given the attribute), and how theirs look.
 void CommandRunner::waypointCommand() {
     static constexpr const char* kDimensions[3] = {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"};

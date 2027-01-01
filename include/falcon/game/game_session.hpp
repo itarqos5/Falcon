@@ -75,6 +75,7 @@
 #include "falcon/world/block_physics.hpp"
 #include "falcon/world/redstone.hpp"
 #include "falcon/world/block_support.hpp"
+#include "falcon/render/post_effect.hpp"
 #include "falcon/world/block_tags.hpp"
 #include "falcon/world/loot.hpp"
 #include "falcon/world/trading.hpp"
@@ -1586,6 +1587,8 @@ private:
     std::ofstream* trace_ = nullptr;                    // /debug function: where runFunction writes
     std::vector<std::future<std::pair<bool, std::string>>> lookups_;  // /fetchprofile requests under way: found, what to say
     void finishLookups();
+    std::vector<std::string> postEffectIds_;  // /posteffect: what is run over the world, in the order added
+    std::unique_ptr<PostEffects> postEffects_;
     std::optional<std::uint32_t> waypointColor_;  // the player's own waypoint, as /waypoint modify left it
     std::string waypointStyle_;
     double waypointRange_ = 60000000.0;           // the player's waypoint_transmit_range

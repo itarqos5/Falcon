@@ -546,6 +546,7 @@ struct CommandRunner {
     void forceloadCommand();
     void fetchProfileCommand();
     void waypointCommand();
+    void postEffectCommand();
     void rideCommand();
     void reloadCommand();
     void datapackCommand();
