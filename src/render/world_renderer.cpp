@@ -1695,15 +1695,25 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         chunkResults_.insert(chunkResults_.begin(), std::make_move_iterator(done.begin() + static_cast<std::ptrdiff_t>(handled)), std::make_move_iterator(done.end()));
     }
 
-    // A server's chunks, unloads, and light updates, applied in exact packet arrival order so a forget followed by
-    // a fresh chunk for the same coordinates in the same frame never deletes the new chunk.
+    // A server's chunks, unloads, light and block updates, applied in exact packet arrival order so a forget followed by
+    // a fresh chunk for the same coordinates never deletes the new chunk. Only so much of it a frame: a server sends
+    // hundreds of chunks at once, and taking them all in one frame stopped the game for seconds while it caught up.
     if (remote_) {
         std::vector<RemoteEvent> events;
         {
             std::lock_guard<std::mutex> lock(remoteMutex_);
             events.swap(remoteEvents_);
         }
-        for (RemoteEvent& ev : events) {
+        acceptStarted = std::chrono::steady_clock::now();
+        const double remoteBudgetMs = std::max(uploadBudgetMs, 3.0);
+        std::size_t applied = 0;
+        for (; applied < events.size(); ++applied) {
+            if (applied > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - acceptStarted).count() >= remoteBudgetMs) break;
+            RemoteEvent& ev = events[applied];
+            if (ev.kind == RemoteEvent::Kind::Chunk || ev.kind == RemoteEvent::Kind::Forget) {
+                std::lock_guard<std::mutex> lock(remoteMutex_);
+                if (const auto waiting = remotePending_.find(ev.pos); waiting != remotePending_.end() && --waiting->second <= 0) remotePending_.erase(waiting);
+            }
             switch (ev.kind) {
                 case RemoteEvent::Kind::ForgetAll: {
                     std::vector<ChunkPos> all;
@@ -1727,7 +1737,14 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                 case RemoteEvent::Kind::Light:
                     applyServerLight(ev.pos, ev.light);
                     break;
+                case RemoteEvent::Kind::Block:
+                    setBlock(ev.x, ev.y, ev.z, ev.block);
+                    break;
             }
+        }
+        if (applied < events.size()) {  // the rest waits for the next frame, in front of what came since
+            std::lock_guard<std::mutex> lock(remoteMutex_);
+            remoteEvents_.insert(remoteEvents_.begin(), std::make_move_iterator(events.begin() + static_cast<std::ptrdiff_t>(applied)), std::make_move_iterator(events.end()));
         }
     }
 
@@ -2083,7 +2100,25 @@ void WorldRenderer::receiveChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk) {
     ev.kind = RemoteEvent::Kind::Chunk;
     ev.pos = pos;
     ev.chunk = std::move(chunk);
+    ++remotePending_[pos];
     remoteEvents_.push_back(std::move(ev));
+}
+
+void WorldRenderer::receiveBlock(int x, int y, int z, Block block) {
+    {
+        std::lock_guard<std::mutex> lock(remoteMutex_);
+        const ChunkPos pos{chunkOf(x), chunkOf(z)};
+        if (remotePending_.contains(pos)) {
+            RemoteEvent ev;
+            ev.kind = RemoteEvent::Kind::Block;
+            ev.pos = pos;
+            ev.x = x, ev.y = y, ev.z = z;
+            ev.block = block;
+            remoteEvents_.push_back(std::move(ev));
+            return;
+        }
+    }
+    setBlock(x, y, z, block);
 }
 
 void WorldRenderer::receiveLight(ChunkPos pos, const ChunkLightPatch& patch) {
@@ -2178,6 +2213,8 @@ void WorldRenderer::forgetAllChunks() {
     std::lock_guard<std::mutex> lock(remoteMutex_);
     RemoteEvent ev;
     ev.kind = RemoteEvent::Kind::ForgetAll;
+    remoteEvents_.clear();  // (whatever was still waiting would only be forgotten again)
+    remotePending_.clear();
     remoteEvents_.push_back(std::move(ev));
 }
 
@@ -2186,6 +2223,7 @@ void WorldRenderer::forgetChunk(ChunkPos pos) {
     RemoteEvent ev;
     ev.kind = RemoteEvent::Kind::Forget;
     ev.pos = pos;
+    ++remotePending_[pos];
     remoteEvents_.push_back(std::move(ev));
 }
 

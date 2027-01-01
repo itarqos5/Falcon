@@ -399,6 +399,8 @@ public:
     // A world a server sends: chunks come from receiveChunk (any thread) and are let go by forgetChunk; none are made here.
     void setRemote(bool on) { remote_ = on; }
     [[nodiscard]] bool remote() const { return remote_; }
+    // A block the server changed: at once, or behind its chunk when that is still waiting to be taken in.
+    void receiveBlock(int x, int y, int z, Block block);
     void receiveChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk);
     // The light of some sections of a chunk a server sent again (any thread): the sections it names replace what they had, and are meshed again.
     void receiveLight(ChunkPos pos, const ChunkLightPatch& patch);
@@ -693,15 +695,18 @@ private:
     int batchDepth_ = 0;
     std::unordered_map<SectionKey, int, SectionKeyHash> editRemesh_;  // sections whose remesh after a batch is with a worker, and how many times it came back stale
     struct RemoteEvent {
-        enum class Kind : std::uint8_t { Chunk, Forget, ForgetAll, Light };
+        enum class Kind : std::uint8_t { Chunk, Forget, ForgetAll, Light, Block };
         Kind kind = Kind::Chunk;
         ChunkPos pos{};
         std::shared_ptr<Chunk> chunk;
         ChunkLightPatch light;
+        int x = 0, y = 0, z = 0;  // (Kind::Block)
+        Block block{};
     };
     bool remote_ = false;
     std::mutex remoteMutex_;
     std::vector<RemoteEvent> remoteEvents_;
+    std::unordered_map<ChunkPos, int, ChunkPosHash> remotePending_;  // chunks and unloads of each place still waiting in remoteEvents_
     std::vector<SectionKey> batchTouched_;
     std::unordered_set<ChunkPos, ChunkPosHash> batchLight_;
 

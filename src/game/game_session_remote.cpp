@@ -452,7 +452,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     };
     h.block = [this](int x, int y, int z, Block b) {
         if (!isSignBlockName(registry_->type(b).name)) signs_.erase({x, y, z});
-        renderer_.setBlock(x, y, z, b);
+        renderer_.receiveBlock(x, y, z, b);
     };
     h.teleport = [this](double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative) {
         // PositionMoveRotation.calculateAbsolute, the rule the server itself uses (net::resolveTeleport): what is relative is added,
