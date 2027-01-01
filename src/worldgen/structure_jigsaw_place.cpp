@@ -617,6 +617,7 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
         // (the world is not read: protected_blocks keeps a block that is already there, and the pieces are written into a
         // fresh chunk; a piece placed over another piece's block is not a case vanilla's protected blocks covers)
         // (RuleProcessor runs before GravityProcessor, so its location_predicate is asked at the height the piece was made at)
+        target.levelSeed = seed_;
         target.existing = [this](int x, int y, int z) { return spec_.worldBlock ? spec_.worldBlock(x, y, z) : Block::Air; };
         // GravityProcessor(WORLD_SURFACE_WG, -1), which a terrain_matching element carries: each block keeps its height in the template but
         // over the ground of its own column, so a street climbs a hill instead of cutting through it.

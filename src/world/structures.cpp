@@ -80,7 +80,7 @@ struct Entry {
 
 constexpr int kSurface = 0, kSeaFloor = 1, kUnderground = 2, kBeach = 3, kNether = 4, kEndIsland = 5, kJigsaw = 6, kNetherFossil = 7, kPortal = 8;
 
-// The game's eighteen abandoned camps share one little camp here (they differ only in the ground they are drawn on).
+// The game's eighteen abandoned camps: one jigsaw structure a biome, on one shared grid.
 const char* const kCamps[] = {"abandoned_camp_bamboo_jungle", "abandoned_camp_birch_forest", "abandoned_camp_cherry_grove", "abandoned_camp_dappled_forest",
                               "abandoned_camp_flower_forest",    "abandoned_camp_forest",        "abandoned_camp_meadow",        "abandoned_camp_old_growth_birch_forest",
                               "abandoned_camp_old_growth_pine_taiga", "abandoned_camp_old_growth_spruce_taiga", "abandoned_camp_pale_garden", "abandoned_camp_savanna",
@@ -109,7 +109,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         {"ruined_portal_ocean", "ruined_portals", kPortal, 32},
         {"mansion", "woodland_mansions", kSurface, 15},
         {"jungle_pyramid", "jungle_temples", kSurface, 9},
-        {"trail_ruins", "trail_ruins", kSurface, 12},
+        {"trail_ruins", "trail_ruins", kJigsaw, 96},
         {"mineshaft", "mineshafts", kUnderground, 10},
         {"mineshaft_mesa", "mineshafts", kUnderground, 10},
         // (a monster room is not a structure in 26.3: it is the monster_room feature, placed ten times a chunk; it lives in
@@ -152,14 +152,12 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
                         if (name == "swamp_hut") return self.swampHut(at);
             if (name == "mansion") return self.mansion(at);
             if (name == "jungle_pyramid") return self.junglePyramid(at);
-            if (name == "trail_ruins") return self.trailRuins(at);
-            if (name.rfind("abandoned_camp", 0) == 0) return self.abandonedCamp(at);
             if (name == "monument") return self.monument(at);
             if (name.rfind("shipwreck", 0) == 0) return self.shipwreckPieces(at, kind.isBeached);
             if (name.rfind("ocean_ruin", 0) == 0) return self.oceanRuinPieces(at, kind.oceanRuinWarm, kind.largeProbability, kind.clusterProbability);
             if (name.rfind("ruined_portal", 0) == 0) return self.ruinedPortalPieces(at, kind);
             if (name == "buried_treasure") return self.buriedTreasure(at);
-            if (name.rfind("village_", 0) == 0 || name == "trial_chambers" || name == "ancient_city" || name == "pillager_outpost" || name == "bastion_remnant") return (void)self.dataJigsaw(at, name);
+            if (name.rfind("village_", 0) == 0 || name == "trail_ruins" || name.rfind("abandoned_camp", 0) == 0 || name == "trial_chambers" || name == "ancient_city" || name == "pillager_outpost" || name == "bastion_remnant") return (void)self.dataJigsaw(at, name);
             if (name == "nether_fossil") return self.netherFossilPieces(at, kind);
             if (name == "end_city") return self.endCity(at);
         });
@@ -251,7 +249,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
     };
     for (const Entry& entry : entries) add(entry.name, entry.set, entry.anchor, entry.radius);
     if (dimension_ == 0) {
-        for (const char* camp : kCamps) add(camp, "abandoned_camp", kSurface, 8);
+        for (const char* camp : kCamps) add(camp, "abandoned_camp", kJigsaw, 88);
     }
 
     // Each set's grid, read from the game's own structure_set file.
@@ -623,12 +621,11 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
     std::vector<worldgen::BeardJunction> junctions;
     const int chunkMinX = chunkX * 16, chunkMinZ = chunkZ * 16;
     for (const Group& group : groups_) {
-        const Kind* jigsawKind = nullptr;
+        int margin = 0;
         for (const Kind& kind : group.kinds) {
-            if (kind.anchor == Anchor::Jigsaw && kind.hasJigsaw) jigsawKind = &kind;
+            if (kind.anchor == Anchor::Jigsaw && kind.hasJigsaw) margin = std::max({margin, 1, kind.radius / 16 + 1});
         }
-        if (jigsawKind == nullptr) continue;
-        const int margin = std::max(1, jigsawKind->radius / 16 + 1);
+        if (margin == 0) continue;
         const int spacing = group.placement.spacing;
         for (int cellX = floorDiv(chunkX - margin, spacing); cellX <= floorDiv(chunkX + margin, spacing); ++cellX) {
             for (int cellZ = floorDiv(chunkZ - margin, spacing); cellZ <= floorDiv(chunkZ + margin, spacing); ++cellZ) {
@@ -636,12 +633,20 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
                 const int sx = place[0], sz = place[1];
                 if (std::abs(sx - chunkX) > margin || std::abs(sz - chunkZ) > margin) continue;
                 if (!worldgen::structureRolls(group.placement, seed_, sx, sz)) continue;
-                const std::shared_ptr<const worldgen::JigsawPlacement> layout = worldgen::assembleJigsawAt(jigsawKind->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
-                if (!layout || !layout->started) continue;
-                {
-                    const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
-                    if (id >= jigsawKind->allowed.size() || !jigsawKind->allowed[id]) continue;
+                // (the kinds of a set differ by biome: the one whose layout stands in its own is the one built)
+                const Kind* jigsawKind = nullptr;
+                std::shared_ptr<const worldgen::JigsawPlacement> layout;
+                for (const Kind& kind : group.kinds) {
+                    if (kind.anchor != Anchor::Jigsaw || !kind.hasJigsaw) continue;
+                    auto made = worldgen::assembleJigsawAt(kind.jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
+                    if (!made || !made->started) continue;
+                    const auto id = generator_.biomeAt(made->stubX, made->stubY, made->stubZ);
+                    if (id >= kind.allowed.size() || !kind.allowed[id]) continue;
+                    jigsawKind = &kind;
+                    layout = std::move(made);
+                    break;
                 }
+                if (jigsawKind == nullptr) continue;
                 // StructurePiece.isCloseToChunk(chunkPos, 12): a piece that keeps 12 blocks off the chunk does not reach it.
                 const auto close = [&](int x0, int z0, int x1, int z1) {
                     return x1 >= chunkMinX - 12 && x0 <= chunkMinX + 15 + 12 && z1 >= chunkMinZ - 12 && z0 <= chunkMinZ + 15 + 12;

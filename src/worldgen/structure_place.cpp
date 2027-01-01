@@ -78,6 +78,14 @@ TemplateProcessors::Step readProcessor(const nlohmann::json& processor, const Bl
         step.protectedTag = processor.value("value", std::string{});
         return step;
     }
+    if (type == "capped") {
+        const auto delegate = processor.find("delegate");
+        if (delegate != processor.end()) step = readProcessor(*delegate, registry);
+        step.kind = TemplateProcessors::Step::Kind::Capped;
+        const auto limit = processor.find("limit");
+        step.limit = limit != processor.end() && limit->is_number() ? limit->get<int>() : 0;
+        return step;
+    }
     step.kind = TemplateProcessors::Step::Kind::RuleList;
     if (type != "rule") {
         static std::mutex notedMutex;
@@ -101,6 +109,9 @@ TemplateProcessors::Step readProcessor(const nlohmann::json& processor, const Bl
             rule.input = TemplateProcessors::Rule::Input::RandomBlockMatch;
             rule.inputBlock = withoutNamespace(predicate.value("block", std::string{}));
             rule.probability = predicate.value("probability", 1.0f);
+        } else if (predicateType == "tag_match" && withoutNamespace(predicate.value("tag", std::string{})) == "trail_ruins_replaceable") {
+            rule.input = TemplateProcessors::Rule::Input::BlockMatch;  // (the tag's one block)
+            rule.inputBlock = "gravel";
         } else if (predicateType != "always_true") {
             continue;  // (a predicate this port does not know: the rule never matches)
         }
@@ -217,6 +228,13 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
                              int zeroY, int zeroZ, int rotation, const PlacementTarget& target, int mirror, int palette) {
     PlacementStats stats;
     const int quarter = rotation & 3;
+    bool capped = false;
+    for (const TemplateProcessors::Step& step : processors.steps) capped = capped || step.kind == TemplateProcessors::Step::Kind::Capped;
+    struct Written {
+        int x, y, z;
+        Block state;  // before the turn, as the processors see it
+    };
+    std::vector<Written> written;
     // StructurePlaceSettings.getRandomPalette: a template with several palettes (a shipwreck's eight woods) places the one the
     // caller drew for this piece.
     const std::vector<std::string>& states = templ.allPalettes.size() > 1 ? templ.allPalettes[static_cast<std::size_t>(palette) % templ.allPalettes.size()] : templ.palette;
@@ -254,7 +272,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
                     const Block existing = target.existing(x, y, z);
                     if (tags->contains(step.protectedTag, registry.state(existing).block)) dropped = true;
                 }
-            } else {
+            } else if (step.kind == TemplateProcessors::Step::Kind::RuleList) {
                 if (step.rules.empty()) continue;
                 if (!haveDice) {
                     positionDice = JavaRandom(positionSeed(x, y, z));
@@ -274,6 +292,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
             if (dropped) break;
         }
         if (dropped || (processors.ignoreAir && state == Block::Air)) continue;
+        if (capped) written.push_back({x, y, z, state});
         // StructurePlaceSettings' processors run on the template's own state; the world state written is the mirrored and
         // turned one (Mirror then Rotation, as the game orders them).
         if (mirror != 0) state = mirrorBlockState(registry, state);
@@ -295,6 +314,33 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
             stats.maxX = std::max(stats.maxX, x);
             stats.maxY = std::max(stats.maxY, y);
             stats.maxZ = std::max(stats.maxZ, z);
+        }
+    }
+    // CappedProcessor.finalizeProcessing: the piece's blocks in an order shuffled by the level seed at the piece's
+    // position, the delegate run on each until `limit` of them have changed. A changed block is set a second time.
+    for (const TemplateProcessors::Step& step : processors.steps) {
+        if (step.kind != TemplateProcessors::Step::Kind::Capped || written.empty()) continue;
+        JavaRandom root(target.levelSeed);
+        const std::int64_t factory = root.nextLong();
+        JavaRandom random(positionSeed(zeroX, zeroY, zeroZ) ^ factory);
+        std::vector<std::size_t> order(written.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        for (std::size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[static_cast<std::size_t>(random.nextInt(static_cast<std::int32_t>(i)))]);
+        int changed = 0;
+        for (const std::size_t index : order) {
+            if (changed >= step.limit) break;
+            const Written& block = written[index];
+            const std::string name = registry.type(block.state).name;
+            JavaRandom dice(positionSeed(block.x, block.y, block.z));
+            for (const TemplateProcessors::Rule& rule : step.rules) {
+                if (rule.input != TemplateProcessors::Rule::Input::Any && rule.inputBlock != name) continue;
+                if (rule.input == TemplateProcessors::Rule::Input::RandomBlockMatch && !(dice.nextFloat() < rule.probability)) continue;
+                if (rule.output != block.state) {
+                    target.set(block.x, block.y, block.z, rule.output);
+                    ++changed;
+                }
+                break;
+            }
         }
     }
     return stats;
