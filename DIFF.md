@@ -1,117 +1,67 @@
-# Falcon vs Vanilla Minecraft 26.3/26.4 — Parity Gap Report
+# Falcon vs Minecraft 26.3: what is missing
 
-Read-only audit from `docs/` plus spot checks in `src/`. First written 2026-12-28; updated 2027-01-01 after the parity batch (see "New since the audit" below).
+Audited 2027-01-01 by reading `src/` and comparing it with the game's own `registries.json`, `commands.json` and worldgen data. Nothing was run, so this says what the code does not have.
+What the code does have is not proven to match the game: much of it has never been played through.
 
-Caveat: the docs are partly stale or self-contradictory; exact conflicts are listed at the end. Items marked "written, not built/run/captured yet" or sounds/particles "wired but unheard/unseen" are **unverified**, not confirmed parity.
+## Menus
 
-## New since the audit
+- **Re-Create** a world is a stub.
+- Create New World has no **Customize** editors (Superflat, Single Biome) and no **Debug** world type.
+- **Saved Hotbars** creative tab lists nothing.
+- No **Realms** and no **LAN** world discovery.
+- No **quick actions** (G) or **social interactions** (P) screens; the keys are listed in Controls only.
+- No **Tab** keyboard focus navigation.
+- The accessibility guide link and the Xbox settings button do nothing.
+- F3 chords listed but not handled: crash, debug options, dump textures, dump version, reload resource packs, profiling, the three charts, lightmap, improved transparency, pause on lost focus, copy recreate command.
+- A Minecraft world's region files are not read: it opens as a newly generated world with the same seed.
 
-This batch compiles but has **not been run in game, and the test suites were not run on it**: treat all of it as unverified.
+## Terrain
 
-- Mobs: per-species sounds, experience, eye heights, drops with Looting, spawn rules, and many of the model animations; phantoms, wandering traders and pillager patrols spawn; tropical fish patterns, llama carpets, wolf armour and mob-worn skulls are drawn.
-- Blocks and items: block sounds, loot table functions, armor stands, shelves, brushed items, spawner mobs, the End gateway beam, minecart cargo and behaviour, bundle sounds, axolotl and tadpole buckets, armour wearing down.
-- Advancements and statistics: many more triggers and counters.
-- Particles, status effects, game rules, death messages and tooltips: a large number of smaller fixes.
+Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.61 %, End 99.99 %. Most blocks are air or stone, so this flatters the details.
 
-## Worlds, menus, saving
+- **Villages generate empty**: no villagers and no iron golems. No structure template places its mobs (also no shulkers in End cities).
+- **Coral reefs** are not generated.
+- **Mangroves have no roots** (`mangrove_root_placer`) and no hanging propagules (`attached_to_leaves`).
+- The **pale moss** tree decorator is missing.
+- Hand-built approximations instead of the game's layout: desert pyramid, jungle temple, swamp hut, woodland mansion, ocean monument, trail ruins, abandoned camps, buried treasure.
+- Structure processors not ported: block ageing (mossy and cracked ruined portals) and lava submersion.
+- Nether fossils do not reshape the ground around them.
+- LODs show the surface only, without mineshafts, trial chambers or ancient cities.
 
-- **No reading vanilla region files**: a Minecraft world opens as a generated same-seed world; nothing in its folder is written.
-- **Edit** is missing; **Re-Create** is a log-only stub.
-- Create New World **Customize** editors missing (Superflat / Single Biome); **Debug Mode** world type absent.
-- **Realms** locked/missing; LAN world discovery, blocked-server list, pre-1.7 ping, IDN/punycode hostnames missing.
-- No **Saved Hotbars** tab, Tab keyboard focus navigation, `<NAME> IS YOU` splash, italic text, or RTL text shaping (Arabic/Hebrew unshaped).
-- Options: Telemetry & Data and Credits & Attribution replaced/absent; some buttons route to stub handlers.
-- F3 chords missing: P, T, S, V, L, I.
+## Blocks, items and crafting
 
-## World generation, structures, features
+- No **enchantment glint**.
+- **Armor trims** are made and named in tooltips but not drawn.
+- **Maps** have no markers or player arrow, and cannot be extended (`crafting_special_mapextending`).
+- Pistons move in one tick: no sliding block and no pushing of entities.
+- The fishing rod cannot hook entities.
+- Loot: 25 of 42 loot functions and 9 of 20 conditions are not referenced in the code, among them `furnace_smelt`, `exploration_map`, `set_random_dyes`, `set_random_potion` and `enchanted_count_increase`.
+- Particles: 34 of 128 types are not referenced (for example sonic boom, shriek, sculk charge, vibration, vault and trial spawner effects, geysers).
 
-- Overworld is close but not exact: ~93.8% terrain match generator-only (98.8% surface columns); biome ties remain; ore positions not seed-exact; placed features, ores/blobs, dripstone, trees/leaf litter and structures differ. Trees and some large growths are approximations.
-- **Nether/End terrain and Nether caves were never compared against the real game**; End cities never compared block-for-block.
-- Hand-built structure approximations rather than vanilla layouts/templates: **nether fortress**, **stronghold** (also non-vanilla RNG, so not vanilla coordinates), villages fallback, desert pyramids, swamp huts, woodland mansions, jungle temples, trail ruins, abandoned camps, ocean monuments, buried treasure.
-- Worldgen chests have **no loot** and **spawners/chests carry no block entities** (monster rooms, fortresses, etc.); spawners do not spawn. (Not rechecked in this update.)
-- End City: empty chests, no shulkers, no elytra in the ship frame.
-- **End dragon** body takes full damage (no vanilla body/neck reduction).
-- Feature gaps still real: `multiface_growth` spread (glow lichen etc.) missing; standalone `sculk_vein` spread missing; sculk patches stop at chunk borders; pale moss/shelf mushrooms/creaking heart absent in tree decoration; frogspawn absent; large shapes approximate (azalea/mangrove, moss patch).
-- `end_podium`, `bonus_chest`, `void_start_platform` not in feature dispatch (podium built ad hoc on dragon death).
-- LODs: surface only (no caves/underground); mineshafts, trial chambers and ancient cities not stamped.
+## Commands
 
-## Mobs, AI, animals, villagers
+- Server administration: `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `kick`, `op`, `deop`, `whitelist`, `publish`, `unpublish`, `stop`, `setidletimeout`, `transfer`.
+- Also missing: `debug`, `jfr`, `perf`, `test`, `fetchprofile`, `version`, `posteffect`, `waypoint`, `forceload`.
+- A few argument forms are refused, such as a styled scoreboard number format and some `data modify` sources.
 
-- Mob AI is Falcon's own A* brain, not vanilla goal selectors; many special species are short-form implementations.
-- Missing/limited: spawn costs and structure spawn lists; creaking heart; mob use of doors, boats, minecarts; pathfinding through open doors; raids and pillager waves; frostbite, sulfur cubes and mannequins.
-- **Mobs have few status effects**: splash and cloud effects plus the infested, oozing, weaving and wind charged ones; the rest do nothing to creatures.
-- Mobs killed give XP straight to the bar (no XP orb entities for kills); server mobs wear nothing and have limited equipment/animations/babies.
-- Villagers: no bed claiming/sleeping, no farmer harvesting/sharing, no biome variants/clothes, no reputation/gossip; missing offers (`exploration_map`, random dyes/potions, suspicious stew, librarian enchanted books, enchant extra pricing); `merchant_predicate` and double-trade-price tag ignored; profession and offers lost when workstation disappears; restock resets demand history.
-- Mounts/animals: llama caravan missing; mounts do not throw riders in water; camels/skeleton horses/zombie horses listed but riding says not done; dispensers cannot put a chest on a horse or donkey.
-- Fish do not swim or flop out of water; salmon and pufferfish sizes missing.
-- Loom/banner patterns aren't drawn on cloth; armor trims aren't drawn or replaced; shield patterns not accepted.
+## Mobs and AI
 
-## Blocks, redstone, interactions, weather
+- The AI is Falcon's own, not the game's goal and brain system, so behaviour differs in detail everywhere.
+- Entities not there at all: **mannequin, sulfur cube, zombie nautilus** (and the cushion object).
+- No **raids** or pillager waves.
+- **Villagers**: no farming or food sharing, no bed claiming, no gossip or reputation, and no offers for treasure maps, dyed armor, potions or stew.
+- A **creaking heart** only makes its sound; it does not bring out a creaking.
+- Status effects on mobs are limited to instant health and damage, regeneration, poison, wither, speed and slowness, plus the four effects that act on death or when hurt.
+- The **Ender Dragon** takes full damage on every part.
+- Mobs do not trample farmland, and there are no spawn costs.
+- Player effects that only show an icon: nausea, glowing, conduit power, hero of the village, breath of the nautilus and the omens.
+- Statistics not counted: animals bred, damage absorbed or resisted, nautilus distance, player kills, raids.
+- 23 of 58 advancement triggers are not referenced, so the advancements that need them stay locked.
 
-- Sign text is not copied by `/clone` and cannot be read or written by `/data`; scaffolding climbing not done; mobs don't trample farmland; sculk sensors hear sneaking/spectating players.
-- Cauldron gaps: leather-dye washing, mob damage from lava cauldron.
-- Powder snow gaps: doesn't melt near light, bucket doesn't leave a block, mobs don't freeze.
-- Snow/ice: `frozen` snowy-grass texture missing; blowing snow, frost-walker/snow-golem trails missing; frosted ice aging/melting not modelled.
-- Dropped items: netherite not fire-immune; burning item not drawn alight.
-- Dispensers/droppers: no saddle, armour or chest onto horses and donkeys; no dispenser animation; dispensed lingering potion leaves no cloud.
-- Pistons move in one tick: no moving-block entity/animation, no pushing entities.
-- Minecarts: the cargo carts are written but untried; the activator rail does nothing else.
-- Fishing bobber cannot hook/pull entities.
-- Item frames/paintings cannot be placed on floors or ceilings.
-- Random ticks: no frogspawn; large azalea/mangrove/moss shapes approximate.
-- Weather gaps: multiplayer ignores server weather; no thunder frame flicker beyond 8 ticks; biome `downfall` does not shorten fire; biome `frozen` temperature modifier not applied.
+## Carried over from the earlier report, not rechecked
 
-## Items, crafting, stations, inventory
-
-- No enchantment glint.
-- 62 code-drawn items use stand-in icons (banners, shield, chests/shulkers, skulls, conduit, decorated pot, copper golem statues); patterned banners/trims not visible on pictures or cloth.
-- Map gaps: no decorations (banner/frame markers), no player cursor/arrow; held map is flat parchment.
-- Anvil: arithmetic is documented, not decompiled; missing break particles, level-up sound, creative rename edge, server-side result beyond cost.
-- Grindstone arithmetic similarly documented, not decompiled.
-- Beacon: effects only for local player; no ambient hum or beam scroll.
-- Crafter placement orientation not exact.
-- Server anvil/enchanting result handling limited to what server sends; enchanting clues numeric not runes (no `minecraft:alt` font).
-
-## Enchantments, potions, effects
-
-- Enchantments: data-pack enchantments are inert; several others (loyalty, riptide, channeling, lunge, wind burst, breach) were not rechecked in this update.
-- The shield in the own hand has limited use handling (axes disable it); multiplayer projectiles are the server's.
-- Approximate: enchant seed uses `mt19937` not Xoroshiro128++; knockback has no vertical component; sweeping-edge damage uses weapon damage not scaled blow; thorns melee-only and ignores arrows; frosted-ice melting missing.
-- Potion gaps: splash potions don't break on water; thrown potion not saved; lingering cloud not saved; only limited effects affect creatures (instant health/damage, poison, regeneration, wither, speed, slowness).
-- Effects that only show an icon/do nothing: nausea, glowing and others; hunger effects incomplete; darkness simplified; invisibility only local player third-person; other players'/mobs' invisibility absent. Weakness takes 4 attack damage a level.
-
-## Commands, advancements, statistics
-
-- Missing commands: `/compute`, `/dialog`, `/fillbiome`, `/forceload`, `/place`, `/waypoint`, admin commands, `predicate=` selector.
-- Advancements use a simple layout, not vanilla positions; many triggers now fire, but some conditions (structures, several combat ones) are still unread, so those stay locked.
-- Statistics missing: raid, nautilus-riding and player-kill counters, and damage dealt that was absorbed or resisted.
-
-## Rendering, UI, HUD, resource packs, particles
-
-- No enchantment glint pass; exact stairs/slabs transparency reported missing; some client resource-pack changes don't reload block textures in an open world.
-- Shader-pack gaps: compute shaders, 3D/raw custom textures, `flip.` unsupported; `setup`/`begin` order differs; basic/textured/glint/spidereye/beacon-beam/glowing/entity-shadow programs still game shaders; shadow map terrain-only; buffer-size directives ignored; sRGB on colortex0 not applied; skybox is a box, no pack stars; Chunk Fade off under packs; 7 tested packs draw wrongly (Bliss, Kappa, MakeUp Ultra Fast, Mellow, Nostalgia, Solas, Sundial Lite); Vulkan cannot run packs.
-- Vulkan backend gaps: no on-disk pipeline cache, per-object memory allocations, no transfer queue, only measured on one GPU, validation layer unmeasured.
-- Boss bars: flags dropped (darken sky, dragon music, fog); no fill easing; notched styles approximate.
-- Displays: no shadow (`shadow_radius/strength`), width/height box, glow override or vanilla shadow.
-- Particles: server particle packet not handled; game particle types approximated; no `ParticleGroup`s or per-type velocity functions; emitters not saved.
-- Resource packs: incompatible-pack confirmation skipped; pack overlays and `pack.mcmeta` filters not read; no drag-and-drop.
-- No `minecraft:alt` Galactic Alphabet; no `<NAME> IS YOU` splash; quick-actions (G) and social-interactions (P) screens missing; spectator attack sends nothing.
-- Gameplay action gaps in a local world: use-repeat 5 ticks vs vanilla 4; missTime 5 vs 10; adventure `can_break` ignored; creative outside-click drop sends no server packet; base sword sweep listed missing; no player bow/crossbow/trident behavior.
-
-## Multiplayer
-
-- Only tested against a Paper 26.3 server in offline mode; online mode, containers, attacks, riding, trading and chat signing written from packets but untested.
-- Known differences: server lectern/crafter windows reportedly closed (conflicts with GAMEPLAY); local player can't steer non-boat mounts; eating shows hand only; loaded crossbow item not drawn; bubble columns don't move boats; limited mob animations/equipment from server; server weather ignored; enchantment clue shown numerically; player/mob lightmap full sky; old docs list more (likely stale).
-
-## Doc contradictions / likely stale entries
-
-- `SINGLEPLAYER.md` is substantially older: claims offhand, recipe book, remainders/special recipes, cartography/lectern/crafter, weather/clouds, powder snow, lava flow/waterlogging and food effects are missing; several are now implemented per `GAMEPLAY.md` or source.
-- `GAMEPLAY.md` itself has stale sections vs code:
-  - says `large_dripstone` not ported, but `src/world/feature_large_dripstone.cpp` exists and `features.cpp` lists it as done;
-  - says `fallen_tree`, `fossil`, `vines`, `spike`, `underwater_magma`, `blue_ice` not read, but all are in `features.cpp`'s done set;
-  - says bastions/nether fossils not done (line 113) and also says they are read/placed (line 120);
-  - says `end_podium` not placed (line 185) but dragon death builds exit podium (line 138);
-  - lists camels, axolotls, tadpoles and skeleton/zombie horses in `mob_special` yet elsewhere says they are not done / absent;
-  - says sword sweep missing, while the sweeping-edge enchantment description says a sweep is added;
-  - MULTIPLAYER says lectern/crafter closed on servers; GAMEPLAY says they open.
-- Many recent passes explicitly note "written, not built/run/captured yet" or sounds/particles wired but unheard/unseen; treat those as **unverified** rather than confirmed parity.
+- **Multiplayer**: tested against one Paper server in offline mode only; online mode, containers, combat, riding, trading and signed chat are untested.
+- **Shader packs**: no compute shaders or custom 3D textures; 7 tested packs draw wrongly; Vulkan cannot run packs.
+- **Resource packs**: no drag and drop; the incompatible-pack confirmation is skipped.
+- **Potions and dispensers**: splash potions do not break on water, thrown potions and lingering clouds are not saved, dispensers cannot equip horses.
+- **Weather**: multiplayer ignores the server's weather.
