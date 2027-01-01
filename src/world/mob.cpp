@@ -1122,6 +1122,15 @@ void Mobs::push(int id, float strength, double towardX, double towardZ) {
 bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
+    if (m->heartBound) {  // Creaking.hurtServer: only a blow or a shot shows, and it takes no harm
+        if ((!byPlayer && knockback <= 0.0f) || m->invulnerable > 12) return false;
+        m->invulnerable = 20;
+        m->hurtTime = 10;
+        m->heartHurt = m->heartHurt || byPlayer;
+        if (knockback > 0.0f && m->action == 0.0f) push(id, knockback, fromX - m->x, fromZ - m->z);
+        if (host_.sound) host_.sound("entity.creaking.sway", m->x, m->y + 1.0, m->z, 1.0f, 1.0f, true);
+        return true;
+    }
     const bool dragon = (m->species->traits & kMobDragon) != 0;
     if (dragon && m->dragonPhase == 9) return false;  // (EnderDragon.hurt: a dying dragon takes no more blows)
     // What it wears takes its share first (CombatRules.getDamageAfterAbsorb, in LivingEntity.actuallyHurt before the half second of invulnerability
@@ -4276,7 +4285,7 @@ NbtTag Mobs::toNbt() const {
         return t;
     };
     for (const Mob& m : mobs_) {
-        if (m.dead()) continue;
+        if (m.dead() || m.heartBound) continue;  // (a heart brings a new creaking out after a reload)
         NbtTag t = NbtTag::compound();
         t.put("id", NbtTag::ofString(m.species->id));
         t.put("x", dbl(m.x)).put("y", dbl(m.y)).put("z", dbl(m.z));

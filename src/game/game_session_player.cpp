@@ -398,6 +398,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_) tickConduits();
         tickRespawnAnchor();
         if (ready_ && !remote_) tickSpawners();
+        if (ready_ && !remote_) tickCreakingHearts();
         if (ready_ && !remote_) tickEndGateways();
         if (ready_) tickBeacons();  // every 80 ticks a beacon hands its powers to whoever stands in its reach
         if (ready_ && !remote_) tickCrafters();  // the six ticks a crafter shows while it crafts (its pulse is redstone's)

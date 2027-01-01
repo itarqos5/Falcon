@@ -304,6 +304,9 @@ struct Mob {
     int stance = 0;  // Pose: 0 standing, 1 crouching, 2 swimming, 3 fall_flying, 4 sleeping
     bool immovable = false, hideDescription = false;
     std::string description;
+    // A creaking a heart brought out (Creaking.setTransient): it cannot be harmed, and a blow on it is the heart's to feel.
+    bool heartBound = false, heartHurt = false;
+    std::array<int, 3> heart{};
     int pickupTimer = 0;  // a sheared sulfur cube: the ticks it leaves blocks on the ground alone
     bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     Block carried = Block::Air;  // the block an enderman is walking about with

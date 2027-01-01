@@ -1008,6 +1008,11 @@ private:
     bool useCauldron(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
     // MobBucketItem.use: a bucket with a fish in it puts the fish back into the water that is looked at, and the empty bucket is left in the
     // hand. False when there is no source of water within reach.
+    void tickCreakingHearts();
+    int spawnCreaking(int x, int y, int z);
+    void tearDownCreaking(int mobId);
+    void breakCreakingHeart(Block broken, int x, int y, int z, bool survival);
+    void spreadResin(int x, int y, int z);
     void mannequinSkin(const Mob& mob, MobPose& pose);  // its stance, and the skin its profile names once that is fetched
     bool useOnSulfurCube(Mob& mob, bool offhand);
     bool placeSulfurCube(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);
@@ -1581,6 +1586,11 @@ private:
         int explored = -1;
     };
     std::map<int, MapPicture> mapTextures_;
+    struct CreakingHeart {
+        int mob = 0, ticker = 0, emitter = 0;  // the creaking it keeps (0: none), the ticks to its next look, how long it still hurts
+    };
+    std::map<std::array<int, 3>, CreakingHeart> creakingHearts_;  // the hearts found about the player
+    std::size_t creakingScan_ = 0;
     std::unordered_set<ChunkPos, ChunkPosHash> spawnerScanned_;  // loaded chunks already searched for spawner blocks
     std::unordered_set<ChunkPos, ChunkPosHash> lootScanned_;     // loaded chunks whose Chunk::pendingLoot has been moved into storages_
     // What /fillbiome set: by dimension and chunk, the biome of each changed cell; and the grid each loaded chunk was last given.
