@@ -533,8 +533,23 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
             constexpr float z0 = 7.5f / 16.0f, z1 = 8.5f / 16.0f;
             constexpr float kFace = 1.0f, kEdge = 0.4f;
             for (std::size_t li = 0; li < info->layers.size(); ++li) {
-                const int layer = models_.layerFor(info->layers[li]);
-                const Image tile = models_.layerImage(static_cast<std::uint16_t>(layer));
+                int layer = models_.layerFor(info->layers[li]);
+                Image tile = models_.layerImage(static_cast<std::uint16_t>(layer));
+                // A picture bigger than a block tile (a spear in the hand is 32 pixels) keeps its own sheet: the atlas would halve it.
+                if (info->layers.size() == 1) {
+                    std::string path = info->layers[li];
+                    if (const std::size_t colon = path.find(':'); colon != std::string::npos) path.erase(0, colon + 1);
+                    const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + path + ".png"));
+                    const auto own = bytes ? decodePng(*bytes) : std::nullopt;
+                    if (own && own->width > tile.width && own->width == own->height) {
+                        if (const EntitySheet* sheet = entitySheet(path)) {
+                            model.texture = &sheet->array;
+                            model.sheet = sheet;
+                            tile = *own;
+                            layer = 0;
+                        }
+                    }
+                }
                 const std::uint32_t rgb = li < tints.size() ? tints[li] : 0xFFFFFFu;
                 const int n = tile.width;
                 const float step = 1.0f / static_cast<float>(n);
