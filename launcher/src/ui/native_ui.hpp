@@ -51,6 +51,9 @@ public:
     [[nodiscard]] bool dragAt(float x, float y) const;
 
     bool frozen = false;
+    // The window's file dialog for mod files (it hands what is chosen to addModFiles), and what to say about the last attempt.
+    std::function<void()> pickMods;
+    void addModFiles(const std::vector<std::filesystem::path>& files);
     // One scripted step of a screenshot run: {"click"|"hover": selector, "index"}, {"scroll": y}, {"type": text}.
     void script(const nlohmann::json& action);
 
@@ -79,6 +82,8 @@ private:
     Cursor cursor_ = Cursor::Arrow;
     int nextId_ = 1;
     std::map<int, std::function<void(bool, const nlohmann::json&)>> waiting_;
+    std::string modNotice_;
+    bool modNoticeBad_ = false;
     struct Timer {
         double at;
         std::function<void()> fn;

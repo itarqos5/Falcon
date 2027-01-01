@@ -1086,6 +1086,17 @@ struct Views {
         n->add(pageHead("Mods", "Browse Modrinth for mods of Minecraft \037" + str(m, "gameVersion") + "\037 and install them into Falcon\xe2\x80\x99s mods folder.", std::move(open)));
         NodePtr stack = column("div.stack", 18);
 
+        // The player's own mods (WebAssembly ones for Falcon): picked here, or dropped on the window.
+        NativeUi* picker = &ui;
+        NodePtr own = column("div.own-mod", 8);
+        own->align = Align::Start;
+        own->add(button("addMod", {Brand}, kFolder, "Add mod file", [picker] {
+            if (picker->pickMods) picker->pickMods();
+        }));
+        own->add(pageNote({said("Choose a .wasm or .jar file, or drop it on this window.")}));
+        if (!ui.modNotice_.empty()) own->add(paragraph("p.mod-notice", {{ui.modNotice_, font(12.5f, ui.modNoticeBad_ ? kRed : kText2), "", 0}}, 12.5f * 1.55f));
+        stack->add(std::move(own));
+
         const auto plain = [](const std::string& w) { return Span{w, font(13, rgb(0xd9c3c6)), "", 0}; };
         const auto bold = [](const std::string& w) { return Span{w, font(13, kText, 650), "strong", 0}; };
         stack->add(admonition("Optimization mods are not compatible with Falcon, and never will be",

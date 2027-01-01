@@ -172,6 +172,21 @@ using launcher::startsWithNoCase;
 @end
 
 // The sign-in window's view: the page may only be an https one (or about:blank, the self-test's), and the redirect address ends the sign-in.
+// The page's "choose a file" (Add mod file): a web view shows nothing for it unless someone does.
+@interface FalconFilePanel : NSObject <WKUIDelegate>
+@end
+
+@implementation FalconFilePanel
+- (void)webView:(WKWebView*)webView runOpenPanelWithParameters:(WKOpenPanelParameters*)parameters initiatedByFrame:(WKFrameInfo*)frame completionHandler:(void (^)(NSArray<NSURL*>*))completionHandler {
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+    panel.canChooseDirectories = NO;
+    [panel beginWithCompletionHandler:^(NSModalResponse response) {
+        completionHandler(response == NSModalResponseOK ? panel.URLs : nil);
+    }];
+}
+@end
+
 @interface FalconSignInNavigation : NSObject <WKNavigationDelegate> {
 @public
     std::string redirectPrefix;
@@ -349,6 +364,8 @@ bool WebHost::create() {
             if (callbacks_.onPageLoaded) callbacks_.onPageLoaded();
         };
         impl_->view.navigationDelegate = impl_->navigation;
+    static FalconFilePanel* filePanel = [[FalconFilePanel alloc] init];  // (the view holds its delegate weakly)
+    impl_->view.UIDelegate = filePanel;
         impl_->window.contentView = impl_->view;
 
         const Blob icon = embeddedResource(L"FALCON_ICON");

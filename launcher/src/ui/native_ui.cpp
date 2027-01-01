@@ -1,5 +1,9 @@
 #include "native_ui.hpp"
 
+#include "../avatar.hpp"
+#include <fstream>
+#include <iterator>
+
 #include <algorithm>
 #include <cmath>
 
@@ -100,6 +104,26 @@ void NativeUi::searchShaders() {
         shaderHits_ = result.value("hits", json::array());
         shaderTotal_ = result.value("total", 0);
     });
+}
+
+void NativeUi::addModFiles(const std::vector<std::filesystem::path>& files) {
+    go("mods");
+    for (const std::filesystem::path& path : files) {
+        const auto utf8Name = path.filename().u8string();
+        const std::string name(utf8Name.begin(), utf8Name.end());
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        std::string bytes;
+        if (!ec && size <= (48u << 20)) {
+            std::ifstream in(path, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        call("addMod", {{"name", name}, {"data", launcher::base64(bytes)}}, [this, name](bool ok, const json& result) {
+            modNoticeBad_ = !ok;
+            modNotice_ = ok ? "Added " + name + " to the mods folder." : name + ": " + result.value("message", "The launcher could not do that.");
+            dirty_ = true;
+        });
+    }
 }
 
 void NativeUi::tick(double now) {

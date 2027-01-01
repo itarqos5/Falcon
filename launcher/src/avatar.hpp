@@ -15,5 +15,7 @@ namespace launcher {
 [[nodiscard]] bool isSkinUrl(const std::string& url);
 
 [[nodiscard]] std::string base64(const std::string& bytes);
+// The other way; empty for text that is not base64.
+[[nodiscard]] std::string base64Decode(const std::string& text);
 
 }  // namespace launcher

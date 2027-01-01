@@ -334,3 +334,16 @@ p { line-height: 1.55; }
   .mod, .shader-pack { flex-wrap: wrap; }
   .mod-action, .shader-action { flex-direction: row; align-items: center; width: 100%; justify-content: flex-end; }
 }
+
+.own-mods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.own-mods p {
+  margin: 0;
+}
+.own-mods.over {
+  outline: 2px dashed currentColor;
+}

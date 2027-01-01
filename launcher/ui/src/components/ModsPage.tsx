@@ -108,6 +108,69 @@ function OptimizationNotice({ state }: { state: LauncherState }) {
   );
 }
 
+/** The player's own mods (WebAssembly ones for Falcon): chosen in a file dialog, or dropped on this. Their bytes go to the launcher. */
+function OwnMods({ dir }: { dir: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState<{ bad: boolean; text: string } | null>(null);
+  const [over, setOver] = useState(false);
+
+  const add = (files: FileList | null) => {
+    Array.from(files ?? []).forEach((file) => {
+      if (file.size > 48 * 1024 * 1024) {
+        setNotice({ bad: true, text: `${file.name}: that file is too large.` });
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const data = String(reader.result).split(',')[1] ?? '';
+        call('addMod', { name: file.name, data })
+          .then(() => setNotice({ bad: false, text: `Added ${file.name} to the mods folder.` }))
+          .catch((reason: Error) => setNotice({ bad: true, text: `${file.name}: ${reason.message}` }));
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  return (
+    <section
+      className={over ? 'card own-mods over' : 'card own-mods'}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        add(event.dataTransfer.files);
+      }}
+    >
+      <input
+        ref={input}
+        type="file"
+        accept=".wasm,.jar"
+        multiple
+        hidden
+        onChange={(event) => {
+          add(event.target.files);
+          event.target.value = '';
+        }}
+      />
+      <button className="btn brand" onClick={() => input.current?.click()}>
+        <Folder size={15} /> Add mod file
+      </button>
+      <p className="muted">
+        Choose a .wasm or .jar file, or drop it here. The mods folder is <span className="path">{dir}</span>.
+      </p>
+      {notice && (
+        <p className={notice.bad ? 'mod-error' : 'muted'} role="status">
+          {notice.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** The Mods page: search Modrinth for mods of this game version and install their .jar into Falcon's mods folder. */
 export function ModsPage({ state }: { state: LauncherState }) {
   const [text, setText] = useState('');
@@ -169,6 +232,8 @@ export function ModsPage({ state }: { state: LauncherState }) {
 
       <div className="stack">
         <OptimizationNotice state={state} />
+
+        <OwnMods dir={state.mods.dir} />
 
         <section className="card toolbar">
           <label className="search">

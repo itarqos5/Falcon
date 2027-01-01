@@ -8,6 +8,8 @@
 
 #include <windowsx.h>
 #include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
 
 #include <stb_image_write.h>
 
@@ -20,6 +22,7 @@ namespace launcher::ui {
 namespace {
 
 constexpr UINT_PTR kFrameTimer = 0x7fff0001, kTipTimer = 0x7fff0002;
+constexpr UINT kPickMods = WM_APP + 60;  // (posted: the dialog runs its own message loop, so not from inside a click)
 
 // Unpacks the one file of a zip carried in the exe to <bin>/<stem>-<size>.dll (once: a new version of the library has another size).
 std::filesystem::path unpack(Blob zip, const std::filesystem::path& bin, const std::string& stem) {
@@ -169,6 +172,8 @@ std::unique_ptr<Window> Window::create(HWND hwnd, Blob skia, Blob harfbuzz, cons
     };
     impl->ui = std::make_unique<NativeUi>(std::move(platform), startPage);
     impl->ui->frozen = frozen;
+    impl->ui->pickMods = [hwnd] { PostMessageW(hwnd, kPickMods, 0, 0); };
+    DragAcceptFiles(hwnd, TRUE);
     impl->ui->tick(seconds());
     impl->ui->start();
     impl->schedule();
@@ -184,6 +189,38 @@ std::optional<LRESULT> Window::handle(UINT message, WPARAM wParam, LPARAM lParam
     const auto x = [&] { return static_cast<float>(GET_X_LPARAM(lParam)) / w.scale(); };
     const auto y = [&] { return static_cast<float>(GET_Y_LPARAM(lParam)) / w.scale(); };
     switch (message) {
+        case WM_DROPFILES: {
+            const HDROP drop = reinterpret_cast<HDROP>(wParam);
+            std::vector<std::filesystem::path> files;
+            const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < count && i < 32; ++i) {
+                wchar_t name[MAX_PATH]{};
+                if (DragQueryFileW(drop, i, name, MAX_PATH) != 0) files.emplace_back(name);
+            }
+            DragFinish(drop);
+            ui.addModFiles(files);
+            InvalidateRect(w.hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case kPickMods: {
+            wchar_t names[8192]{};
+            OPENFILENAMEW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = w.hwnd;
+            dialog.lpstrFilter = L"Mod files (*.wasm, *.jar)\0*.wasm;*.jar\0";
+            dialog.lpstrFile = names;
+            dialog.nMaxFile = static_cast<DWORD>(std::size(names));
+            dialog.Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+            if (!GetOpenFileNameW(&dialog)) return 0;
+            // (one file: its whole path; several: the folder, then each name, each ended with a zero)
+            std::vector<std::filesystem::path> files;
+            const std::filesystem::path first(names);
+            for (const wchar_t* next = names + wcslen(names) + 1; *next != 0; next += wcslen(next) + 1) files.push_back(first / next);
+            if (files.empty()) files.push_back(first);
+            ui.addModFiles(files);
+            InvalidateRect(w.hwnd, nullptr, FALSE);
+            return 0;
+        }
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(w.hwnd, &ps);

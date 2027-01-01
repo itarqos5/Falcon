@@ -262,7 +262,7 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         $<TARGET_OBJECTS:falcon_launcher_rc>)
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")
     target_include_directories(falcon_launcher PRIVATE src/ui)
-    target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32)
+    target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32 comdlg32 shell32)
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
     if(MINGW)
         target_link_options(falcon_launcher PRIVATE -static)

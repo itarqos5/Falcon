@@ -109,6 +109,8 @@ private:
     // The files in the mods folder that are optimization mods (put there by hand, or by an older launcher): [{file, name, reason}]. Falcon does not support them; the page says so.
     [[nodiscard]] nlohmann::json scanBlockedMods() const;
     [[nodiscard]] std::filesystem::path modsDir() const;
+    // Puts a mod file in the mods folder; empty on success, else why not.
+    std::string addModFile(const std::string& name, const std::string& bytes);
     [[nodiscard]] std::filesystem::path modsIndexFile() const;
     // The folder the client plays from (options and shader packs live there): the same one the client picks when
     // the launcher starts it, ~/.minecraft, or Falcon's own data folder when there is no home.

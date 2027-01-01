@@ -500,6 +500,13 @@ std::string App::handleMessage(const std::string& message) {
         enqueueMods([this, id, packId] { removeShaderTask(id, packId); });
         return {};
     }
+    // A mod file the player picked or dropped: its bytes, so that it works the same from a page, from Android's picker and from a file dialog.
+    if (method == "addMod") {
+        const std::string name = stringParam(params, "name");
+        const std::string added = addModFile(name, base64Decode(stringParam(params, "data")));
+        if (!added.empty()) return fail("bad_mod", added);
+        return ok();
+    }
     if (method == "openFolder") {
         const std::string which = stringParam(params, "which");
         fs::path folder = dataRoot();
@@ -1286,7 +1293,27 @@ double mockSpeed() {
 
 }  // namespace
 
+constexpr std::size_t kMaxModBytes = 48u << 20;
+
 fs::path App::modsDir() const { return sharedRoot() / "mods"; }
+
+std::string App::addModFile(const std::string& name, const std::string& bytes) {
+    // (only the last part of the name: whatever a file manager or a page calls it, it stays inside the mods folder)
+    const std::size_t cut = name.find_last_of("/\\");
+    const std::string file = cut == std::string::npos ? name : name.substr(cut + 1);
+    std::string extension = file.size() > 5 ? file.substr(file.find_last_of('.') == std::string::npos ? file.size() : file.find_last_of('.')) : std::string();
+    for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (extension != ".wasm" && extension != ".jar") return "Only .wasm and .jar mod files can be added.";
+    if (file.find_first_of(":*?\"<>|") != std::string::npos) return "That file name cannot be used.";
+    if (bytes.empty() || bytes.size() > kMaxModBytes) return "That file is empty or too large.";
+    if (extension == ".wasm" && bytes.compare(0, 4, std::string("\0asm", 4)) != 0) return "That is not a WebAssembly module.";
+    if (extension == ".jar" && bytes.compare(0, 2, "PK") != 0) return "That is not a .jar file.";
+    std::error_code ec;
+    fs::create_directories(modsDir(), ec);
+    if (!writeFileAtomic(modsDir() / fs::u8path(file), bytes)) return "The file could not be written to the mods folder.";
+    mutate([&](json& s) { s["mods"]["added"] = file; });
+    return {};
+}
 
 fs::path App::modsIndexFile() const { return dataRoot() / "mods.json"; }
 
