@@ -1100,6 +1100,26 @@ void GameSession::interact(double dt, bool active) {
         // runs before Item.use, so a potion in the hand opens the stand it is clicked on instead of being drunk at it.
         if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);
+        // EndCrystalItem.useOn: a crystal stands on obsidian or bedrock, with nothing above it and nothing standing there.
+        if (target_ && useStack.type().name == "end_crystal" && mobSim_) {
+            const std::string& base = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
+            const int x = target_->x, y = target_->y + 1, z = target_->z;
+            if ((base == "obsidian" || base == "bedrock") && y < kMaxY && registry_->isAir(renderer_.level().block(x, y, z))) {
+                const Aabb room{static_cast<double>(x), static_cast<double>(y), static_cast<double>(z), x + 1.0, y + 2.0, z + 1.0};
+                const bool taken = room.intersects(player_.boundingBox()) ||
+                                   std::any_of(mobSim_->mobs().begin(), mobSim_->mobs().end(), [&](const Mob& m) { return !m.dead() && room.intersects(m.box()); });
+                if (!taken) {
+                    mobSim_->spawn("end_crystal", x + 0.5, y, z + 0.5, true);
+                    if (!creative()) {
+                        useStack.shrink(1);
+                        if (useStack.isEmpty()) useStack = ItemStack();
+                    }
+                    swingArm(useOffHand);
+                    placeCooldown_ = kPlaceDelay;
+                    return;
+                }
+            }
+        }
             placeCooldown_ = kPlaceDelay;
             return;
         }
