@@ -172,6 +172,7 @@ void ContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const Frame
 
     veil(g, width_, height_);
     drawBackground(g, mouseX, mouseY);
+    Screen::render(g, mouseX, mouseY, time);  // the window's own widgets (the anvil's name box, a lectern's buttons) over its picture
     drawLabels(g, mouseX, mouseY);
     if (hovered_ != nullptr && hovered_->slot->isHighlightable()) {
         g.blitSprite("container/slot_highlight_back", leftPos_ + hovered_->x - 4, topPos_ + hovered_->y - 4, 24, 24);
