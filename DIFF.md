@@ -55,7 +55,7 @@ Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.6
 ## Carried over from the earlier report, not rechecked
 
 - **Multiplayer**: tested against one Paper server in offline mode only; online mode, containers, combat, riding, trading and signed chat are untested.
-- **Shader packs**: no compute shaders or custom 3D textures; 7 tested packs draw wrongly; Vulkan cannot run packs.
+- **Shader packs**: no compute shaders or image writes; of 14 tested packs on OpenGL, Nostalgia, Mellow and Sundial Lite draw wrongly; Vulkan cannot run packs.
 - **Resource packs**: no drag and drop; the incompatible-pack confirmation is skipped.
 - **Potions and dispensers**: splash potions do not break on water, thrown potions and lingering clouds are not saved, dispensers cannot equip horses.
 - **Weather**: multiplayer ignores the server's weather.
