@@ -331,8 +331,9 @@ translated first: glslang to SPIR-V, SPIRV-Cross to GLSL ES 3.20. Render target 
 run on ES. `FALCON_SHADER_DUMP=<folder>` writes the translated stages.
 
 A pack is read from `<game folder>/shaderpacks` (a .zip or a folder, `shaders/` at its root or one folder down) by `src/shaderpacks/` and drawn by `src/gfx/iris_pipeline.cpp`.
-Falcon's own one-pass packs (`shaders/falcon.frag`) still go through `ShaderPipeline`; everything below is the Iris/OptiFine contract. Packs are OpenGL only: the Vulkan renderer
-runs its own ahead-of-time shaders, so a pack selected there is logged and ignored.
+Falcon's own one-pass packs (`shaders/falcon.frag`) still go through `ShaderPipeline`; everything below is the Iris/OptiFine contract. On Vulkan a pack's programs are compiled
+to SPIR-V while the game runs (`src/vulkan/vk_compile.cpp`: a uniform block per stage, varyings and samplers joined by name, depth remapped); programs that write images or
+storage buffers of their own are refused there.
 
 ### The frame, in the order the programs run
 

@@ -16,8 +16,9 @@ struct GLFWwindow;
 namespace falcon::vulkan {
 
 constexpr int kFramesInFlight = 2;
-constexpr int kMaxSamplers = 8;                      // combined image samplers a program may have (set 1, bindings 0..7)
-constexpr VkDeviceSize kUniformRange = 1024;         // the range of the dynamic uniform descriptor: no program's block is larger
+constexpr int kMaxSamplers = 32;                     // combined image samplers a program may have (set 1); a shader pack's reach two dozen
+constexpr VkDeviceSize kUniformRange = 16384;        // the range of the dynamic uniform descriptors: no stage's block is larger (what every card takes)
+constexpr int kMaxColorTargets = 8;                  // the colour buffers a pass may draw into
 constexpr std::uint32_t kQueriesPerFrame = 64;       // timestamp queries (two per GPU timer measurement)
 
 // A block of device memory, mapped when it is visible to the host.
@@ -104,6 +105,7 @@ struct Core {
     std::uint32_t queueFamily = 0;
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
+    bool independentBlend = false;
     bool multiDrawIndirect = false;
     bool drawIndirectFirstInstance = false;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
@@ -178,6 +180,6 @@ void defer(std::function<void()> destroyer);
 [[nodiscard]] VkDescriptorSet samplerSetFor(const SamplerSetKey& key, std::uint32_t usedMask);
 
 // A sampler for these settings (cached for the life of the device).
-[[nodiscard]] VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod);
+[[nodiscard]] VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod, int compare = -1);
 
 }  // namespace falcon::vulkan

@@ -428,6 +428,7 @@ if(FALCON_VULKAN)
         src/vulkan/spirv_reflect.cpp
         src/vulkan/shader_registry.cpp
         src/vulkan/spirv_data.cpp
+        src/vulkan/vk_compile.cpp
         src/vulkan/gl_buffers.cpp
         src/vulkan/gl_textures.cpp
         src/vulkan/gl_programs.cpp

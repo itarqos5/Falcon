@@ -3,9 +3,12 @@
 #include "falcon/gfx/gl.hpp"
 #include "falcon/util/log.hpp"
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"  // (glslang's own headers)
 #include <SPIRV/GlslangToSpv.h>
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
+#pragma GCC diagnostic pop
 #include <spirv_glsl.hpp>
 
 #include <algorithm>
@@ -25,6 +28,7 @@ namespace {
 namespace fs = std::filesystem;
 
 fs::path gCache;
+Precompile gPrecompile = nullptr;
 
 struct Pending {
     gl::GLuint program = 0;
@@ -95,8 +99,7 @@ void storeBinary(std::uint64_t key, gl::GLuint program) {
     out.write(bytes.data(), static_cast<std::streamsize>(written) + 4);
 }
 
-// GLSL ES has no "uniform float x = 1.0;": the value is taken out of the translation and set on the linked program (applyDefaults).
-std::string withoutDefaults(std::string source) {
+std::string strippedDefaults(std::string source) {
     for (std::size_t at = source.find("\nuniform "); at != std::string::npos; at = source.find("\nuniform ", at + 1)) {
         const std::size_t end = source.find_first_of("\n{", at + 1);
         const std::size_t equals = source.find(" = ", at);
@@ -204,7 +207,7 @@ std::string essl(const std::vector<unsigned int>& spirv, EShLanguage language) {
             if (name.rfind("falcon", 0) != 0 && name.rfind("at_", 0) != 0) compiler.set_decoration(r.id, spv::DecorationLocation, free++);
         }
     }
-    return withoutDefaults(compiler.compile());
+    return strippedDefaults(compiler.compile());
 }
 
 void startGlslang() {
@@ -253,6 +256,11 @@ std::string shaderLog(gl::GLuint shader) {
 }  // namespace
 
 void setCacheDirectory(const fs::path& directory) { gCache = directory; }
+const fs::path& cacheDirectory() { return gCache; }
+void setPrecompiler(Precompile precompile) { gPrecompile = precompile; }
+
+// Neither GLSL ES nor Vulkan takes "uniform float x = 1.0;": the value is left out and set on the linked program (applyDefaults).
+std::string withoutDefaults(std::string source) { return strippedDefaults(std::move(source)); }
 
 bool translateToEs(const std::string& vertex, const std::string& fragment, std::string& esVertex, std::string& esFragment, std::string& error) {
     startGlslang();
@@ -334,11 +342,15 @@ void prewarm(const std::vector<std::pair<std::string, std::string>>& sources) {
         job.fragment = &fragment;
         jobs.push_back(std::move(job));
     }
-    if (gl::glesMode() && !jobs.empty()) {  // (no GL in here: the translations can run side by side)
+    if ((gl::glesMode() || gPrecompile != nullptr) && !jobs.empty()) {  // (no GL in here: the translations can run side by side)
         std::atomic<std::size_t> next{0};
         const auto work = [&] {
             for (std::size_t i = next++; i < jobs.size(); i = next++) {
                 Job& job = jobs[i];
+                if (gPrecompile != nullptr) {
+                    gPrecompile(*job.vertex, *job.fragment);
+                    continue;
+                }
                 (void)translateToEs(*job.vertex, *job.fragment, job.esVertex, job.esFragment, job.error);
             }
         };
@@ -372,7 +384,7 @@ unsigned program(const std::string& vertex, const std::string& fragment, std::st
         return 0;
     }
     const auto withDefaults = [&](gl::GLuint made) {
-        if (gl::glesMode()) {
+        if (gl::glesMode() || gPrecompile != nullptr) {
             applyDefaults(made, vertex);
             applyDefaults(made, fragment);
         }

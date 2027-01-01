@@ -2,12 +2,14 @@
 
 #include "shader_registry.hpp"
 #include "spirv_data.hpp"
+#include "vk_compile.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -141,6 +143,17 @@ bool buildVertexLayout(const GlProgram& program, const GlVao& vao, VertexLayout&
     return true;
 }
 
+// Whole numbers do not blend, and asking for it is an error.
+bool blendable(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_R8_SINT: case VK_FORMAT_R8_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R32_UINT:
+        case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R32G32_UINT:
+        case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R32G32B32A32_SINT:
+        case VK_FORMAT_R32G32B32A32_UINT: return false;
+        default: return true;
+    }
+}
+
 VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) {
     GlState& s = gls();
     Core& c = core();
@@ -196,26 +209,34 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-    const bool hasDepth = target.depthImage != VK_NULL_HANDLE;
+    const bool hasDepth = target.depth.image != VK_NULL_HANDLE;
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth.depthTestEnable = hasDepth && s.depthTest ? VK_TRUE : VK_FALSE;
     depth.depthWriteEnable = hasDepth && s.depthTest && s.depthMask ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = static_cast<VkCompareOp>(std::clamp<int>(static_cast<int>(s.depthFunc) - 0x0200, 0, 7));
 
-    VkPipelineColorBlendAttachmentState blend{};
-    blend.blendEnable = s.blend ? VK_TRUE : VK_FALSE;
-    blend.srcColorBlendFactor = blendFactorOf(s.blendSrcRgb);
-    blend.dstColorBlendFactor = blendFactorOf(s.blendDstRgb);
-    blend.colorBlendOp = VK_BLEND_OP_ADD;
-    blend.srcAlphaBlendFactor = blendFactorOf(s.blendSrcAlpha);
-    blend.dstAlphaBlendFactor = blendFactorOf(s.blendDstAlpha);
-    blend.alphaBlendOp = VK_BLEND_OP_ADD;
-    blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendAttachmentState blends[kMaxColorTargets]{};
+    VkFormat formats[kMaxColorTargets]{};
+    for (std::uint32_t i = 0; i < target.colorCount; ++i) {
+        formats[i] = target.color[i].image != VK_NULL_HANDLE ? target.color[i].format : VK_FORMAT_UNDEFINED;
+        VkPipelineColorBlendAttachmentState& blend = blends[i];
+        blend.blendEnable = (s.blendMask & (1u << i)) != 0 && blendable(formats[i]) ? VK_TRUE : VK_FALSE;
+        blend.srcColorBlendFactor = blendFactorOf(s.blendSrcRgb);
+        blend.dstColorBlendFactor = blendFactorOf(s.blendDstRgb);
+        blend.colorBlendOp = VK_BLEND_OP_ADD;
+        blend.srcAlphaBlendFactor = blendFactorOf(s.blendSrcAlpha);
+        blend.dstAlphaBlendFactor = blendFactorOf(s.blendDstAlpha);
+        blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        // (what the shader has no output for is left alone)
+        if ((p.outputMask & (1u << i)) != 0) blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    }
+    // (a card without independent blending takes one state for all)
+    for (std::uint32_t i = 1; !c.independentBlend && i < target.colorCount; ++i) blends[i] = blends[0];
     VkPipelineColorBlendStateCreateInfo blendState{};
     blendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blendState.attachmentCount = 1;
-    blendState.pAttachments = &blend;
+    blendState.attachmentCount = target.colorCount;
+    blendState.pAttachments = blends;
 
     const VkDynamicState dynamic[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamicState{};
@@ -225,9 +246,9 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
 
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &target.colorFormat;
-    rendering.depthAttachmentFormat = hasDepth ? target.depthFormat : VK_FORMAT_UNDEFINED;
+    rendering.colorAttachmentCount = target.colorCount;
+    rendering.pColorAttachmentFormats = formats;
+    rendering.depthAttachmentFormat = hasDepth ? target.depth.format : VK_FORMAT_UNDEFINED;
 
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -245,7 +266,10 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
     info.layout = c.pipelineLayout;
     VkPipeline pipeline = VK_NULL_HANDLE;
     const VkResult result = api::vkCreateGraphicsPipelines(c.device, c.pipelineCache, 1, &info, nullptr, &pipeline);
-    if (result != VK_SUCCESS) throw std::runtime_error(std::string("Vulkan: vkCreateGraphicsPipelines failed (") + api::resultName(result) + ")");
+    if (result != VK_SUCCESS) {  // (the draws that need it are left out; it is kept as failed, so this is said once)
+        std::fprintf(stderr, "[vulkan] a pipeline was refused (%s %d, program %u): its draws are skipped\n", api::resultName(result), static_cast<int>(result), static_cast<unsigned>(s.program));
+        return VK_NULL_HANDLE;
+    }
     return pipeline;
 }
 
@@ -292,6 +316,7 @@ void writeUniform(GLint location, const void* data, std::uint32_t bytes) {
     if (m.offset + bytes > p->block.size()) return;
     if (std::memcmp(p->block.data() + m.offset, data, bytes) == 0) return;
     std::memcpy(p->block.data() + m.offset, data, bytes);
+    if (m.mirror >= 0) std::memcpy(p->block.data() + m.mirror, data, bytes);
     p->blockDirty = true;
 }
 
@@ -310,20 +335,21 @@ VkPipeline pipelineFor(const PipelineRequest& request, VertexBindings& bindings)
     const GLuint programId = s.program;
     std::string key = layout.signature;
     put(key, static_cast<std::uint32_t>(request.topology));
-    put(key, static_cast<std::uint8_t>(s.blend));
+    put(key, s.blendMask);
     put(key, static_cast<std::uint32_t>(s.blendSrcRgb));
     put(key, static_cast<std::uint32_t>(s.blendDstRgb));
     put(key, static_cast<std::uint32_t>(s.blendSrcAlpha));
     put(key, static_cast<std::uint32_t>(s.blendDstAlpha));
-    const bool hasDepth = request.target->depthImage != VK_NULL_HANDLE;
+    const bool hasDepth = request.target->depth.image != VK_NULL_HANDLE;
     put(key, static_cast<std::uint8_t>(hasDepth && s.depthTest));
     put(key, static_cast<std::uint8_t>(hasDepth && s.depthTest && s.depthMask));
     put(key, static_cast<std::uint32_t>(s.depthFunc));
     put(key, static_cast<std::uint8_t>(s.cullFace));
     put(key, static_cast<std::uint32_t>(s.cullMode));
     put(key, static_cast<std::uint32_t>(s.frontFace));
-    put(key, static_cast<std::uint32_t>(request.target->colorFormat));
-    put(key, static_cast<std::uint32_t>(hasDepth ? request.target->depthFormat : VK_FORMAT_UNDEFINED));
+    for (std::uint32_t i = 0; i < request.target->colorCount; ++i) put(key, static_cast<std::uint32_t>(request.target->color[i].image != VK_NULL_HANDLE ? request.target->color[i].format : VK_FORMAT_UNDEFINED));
+    put(key, static_cast<std::uint8_t>(0xFF));
+    put(key, static_cast<std::uint32_t>(hasDepth ? request.target->depth.format : VK_FORMAT_UNDEFINED));
     auto& perProgram = pipelineCache()[programId];
     const auto it = perProgram.find(key);
     if (it != perProgram.end()) return it->second;
@@ -378,7 +404,8 @@ void CompileShader(GLuint shader) {
     if (sh == nullptr) return;
     std::string why;
     sh->twin = findTwin(sh->type == gl::VERTEX_SHADER, sh->source, sh->specMask, why);
-    sh->compiled = sh->twin != nullptr;
+    // (A shader with no "// vk:" line is a shader pack's, made up while the game runs: it is compiled with its partner, at the link.)
+    sh->compiled = sh->twin != nullptr || sh->source.find("// vk:") == std::string::npos;
     sh->log = sh->compiled ? std::string() : why;
 }
 
@@ -418,58 +445,97 @@ void LinkProgram(GLuint program) {
     if (p == nullptr) return;
     p->linked = false;
     p->log.clear();
-    const SpirvBlob* vs = nullptr;
-    const SpirvBlob* fs = nullptr;
+    const GlShader* vertex = nullptr;
+    const GlShader* fragment = nullptr;
     std::uint32_t spec = 0;
     for (const GLuint id : p->attached) {
         GlShader* sh = shaderPtr(id);
         if (sh == nullptr || !sh->compiled) continue;
-        (sh->type == gl::VERTEX_SHADER ? vs : fs) = sh->twin;
+        (sh->type == gl::VERTEX_SHADER ? vertex : fragment) = sh;
         spec |= sh->specMask;
     }
-    if (vs == nullptr || fs == nullptr) {
+    if (vertex == nullptr || fragment == nullptr) {
         p->log = "a program needs a compiled vertex shader and a compiled fragment shader";
         return;
     }
     std::string error;
-    if (!reflectSpirv(vs->words, vs->wordCount, p->vertexInfo, error) || !reflectSpirv(fs->words, fs->wordCount, p->fragmentInfo, error)) {
+    SpirvBlob vs{}, fs{};
+    CompiledPair made;
+    const bool twins = vertex->twin != nullptr && fragment->twin != nullptr;
+    if (twins) {
+        vs = *vertex->twin;
+        fs = *fragment->twin;
+    } else {
+        if (!compilePair(vertex->source, fragment->source, made, error)) {
+            p->log = error;
+            return;
+        }
+        vs = {"pack.vert", made.vertex.data(), made.vertex.size()};
+        fs = {"pack.frag", made.fragment.data(), made.fragment.size()};
+    }
+    if (!reflectSpirv(vs.words, vs.wordCount, p->vertexInfo, error) || !reflectSpirv(fs.words, fs.wordCount, p->fragmentInfo, error)) {
         p->log = error;
         return;
     }
-    // The block both stages declare: the vertex shader's members, then the fragment shader's that the vertex shader does not have.
     p->uniforms = p->vertexInfo.block;
-    for (const SpirvInfo::Member& m : p->fragmentInfo.block) {
-        bool found = false;
-        for (const SpirvInfo::Member& v : p->vertexInfo.block) {
-            if (v.name != m.name) continue;
-            found = true;
-            if (v.offset != m.offset) {
-                p->log = "the uniform '" + m.name + "' is at different places in the two stages' blocks";
-                return;
+    if (twins) {
+        // The block both stages declare: the vertex shader's members, then the fragment shader's that the vertex shader does not have.
+        p->fragmentBlockAt = 0;
+        for (const SpirvInfo::Member& m : p->fragmentInfo.block) {
+            bool found = false;
+            for (const SpirvInfo::Member& v : p->vertexInfo.block) {
+                if (v.name != m.name) continue;
+                found = true;
+                if (v.offset != m.offset) {
+                    p->log = "the uniform '" + m.name + "' is at different places in the two stages' blocks";
+                    return;
+                }
             }
+            if (!found) p->uniforms.push_back(m);
         }
-        if (!found) p->uniforms.push_back(m);
+        p->blockSize = std::max(p->vertexInfo.blockSize, p->fragmentInfo.blockSize);
+    } else {
+        // A block each, one after the other; a uniform of both is written to both.
+        const auto alignment = static_cast<std::uint32_t>(std::max<VkDeviceSize>(core().properties.limits.minUniformBufferOffsetAlignment, 16));
+        p->fragmentBlockAt = (p->vertexInfo.blockSize + alignment - 1) / alignment * alignment;
+        std::unordered_map<std::string, std::size_t> named;
+        for (std::size_t i = 0; i < p->uniforms.size(); ++i) named.emplace(p->uniforms[i].name, i);
+        for (SpirvInfo::Member m : p->fragmentInfo.block) {
+            m.offset += p->fragmentBlockAt;
+            if (const auto it = named.find(m.name); it != named.end()) p->uniforms[it->second].mirror = m.offset;
+            else p->uniforms.push_back(std::move(m));
+        }
+        p->blockSize = p->fragmentBlockAt + p->fragmentInfo.blockSize;
     }
-    p->blockSize = std::max(p->vertexInfo.blockSize, p->fragmentInfo.blockSize);
-    if (p->blockSize > kUniformRange) {
-        p->log = "the uniform block is larger than " + std::to_string(kUniformRange) + " bytes";
+    if (p->vertexInfo.blockSize > kUniformRange || p->fragmentInfo.blockSize > kUniformRange) {
+        p->log = "a uniform block is larger than " + std::to_string(kUniformRange) + " bytes";
         return;
     }
     p->samplers = p->fragmentInfo.samplers;
     for (const SpirvInfo::Sampler& s : p->vertexInfo.samplers) p->samplers.push_back(s);
+    p->samplerMask = 0;
     for (const SpirvInfo::Sampler& s : p->samplers) {
         if (s.binding >= static_cast<std::uint32_t>(kMaxSamplers)) {
             p->log = "the sampler '" + s.name + "' is bound beyond the " + std::to_string(kMaxSamplers) + " a program may have";
             return;
         }
+        p->samplerMask |= 1u << s.binding;
     }
+    p->outputMask = p->fragmentInfo.outputMask;
     p->inputs = p->vertexInfo.inputs;
     p->specMask = spec;
     p->block.assign(p->blockSize, 0);
     p->blockDirty = true;
     for (int& unit : p->samplerUnit) unit = 0;
-    p->vertex = makeModule(*vs);
-    p->fragment = makeModule(*fs);
+    if (const char* folder = std::getenv("FALCON_SHADER_DUMP")) {  // (what a driver refused can be read)
+        const std::string base = std::string(folder) + "/" + std::to_string(program);
+        for (const auto& [blob, end] : {std::pair{&vs, ".vert.spv"}, std::pair{&fs, ".frag.spv"}}) {
+            std::ofstream(base + end, std::ios::binary).write(reinterpret_cast<const char*>(blob->words), static_cast<std::streamsize>(blob->wordCount * 4));
+        }
+        if (!twins) std::ofstream(base + ".vert") << vertex->source, std::ofstream(base + ".frag") << fragment->source;
+    }
+    p->vertex = makeModule(vs);
+    p->fragment = makeModule(fs);
     if (p->vertex == VK_NULL_HANDLE || p->fragment == VK_NULL_HANDLE) {
         p->log = "the graphics card did not take the shader module";
         return;
@@ -508,8 +574,9 @@ void BindFragDataLocation(GLuint, GLuint, const GLchar*) {}
 GLint GetUniformLocation(GLuint program, const GLchar* name) {
     GlProgram* p = programPtr(program);
     if (p == nullptr || !p->linked) return -1;
+    const std::string first = std::string(name) + "[0]";  // (an array by its bare name, as OpenGL allows)
     for (std::size_t i = 0; i < p->uniforms.size(); ++i) {
-        if (p->uniforms[i].name == name) return static_cast<GLint>(i);
+        if (p->uniforms[i].name == name || p->uniforms[i].name == first) return static_cast<GLint>(i);
     }
     for (std::size_t i = 0; i < p->samplers.size(); ++i) {
         if (p->samplers[i].name == name) return static_cast<GLint>(p->uniforms.size() + i);

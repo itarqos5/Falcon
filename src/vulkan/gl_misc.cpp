@@ -1,4 +1,7 @@
 #include "gl_state.hpp"
+#include "vk_compile.hpp"
+
+#include "falcon/gfx/shader_build.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -20,6 +23,11 @@ GlState& gls() {
 void resetGlState() { gls() = GlState{}; }
 
 void installGlFunctions() {
+    shader_build::setPrecompiler([](const std::string& vertex, const std::string& fragment) {
+        CompiledPair pair;
+        std::string error;
+        (void)compilePair(vertex, fragment, pair, error);  // (a failure is met again, and reported, at the link)
+    });
 #define FALCON_GLEMU_INSTALL(ret, name, args) gl::name = &glemu::name;
     FALCON_GL_FUNCTIONS(FALCON_GLEMU_INSTALL)
 #undef FALCON_GLEMU_INSTALL
@@ -65,19 +73,19 @@ void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, 
     GlState& s = gls();
     prepareFrame();
     Target t;
-    if (!currentTarget(t)) return;
+    if (!currentTarget(t) || t.color[0].image == VK_NULL_HANDLE || (t.color[0].format != VK_FORMAT_R8G8B8A8_UNORM)) return;
     // What was asked to be cleared, and a target nothing was drawn on, are made real first.
     if (!s.rendering || !s.renderTarget.same(t)) {
         if (s.rendering) endRendering();
-        if (t.clear->color || t.clear->depth || !*t.colorValid) {
+        if (t.color[0].clear->color || !*t.color[0].valid) {
             if (!beginRendering()) return;
         }
     }
     endRendering();
     flushTransfers();
     VkCommandBuffer cb = cmd();
-    transitionImage(cb, t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, *t.colorLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    *t.colorLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    transitionImage(cb, t.color[0].image, VK_IMAGE_ASPECT_COLOR_BIT, *t.color[0].layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    *t.color[0].layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
     const std::uint32_t w = static_cast<std::uint32_t>(std::min<GLsizei>(width, static_cast<GLsizei>(t.width) - x));
     const std::uint32_t h = static_cast<std::uint32_t>(std::min<GLsizei>(height, static_cast<GLsizei>(t.height) - y));
@@ -87,7 +95,7 @@ void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, 
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageOffset = {x, y, 0};
     region.imageExtent = {w, h, 1};
-    api::vkCmdCopyImageToBuffer(cb, t.colorImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
+    api::vkCmdCopyImageToBuffer(cb, t.color[0].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
     flushAndWait();
 
     const std::size_t rowBytes = static_cast<std::size_t>(w) * 4;
@@ -236,11 +244,14 @@ void ShadingRateSampleOrderCustomNV(GLenum order, GLuint count, const GLuint* lo
 }
 
 void DrawBuffers(GLsizei n, const GLenum* bufs) {
-    // In Vulkan, draw buffers are specified in the pipeline's color attachment configuration.
-    // This is a no-op in the emulation layer since the framebuffer configuration
-    // handles the draw buffer setup when the framebuffer is created.
-    (void)n;
-    (void)bufs;
+    GlState& s = gls();
+    if (s.framebuffer == 0) return;
+    GlFramebuffer& fb = s.framebuffers[s.framebuffer];
+    GLenum wanted[kMaxColorTargets] = {};
+    for (GLsizei i = 0; i < n && i < kMaxColorTargets; ++i) wanted[i] = bufs[i];
+    if (std::memcmp(wanted, fb.drawBuffers, sizeof wanted) == 0) return;
+    endRendering();
+    std::memcpy(fb.drawBuffers, wanted, sizeof wanted);
 }
 
 }  // namespace glemu

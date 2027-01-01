@@ -71,6 +71,7 @@ struct Choice {
     std::uint32_t family = 0;
     VkPhysicalDeviceProperties properties{};
     bool multiDrawIndirect = false;
+    bool independentBlend = false;
     bool drawIndirectFirstInstance = false;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -157,6 +158,7 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     api::vkGetPhysicalDeviceFeatures2(device, &features);
     out.multiDrawIndirect = features.features.multiDrawIndirect != VK_FALSE;
+    out.independentBlend = features.features.independentBlend != VK_FALSE;
     out.drawIndirectFirstInstance = features.features.drawIndirectFirstInstance != VK_FALSE;
     return true;
 }
@@ -275,16 +277,18 @@ bool createInstance(bool presentable, std::string& reason) {
 
 void createFixedObjects() {
     Core& c = g_core;
-    // set 0: the dynamic uniform buffer (every program's non-sampler uniforms in one block), set 1: the samplers.
+    // set 0: the dynamic uniform buffers (binding 0: a program's non-sampler uniforms in one block; binding 1: the fragment shader's own,
+    // which only a shader pack's programs have), set 1: the samplers.
     VkDescriptorSetLayoutBinding ub{};
     ub.binding = 0;
     ub.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     ub.descriptorCount = 1;
     ub.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    const VkDescriptorSetLayoutBinding blocks[2] = {ub, {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo l0{};
     l0.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    l0.bindingCount = 1;
-    l0.pBindings = &ub;
+    l0.bindingCount = 2;
+    l0.pBindings = blocks;
     check(api::vkCreateDescriptorSetLayout(c.device, &l0, nullptr, &c.uniformLayout), "vkCreateDescriptorSetLayout");
 
     VkDescriptorSetLayoutBinding sb[kMaxSamplers]{};
@@ -342,7 +346,7 @@ void createFixedObjects() {
 
 VkDescriptorPool newDescriptorPool() {
     constexpr std::uint32_t kSets = 512;
-    VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSets}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSets * kMaxSamplers}};
+    VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSets * 2}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSets * kMaxSamplers}};
     VkDescriptorPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     info.maxSets = kSets;
@@ -664,7 +668,9 @@ VkDescriptorSet uniformSetFor(VkBuffer buffer) {
     w.descriptorCount = 1;
     w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     w.pBufferInfo = &bi;
-    api::vkUpdateDescriptorSets(g_core.device, 1, &w, 0, nullptr);
+    VkWriteDescriptorSet both[2] = {w, w};
+    both[1].dstBinding = 1;
+    api::vkUpdateDescriptorSets(g_core.device, 2, both, 0, nullptr);
     f.uniformSets.emplace(buffer, set);
     return set;
 }
@@ -693,13 +699,14 @@ VkDescriptorSet samplerSetFor(const SamplerSetKey& key, std::uint32_t usedMask) 
     return set;
 }
 
-VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod) {
+VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod, int compare) {
     std::uint32_t lodBits = 0;
     std::memcpy(&lodBits, &maxLod, sizeof lodBits);
     const std::uint64_t key = (static_cast<std::uint64_t>(minFilter) << 60) | (static_cast<std::uint64_t>(magFilter) << 56) | (static_cast<std::uint64_t>(mipmap) << 52) |
                               (static_cast<std::uint64_t>(u) << 44) | (static_cast<std::uint64_t>(v) << 36) | (static_cast<std::uint64_t>(w) << 28) | lodBits;
+    const std::uint64_t whole = key ^ (static_cast<std::uint64_t>(compare + 1) << 48);  // (bits 48..51, free above the mipmap mode's one)
     auto& cache = samplerCache();
-    const auto it = cache.find(key);
+    const auto it = cache.find(whole);
     if (it != cache.end()) return it->second;
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -712,9 +719,13 @@ VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode
     info.minLod = 0.0f;
     info.maxLod = maxLod;
     info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+    if (compare >= 0) {
+        info.compareEnable = VK_TRUE;
+        info.compareOp = static_cast<VkCompareOp>(compare);
+    }
     VkSampler sampler = VK_NULL_HANDLE;
     check(api::vkCreateSampler(g_core.device, &info, nullptr, &sampler), "vkCreateSampler");
-    cache.emplace(key, sampler);
+    cache.emplace(whole, sampler);
     return sampler;
 }
 
@@ -775,6 +786,7 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     c.queueFamily = choice.family;
     c.properties = choice.properties;
     c.multiDrawIndirect = choice.multiDrawIndirect;
+    c.independentBlend = choice.independentBlend;
     c.drawIndirectFirstInstance = choice.drawIndirectFirstInstance;
     c.depthFormat = choice.depthFormat;
     c.depthAspect = choice.depthAspect;
@@ -798,6 +810,7 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     f2.pNext = &f13;
     f2.features.multiDrawIndirect = c.multiDrawIndirect ? VK_TRUE : VK_FALSE;
+    f2.features.independentBlend = c.independentBlend ? VK_TRUE : VK_FALSE;
     f2.features.drawIndirectFirstInstance = c.drawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
     std::vector<const char*> extensions;
     if (c.presentable) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);

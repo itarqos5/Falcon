@@ -92,7 +92,11 @@ struct GlTexture {
     bool attachable = false;    // created empty: it may be drawn into
 
     DeviceImage image;
-    VkImageView view = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;        // what a sampler reads
+    VkImageView targetView = VK_NULL_HANDLE;  // what a pass draws into (its first level only, no channels swapped)
+    bool depthFormat = false;
+    GLenum compareMode = 0;   // GL_TEXTURE_COMPARE_MODE and _FUNC: a shadow sampler
+    GLenum compareFunc = 0x0203;
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     std::uint32_t levels = 1;
     std::uint32_t layers = 1;
@@ -106,7 +110,9 @@ struct GlTexture {
 
 struct GlFramebuffer {
     bool exists = false;
-    GLuint colorTexture = 0;
+    GLuint color[kMaxColorTargets] = {};
+    GLuint depth = 0;
+    GLenum drawBuffers[kMaxColorTargets] = {0x8CE0};  // COLOR_ATTACHMENT0; 0: none
 };
 
 // ---- programs -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -137,6 +143,9 @@ struct GlProgram {
     std::vector<SpirvInfo::Sampler> samplers;    // after the members in the location numbers
     std::vector<SpirvInfo::Input> inputs;        // the vertex shader's
     std::uint32_t blockSize = 0;
+    std::uint32_t fragmentBlockAt = 0;           // where in `block` the fragment shader's own block starts (a pack's program)
+    std::uint32_t outputMask = 0;                // the draw buffers the fragment shader writes
+    std::uint32_t samplerMask = 0;               // the sampler bindings it reads
     std::vector<unsigned char> block;            // the uniform values, as the block is laid out
     bool blockDirty = true;
     int samplerUnit[kMaxSamplers] = {};          // the texture unit each sampler (by binding) reads
@@ -158,24 +167,31 @@ struct Unit {
     GLuint texture[4] = {};  // bound per kind of texture
 };
 
-// The target the game is drawing on: the window's picture or a texture.
+// One picture of a target.
+struct Attachment {
+    GlTexture* texture = nullptr;
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageLayout* layout = nullptr;
+    bool* valid = nullptr;
+    ClearRequest* clear = nullptr;
+};
+
+// The target the game is drawing on: the window's picture or textures. color[i] is what the fragment shader's output i goes to.
 struct Target {
     bool isBackbuffer = true;
-    GlTexture* texture = nullptr;
-    VkImage colorImage = VK_NULL_HANDLE;
-    VkImageView colorView = VK_NULL_HANDLE;
-    VkFormat colorFormat = VK_FORMAT_R8G8B8A8_UNORM;
-    VkImage depthImage = VK_NULL_HANDLE;
-    VkImageView depthView = VK_NULL_HANDLE;
-    VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+    Attachment color[kMaxColorTargets];
+    std::uint32_t colorCount = 0;
+    Attachment depth;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    VkImageLayout* colorLayout = nullptr;
-    VkImageLayout* depthLayout = nullptr;
-    bool* colorValid = nullptr;
-    bool* depthValid = nullptr;
-    ClearRequest* clear = nullptr;
-    [[nodiscard]] bool same(const Target& other) const { return colorImage == other.colorImage; }
+    [[nodiscard]] bool same(const Target& other) const {
+        for (int i = 0; i < kMaxColorTargets; ++i) {
+            if (color[i].image != other.color[i].image) return false;
+        }
+        return depth.image == other.depth.image;
+    }
 };
 
 struct GlState {
@@ -194,15 +210,16 @@ struct GlState {
     GLuint copyWriteBuffer = 0;
     GLuint drawIndirectBuffer = 0;
     GLuint vao = 0;
-    GLuint framebuffer = 0;
+    GLuint framebuffer = 0;      // drawn into
+    GLuint readFramebuffer = 0;  // read from (a blit)
     GLuint program = 0;
     int activeUnit = 0;
-    Unit units[16];
+    Unit units[32];
 
     // fixed-function state
     bool depthTest = false;
     bool cullFace = false;
-    bool blend = false;
+    std::uint32_t blendMask = 0;  // a bit per draw buffer
     bool scissorTest = false;
     GLenum depthFunc = 0x0201;  // LESS
     bool depthMask = true;
@@ -228,6 +245,7 @@ struct GlState {
     VkDescriptorSet boundUniformSet = VK_NULL_HANDLE;
     VkDescriptorSet boundSamplerSet = VK_NULL_HANDLE;
     std::uint32_t boundUniformOffset = 0xFFFFFFFFu;
+    std::uint32_t boundFragmentOffset = 0;
     bool viewportKnown = false;
     VkViewport boundViewport{};
     VkRect2D boundScissor{};

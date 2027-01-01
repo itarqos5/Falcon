@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace falcon::vulkan {
 
@@ -22,12 +23,16 @@ enum Op : std::uint32_t {
     OpTypeArray = 28,
     OpTypeStruct = 30,
     OpTypePointer = 32,
+    OpConstant = 43,
+    OpFunctionCall = 57,
     OpVariable = 59,
+    OpLoad = 61,
+    OpAccessChain = 65,
     OpDecorate = 71,
     OpMemberDecorate = 72,
 };
-enum Decoration : std::uint32_t { DecBuiltIn = 11, DecLocation = 30, DecMatrixStride = 7, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35 };
-enum StorageClass : std::uint32_t { ScUniformConstant = 0, ScInput = 1, ScUniform = 2 };
+enum Decoration : std::uint32_t { DecArrayStride = 6, DecBuiltIn = 11, DecLocation = 30, DecMatrixStride = 7, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35 };
+enum StorageClass : std::uint32_t { ScUniformConstant = 0, ScInput = 1, ScUniform = 2, ScOutput = 3 };
 
 struct Type {
     std::uint32_t op = 0;
@@ -66,6 +71,8 @@ bool reflectSpirv(const std::uint32_t* words, std::size_t count, SpirvInfo& out,
         std::uint32_t id, type, storage;
     };
     std::vector<Variable> variables;
+    std::map<std::uint32_t, std::uint32_t> constants, arrayStrides;
+    std::set<std::uint32_t> referenced;
 
     for (std::size_t at = 5; at < count;) {
         const std::uint32_t head = words[at];
@@ -84,6 +91,7 @@ bool reflectSpirv(const std::uint32_t* words, std::size_t count, SpirvInfo& out,
                 else if (w[2] == DecBinding) bindings[w[1]] = w[3];
                 else if (w[2] == DecDescriptorSet) sets[w[1]] = w[3];
                 else if (w[2] == DecBuiltIn) builtIns[w[1]] = true;
+                else if (w[2] == DecArrayStride) arrayStrides[w[1]] = w[3];
                 break;
             case OpMemberDecorate:
                 if (w[3] == DecOffset) memberOffsets[{w[1], w[2]}] = w[4];
@@ -96,7 +104,13 @@ bool reflectSpirv(const std::uint32_t* words, std::size_t count, SpirvInfo& out,
             case OpTypeMatrix: types[w[1]] = Type{op, w[2], w[3], 0, {}}; break;
             case OpTypeImage: types[w[1]] = Type{op, w[2], w[3], w[5], {}}; break;  // sampled type, dim, arrayed
             case OpTypeSampledImage: types[w[1]] = Type{op, w[2], 0, 0, {}}; break;
-            case OpTypeArray: types[w[1]] = Type{op, w[2], 0, 0, {}}; break;
+            case OpTypeArray: types[w[1]] = Type{op, w[2], w[3], 0, {}}; break;
+            case OpConstant: constants[w[2]] = w[3]; break;
+            case OpLoad:
+            case OpAccessChain: referenced.insert(w[3]); break;
+            case OpFunctionCall:
+                for (std::size_t i = 4; i < length; ++i) referenced.insert(w[i]);
+                break;
             case OpTypeStruct: {
                 Type t{op, 0, 0, 0, {}};
                 for (std::size_t i = 2; i < length; ++i) t.members.push_back(w[i]);
@@ -110,52 +124,59 @@ bool reflectSpirv(const std::uint32_t* words, std::size_t count, SpirvInfo& out,
         at += length;
     }
 
-    // The size a member takes in the block: the scalars and vectors by their parts, a matrix by its column stride.
-    const auto sizeOf = [&](std::uint32_t typeId, std::uint32_t stride, bool& ok) -> std::uint32_t {
+    // A member of the block, taken apart into what OpenGL gives a name to: scalars, vectors and matrices.
+    const auto flatten = [&](auto&& self, std::uint32_t typeId, const std::string& name, std::uint32_t offset, std::uint32_t matrixStride) -> bool {
         const auto it = types.find(typeId);
-        if (it == types.end()) {
-            ok = false;
-            return 0;
-        }
+        if (it == types.end()) return false;
         const Type& t = it->second;
-        if (t.op == OpTypeFloat || t.op == OpTypeInt || t.op == OpTypeBool) return t.a;
-        if (t.op == OpTypeVector) {
+        std::uint32_t size = 0;
+        if (t.op == OpTypeFloat || t.op == OpTypeInt || t.op == OpTypeBool) {
+            size = t.a;
+        } else if (t.op == OpTypeVector) {
             const auto scalar = types.find(t.a);
-            if (scalar == types.end()) {
-                ok = false;
-                return 0;
+            if (scalar == types.end()) return false;
+            size = scalar->second.a * t.b;
+        } else if (t.op == OpTypeMatrix) {
+            size = matrixStride * t.b;
+        } else if (t.op == OpTypeStruct) {
+            for (std::uint32_t m = 0; m < t.members.size(); ++m) {
+                const auto member = memberNames.find({typeId, m});
+                if (!self(self, t.members[m], name + "." + (member != memberNames.end() ? member->second : std::string()), offset + memberOffsets[{typeId, m}], memberStrides[{typeId, m}])) {
+                    return false;
+                }
             }
-            return scalar->second.a * t.b;
+            return true;
+        } else if (t.op == OpTypeArray) {
+            const std::uint32_t elements = constants[t.b], stride = arrayStrides[typeId];
+            for (std::uint32_t i = 0; i < elements; ++i) {
+                if (!self(self, t.a, name + "[" + std::to_string(i) + "]", offset + i * stride, matrixStride)) return false;
+            }
+            return true;
+        } else {
+            return false;
         }
-        if (t.op == OpTypeMatrix) return stride * t.b;
-        ok = false;
-        return 0;
+        out.blockSize = std::max(out.blockSize, offset + size);
+        out.block.push_back({name, offset, size, -1});
+        return true;
     };
 
-    bool found = false;
     for (const Variable& v : variables) {
         const auto pointer = types.find(v.type);
         if (pointer == types.end() || pointer->second.op != OpTypePointer) continue;
         const std::uint32_t pointee = pointer->second.a;
         const auto pointeeType = types.find(pointee);
         if (pointeeType == types.end()) continue;
-        if (v.storage == ScUniform && sets[v.id] == 0 && bindings[v.id] == 0 && pointeeType->second.op == OpTypeStruct) {
-            for (std::size_t m = 0; m < pointeeType->second.members.size(); ++m) {
-                SpirvInfo::Member member;
-                const auto name = memberNames.find({pointee, static_cast<std::uint32_t>(m)});
-                member.name = name != memberNames.end() ? name->second : std::string();
-                member.offset = memberOffsets[{pointee, static_cast<std::uint32_t>(m)}];
-                bool ok = true;
-                member.size = sizeOf(pointeeType->second.members[m], memberStrides[{pointee, static_cast<std::uint32_t>(m)}], ok);
-                if (!ok) {
-                    error = "the uniform block member '" + member.name + "' has a type this reader does not know";
+        if (v.storage == ScUniform && sets[v.id] == 0 && bindings[v.id] <= 1 && pointeeType->second.op == OpTypeStruct) {
+            out.blockBinding = bindings[v.id];
+            for (std::uint32_t m = 0; m < pointeeType->second.members.size(); ++m) {
+                const auto name = memberNames.find({pointee, m});
+                const std::string called = name != memberNames.end() ? name->second : std::string();
+                if (!flatten(flatten, pointeeType->second.members[m], called, memberOffsets[{pointee, m}], memberStrides[{pointee, m}])) {
+                    error = "the uniform block member '" + called + "' has a type this reader does not know";
                     return false;
                 }
-                out.blockSize = std::max(out.blockSize, member.offset + member.size);
-                out.block.push_back(std::move(member));
             }
-            found = true;
-        } else if (v.storage == ScUniformConstant && pointeeType->second.op == OpTypeSampledImage) {
+        } else if (v.storage == ScUniformConstant && pointeeType->second.op == OpTypeSampledImage && referenced.contains(v.id)) {
             const auto image = types.find(pointeeType->second.a);
             if (image == types.end()) continue;
             SpirvInfo::Sampler s;
@@ -170,9 +191,12 @@ bool reflectSpirv(const std::uint32_t* words, std::size_t count, SpirvInfo& out,
             in.location = locations[v.id];
             in.components = pointeeType->second.op == OpTypeVector ? pointeeType->second.b : 1;
             out.inputs.push_back(in);
+        } else if (v.storage == ScOutput && builtIns.find(v.id) == builtIns.end() && locations.find(v.id) != locations.end()) {
+            std::uint32_t taken = 1;
+            if (pointeeType->second.op == OpTypeArray) taken = constants[pointeeType->second.b];
+            for (std::uint32_t i = 0; i < taken && locations[v.id] + i < 32; ++i) out.outputMask |= 1u << (locations[v.id] + i);
         }
     }
-    (void)found;
     out.blockSize = (out.blockSize + 15) / 16 * 16;
     return true;
 }

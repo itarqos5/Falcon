@@ -107,6 +107,7 @@ namespace falcon::vulkan::api {
     X(vkCmdCopyBufferToImage)                     \
     X(vkCmdCopyImageToBuffer)                     \
     X(vkCmdBlitImage)                             \
+    X(vkCmdCopyImage)                             \
     X(vkCmdPipelineBarrier2)                      \
     X(vkCmdClearAttachments)                      \
     X(vkCmdResetQueryPool)                        \

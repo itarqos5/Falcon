@@ -14,6 +14,15 @@ namespace falcon::shader_build {
 
 // Where linked programs are kept. Empty (the default): nothing is kept.
 void setCacheDirectory(const std::filesystem::path& directory);
+[[nodiscard]] const std::filesystem::path& cacheDirectory();
+
+// A renderer that compiles sources itself (Vulkan) gives the part of it that needs no context, so prewarm() can run it on several threads.
+// With one set, a uniform's initial value is set after linking, as on OpenGL ES.
+using Precompile = void (*)(const std::string& vertex, const std::string& fragment);
+void setPrecompiler(Precompile precompile);
+
+// The source with "uniform float x = 1.0;" declarations left without their value.
+[[nodiscard]] std::string withoutDefaults(std::string source);
 
 // Starts building every (vertex, fragment) pair; program() collects them. Calling it is optional.
 void prewarm(const std::vector<std::pair<std::string, std::string>>& sources);

@@ -37,19 +37,62 @@ GlTexture* boundTexture(GLenum target) {
     return texturePtr(s.units[s.activeUnit].texture[kind]);
 }
 
-VkFormat vkFormatOf(GLenum internalFormat) {
+// OpenGL's sized formats as Vulkan has them. A three-channel one is held in four (no card need draw into three), its alpha read as 1.
+struct Format {
+    VkFormat format;
+    std::uint8_t channels;
+    std::uint8_t bytes;   // per channel; 0: packed, nothing is uploaded to it
+    char kind;            // 'u' unorm, 's' snorm, 'f' float, 'h' half float, 'i' integer, 'd' depth
+};
+Format formatOf(GLenum internalFormat) {
     switch (internalFormat) {
-        case kR8: return VK_FORMAT_R8_UNORM;
-        case gl::RGBA16F: return VK_FORMAT_R16G16B16A16_SFLOAT;
-        default: return VK_FORMAT_R8G8B8A8_UNORM;
+        case 0x8229: case 0x1903: return {VK_FORMAT_R8_UNORM, 1, 1, 'u'};
+        case 0x822B: return {VK_FORMAT_R8G8_UNORM, 2, 1, 'u'};
+        case 0x8C43: case 0x8C41: return {VK_FORMAT_R8G8B8A8_SRGB, 4, 1, 'u'};
+        case 0x822A: return {VK_FORMAT_R16_UNORM, 1, 2, 'u'};
+        case 0x822C: return {VK_FORMAT_R16G16_UNORM, 2, 2, 'u'};
+        case 0x8054: case 0x805B: return {VK_FORMAT_R16G16B16A16_UNORM, 4, 2, 'u'};
+        case 0x8F94: return {VK_FORMAT_R8_SNORM, 1, 1, 's'};
+        case 0x8F95: return {VK_FORMAT_R8G8_SNORM, 2, 1, 's'};
+        case 0x8F96: case 0x8F97: return {VK_FORMAT_R8G8B8A8_SNORM, 4, 1, 's'};
+        case 0x8F98: return {VK_FORMAT_R16_SNORM, 1, 2, 's'};
+        case 0x8F99: return {VK_FORMAT_R16G16_SNORM, 2, 2, 's'};
+        case 0x8F9A: case 0x8F9B: return {VK_FORMAT_R16G16B16A16_SNORM, 4, 2, 's'};
+        case 0x822D: return {VK_FORMAT_R16_SFLOAT, 1, 2, 'h'};
+        case 0x822F: return {VK_FORMAT_R16G16_SFLOAT, 2, 2, 'h'};
+        case 0x881B: case 0x881A: case 0x8C3D: return {VK_FORMAT_R16G16B16A16_SFLOAT, 4, 2, 'h'};
+        case 0x822E: return {VK_FORMAT_R32_SFLOAT, 1, 4, 'f'};
+        case 0x8230: return {VK_FORMAT_R32G32_SFLOAT, 2, 4, 'f'};
+        case 0x8815: case 0x8814: return {VK_FORMAT_R32G32B32A32_SFLOAT, 4, 4, 'f'};
+        case 0x8C3A: return {VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4, 0, 'f'};
+        case 0x8059: case 0x8052: return {VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4, 0, 'u'};
+        case 0x8231: return {VK_FORMAT_R8_SINT, 1, 1, 'i'};
+        case 0x8232: return {VK_FORMAT_R8_UINT, 1, 1, 'i'};
+        case 0x8233: return {VK_FORMAT_R16_SINT, 1, 2, 'i'};
+        case 0x8234: return {VK_FORMAT_R16_UINT, 1, 2, 'i'};
+        case 0x8235: return {VK_FORMAT_R32_SINT, 1, 4, 'i'};
+        case 0x8236: return {VK_FORMAT_R32_UINT, 1, 4, 'i'};
+        case 0x8237: return {VK_FORMAT_R8G8_SINT, 2, 1, 'i'};
+        case 0x8238: return {VK_FORMAT_R8G8_UINT, 2, 1, 'i'};
+        case 0x8239: return {VK_FORMAT_R16G16_SINT, 2, 2, 'i'};
+        case 0x823A: return {VK_FORMAT_R16G16_UINT, 2, 2, 'i'};
+        case 0x823B: return {VK_FORMAT_R32G32_SINT, 2, 4, 'i'};
+        case 0x823C: return {VK_FORMAT_R32G32_UINT, 2, 4, 'i'};
+        case 0x8D8E: case 0x8D8F: return {VK_FORMAT_R8G8B8A8_SINT, 4, 1, 'i'};
+        case 0x8D7C: case 0x8D7D: return {VK_FORMAT_R8G8B8A8_UINT, 4, 1, 'i'};
+        case 0x8D88: case 0x8D89: return {VK_FORMAT_R16G16B16A16_SINT, 4, 2, 'i'};
+        case 0x8D76: case 0x8D77: return {VK_FORMAT_R16G16B16A16_UINT, 4, 2, 'i'};
+        case 0x8D82: case 0x8D83: return {VK_FORMAT_R32G32B32A32_SINT, 4, 4, 'i'};
+        case 0x8D70: case 0x8D71: return {VK_FORMAT_R32G32B32A32_UINT, 4, 4, 'i'};
+        case 0x1902: case 0x81A5: case 0x81A6: case 0x81A7: case 0x8CAC: case 0x84F9: case 0x88F0: return {core().depthFormat, 1, 0, 'd'};
+        default: return {VK_FORMAT_R8G8B8A8_UNORM, 4, 1, 'u'};
     }
 }
-
-std::uint32_t bytesPerPixel(VkFormat format) {
-    switch (format) {
-        case VK_FORMAT_R8_UNORM: return 1;
-        case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
-        default: return 4;
+bool threeChannel(GLenum f) {
+    switch (f) {
+        case 0x1907: case 0x8051: case 0x8C41: case 0x8054: case 0x8F96: case 0x8F9A: case 0x881B: case 0x8815: case 0x8C3D: case 0x8C3A: case 0x8052:
+        case 0x8D8F: case 0x8D7D: case 0x8D89: case 0x8D77: case 0x8D83: case 0x8D71: return true;
+        default: return false;
     }
 }
 
@@ -82,7 +125,8 @@ std::uint16_t toHalf(float value) {
     return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(exponent) << 10) | ((mantissa + 0x1000u) >> 13));
 }
 
-void transitionRange(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t baseMip, std::uint32_t mips, std::uint32_t layers) {
+void transitionRange(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t baseMip, std::uint32_t mips, std::uint32_t layers,
+                     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
     VkImageMemoryBarrier2 b{};
     b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -94,7 +138,7 @@ void transitionRange(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkIm
     b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
-    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, baseMip, mips, 0, layers};
+    b.subresourceRange = {aspect, baseMip, mips, 0, layers};
     VkDependencyInfo dep{};
     dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     dep.imageMemoryBarrierCount = 1;
@@ -105,13 +149,17 @@ void transitionRange(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkIm
 void destroyTextureImage(GlTexture& t) {
     if (t.image.image == VK_NULL_HANDLE) return;
     VkImageView view = t.view;
+    VkImageView targetView = t.targetView;
     DeviceImage image = t.image;
-    defer([view, image]() mutable {
+    defer([view, targetView, image]() mutable {
         if (view != VK_NULL_HANDLE) api::vkDestroyImageView(core().device, view, nullptr);
+        if (targetView != VK_NULL_HANDLE) api::vkDestroyImageView(core().device, targetView, nullptr);
         destroyImage(image);
     });
     t.image = DeviceImage{};
     t.view = VK_NULL_HANDLE;
+    t.targetView = VK_NULL_HANDLE;
+    t.targetValid = false;
     t.created = false;
     t.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     t.dirty = false;
@@ -125,19 +173,71 @@ void markDirty(GLuint id, GlTexture& t) {
 
 GLuint idOf(const GlTexture& t) { return static_cast<GLuint>(&t - gls().textures.data()); }
 
+// One channel of what the game hands over, as the number OpenGL makes of it.
+double sourceValue(const unsigned char* at, GLenum type, bool integer) {
+    const auto read = [at](auto v) {
+        std::memcpy(&v, at, sizeof v);
+        return static_cast<double>(v);
+    };
+    switch (type) {
+        case 0x1400: return integer ? read(std::int8_t{}) : std::max(read(std::int8_t{}) / 127.0, -1.0);
+        case 0x1402: return integer ? read(std::int16_t{}) : std::max(read(std::int16_t{}) / 32767.0, -1.0);
+        case 0x1403: return integer ? read(std::uint16_t{}) : read(std::uint16_t{}) / 65535.0;
+        case 0x1404: return integer ? read(std::int32_t{}) : std::max(read(std::int32_t{}) / 2147483647.0, -1.0);
+        case 0x1405: return integer ? read(std::uint32_t{}) : read(std::uint32_t{}) / 4294967295.0;
+        case 0x1406: return read(float{});
+        case 0x140B: {
+            std::uint16_t h = 0;
+            std::memcpy(&h, at, sizeof h);
+            const int exponent = (h >> 10) & 0x1F, mantissa = h & 0x3FF;
+            const double magnitude = exponent == 0 ? std::ldexp(mantissa, -24) : exponent == 31 ? 65504.0 : std::ldexp(mantissa + 1024, exponent - 25);
+            return (h & 0x8000) != 0 ? -magnitude : magnitude;
+        }
+        default: return integer ? read(std::uint8_t{}) : read(std::uint8_t{}) / 255.0;
+    }
+}
+
+void putValue(unsigned char* at, const Format& dest, double value) {
+    const auto write = [at](auto v) { std::memcpy(at, &v, sizeof v); };
+    const int bits = dest.bytes * 8;
+    if (dest.kind == 'f') {
+        write(static_cast<float>(value));
+    } else if (dest.kind == 'h') {
+        write(toHalf(static_cast<float>(value)));
+    } else {
+        double scaled = value;
+        if (dest.kind == 'u') scaled = std::round(std::clamp(value, 0.0, 1.0) * (std::ldexp(1.0, bits) - 1.0));
+        else if (dest.kind == 's') scaled = std::round(std::clamp(value, -1.0, 1.0) * (std::ldexp(1.0, bits - 1) - 1.0));
+        const auto whole = static_cast<std::int64_t>(scaled);
+        if (bits == 8) write(static_cast<std::uint8_t>(whole));
+        else if (bits == 16) write(static_cast<std::uint16_t>(whole));
+        else write(static_cast<std::uint32_t>(whole));
+    }
+}
+
 // Puts pixels into a texture (levels, layers and offsets as the game gave them), converted to what the image holds.
 void upload(GlTexture& t, int level, int x, int y, int z, int w, int h, int d, GLenum format, GLenum type, const void* data) {
     if (data == nullptr || w <= 0 || h <= 0 || d <= 0) return;
     if (!ensureTextureImage(t)) return;
-    const std::uint32_t comps = format == kRed ? 1u : 4u;
-    const std::uint32_t srcBytes = type == gl::FLOAT ? 4u : 1u;
-    const std::uint32_t srcPixel = comps * srcBytes;
-    const std::uint32_t dstPixel = bytesPerPixel(t.format);
+    const Format dest = formatOf(t.internalFormat);
+    if (dest.bytes == 0) return;  // (a depth or a packed format: the renderers and the packs only draw into those)
+    std::uint32_t comps = 4;
+    if (format == kRed || format == 0x8D94) comps = 1;
+    else if (format == 0x8227 || format == 0x8228) comps = 2;
+    else if (format == 0x1907 || format == 0x8D98) comps = 3;
+    const bool swapped = format == 0x80E1;  // BGRA
+    std::uint32_t srcBytes = 1;
+    if (type == gl::FLOAT || type == 0x1404 || type == 0x1405 || type == 0x8367) srcBytes = 4;
+    else if (type == 0x1402 || type == 0x1403 || type == 0x140B) srcBytes = 2;
+    const std::uint32_t srcPixel = type == 0x8367 ? 4u : comps * srcBytes;
+    const std::uint32_t dstPixel = static_cast<std::uint32_t>(dest.channels) * dest.bytes;
     const std::size_t srcRowBytes = (static_cast<std::size_t>(w) * srcPixel + static_cast<std::size_t>(gls().unpackAlignment) - 1) / static_cast<std::size_t>(gls().unpackAlignment) *
                                     static_cast<std::size_t>(gls().unpackAlignment);
-    const bool plain = (t.format == VK_FORMAT_R8G8B8A8_UNORM && format == gl::RGBA && type == gl::UNSIGNED_BYTE) || (t.format == VK_FORMAT_R8_UNORM && format == kRed && type == gl::UNSIGNED_BYTE);
-    const bool toHalfFloat = t.format == VK_FORMAT_R16G16B16A16_SFLOAT && format == gl::RGBA && type == gl::FLOAT;
-    if (!plain && !toHalfFloat) throw std::runtime_error("Vulkan: a texture upload of a kind the renderers do not make");
+    // The bytes go over as they are when both sides hold a channel the same way.
+    const bool plain = !swapped && comps == dest.channels && srcBytes == dest.bytes &&
+                       ((type == gl::UNSIGNED_BYTE && dest.kind == 'u') || (type == 0x8367 && dest.bytes == 1) || (type == 0x140B && dest.kind == 'h') ||
+                        (type == gl::FLOAT && dest.kind == 'f') || (type == 0x1403 && dest.kind == 'u') || (type == 0x1402 && dest.kind == 's') || dest.kind == 'i');
+    const bool integerSource = format == 0x8D94 || format == 0x8228 || format == 0x8D98 || format == 0x8D99;
 
     beforeTransfer();
     const std::size_t dstRow = static_cast<std::size_t>(w) * dstPixel;
@@ -151,10 +251,16 @@ void upload(GlTexture& t, int level, int x, int y, int z, int w, int h, int d, G
             unsigned char* dst = out + (static_cast<std::size_t>(slice) * static_cast<std::size_t>(h) + static_cast<std::size_t>(row)) * dstRow;
             if (plain) {
                 std::memcpy(dst, src, dstRow);
-            } else {
-                const auto* f = reinterpret_cast<const float*>(src);
-                auto* hf = reinterpret_cast<std::uint16_t*>(dst);
-                for (int i = 0; i < w * 4; ++i) hf[i] = toHalf(f[i]);
+                continue;
+            }
+            for (int x0 = 0; x0 < w; ++x0) {
+                double value[4] = {0.0, 0.0, 0.0, 1.0};
+                for (std::uint32_t c = 0; c < comps; ++c) {
+                    const unsigned char* at = src + static_cast<std::size_t>(x0) * srcPixel + c * srcBytes;
+                    value[c] = sourceValue(at, type, integerSource);
+                }
+                if (swapped) std::swap(value[0], value[2]);
+                for (std::uint32_t c = 0; c < dest.channels; ++c) putValue(dst + static_cast<std::size_t>(x0) * dstPixel + c * dest.bytes, dest, value[c]);
             }
         }
     }
@@ -206,7 +312,8 @@ void specify(GLenum target, GLint level, GLint internalFormat, GLsizei w, GLsize
         t->height = h;
         t->depth = layers;
         t->internalFormat = newFormat;
-        t->format = vkFormatOf(newFormat);
+        t->format = formatOf(newFormat).format;
+        t->depthFormat = formatOf(newFormat).kind == 'd';
     }
     t->levelsDefined = std::max(t->levelsDefined, static_cast<int>(level) + 1);
     if (data != nullptr) {
@@ -230,7 +337,9 @@ bool ensureTextureImage(GlTexture& t) {
     if (t.kind == Tex3D) maxDim = std::max(maxDim, t.depth);
     int full = 1;
     while ((maxDim >> full) > 0) ++full;
-    t.levels = static_cast<std::uint32_t>(std::clamp(t.levelsDefined, 1, std::min(full, std::max(t.maxLevel, 0) + 1)));
+    // (A texture that is drawn into gets its whole chain at once: glGenerateMipmap may follow, and the picture must outlive it.)
+    const int defined = t.attachable && !t.depthFormat && t.kind == Tex2D ? full : t.levelsDefined;
+    t.levels = static_cast<std::uint32_t>(std::clamp(defined, 1, std::min(full, std::max(t.maxLevel, 0) + 1)));
     t.layers = t.kind == Tex2DArray ? static_cast<std::uint32_t>(std::max(t.depth, 1)) : (t.kind == TexCube ? 6u : 1u);
 
     VkImageCreateInfo info{};
@@ -243,7 +352,16 @@ bool ensureTextureImage(GlTexture& t) {
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (t.attachable && t.format == VK_FORMAT_R8G8B8A8_UNORM) info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkFormatProperties properties{};
+    api::vkGetPhysicalDeviceFormatProperties(core().physical, t.format, &properties);
+    const bool draws = (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0;
+    if (t.attachable && !t.depthFormat && !draws) {  // (a card that will not draw into this one: half floats hold what it would)
+        t.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        t.internalFormat = gl::RGBA16F;
+        info.format = t.format;
+    }
+    if (t.depthFormat) info.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    else if (t.attachable) info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (t.kind == TexCube) info.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -254,8 +372,15 @@ bool ensureTextureImage(GlTexture& t) {
     vi.image = t.image.image;
     vi.viewType = t.kind == Tex3D ? VK_IMAGE_VIEW_TYPE_3D : (t.kind == Tex2DArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : (t.kind == TexCube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D));
     vi.format = t.format;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t.levels, 0, t.layers};
+    vi.subresourceRange = {static_cast<VkImageAspectFlags>(t.depthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, t.levels, 0, t.layers};
+    if (threeChannel(t.internalFormat)) vi.components.a = VK_COMPONENT_SWIZZLE_ONE;
     if (api::vkCreateImageView(core().device, &vi, nullptr, &t.view) != VK_SUCCESS) throw std::runtime_error("Vulkan: vkCreateImageView failed");
+    if (t.attachable && t.kind == Tex2D) {
+        vi.components = {};
+        vi.subresourceRange.levelCount = 1;
+        vi.subresourceRange.aspectMask = t.depthFormat ? core().depthAspect : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT};
+        if (api::vkCreateImageView(core().device, &vi, nullptr, &t.targetView) != VK_SUCCESS) throw std::runtime_error("Vulkan: vkCreateImageView failed");
+    }
     t.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     t.created = true;
     return true;
@@ -273,7 +398,8 @@ void samplerBinding(int unit, int kind, VkImageView& view, VkSampler& sampler) {
     // (A texture nothing has written yet is made readable so the draw is valid; it holds whatever the memory held.)
     if (t->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
         endRendering();
-        transitionRange(cmd(), t->image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, t->levels, t->layers);
+        transitionRange(cmd(), t->image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, t->levels, t->layers,
+                        t->depthFormat ? core().depthAspect : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT});
         t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     view = t->view;
@@ -281,7 +407,8 @@ void samplerBinding(int unit, int kind, VkImageView& view, VkSampler& sampler) {
     const VkFilter minFilter = filterOf(t->minFilter);
     const VkSamplerMipmapMode mipMode = (t->minFilter == 0x2702 || t->minFilter == 0x2703) ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     const float maxLod = mipmapped ? static_cast<float>(std::min<std::uint32_t>(static_cast<std::uint32_t>(std::max(t->maxLevel, 0)), t->levels - 1)) : 0.0f;
-    sampler = samplerFor(minFilter, filterOf(t->magFilter), mipMode, wrapOf(t->wrapS), wrapOf(t->wrapT), wrapOf(t->wrapR), maxLod);
+    const int compare = t->depthFormat && t->compareMode != 0 ? std::clamp(static_cast<int>(t->compareFunc) - 0x0200, 0, 7) : -1;
+    sampler = samplerFor(minFilter, filterOf(t->magFilter), mipMode, wrapOf(t->wrapS), wrapOf(t->wrapT), wrapOf(t->wrapR), maxLod, compare);
 }
 
 bool targetOf(GLuint framebuffer, Target& out) {
@@ -290,36 +417,33 @@ bool targetOf(GLuint framebuffer, Target& out) {
         if (backbuffer().color.image == VK_NULL_HANDLE) ensureBackbuffer();
         Backbuffer& bb = backbuffer();
         out.isBackbuffer = true;
-        out.colorImage = bb.color.image;
-        out.colorView = bb.colorView;
-        out.colorFormat = VK_FORMAT_R8G8B8A8_UNORM;
-        out.depthImage = bb.depth.image;
-        out.depthView = bb.depthView;
-        out.depthFormat = core().depthFormat;
+        out.color[0] = {nullptr, bb.color.image, bb.colorView, VK_FORMAT_R8G8B8A8_UNORM, &bb.colorLayout, &bb.colorValid, &bb.clear};
+        out.colorCount = 1;
+        out.depth = {nullptr, bb.depth.image, bb.depthView, core().depthFormat, &bb.depthLayout, &bb.depthValid, &bb.clear};
         out.width = bb.width;
         out.height = bb.height;
-        out.colorLayout = &bb.colorLayout;
-        out.depthLayout = &bb.depthLayout;
-        out.colorValid = &bb.colorValid;
-        out.depthValid = &bb.depthValid;
-        out.clear = &bb.clear;
         return true;
     }
     GlState& s = gls();
     if (framebuffer >= s.framebuffers.size() || !s.framebuffers[framebuffer].exists) return false;
-    GlTexture* t = texturePtr(s.framebuffers[framebuffer].colorTexture);
-    if (t == nullptr || !t->attachable || !ensureTextureImage(*t)) return false;
+    const GlFramebuffer& fb = s.framebuffers[framebuffer];
     out.isBackbuffer = false;
-    out.texture = t;
-    out.colorImage = t->image.image;
-    out.colorView = t->view;
-    out.colorFormat = t->format;
-    out.width = static_cast<std::uint32_t>(t->width);
-    out.height = static_cast<std::uint32_t>(t->height);
-    out.colorLayout = &t->layout;
-    out.colorValid = &t->targetValid;
-    out.clear = &t->clear;
-    return true;
+    const auto attach = [&](GLuint id, Attachment& a) {
+        GlTexture* t = texturePtr(id);
+        if (t == nullptr || !t->attachable || !ensureTextureImage(*t) || t->targetView == VK_NULL_HANDLE) return;
+        a = {t, t->image.image, t->targetView, t->format, &t->layout, &t->targetValid, &t->clear};
+        const auto w = static_cast<std::uint32_t>(t->width), h = static_cast<std::uint32_t>(t->height);
+        out.width = out.width == 0 ? w : std::min(out.width, w);
+        out.height = out.height == 0 ? h : std::min(out.height, h);
+    };
+    for (int i = 0; i < kMaxColorTargets; ++i) {
+        const int from = static_cast<int>(fb.drawBuffers[i]) - static_cast<int>(gl::COLOR_ATTACHMENT0);
+        if (from < 0 || from >= kMaxColorTargets) continue;
+        attach(fb.color[from], out.color[i]);
+        if (out.color[i].image != VK_NULL_HANDLE) out.colorCount = static_cast<std::uint32_t>(i) + 1;
+    }
+    attach(fb.depth, out.depth);
+    return out.width > 0 && out.height > 0;
 }
 
 void flushTransfers() {
@@ -329,7 +453,8 @@ void flushTransfers() {
         if (t == nullptr) continue;
         t->dirty = false;
         if (t->created && t->layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-            transitionRange(cmd(), t->image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, t->levels, t->layers);
+            transitionRange(cmd(), t->image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, t->levels, t->layers,
+                            t->depthFormat ? core().depthAspect : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT});
             t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
     }
@@ -369,7 +494,9 @@ void destroyTextureObjects() {
     for (GlTexture& t : gls().textures) {
         if (t.view != VK_NULL_HANDLE) api::vkDestroyImageView(c.device, t.view, nullptr);
         destroyImage(t.image);
+        if (t.targetView != VK_NULL_HANDLE) api::vkDestroyImageView(c.device, t.targetView, nullptr);
         t.view = VK_NULL_HANDLE;
+        t.targetView = VK_NULL_HANDLE;
     }
 }
 
@@ -389,10 +516,13 @@ void DeleteTextures(GLsizei n, const GLuint* ids) {
     for (GLsizei i = 0; i < n; ++i) {
         GlTexture* t = texturePtr(ids[i]);
         if (t == nullptr) continue;
-        if (s.rendering && s.renderTarget.texture == t) endRendering();
+        endRendering();
         destroyTextureImage(*t);
         for (GlFramebuffer& fb : s.framebuffers) {
-            if (fb.colorTexture == ids[i]) fb.colorTexture = 0;
+            for (GLuint& attached : fb.color) {
+                if (attached == ids[i]) attached = 0;
+            }
+            if (fb.depth == ids[i]) fb.depth = 0;
         }
         for (Unit& u : s.units) {
             for (GLuint& bound : u.texture) {
@@ -419,7 +549,7 @@ void BindTexture(GLenum target, GLuint id) {
 
 void ActiveTexture(GLenum unit) {
     const int index = static_cast<int>(unit) - static_cast<int>(gl::TEXTURE0);
-    if (index >= 0 && index < 16) gls().activeUnit = index;
+    if (index >= 0 && index < 32) gls().activeUnit = index;
 }
 
 void TexImage2D(GLenum target, GLint level, GLint internalFormat, GLsizei width, GLsizei height, GLint, GLenum format, GLenum type, const void* data) {
@@ -454,6 +584,8 @@ void TexParameteri(GLenum target, GLenum name, GLint value) {
         case gl::TEXTURE_WRAP_T: t->wrapT = v; break;
         case gl::TEXTURE_WRAP_R: t->wrapR = v; break;
         case kTextureMaxLevel: t->maxLevel = value; break;
+        case 0x884C: t->compareMode = v; break;
+        case 0x884D: t->compareFunc = v; break;
         default: break;
     }
 }
@@ -507,12 +639,15 @@ void DeleteFramebuffers(GLsizei n, const GLuint* ids) {
     for (GLsizei i = 0; i < n; ++i) {
         if (ids[i] != 0 && ids[i] < s.framebuffers.size()) s.framebuffers[ids[i]] = GlFramebuffer{};
         if (s.framebuffer == ids[i]) s.framebuffer = 0;
+        if (s.readFramebuffer == ids[i]) s.readFramebuffer = 0;
     }
 }
 
-void BindFramebuffer(GLenum, GLuint id) {
+void BindFramebuffer(GLenum target, GLuint id) {
     GlState& s = gls();
     if (id != 0 && (id >= s.framebuffers.size() || !s.framebuffers[id].exists)) return;
+    if (target != 0x8CA9) s.readFramebuffer = id;  // (DRAW_FRAMEBUFFER leaves what is read)
+    if (target == 0x8CA8) return;                  // (READ_FRAMEBUFFER)
     if (s.framebuffer != id) endRendering();
     s.framebuffer = id;
     s.viewportKnown = false;
@@ -521,18 +656,58 @@ void BindFramebuffer(GLenum, GLuint id) {
 
 void FramebufferTexture2D(GLenum, GLenum attachment, GLenum, GLuint texture, GLint) {
     GlState& s = gls();
-    if (s.framebuffer == 0 || attachment != gl::COLOR_ATTACHMENT0) return;
-    s.framebuffers[s.framebuffer].colorTexture = texture;
+    if (s.framebuffer == 0) return;
+    GlFramebuffer& fb = s.framebuffers[s.framebuffer];
+    const int color = static_cast<int>(attachment) - static_cast<int>(gl::COLOR_ATTACHMENT0);
+    GLuint* slot = nullptr;
+    if (color >= 0 && color < kMaxColorTargets) slot = &fb.color[color];
+    else if (attachment == 0x8D00 || attachment == 0x821A) slot = &fb.depth;  // DEPTH_ATTACHMENT, DEPTH_STENCIL_ATTACHMENT
+    if (slot == nullptr || *slot == texture) return;
+    endRendering();
+    *slot = texture;
     if (GlTexture* t = texturePtr(texture)) {
-        t->attachable = true;
-        if (t->created && (t->image.image != VK_NULL_HANDLE)) {
-            // (made before it was known to be a target: it was given pixels, so the picture cannot be drawn into)
+        if (!t->attachable && t->created) {  // (given pixels before it was known to be a target: made again, its contents lost)
+            destroyTextureImage(*t);
         }
+        t->attachable = true;
         (void)ensureTextureImage(*t);
     }
 }
 
-void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum) {}
+// The read framebuffer's depth (or colour) into the draw framebuffer's, whole pictures of one size: what the pipeline copies depth with.
+void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield mask, GLenum) {
+    GlState& s = gls();
+    prepareFrame();
+    endRendering();
+    Target from, to;
+    if (!targetOf(s.readFramebuffer, from) || !targetOf(s.framebuffer, to)) return;
+    const bool depth = (mask & 0x0100) != 0;
+    const Attachment& a = depth ? from.depth : from.color[0];
+    const Attachment& b = depth ? to.depth : to.color[0];
+    if (a.image == VK_NULL_HANDLE || b.image == VK_NULL_HANDLE || a.image == b.image || a.format != b.format) return;
+    beforeTransfer();
+    flushTransfers();
+    VkCommandBuffer cb = cmd();
+    const VkImageAspectFlags aspect = depth ? core().depthAspect : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT};
+    transitionImage(cb, a.image, aspect, *a.valid ? *a.layout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transitionImage(cb, b.image, aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy region{};
+    region.srcSubresource = {aspect, 0, 0, 1};
+    region.dstSubresource = {aspect, 0, 0, 1};
+    region.extent = {std::min(from.width, to.width), std::min(from.height, to.height), 1};
+    api::vkCmdCopyImage(cb, a.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    const VkImageLayout after = from.isBackbuffer ? VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    transitionImage(cb, a.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after);
+    *a.layout = after;
+    const VkImageLayout end = to.isBackbuffer ? VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    transitionImage(cb, b.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, end);
+    *b.layout = end;
+    *b.valid = true;
+    if (b.clear != nullptr) {
+        if (depth) b.clear->depth = false;
+        else b.clear->color = false;
+    }
+}
 
 GLenum CheckFramebufferStatus(GLenum) {
     GlState& s = gls();
