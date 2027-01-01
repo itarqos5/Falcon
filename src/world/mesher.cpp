@@ -544,6 +544,7 @@ struct Mesher {
             naturalUv(face, x, y, z, u, v);
             const Corner& c = corners[i];
             out.push_back(makeVertex(x, y, z, layer, u, v, rgb, faceShade(face) * (1.0f - 0.2f * static_cast<float>(c.ao)), c.sky * 17 / 4, c.block * 17 / 4));
+            out.back().unused1 = static_cast<std::uint8_t>(2 + i);  // which corner of the face this is (the quad may start at the second)
             if (ids != nullptr) idList.push_back(id);
         }
         tagQuad(mesh, type, face);

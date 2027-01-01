@@ -505,7 +505,7 @@ layout(location = 1) in vec2 falconUv;
 layout(location = 2) in vec4 falconColor;
 layout(location = 3) in vec2 falconLight;
 layout(location = 5) in float falconFace;   // 1 + the face, as the light attribute's third byte
-layout(location = 6) in float falconMat;    // 1 for a quad of a block model (MeshVertex::unused1)
+layout(location = 6) in float falconMat;    // 1 for a quad of a block model, 2..5 for a cube face's corner (MeshVertex::unused1)
 layout(location = 7) in float falconBlockId;  // the block's mc_Entity id, from block.properties
 
 // gl_TextureMatrix is an array of four in the fixed pipeline: the atlas is already in the
@@ -520,7 +520,7 @@ vec2 falconAtlasUv() {
     vec2 tile = vec2(mod(falconPosition.w, 32.0), floor(falconPosition.w * (1.0 / 32.0)));
     float rows = max(falconAtlasRows, 32.0);
     // A block model's quad (falconMat 1) covers at most one tile, turned or mirrored as the model says: taken as it is.
-    if (falconMat > 0.5) {
+    if (falconMat > 0.5 && falconMat < 1.5) {
         vec2 own = clamp(falconUv * (1.0 / 1024.0), 0.0, 1.0);
         return vec2((own.x + tile.x) * (1.0 / 32.0), (own.y + tile.y) / rows);
     }
@@ -546,6 +546,21 @@ vec4 falconFaceTangent() {
     int f = int(falconFace * 255.0 + 0.5) - 1;
     return (f >= 0 && f < 2) ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);
 }
+// at_midBlock: from the vertex to the middle of its block, in 64ths. The block is the one just inside the face, a little way from
+// this corner towards the others (a pack that voxelizes the world in its shadow program writes the block there). A merged face
+// spans several blocks and gives the one at each corner.
+vec4 falconBlockMiddle() {
+    const vec3 kCorner[24] = vec3[24](
+        vec3(1, 1, 1), vec3(1, 0, 1), vec3(1, 0, 0), vec3(1, 1, 0),  vec3(0, 1, 0), vec3(0, 0, 0), vec3(0, 0, 1), vec3(0, 1, 1),
+        vec3(0, 1, 0), vec3(0, 1, 1), vec3(1, 1, 1), vec3(1, 1, 0),  vec3(0, 0, 1), vec3(0, 0, 0), vec3(1, 0, 0), vec3(1, 0, 1),
+        vec3(0, 1, 1), vec3(0, 0, 1), vec3(1, 0, 1), vec3(1, 1, 1),  vec3(1, 1, 0), vec3(1, 0, 0), vec3(0, 0, 0), vec3(0, 1, 0));
+    int face = int(falconFace * 255.0 + 0.5) - 1;
+    int corner = falconMat > 1.5 ? int(falconMat + 0.5) - 2 : gl_VertexID & 3;
+    vec3 towards = face < 0 ? vec3(0.0) : (vec3(0.5) - kCorner[face * 4 + corner]) * 0.02;
+    vec3 normal = face < 0 ? vec3(0.0) : falconFaceNormal();
+    vec3 at = falconPosition.xyz * (1.0 / 1024.0);
+    return vec4((floor(at + towards - normal * 0.01) + 0.5 - at) * 64.0, 0.0);
+}
 // The id the pack gives this block in its block.properties: what its shaders test to wave leaves,
 // to know water and glass and to pick a material of their own (0: the pack names no id for it).
 float falconEntityId() { return falconBlockId; }
@@ -564,7 +579,7 @@ out float irisFogFragCoord;
 #define falconMcEntity vec4(falconEntityId(), 0.0, 0.0, 0.0)
 #define falconMcMidUv vec4(falconMidUv(), 0.0, 1.0)
 #define falconTangent falconFaceTangent()
-#define falconMidBlock vec4(0.0)
+#define falconMidBlock falconBlockMiddle()
 #define gl_ModelViewMatrix modelViewMatrix
 #define gl_ModelViewMatrixInverse modelViewMatrixInverse
 #define gl_ProjectionMatrix projectionMatrix
