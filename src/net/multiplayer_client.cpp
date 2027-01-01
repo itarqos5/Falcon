@@ -1,4 +1,4 @@
-﻿#include "falcon/net/multiplayer_client.hpp"
+#include "falcon/net/multiplayer_client.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/util/log.hpp"
 

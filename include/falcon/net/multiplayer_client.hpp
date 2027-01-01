@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "falcon/net/connection.hpp"
 #include "falcon/net/last_seen.hpp"

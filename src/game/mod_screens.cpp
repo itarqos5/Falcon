@@ -1,4 +1,4 @@
-﻿#include "falcon/game/mod_screens.hpp"
+#include "falcon/game/mod_screens.hpp"
 
 #include "falcon/text/text_layout.hpp"
 #include "falcon/ui/layout.hpp"

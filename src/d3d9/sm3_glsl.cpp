@@ -1,4 +1,4 @@
-﻿// The GLSL side of the D3D9 (Shader Model 3.0) shader-pack translator: the source fix-ups of translate.py, ported to C++.
+// The GLSL side of the D3D9 (Shader Model 3.0) shader-pack translator: the source fix-ups of translate.py, ported to C++.
 // Every pass here changes a pack's GLSL into something glslang/SPIRV-Cross turn into SM3-compatible HLSL.
 
 #include "sm3_internal.hpp"
