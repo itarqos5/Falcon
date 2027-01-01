@@ -345,6 +345,13 @@ void IrisPipeline::release() {
         if (ct.texture != 0) gl::DeleteTextures(1, &ct.texture);
     }
     customTextures_.clear();
+    releaseComputes();
+    images_.clear();  // (their textures went with the pack's pictures above)
+    imageBytes_ = 0;
+    for (StorageBuffer& buffer : buffers_) {
+        if (buffer.name != 0) gl::DeleteBuffers(1, &buffer.name);
+        buffer = {};
+    }
     computed_.clear();
     computedNow_.clear();
     sceneFbo_ = sceneDepth_ = opaqueDepthFbo_ = opaqueDepth_ = handlessDepthFbo_ = handlessDepth_ = targetsFbo_ = compositeFbo_ = vertexShader_ = emptyVao_ = skyVao_ = skyVbo_ = 0;
@@ -398,45 +405,10 @@ gl::GLint IrisPipeline::uniform(const Pass& pass, std::string_view name) const {
     return it == pass.uniforms.end() ? -1 : it->second.location;
 }
 
-bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite, bool lod) {
-    pass.name = program.name;
-    pass.targets = program.drawBuffers.empty() ? std::vector<int>{0} : program.drawBuffers;
-    pass.geometry = !fullscreen;
-    pass.blend = program.blend;
-    pass.blendFactors = program.blendFactors;
-    pass.alphaTest = program.alphaTest;
-    pass.alphaTestOff = program.alphaTestOff;
-    pass.srgb = program.srgb;
-
-    const std::string fragment = irisProgramSource(program, false, false, lod);
-    // (a screen pass runs the pack's own vertex shader, which is where packs work out their exposure and light colours)
-    const std::string vertex = fullscreen && program.vertexSource.empty() ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite, lod);
-    if (vertex.find("void main") == std::string::npos) {
-        error = program.name + ": the pack has no vertex shader for it";
-        return false;
-    }
-
-    const auto compile = [&](gl::GLenum type, const std::string& source) -> gl::GLuint {
-        const gl::GLuint shader = gl::CreateShader(type);
-        const char* text = source.c_str();
-        gl::ShaderSource(shader, 1, &text, nullptr);
-        gl::CompileShader(shader);
-        gl::GLint ok = 0;
-        gl::GetShaderiv(shader, gl::COMPILE_STATUS, &ok);
-        if (ok == 0) {
-            gl::GLint length = 0;
-            gl::GetShaderiv(shader, gl::INFO_LOG_LENGTH, &length);
-            std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
-            gl::GetShaderInfoLog(shader, length, nullptr, log.data());
-            error = program.name + (type == gl::VERTEX_SHADER ? ": vertex: " : ": fragment: ") + log;
-            gl::DeleteShader(shader);
-            return 0;
-        }
-        return shader;
-    };
-
-    for (const std::string* source : {&vertex, &fragment}) {
-        for (int i = 0; i < 16; ++i) {
+// What a program says about itself in its source: mipmapped buffers, depth-compared shadow maps, 3D samplers.
+void IrisPipeline::scanSource(Pass& pass, const std::string& text) {
+    const std::string* source = &text;
+    for (int i = 0; i < 16; ++i) {
             std::size_t at = source->find("colortex" + std::to_string(i) + "MipmapEnabled");
             if (at == std::string::npos && i < 8) at = source->find(std::string(kOldNames[i]) + "MipmapEnabled");
             const std::size_t end = at == std::string::npos ? at : source->find(';', at);
@@ -449,9 +421,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                 pass.mipmapsOff |= 1u << i;
                 pass.mipmaps &= ~(1u << i);
             }
-        }
     }
-    for (const std::string* source : {&vertex, &fragment}) {
+    {
         for (std::size_t at = source->find("sampler2DShadow"); at != std::string::npos; at = source->find("sampler2DShadow", at + 1)) {
             std::size_t start = at + 15;
             while (start < source->size() && std::isspace(static_cast<unsigned char>((*source)[start])) != 0) ++start;
@@ -468,34 +439,9 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
         }
     }
 
-    const gl::GLuint vertexShader = compile(gl::VERTEX_SHADER, vertex);
-    if (vertexShader == 0) return false;
-    const gl::GLuint fragmentShader = compile(gl::FRAGMENT_SHADER, fragment);
-    if (fragmentShader == 0) {
-        gl::DeleteShader(vertexShader);
-        return false;
-    }
+}
 
-    pass.program = gl::CreateProgram();
-    gl::AttachShader(pass.program, vertexShader);
-    gl::AttachShader(pass.program, fragmentShader);
-    gl::LinkProgram(pass.program);
-    gl::DeleteShader(vertexShader);
-    gl::DeleteShader(fragmentShader);
-
-    gl::GLint linked = 0;
-    gl::GetProgramiv(pass.program, gl::LINK_STATUS, &linked);
-    if (linked == 0) {
-        gl::GLint length = 0;
-        gl::GetProgramiv(pass.program, gl::INFO_LOG_LENGTH, &length);
-        std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
-        gl::GetProgramInfoLog(pass.program, length, nullptr, log.data());
-        error = program.name + ": link: " + log;
-        gl::DeleteProgram(pass.program);
-        pass.program = 0;
-        return false;
-    }
-
+void IrisPipeline::lookUpUniforms(Pass& pass) const {
     // Every uniform location the pass can want, looked up once: a lookup per draw (the sampler
     // names alone used to be thirty driver calls a pass, a thousand a frame) is what this removes.
     static const char* const kSamplerNames[] = {
@@ -535,6 +481,76 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     pass.lodFloorLocation = locationOf("falconLodFloor");
     pass.lodWaterIdLocation = locationOf("falconLodWaterId");
     pass.lodHoleLocation = locationOf("falconLodHole");
+}
+
+bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite, bool lod) {
+    pass.name = program.name;
+    pass.targets = program.drawBuffers.empty() ? std::vector<int>{0} : program.drawBuffers;
+    pass.geometry = !fullscreen;
+    pass.blend = program.blend;
+    pass.blendFactors = program.blendFactors;
+    pass.alphaTest = program.alphaTest;
+    pass.alphaTestOff = program.alphaTestOff;
+    pass.srgb = program.srgb;
+
+    const std::string fragment = irisProgramSource(program, false, false, lod);
+    // (a screen pass runs the pack's own vertex shader, which is where packs work out their exposure and light colours)
+    const std::string vertex = fullscreen && program.vertexSource.empty() ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite, lod);
+    if (vertex.find("void main") == std::string::npos) {
+        error = program.name + ": the pack has no vertex shader for it";
+        return false;
+    }
+
+    const auto compile = [&](gl::GLenum type, const std::string& source) -> gl::GLuint {
+        const gl::GLuint shader = gl::CreateShader(type);
+        const char* text = source.c_str();
+        gl::ShaderSource(shader, 1, &text, nullptr);
+        gl::CompileShader(shader);
+        gl::GLint ok = 0;
+        gl::GetShaderiv(shader, gl::COMPILE_STATUS, &ok);
+        if (ok == 0) {
+            gl::GLint length = 0;
+            gl::GetShaderiv(shader, gl::INFO_LOG_LENGTH, &length);
+            std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
+            gl::GetShaderInfoLog(shader, length, nullptr, log.data());
+            error = program.name + (type == gl::VERTEX_SHADER ? ": vertex: " : ": fragment: ") + log;
+            gl::DeleteShader(shader);
+            return 0;
+        }
+        return shader;
+    };
+
+    scanSource(pass, vertex);
+    scanSource(pass, fragment);
+    const gl::GLuint vertexShader = compile(gl::VERTEX_SHADER, vertex);
+    if (vertexShader == 0) return false;
+    const gl::GLuint fragmentShader = compile(gl::FRAGMENT_SHADER, fragment);
+    if (fragmentShader == 0) {
+        gl::DeleteShader(vertexShader);
+        return false;
+    }
+
+    pass.program = gl::CreateProgram();
+    gl::AttachShader(pass.program, vertexShader);
+    gl::AttachShader(pass.program, fragmentShader);
+    gl::LinkProgram(pass.program);
+    gl::DeleteShader(vertexShader);
+    gl::DeleteShader(fragmentShader);
+
+    gl::GLint linked = 0;
+    gl::GetProgramiv(pass.program, gl::LINK_STATUS, &linked);
+    if (linked == 0) {
+        gl::GLint length = 0;
+        gl::GetProgramiv(pass.program, gl::INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
+        gl::GetProgramInfoLog(pass.program, length, nullptr, log.data());
+        error = program.name + ": link: " + log;
+        gl::DeleteProgram(pass.program);
+        pass.program = 0;
+        return false;
+    }
+
+    lookUpUniforms(pass);
     return true;
 }
 
@@ -1225,8 +1241,11 @@ void IrisPipeline::setCustomTextures(const std::vector<IrisTexture>& textures) {
     }
     customTextures_.clear();
     volumes_.clear();
+    images_.clear();
+    imageBytes_ = 0;
     constexpr gl::GLint kRepeat = 0x2901, kClampEdge = 0x812F, kWrapR = 0x8072;
     for (const IrisTexture& t : textures) {
+        if (addImage(t)) continue;  // (an image.* this card can write; else it falls through to its blank texel)
         if (!t.resource.empty() && t.image.rgba.empty()) {
             const int game = t.resource.find("dynamic/light") != std::string::npos ? 1 : t.resource.find("atlas/blocks") != std::string::npos ? 2 : 0;
             if (game != 0) customTextures_.push_back(CustomTexture{t.stage, t.sampler, 0, game});
@@ -1675,7 +1694,11 @@ void IrisPipeline::beginScene(int width, int height) {
     // setup and begin run before the sky and the shadow pass (Iris runs setup before the shadow pass
     // and begin after it; this renderer draws the sky first, so both run here, before the frame's
     // own colortex0 is drawn over: a begin that fills colortex0 must not wipe the sky).
+    ensureComputeResources(width, height);
+    clearImages();
+    runComputes("setup", 0);
     runSetupPasses();
+    runComputes("begin", 99);
     runBeginPasses();
     written_ = 0;
     applyPreFlips("prepare_pre");
@@ -1687,6 +1710,7 @@ void IrisPipeline::beginScene(int width, int height) {
         gl::DepthMask(gl::FALSE_);
         runFullscreenPass(pass, frame_, false);
     }
+    runComputes("prepare", 99);
 
     // they drew into the ping-pong framebuffer: the frame goes on into the scene's own.
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
@@ -1698,6 +1722,12 @@ void IrisPipeline::beginScene(int width, int height) {
 
 void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen) {
     if (pass.program == 0) return;
+    if (const auto at = pass.name.find_first_of("0123456789"); at != std::string::npos) {
+        runComputes(pass.name.substr(0, at).c_str(), std::atoi(pass.name.c_str() + at));
+    } else {
+        runComputes(pass.name.c_str(), 0);
+    }
+    if (!images_.empty() || !computes_.empty()) gl::MemoryBarrier(0xFFFFFFFFu);
     if (compositeFbo_ == 0) gl::GenFramebuffers(1, &compositeFbo_);
     if (toScreen) {
         gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
@@ -1756,6 +1786,7 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
     mipmaps(true);
     mipmaps(false);
     bindTextures(pass);  // (after the mipmaps: making them binds each buffer to whichever unit is current)
+    bindImages(pass);
     beginTiming(pass.timing);
     drawFullscreen();
     endTiming(pass.timing);
@@ -1890,6 +1921,7 @@ void IrisPipeline::runDeferred() {
         }
     }
 
+    runComputes("deferred", 99);
     printSceneStats("after_deferred");
     gl::UseProgram(0);
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
@@ -2028,6 +2060,7 @@ void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
         presented = presented || toScreen;
     }
 
+    runComputes("composite", 99);  // (any left without a pass of their own)
     if (!presented) presentColortex0(width, height);
 
     gl::UseProgram(0);
@@ -2470,6 +2503,8 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
     if (pass.program == 0) return false;
     if (shadow) {
         if (shadowFbo_ == 0) return false;
+        // (a pack that voxelizes the world in its shadow program only takes what says it is terrain)
+        pass.stage = &pass == &shadowWater_ ? 15 : 6;  // (MC_RENDER_STAGE_TERRAIN_TRANSLUCENT / TERRAIN_SOLID)
         gl::BindFramebuffer(gl::FRAMEBUFFER, shadowFbo_);
     } else {
         ensureFbo(pass);
@@ -2549,6 +2584,7 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
         }
         bindNamedTextures(pass, unit);
     }
+    bindImages(pass);
     gl::ActiveTexture(kTEXTURE0);
     return true;
 }
@@ -2652,6 +2688,10 @@ void IrisPipeline::copyShadowOpaqueDepth() {
 }
 
 void IrisPipeline::endShadow() {
+    struct Compute {  // (shadowcomp: the pack's work on the map just drawn, once the pass below is over)
+        IrisPipeline& pipeline;
+        ~Compute() { pipeline.runComputes("shadowcomp", 99); gl::UseProgram(0); }
+    } const afterwards{*this};
     endTiming(shadowTiming_);
     inShadow_ = false;
     current_ = nullptr;

@@ -381,6 +381,7 @@ add_library(falcon_base
     src/gfx/panorama_renderer.cpp
     src/gfx/shader_pipeline.cpp
     src/gfx/glsl_preprocessor.cpp
+    src/gfx/iris_compute.cpp
     src/gfx/iris_pipeline.cpp
     src/shaderpacks/shader_options.cpp
     src/shaderpacks/shader_packs.cpp

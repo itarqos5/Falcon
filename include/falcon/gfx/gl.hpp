@@ -266,6 +266,12 @@ FALCON_GL_FUNCTIONS(FALCON_GL_DECLARE)
 FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_DECLARE_OPTIONAL)
 #undef FALCON_GL_DECLARE_OPTIONAL
 
+// Image writing, for shader packs' compute programs. Only the real OpenGL loader fills these in (they are not part of what the other renderers emulate).
+using PFN_BindImageTexture = void(APIENTRY*)(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum);
+using PFN_ClearTexImage = void(APIENTRY*)(GLuint, GLint, GLenum, GLenum, const void*);
+extern PFN_BindImageTexture BindImageTexture;
+extern PFN_ClearTexImage ClearTexImage;
+
 // The version of the current context (set by load()).
 extern int contextMajor;
 extern int contextMinor;

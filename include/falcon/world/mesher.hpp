@@ -23,7 +23,6 @@ struct MeshVertex {
     std::uint8_t r, g, b, shade;
     std::uint8_t sky, block, face, unused1;  // face: 1 + the Face the quad lies square to (0: not known)
                                              // unused1, read by shader packs: 1 a block model's quad, 2..5 a cube face's corner 0..3
-                                             // unused1, read by shader packs: 1 a block model's quad, 2..5 a cube face's corner 0..3
 };
 static_assert(sizeof(MeshVertex) == 20);
 inline constexpr int kMeshScale = 1024;

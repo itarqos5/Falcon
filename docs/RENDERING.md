@@ -385,7 +385,7 @@ Particles are still drawn by the game's sprite shader into colortex0 after `endG
   shader: their quads land in colortex0 but never in the pack's extra buffers), `gbuffers_armor_glint` and `gbuffers_spidereyes` (this renderer has no glint pass and draws
   a spider's eyes as part of its one model), `gbuffers_beaconbeam` (the beam goes through the sprite renderer too: `beacon=off` is honoured, the program is not run),
   `gbuffers_entities_glowing` (one entities pass draws them), `shadow_entities`/`shadow_block`/`shadow_lightning` (the shadow map still holds the terrain only, so
-  colored shadows from entities and the hand are absent), `deferred_pre`, `shadowcomp`/`shadowcompN` (compute: OpenGL 4.3). Item frames, paintings, flames, fishing hooks and
+  colored shadows from entities and the hand are absent), `deferred_pre`. Item frames, paintings, flames, fishing hooks and
   experience orbs are drawn into colortex0 with the game's entity shader (visible to a deferred pass, not to its own program). A remote player's and a test mob's
   `gbuffers_entities` light map is full sky light: their pose is built where the block's light levels are not read (local mobs and the player's own body carry them).
 * `size.buffer.colortex0` and `size.buffer.depthtex*` are not applied: the scene's depth texture is the window's and a framebuffer needs attachments of one size. `size.buffer`
@@ -396,6 +396,16 @@ Particles are still drawn by the game's sprite shader into colortex0 after `endG
 * The skybox is a box, not a dome; `gbuffers_skybasic` gets no stars of its own (the game's stars are not drawn when the pack draws the sky).
 * A pack's `//sRGB` on colortex0 is read and reported but not applied: the sky, the clouds and the LODs are drawn into colortex0 by the game's own shaders, which write
   display-ready colour. `final` writes to the window, which is not an sRGB framebuffer, so a pack that tonemaps to gamma space (what Iris packs expect) is right.
+
+### Compute programs (`src/gfx/iris_compute.cpp`, OpenGL 4.3)
+
+A pack's `.csh` files (`setup`, `begin`, `shadowcomp*`, `prepare*`, `deferred*`, `composite*`, `final`, each also as `_a` to `_z`) are dispatched just before the screen pass of
+the same number, `setup` once, `shadowcomp` right after the shadow pass, with a full memory barrier round each. Their size is `const ivec3 workGroups`, or the screen times
+`workGroupsRender`. Programs get `colorimg0-15`, `shadowcolorimg0-1`, the `image.*` textures of `shaders.properties` (2D or 3D, cleared each frame when asked; at most 384 MB
+in all) and the `bufferObject.N` storage buffers. A `program.<name>.enabled` condition is asked of the program's own `#define`s (compute programs only; for the other programs
+only a plain true or false is followed). Without OpenGL 4.3 the programs are not run and the images are one blank texel. The same holds for a pack with a `shadow.gsh` (rethinking-voxels): it
+fills its voxel volume in a geometry shader, which is not run. Of the three packs tried with coloured lighting switched on, BSL lights in colour; Photon and Bliss run
+their programs but show no coloured light yet.
 
 ### Fallbacks (a pack never leaves the window black or half-defined)
 
@@ -420,7 +430,7 @@ its outputs, blend flags and alpha test without opening a window.
 Fourteen popular packs were compiled and captured (2026-12-26). All fourteen compile and link. BSL, Complementary Reimagined and Unbound,
 rethinking voxels, Sildur's Vibrant and superDuperVanilla draw as expected, and photon draws its terrain but a black band over the distance.
 Bliss, Kappa, MakeUp Ultra Fast, Mellow, Nostalgia, Solas and Sundial Lite still draw wrongly (too dark, too red or washed out). Known gaps
-that some of them lean on: compute shaders (`.csh`), 3D and raw custom textures, `flip.` directives. Packs need the OpenGL renderer: the
+that some of them lean on are not all diagnosed. Packs need the OpenGL renderer: the
 Vulkan one cannot compile a pack's GLSL at run time.
 
 `tools/iris_check.cpp` (target `falcon_iris_check`) compiles every program of the packs it is given in a hidden window.

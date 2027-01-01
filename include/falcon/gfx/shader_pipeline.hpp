@@ -32,6 +32,7 @@ public:
     // the pack's own colortex, depth and shadow buffers. False, with `error`, when no program of
     // the pack could be built. A program that fails is left out and named in `error`.
     bool setIrisPrograms(const std::vector<IrisProgram>& programs, const std::string& name, std::string& error);
+    void setIrisComputes(const std::vector<IrisCompute>& computes) { iris_.setComputes(computes); }
     void setIrisTextures(const std::vector<IrisTexture>& textures) { iris_.setCustomTextures(textures); }
     // The pack's shaders.properties as readIrisProperties reads it: its geometry switches (sun,
     // clouds, ...), the const values its programs read, and the sizes it asks its buffers to be.

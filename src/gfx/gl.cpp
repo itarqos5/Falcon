@@ -14,6 +14,8 @@ namespace falcon::gl {
 FALCON_GL_FUNCTIONS(FALCON_GL_DEFINE)
 FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_DEFINE)
 #undef FALCON_GL_DEFINE
+PFN_BindImageTexture BindImageTexture = nullptr;
+PFN_ClearTexImage ClearTexImage = nullptr;
 
 int contextMajor = 0;
 int contextMinor = 0;
@@ -67,6 +69,8 @@ void load() {
 #define FALCON_GL_LOAD_OPTIONAL(ret, name, args) name = reinterpret_cast<PFN_##name>(glfwGetProcAddress("gl" #name));
     FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_LOAD_OPTIONAL)
 #undef FALCON_GL_LOAD_OPTIONAL
+    BindImageTexture = reinterpret_cast<PFN_BindImageTexture>(glfwGetProcAddress("glBindImageTexture"));
+    ClearTexImage = reinterpret_cast<PFN_ClearTexImage>(glfwGetProcAddress("glClearTexImage"));
     if (gGles) {  // (not part of ES: see useEsNames)
         MultiDrawElementsIndirect = nullptr;
         MultiDrawElementsBaseVertex = nullptr;

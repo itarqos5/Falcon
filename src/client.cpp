@@ -800,6 +800,7 @@ int Client::run() {
                     }
                 }
                 shaderPipeline.setIrisTextures(textures);
+                shaderPipeline.setIrisComputes(readIrisComputes(shaderPacks, *pack));  // (after the properties and images they use)
                 shaderPipeline.setIrisComputedValues(readIrisComputedValues(shaderPacks, *pack));
                 installIrisBlockIds(readIrisBlockIds(shaderPacks, *pack));
                 if (!error.empty()) falcon::log::line("shaders: '%s': %s\n", pack->name.c_str(), error.c_str());

@@ -56,6 +56,11 @@ struct IrisProgram {
     std::vector<std::string> errors;  // what the preprocessor reported, as "file:line: ..."
 };
 
+// A compute program (<name>.csh, or <name>_a.csh and on): run just before the pass `base`. `source` is whole GLSL 4.30.
+struct IrisCompute {
+    std::string name, base, source;
+};
+
 struct IrisTexture {
     std::string stage;    // "", "gbuffers", "deferred", "composite", "shadow", ...
     std::string sampler;  // "noise", "gaux4", "colortex3", ...
@@ -66,6 +71,11 @@ struct IrisTexture {
     std::vector<unsigned char> raw;
     std::string internalFormat, pixelFormat, pixelType;
     int width = 0, height = 0, depth = 0;  // depth 0: a flat picture
+    // An "image." line as it is written (the fields above are then one blank texel, for renderers that cannot write images).
+    std::string imageName, imageFormat;
+    int imageWidth = 0, imageHeight = 0, imageDepth = 0;
+    bool imageClear = false, imageRelative = false;
+    float imageScaleX = 1.0f, imageScaleY = 1.0f;
 };
 
 // The lines of shaders.properties this renderer acts on: which programs run, which outputs blend,
@@ -75,6 +85,13 @@ struct IrisTexture {
 //
 // A number in size.buffer.<name> is the buffer's size as a fraction of the window's; "WxH" is an
 // absolute size.
+// bufferObject.<index>=<bytes> [<relative> <scaleX> <scaleY>]
+struct IrisStorageBuffer {
+    std::size_t size = 0;
+    bool relative = false;
+    float scaleX = 1.0f, scaleY = 1.0f;
+};
+
 struct IrisBufferSize {
     bool absolute = false;
     int width = 0;
@@ -101,6 +118,8 @@ struct IrisProperties {
     std::map<std::string, bool> switches;              // sun/moon/clouds/rain/beacon/stars=on|off
     std::map<std::string, Constant> constants;         // const.<type>.<name>=<value>
     std::map<std::string, IrisBufferSize> sizes;       // size.buffer.<name>=<scale>|WxH
+    std::map<int, IrisStorageBuffer> buffers;          // bufferObject.<index>
+    std::map<std::string, std::string> conditions;     // program.<name>.enabled=<options with && || !>
 };
 
 [[nodiscard]] IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack);
@@ -114,6 +133,8 @@ struct IrisProperties {
 // Custom textures declared in shaders/shaders.properties (texture.<sampler> or texture.<stage>.<sampler>).
 // A properties file of the pack's shaders folder with its #if/#ifdef sections resolved against the pack's options.
 [[nodiscard]] std::optional<std::string> preprocessedProperties(const ShaderPacks& packs, const ShaderPackInfo& pack, const char* file);
+// The .csh programs of the pack's Overworld.
+[[nodiscard]] std::vector<IrisCompute> readIrisComputes(const ShaderPacks& packs, const ShaderPackInfo& pack);
 [[nodiscard]] std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const ShaderPackInfo& pack);
 
 // The source to hand to the compiler for one stage of a program: Iris's declarations of the

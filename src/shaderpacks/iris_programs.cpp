@@ -3,10 +3,12 @@
 
 #include "falcon/gfx/glsl_preprocessor.hpp"
 
+#include "falcon/util/log.hpp"
+
 #include <algorithm>
+#include <cstring>
 #include <cctype>
 #include <cstdlib>
-#include <cstring>
 #include <map>
 #include <set>
 #include <sstream>
@@ -19,6 +21,7 @@ struct ProgramSpec {
     bool shadow = false;
     bool fullscreen = false;
     bool compute = false;
+    bool csh = false;  // read from a .csh file
 };
 
 std::vector<ProgramSpec> allPrograms() {
@@ -120,9 +123,13 @@ std::map<std::string, std::string> environment(const ProgramSpec& spec, bool ver
     const std::string base = upperCase(withoutNumber(spec.name));
     if (base != name) macros[base] = "1";
     if (spec.shadow) macros["SHADOW"] = "1";
-    macros[vertex ? "VERTEX_SHADER" : "FRAGMENT_SHADER"] = "1";
-    // (the older spelling of the two: packs like BSL split their program files with #ifdef VSH / FSH)
-    macros[vertex ? "VSH" : "FSH"] = "1";
+    if (spec.csh) {  // (no stage macro, as Iris: a pack's .csh defines CSH or CSH_A itself, and guards gl_FragCoord with FSH)
+        macros["MC_GL_VERSION"] = macros["MC_GLSL_VERSION"] = "430";
+    } else {
+        macros[vertex ? "VERTEX_SHADER" : "FRAGMENT_SHADER"] = "1";
+        // (the older spelling of the two: packs like BSL split their program files with #ifdef VSH / FSH)
+        macros[vertex ? "VSH" : "FSH"] = "1";
+    }
     return macros;
 }
 
@@ -952,6 +959,7 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
             std::string program = key.substr(8, key.size() - 16);
             if (program.rfind("world0/", 0) == 0) program.erase(0, 7);
             if (readOnOff(value, on)) props.enabled[program] = on;
+            else props.conditions[program] = std::string(value);
             continue;
         }
         if (key.rfind("blend.", 0) == 0) {
@@ -1058,6 +1066,18 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
                 size.scale = std::clamp(x, 0.05f, 8.0f);
             }
             props.sizes[name] = size;
+            continue;
+        }
+        if (key.rfind("bufferObject.", 0) == 0) {
+            std::istringstream in{std::string(value)};
+            IrisStorageBuffer buffer;
+            long long bytes = 0;
+            std::string relative;
+            if (in >> bytes && bytes > 0) {
+                buffer.size = static_cast<std::size_t>(bytes);
+                if (in >> relative >> buffer.scaleX >> buffer.scaleY) buffer.relative = relative == "true";
+                props.buffers[std::atoi(std::string(key.substr(13)).c_str())] = buffer;
+            }
             continue;
         }
         // A geometry switch (sun=false, clouds=off, ...): a bare key. A condition ("clouds=sunAngle > 0")
@@ -1225,6 +1245,25 @@ std::string stripAttributeDeclaration(std::string source, const std::string& nam
     return source;
 }
 
+// A compute program's whole source: the environment of the other programs in GLSL 4.30, the pack's extensions kept above it.
+std::string computeSource(const std::string& packSource) {
+    std::string extensions, body;
+    std::istringstream in(packSource);
+    for (std::string line; std::getline(in, line);) {
+        const std::size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, 8, "#version") == 0) continue;
+        if (first != std::string::npos && line.compare(first, 10, "#extension") == 0) extensions += line + "\n";
+        else body += line + "\n";
+    }
+    std::string source = kIntroduce;
+    source.replace(0, source.find('\n') + 1, "#version 430 core\n" + extensions);
+    const std::map<std::string, std::string> declared = declaredNames(body);
+    for (const Declaration& declaration : kUniforms) {
+        if (!declared.contains(declaration.name)) source += std::string(declaration.text) + "\n";
+    }
+    return source + body;
+}
+
 std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite, bool lod) {
     std::string body = vertex ? program.vertexSource : program.fragmentSource;
     std::map<std::string, std::string> attributeTypes;
@@ -1314,6 +1353,78 @@ std::string irisFullscreenVertexSource(const std::string& fragmentSource) {
     return source;
 }
 
+// "A && !B" -> "defined(A) && !defined(B)" (true and false stay).
+std::string definedOf(const std::string& condition) {
+    std::string out;
+    for (std::size_t i = 0; i < condition.size();) {
+        const auto word = [&](std::size_t at) { return std::isalnum(static_cast<unsigned char>(condition[at])) != 0 || condition[at] == '_'; };
+        if (!word(i)) {
+            out += condition[i++];
+            continue;
+        }
+        std::size_t end = i;
+        while (end < condition.size() && word(end)) ++end;
+        const std::string name = condition.substr(i, end - i);
+        if (name == "true" || name == "false") out += name == "true" ? "1" : "0";
+        else if (std::isdigit(static_cast<unsigned char>(name[0])) != 0) out += name;
+        else out += "defined(" + name + ")";
+        i = end;
+    }
+    return out;
+}
+
+// A pack that fills its voxel volume in a geometry shader (rethinking-voxels' shadow.gsh): those are not run, and its compute
+// programs would light the world from an empty volume, which is black.
+bool voxelizesInGeometry(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+    return packs.readShaderFile(pack, "shaders/world0/shadow.gsh").has_value() || packs.readShaderFile(pack, "shaders/shadow.gsh").has_value();
+}
+
+std::vector<IrisCompute> readIrisComputes(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+    const auto readFile = [&packs, &pack](const std::string& path) { return packs.readShaderFile(pack, "shaders/" + path); };
+    if (voxelizesInGeometry(packs, pack)) return {};
+    const IrisProperties properties = readIrisProperties(packs, pack);
+    std::string folder;
+    for (const ProgramSpec& spec : allPrograms()) {
+        if (readFile("world0/" + spec.name + ".fsh") || readFile("world0/" + spec.name + ".vsh")) {
+            folder = "world0/";
+            break;
+        }
+    }
+    std::vector<std::string> bases = {"setup", "begin", "shadowcomp", "prepare", "deferred", "composite", "final"};
+    for (const char* stage : {"shadowcomp", "prepare", "deferred", "composite"}) {
+        for (int i = 1; i <= 99; ++i) bases.push_back(stage + std::to_string(i));
+    }
+    std::vector<IrisCompute> out;
+    for (const std::string& base : bases) {
+        for (int letter = -1; letter < 26; ++letter) {
+            const std::string name = letter < 0 ? base : base + "_" + static_cast<char>('a' + letter);
+            const std::string file = folder + name + ".csh";
+            if (!readFile(file)) {
+                if (letter < 0) continue;  // (a pass may have only the lettered ones)
+                break;
+            }
+            if (const auto it = properties.enabled.find(name); it != properties.enabled.end() && !it->second) continue;
+            // A condition is asked of the program's own source: every option named in it is on when the source ends up defining it.
+            std::string probe = file;
+            if (const auto it = properties.conditions.find(name); it != properties.conditions.end()) probe = "falcon_probe.glsl";
+            const auto withCondition = [&](const std::string& path) -> std::optional<std::string> {
+                if (path != "falcon_probe.glsl") return readFile(path);
+                return "#include \"/" + file + "\"\n#if " + definedOf(properties.conditions.at(name)) + "\nFALCON_PROGRAM_ON\n#endif\n";
+            };
+            GlslPreprocessor preprocessor(withCondition, environment(ProgramSpec{base, false, true, true, true}, false));
+            auto result = preprocessor.run(probe);
+            if (probe != file) {
+                const std::size_t on = result.source.rfind("FALCON_PROGRAM_ON");
+                if (on == std::string::npos) continue;
+                result.source.erase(on, std::strlen("FALCON_PROGRAM_ON"));
+            }
+            if (hasMain(result.source)) out.push_back(IrisCompute{name, base, computeSource(result.source)});
+            else if (!result.errors.empty()) log::line("shaders: '%s': %s: %s\n", pack.name.c_str(), file.c_str(), result.errors.front().c_str());
+        }
+    }
+    return out;
+}
+
 std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const ShaderPackInfo& pack) {
     std::vector<IrisTexture> out;
     const auto props = readPropertiesText(packs, pack);
@@ -1357,6 +1468,18 @@ std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const Shader
             t.width = t.height = 1;
             t.depth = words.size() >= 9 ? 1 : 0;
             t.raw.assign(4, 0);
+            if (!voxelizesInGeometry(packs, pack)) t.imageName = std::string(trim(line.substr(6, eq - 6)));
+            t.imageFormat = words[2];
+            t.imageClear = words[4] == "true";
+            t.imageRelative = words[5] == "true";
+            if (t.imageRelative) {
+                t.imageScaleX = static_cast<float>(std::atof(words[6].c_str()));
+                t.imageScaleY = static_cast<float>(std::atof(words[7].c_str()));
+            } else {
+                t.imageWidth = number(6);
+                t.imageHeight = number(7);
+                t.imageDepth = words.size() >= 9 ? number(8) : 0;
+            }
             out.push_back(std::move(t));
             continue;
         }

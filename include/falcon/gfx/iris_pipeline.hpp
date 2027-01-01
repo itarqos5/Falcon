@@ -183,6 +183,9 @@ public:
     // after load(), before the first frame.
     void setProperties(const IrisProperties& properties);
     void setCustomTextures(const std::vector<IrisTexture>& textures);
+    // The pack's .csh programs (after load); needs computeAvailable().
+    void setComputes(const std::vector<IrisCompute>& computes);
+    [[nodiscard]] static bool computeAvailable();
     void clear();
 
     [[nodiscard]] bool active() const {
@@ -312,7 +315,7 @@ private:
         unsigned mipmaps = 0;       // colortexNMipmapEnabled: the buffers this pass reads smaller levels of
         unsigned mipmapsOff = 0;    // colortexNMipmapEnabled = false: buffers back to single-level filtering
         std::set<std::string> compared;  // the shadow maps it declares as sampler2DShadow
-        std::set<std::string> volumes;   // the samplers it declares as sampler3D
+        std::set<std::string> volumes;   // the samplers it declares as sampler3D or usampler3D
         // (Frequently written uniforms, kept by location so the per-section draw loop does not hash)
         gl::GLint chunkOffsetLocation = -1;
         gl::GLint lodCellLocation = -1;
@@ -323,6 +326,40 @@ private:
         unsigned attachedGeneration = 0;  // when fbo's attachments last matched the colortex textures
         Timing timing;              // (FALCON_IRIS_PROFILE)
     };
+
+    struct ComputePass {
+        Pass pass;
+        std::string stage;  // "deferred" of "deferred4_a"
+        int number = 0;     // and its 4
+        int groups[3] = {0, 0, 0};              // const ivec3 workGroups; 0 when it is sized by the screen
+        std::array<float, 2> render{1.0f, 1.0f};  // const vec2 workGroupsRender
+        gl::GLint localSize[3] = {1, 1, 1};
+        int ranFrame = -1;
+    };
+    struct Image3d {  // an image.* of shaders.properties (flat when depth is 0)
+        std::string name;
+        gl::GLuint texture = 0;
+        gl::GLenum internal = 0;
+        int width = 0, height = 0, depth = 0, madeWidth = 0, madeHeight = 0;
+        bool relative = false, clear = false;
+        float scaleX = 1.0f, scaleY = 1.0f;
+    };
+    struct StorageBuffer {
+        gl::GLuint name = 0;
+        std::size_t size = 0;
+    };
+    std::vector<ComputePass> computes_;
+    std::vector<Image3d> images_;
+    std::array<StorageBuffer, 16> buffers_{};
+    std::size_t imageBytes_ = 0;
+    static void scanSource(Pass& pass, const std::string& source);
+    void lookUpUniforms(Pass& pass) const;
+    void releaseComputes();
+    void runComputes(const char* stage, int upTo);
+    void bindImages(Pass& pass);
+    void ensureComputeResources(int width, int height);
+    bool addImage(const IrisTexture& texture);
+    void clearImages();
 
     struct Target {
         gl::GLuint texture = 0;
