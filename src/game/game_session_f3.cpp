@@ -145,7 +145,22 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
         } else if (id == "entity_render_stats") {
             if (mobSim_) out.lines.push_back(format("E: %zu, SD: %d", mobSim_->mobs().size(), renderDistance()));
         } else if (id == "falcon_stats") {
-            out.lines.push_back(format("cpu %.1f ms  gpu %.1f ms  chunks %d", cpuMillis_, renderer_.gpuMillis(), s.chunksLoaded));
+            // The last 240 frames (the chart's samples): how long they took, and the slowest of them.
+            std::vector<float> frames;
+            for (const float ms : frameSamples_) {
+                if (ms > 0.0f) frames.push_back(ms);
+            }
+            if (!frames.empty()) {
+                std::sort(frames.begin(), frames.end());
+                double sum = 0.0;
+                for (const float ms : frames) sum += static_cast<double>(ms);
+                const double average = sum / static_cast<double>(frames.size()), slowest = static_cast<double>(frames[frames.size() - 1 - frames.size() / 100]);
+                out.lines.push_back(format("Frame: %.2f ms (min %.2f, max %.2f)", average, static_cast<double>(frames.front()), static_cast<double>(frames.back())));
+                out.lines.push_back(format("1%% low: %.0f fps (%.2f ms)", 1000.0 / slowest, slowest));
+            }
+            out.lines.push_back(format("CPU %.2f ms  GPU %.2f ms  tick %.2f ms", cpuMillis_, renderer_.gpuMillis(), static_cast<double>(serverTickMs_)));
+            out.lines.push_back(format("Chunks: %d loaded, %d in flight", s.chunksLoaded, s.jobsInFlight));
+            out.lines.push_back(format("Draw calls: %d (%d commands)", s.drawCalls, s.drawCommands));
             out.lines.push_back(format("Quads: %zu / %zu", s.quadsDrawn, s.quadsTotal));
             out.lines.push_back(format("Jobs waiting: %d  uploads: %d", s.jobsWaiting, s.uploadsThisFrame));
             out.lines.push_back(format("Water: %zu waiting (tick %lld)", fluids_.pending(), fluids_.gameTime()));
@@ -188,6 +203,8 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
             const double used = static_cast<double>(processWorkingSetBytes()), total = static_cast<double>(systemMemory_.total);
             out.group("memory", format("Mem: %2d%% %03d/%03dMiB", total > 0.0 ? static_cast<int>(100.0 * used / total) : 0, static_cast<int>(used / 1048576.0),
                                        static_cast<int>(total / 1048576.0)));
+            const SystemMemory now = systemMemory();
+            out.group("memory", format("System: %d MiB used, %d MiB free", static_cast<int>((now.total - now.available) / 1048576u), static_cast<int>(now.available / 1048576u)));
         } else if (id == "particle_render_stats") {
             out.lines.push_back(format("P: %zu", particles_.count()));
         } else if (id == "player_position") {

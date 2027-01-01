@@ -30,7 +30,12 @@ void DebugEntries::applyProfile(bool performance) {
         statuses_["fps"] = DebugStatus::Always;
         on("gpu_utilization");
     } else {
-        for (const char* id : {"game_version", "system_specs", "player_position", "player_section_position"}) on(id);
+        // Falcon shows more than the game's default does: frame times, memory, what is drawn and what is looked at.
+        for (const char* id : {"game_version", "system_specs", "player_position", "player_section_position", "player_speed", "falcon_stats", "gpu_utilization",
+                               "chunk_render_stats", "entity_render_stats", "particle_render_stats", "biome", "light_levels", "day_count", "looking_at_block_state",
+                               "looking_at_fluid_state", "looking_at_entity"}) {
+            on(id);
+        }
     }
 }
 
@@ -40,13 +45,13 @@ void DebugEntries::load(const std::filesystem::path& file) {
     if (!in) return;
     const nlohmann::json root = nlohmann::json::parse(in, nullptr, false);
     if (root.is_discarded() || !root.is_object()) return;
-    statuses_.clear();
     for (const std::string& id : ids()) {
         const auto found = root.find(id);
         if (found == root.end() || !found->is_string()) continue;
         const std::string value = found->get<std::string>();
         if (value == "alwaysOn") statuses_[id] = DebugStatus::Always;
         if (value == "inOverlay") statuses_[id] = DebugStatus::InOverlay;
+        if (value == "never") statuses_[id] = DebugStatus::Never;
     }
 }
 
