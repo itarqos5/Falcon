@@ -86,6 +86,8 @@ struct LodColumn {
     std::uint16_t topBlock = 0;
     std::uint16_t topLayer = 0;
     std::uint16_t sideLayer = 0;
+    // The grass colour of the column's biome, whatever stands on it (r, g, b are the colour of the top: leaves', water's, or white where nothing is tinted).
+    std::uint8_t grassR = 0x7c, grassG = 0xbd, grassB = 0x6b;
     // The material profile of the column (LodBand), from its surface down. Empty (bandCount 0) for a predicted
     // column, which then has no blocks to show and the mesher builds its wall from `ground`/`tree` as before.
     std::uint8_t bandCount = 0;

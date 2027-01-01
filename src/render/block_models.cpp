@@ -368,6 +368,28 @@ std::uint16_t BlockModels::layerForLocked(const std::string& name) const {
     Image strip;  // the whole picture, when it is a strip of animation frames
     if (name == "block/end_portal" || name == "block/end_gateway") {  // (no picture in the data: the game draws their starfield with a shader; this is the fallback)
         tile = endPortalTile(tile_);
+    } else if (name.rfind("grassside|", 0) == 0) {
+        // "grassside|rrggbb": a grass block's side as the chunks show it, in one picture: the dirt side with its overlay, tinted, on top. (For the far
+        // terrain, which draws one quad a face; the plain side picture has a fringe of one fixed green.)
+        unsigned tint = 0;
+        std::sscanf(name.c_str() + 10, "%x", &tint);
+        const auto side = resources_.readBytes(locationOf("block/grass_block_side", "textures/", ".png"));
+        const auto over = resources_.readBytes(locationOf("block/grass_block_side_overlay", "textures/", ".png"));
+        if (side && over) {
+            const auto base = decodePng(*side);
+            const auto fringe = decodePng(*over);
+            if (base && !base->empty() && fringe && !fringe->empty()) {
+                tile = resizeNearest(firstFrame(*base), tile_);
+                const Image top = resizeNearest(firstFrame(*fringe), tile_);
+                for (std::size_t i = 0; i + 3 < tile.rgba.size() && i + 3 < top.rgba.size(); i += 4) {
+                    const unsigned a = top.rgba[i + 3];
+                    for (int c = 0; c < 3; ++c) {
+                        const unsigned over_ = top.rgba[i + static_cast<std::size_t>(c)] * ((tint >> (16 - 8 * c)) & 255u) / 255u;
+                        tile.rgba[i + static_cast<std::size_t>(c)] = static_cast<std::uint8_t>((over_ * a + tile.rgba[i + static_cast<std::size_t>(c)] * (255u - a)) / 255u);
+                    }
+                }
+            }
+        }
     } else if (name.rfind("cutout|", 0) == 0) {  // "cutout|<picture>|u|v|w|h": part of a 64-pixel entity picture, as a block picture of its own
         const std::size_t bar = name.find('|', 7);
         int u = 0, v = 0, w = 0, h = 0;

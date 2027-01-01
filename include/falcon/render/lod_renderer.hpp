@@ -86,6 +86,7 @@ struct LodTextures {
     std::uint16_t netherrack = 0, soulSand = 0, basalt = 0, basaltSide = 0, blackstone = 0, crimsonNylium = 0, crimsonNyliumSide = 0, warpedNylium = 0, warpedNyliumSide = 0,
                   endStone = 0, bamboo = 0, chorus = 0, chorusFlower = 0;
     std::array<std::uint16_t, 8> leaves{};  // by LodTrees::kind (0 is not used)
+    const BlockModels* models = nullptr;  // makes the tinted grass sides; without it (the tests) the plain side picture
     bool operator==(const LodTextures&) const = default;
 };
 

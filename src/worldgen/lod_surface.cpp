@@ -497,6 +497,7 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
     out.ground = LodGround::Water;
     const BiomeId biome = biomes != nullptr ? biomes->at(*generator_, x, floor, z, biomeStride) : generator_->biomeAt(x, floor, z);
     const Look& look = looks_[biome < looks_.size() ? biome : 0];
+    out.grassR = look.r, out.grassG = look.g, out.grassB = look.b;
 
     if (dimension_ == 1) {  // the Nether: netherrack and its biomes, with the lava sea at y 32 in the hollows
         out.floor = static_cast<std::int16_t>(floor);
@@ -701,6 +702,7 @@ void LodSurface::packGround(LodColumn& out, int x, int z, int floor, BiomeId bio
     const Block top = generator_->surfaceBlock(x, floor - 1, z, biome, 0, 0);
     const std::string& name = registry.type(top).name;
     const Look& look = looks_[biome < looks_.size() ? biome : 0];
+    out.grassR = look.r, out.grassG = look.g, out.grassB = look.b;
     out.ground = groundOf(name);
     out.bareSnow = false;
     if (has(name, "grass_block") || has(name, "mycelium")) out.r = look.r, out.g = look.g, out.b = look.b;
@@ -726,6 +728,7 @@ bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worl
     const bool lava = (c.flags & static_cast<std::uint8_t>(LodRealFlag::Lava)) != 0;
 
     out = LodColumn{};
+    out.grassR = look.r, out.grassG = look.g, out.grassB = look.b;
     out.real = true;
     out.topBlock = c.topBlock;
     out.topLayer = c.topLayer;

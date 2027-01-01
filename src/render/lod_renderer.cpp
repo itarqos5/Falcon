@@ -2,6 +2,7 @@
 
 #include "falcon/util/log.hpp"
 
+#include <cstdio>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -381,6 +382,13 @@ int wallBands(const worldgen::LodColumn& c, int low, int high, const LodTextures
     // A real column shows the side picture of the block that is really there (a grass block's side, not its top).
     if (c.real && c.sideLayer != 0) strip = c.sideLayer;
     int y = ground;
+    // A grass side takes the column's grass colour on its fringe, as the chunks' does. (Rounded to 32 steps a channel: a blend of biomes does not make
+    // a picture of every shade.)
+    if (t.models != nullptr && strip == t.grassSide && c.ground == LodGround::Grass) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "minecraft:grassside|%02x%02x%02x", (c.grassR & 0xf8) | 4, (c.grassG & 0xf8) | 4, (c.grassB & 0xf8) | 4);
+        if (const std::uint16_t tinted = t.models->layerFor(name); tinted != 0) strip = tinted;
+    }
     add(y, y - 1, strip, kWhite);
     y -= 1;
     for (int i = 0; i < layerCount; ++i) {
@@ -501,6 +509,7 @@ void blendHybridGrid(worldgen::LodGrid& grid) {
 LodTextures resolveTextures(const BlockModels& models, int dimension) {
     const auto layer = [&](const char* name) { return models.layerFor(std::string("minecraft:block/") + name); };
     LodTextures t;
+    t.models = &models;
     t.grassTop = layer("grass_block_top");
     t.grassSide = layer("grass_block_side");
     t.dirt = layer("dirt");
@@ -947,7 +956,7 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
         const worldgen::LodColumn& a = grid.at(i, j);
         const worldgen::LodColumn& b = grid.at(ni, nj);
         return colourOf(i, j) == colourOf(ni, nj) && a.ground == b.ground && a.bareSnow == b.bareSnow && a.water == b.water && a.ice == b.ice && a.tree == b.tree &&
-               a.real == b.real && a.topLayer == b.topLayer && a.sideLayer == b.sideLayer && a.height - a.canopy == b.height - b.canopy && sameBands(a, b) &&
+               a.real == b.real && a.topLayer == b.topLayer && a.sideLayer == b.sideLayer && a.grassR == b.grassR && a.grassG == b.grassG && a.grassB == b.grassB && a.height - a.canopy == b.height - b.canopy && sameBands(a, b) &&
                a.sky == b.sky && a.block == b.block;
     };
     // How far a tile's edge wall hangs: the next tile is sampled at its own cells, and between spikes its ground can be far lower than the ring here says.
@@ -1319,6 +1328,8 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
                 under.r = 100, under.g = 160, under.b = 70;
             }
             if (under.ground != worldgen::LodGround::Grass && under.ground != worldgen::LodGround::Mycelium) under.r = under.g = under.b = 255;
+            // (a neighbour with nothing tinted on it, a flower or bare earth, is no colour for grass: the biome's own)
+            if (under.ground == worldgen::LodGround::Grass && under.r == 255 && under.g == 255 && under.b == 255) under.r = c.grassR, under.g = c.grassG, under.b = c.grassB, under.topLayer = 0;
             flat(ground, topLayer(under, textures), Colour{under.r, under.g, under.b}, 2);
         }
     }
