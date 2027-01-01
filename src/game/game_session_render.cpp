@@ -226,14 +226,14 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (p.kind == Projectile::Kind::Arrow) {
             MobPose pose;
             pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
-            const double horizontal = std::sqrt(p.vx * p.vx + p.vz * p.vz);
-            pose.bodyYaw = static_cast<float>(std::atan2(p.vx, p.vz) * 180.0 / 3.14159265358979);
-            pose.headPitch = static_cast<float>(std::atan2(p.vy, horizontal) * 180.0 / 3.14159265358979);
+            const std::array<double, 3> way = p.stuck > 0 ? p.flight : std::array<double, 3>{p.vx, p.vy, p.vz};  // (in a block, as it struck)
+            const double horizontal = std::sqrt(way[0] * way[0] + way[2] * way[2]);
+            pose.bodyYaw = static_cast<float>(std::atan2(way[0], way[2]) * 180.0 / 3.14159265358979);
+            pose.headPitch = static_cast<float>(std::atan2(way[1], horizontal) * 180.0 / 3.14159265358979);
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1])), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
-            if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
-            if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
+            mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::ShulkerBullet || p.kind == Projectile::Kind::WitherSkull) {
             MobPose pose;
             pose.bodyYaw = static_cast<float>(std::atan2(-p.vx, p.vz) * 180.0 / 3.14159265358979);

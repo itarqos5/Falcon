@@ -384,6 +384,7 @@ struct Projectile {
     int stuck = 0;  // arrow: ticks since it hit a block (0: in flight)
     std::vector<int> pierced;  // piercing: the bodies it has gone through, which it does not meet again
     std::array<int, 3> inBlock{};  // arrow: the block it is stuck in
+    std::array<double, 3> flight{};  // arrow: the way it was going when it stuck, which is how it stands there
     int warmup = 0;  // fangs: ticks before it rises out of the ground (it bites eight ticks after that, and is gone twelve ticks later)
     float damage = 2.0f;
     // Whose shot it is: a mob's number, 0 for a dispenser's, and projectiles::kPlayerOwner (-1) for the player's own, which is the one

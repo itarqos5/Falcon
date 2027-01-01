@@ -3721,21 +3721,19 @@ void Mobs::tickShots(const MobTick& in) {
             p.vx = static_cast<double>(random()) * 0.2 - 0.1;
             p.vz = static_cast<double>(random()) * 0.2 - 0.1;
         }
-        // Two half steps, so a fast arrow does not jump through a wall.
+        // Short steps, so a fast arrow does not jump through a wall, and one that hits stops at the face rather than a block or two short of it.
         bool hitBlock = false;
-        int hitX = 0, hitY = 0, hitZ = 0;  // (the block, once one is met: the arrow is backed out of it below)
-        for (int step = 0; step < 2 && !hitBlock; ++step) {
-            p.x += p.vx / 2.0;
-            p.y += p.vy / 2.0;
-            p.z += p.vz / 2.0;
-            if (mobBlocks(level.block(fl(p.x), fl(p.y), fl(p.z)))) {
+        int hitX = 0, hitY = 0, hitZ = 0;  // (the block, once one is met: the arrow is left just outside it)
+        const int steps = std::max(1, static_cast<int>(std::ceil(std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz) / 0.1)));
+        for (int step = 0; step < steps && !hitBlock; ++step) {
+            const double nextX = p.x + p.vx / steps, nextY = p.y + p.vy / steps, nextZ = p.z + p.vz / steps;
+            if (mobBlocks(level.block(fl(nextX), fl(nextY), fl(nextZ)))) {
                 hitBlock = true;
-                hitX = fl(p.x);
-                hitY = fl(p.y);
-                hitZ = fl(p.z);
-                p.x -= p.vx / 2.0;
-                p.y -= p.vy / 2.0;
-                p.z -= p.vz / 2.0;
+                hitX = fl(nextX);
+                hitY = fl(nextY);
+                hitZ = fl(nextZ);
+            } else {
+                p.x = nextX, p.y = nextY, p.z = nextZ;
             }
         }
         // TargetBlock.onProjectileHit: the block it came to, the face it struck (it was flying along the axis of that face), and the point of
@@ -3948,7 +3946,9 @@ void Mobs::tickShots(const MobTick& in) {
             if (p.kind == Projectile::Kind::Arrow) {
                 p.stuck = 1;
                 p.inBlock = {hitX, hitY, hitZ};
+                p.flight = {p.vx, p.vy, p.vz};
                 p.vx = p.vy = p.vz = 0.0;
+                p.xo = p.x, p.yo = p.y, p.zo = p.z;
                 if (host_.sound) host_.sound("entity.arrow.hit", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
             } else if (p.kind == Projectile::Kind::LargeFireball) {
                 if (host_.explode) host_.explode(p.x, p.y, p.z, 1.0f);
