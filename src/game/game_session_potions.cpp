@@ -315,7 +315,10 @@ void GameSession::tickPotions() {
         p.vx *= drag;
         p.vz *= drag;
         p.vy = p.vy * drag - gravityOf(p.throwable);
-        if (hit || p.age > kPotionMaxAge) {
+        // AbstractWindCharge.tick: a wind charge that is thirty blocks above the top of the world bursts there. It has no two-minute limit
+        // (only a thrown bottle, snowball or pearl is given one here).
+        if (!hit && p.throwable == "wind_charge" && std::floor(p.y) > kMaxY - 1 + 30) hit = true;
+        if (hit || (p.age > kPotionMaxAge && p.throwable != "wind_charge")) {
             if (hit) {
                 if (p.throwable.empty()) splashPotion(p);
                 else breakThrowable(p);
