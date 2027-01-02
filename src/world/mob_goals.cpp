@@ -667,6 +667,18 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // Evoker.registerGoals: an AvoidEntityGoal on a Player within eight blocks (priority 2, 0.6 walking, 1.0 sprinting within seven), and on a
+    // Creaking (priority 3, the same speeds).
+    if (id == "evoker") {
+        if (a.in.playerTargetable && a.distSq < 64.0) {
+            fleeFrom(a, a.in.player[0], a.in.player[2], 0.6f, 1.0f);
+            return true;
+        }
+        if (const Mob* creaking = nearest(a, 8.0, [](const Mob& o) { return std::string_view(o.species->id) == "creaking"; }, 3.0)) {
+            fleeFrom(a, creaking->x, creaking->z, 0.6f, 1.0f);
+            return true;
+        }
+    }
     // VillagerHostilesSensor: a villager runs from what it can see coming for it, each at the sensor's own distance.
     if (id == "villager" || id == "wandering_trader") {
         const Mob* threat = nullptr;
