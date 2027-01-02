@@ -4250,7 +4250,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             const Block under = level.block(fl(m.x), fl(m.y - 0.05), fl(m.z));
             if (m.age % 10 == 0 && (blockRegistry().isAir(under) || m.burn > 0 || m.inLava)) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
         }
-        else if (std::string_view(sp.id) == "turtle" && brain.turtleGoals()) {}
+        else if (std::string_view(sp.id) == "turtle" && brain.turtleGoals()) brain.follow();  // (PathNavigation.tick runs every tick, whichever goal set the path)
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
