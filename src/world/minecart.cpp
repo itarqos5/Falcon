@@ -308,15 +308,24 @@ bool MinecartBody::applyFurnacePush() {
     return true;
 }
 
-// Off a rail: Entity's gravity and the drag of the air or of the ground, without the game's own steps up a block (a cart does not climb).
+// Off a rail: AbstractMinecart.applyGravity (0.04 a tick, 0.005 in water) and AbstractMinecart.comeOffTrack: the speed is held to the top speed,
+// halved on the ground, moved, and in the air slowed to 0.95 of itself (getAirDrag). A furnace's push is not used off the rail.
 void MinecartBody::fall(const Level& level) {
-    vy -= 0.04;
-    if (!applyFurnacePush()) {
-        const double drag = onGround ? 0.7 : 0.98;
-        vx *= drag;
-        vz *= drag;
+    vy -= inWater ? 0.005 : 0.04;
+    double cap = furnace ? (inWater ? maxSpeed * 0.5 * 0.75 : maxSpeed * 0.5) : (inWater ? maxSpeed * 0.5 : maxSpeed);
+    vx = std::clamp(vx, -cap, cap);
+    vz = std::clamp(vz, -cap, cap);
+    if (onGround) {
+        vx *= 0.5;
+        vy *= 0.5;
+        vz *= 0.5;
     }
     move(level);
+    if (!onGround) {
+        vx *= 0.95;
+        vy *= 0.95;
+        vz *= 0.95;
+    }
 }
 
 // VehicleEntity.hurtServer: the way it is hit flips, it shakes for ten ticks, and the blow counts ten times its damage.
