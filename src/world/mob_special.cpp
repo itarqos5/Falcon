@@ -429,24 +429,25 @@ void shulker(MobActs& a) {
 // Vex: drifts round, then charges the player through whatever is in the way (VexChargeAttackGoal); a summoned one does not last (its limited life).
 void vex(MobActs& a) {
     Mob& m = a.m;
-    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 32.0 * 32.0;
+    // Vex: its target is the nearest player it can see within its follow range (NearestAttackableTargetGoal, mustSee; FOLLOW_RANGE 16).
+    const double follow = static_cast<double>(m.species->follow);
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < follow * follow && a.canSeePlayer();
     m.target = hunting ? 1 : 0;
-    if (m.attackCooldown > 0) --m.attackCooldown;
     if (!m.persistent && m.age > 600 && m.age % 20 == 0) a.mobs.hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
-    if (hunting && m.variant == 0 && m.attackCooldown <= 0 && a.randomInt(20) == 0) {
+    // VexChargeAttackGoal.canUse: with a target more than two blocks off, one tick in seven (nextInt(reducedTickDelay(7))) it charges.
+    if (hunting && m.variant == 0 && a.distSq > 4.0 && a.randomInt(7) == 0) {
         m.variant = 1;  // (charging: its picture turns red)
         a.sound("entity.vex.charge", 1.0f, 1.0f);
     }
     double tx = m.flyTargetX, ty = m.flyTargetY, tz = m.flyTargetZ;
     if (m.variant == 1 && hunting) {
         tx = a.in.player[0];
-        ty = a.in.player[1] + 0.5;
+        ty = a.in.playerEyeY;  // (VexChargeAttackGoal aims at the player's eyes)
         tz = a.in.player[2];
         const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
         if (x * x + y * y + z * z < 1.0) {
             a.hurtPlayer(m.species->attack + (m.equipment[kMobHand].isEmpty() ? 0.0f : m.equipment[kMobHand].type().attackDamageBonus), 0.4f);  // (with its iron sword)
             m.variant = 0;
-            m.attackCooldown = 40;
         }
     } else {
         m.variant = 0;
@@ -463,7 +464,8 @@ void vex(MobActs& a) {
     }
     const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
     const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
-    const double accel = m.variant == 1 ? 0.04 : 0.015;
+    // VexMoveControl: each tick it adds speed * 0.05 towards the wanted point, at the speed of the goal (1.0 charging, 0.25 drifting).
+    const double accel = m.variant == 1 ? 0.05 : 0.0125;
     m.vx += x / length * accel;
     m.vy += y / length * accel;
     m.vz += z / length * accel;
