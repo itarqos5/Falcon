@@ -128,6 +128,10 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
     } else if (type == "allay") {  // AllayModel.setupAnim: the wings beat with the walk, the body leans as it flies, the arms hang and bob while it hovers,
         // and a dancing allay (to a jukebox) tilts its head and rocks its root to the beat. Not modelled: the holding of an item (its arms raise) and
         // the spin of a dance, which need the allay's own timers, so the arms stay down and the root does not turn.
+        playKeyed(anim::sniffer::SNIFFER_LONGSNIFF(), pose, kAnimSnifferSniff, model);
+        playKeyed(anim::sniffer::SNIFFER_STAND_UP(), pose, kAnimSnifferRise, model);
+        playKeyed(anim::sniffer::SNIFFER_HAPPY(), pose, kAnimSnifferHappy, model);
+        playKeyed(anim::sniffer::SNIFFER_SNIFFSNIFF(), pose, kAnimSnifferScent, model);
         const float deg = 0.017453293f;
         const float speed = pose.walkSpeed, pos = pose.walkPosition;
         const float flapAmount = std::cos(age * 20.0f * deg + pos) * 3.1415927f * 0.15f + speed;

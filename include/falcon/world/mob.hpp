@@ -225,6 +225,20 @@ struct BreezeMind {
     int slideLimit = 0;                  // how many ticks the slide may take (MoveToTargetSink: 20 to 40)
 };
 
+// A sniffer's brain (Sniffer and SnifferAi): its state (Sniffer.State) and how long it has been in it, the digging clock (the seed's tick, the
+// cooldown after a dig), and the places it has dug (SNIFFER_EXPLORED_POSITIONS, newest first). Not saved.
+struct SnifferMind {
+    enum class State : std::uint8_t { Idling, FeelingHappy, Scenting, Sniffing, Searching, Digging, Rising };
+    State state = State::Idling;
+    int stateAge = 0;         // ticks since the state began
+    int stateLength = 0;      // how long a dig lasts (160 to 180 ticks)
+    int seedAt = -1;          // DATA_DROP_SEED_AT_TICK: the tick the seed comes up, 120 ticks into a dig (-1: none)
+    int cooldown = 0;         // SNIFF_COOLDOWN: the ticks before it may dig again (9600 after a dig that ran its course)
+    bool digging = false;     // SNIFFER_DIGGING: it has a place to dig, and the dig is on (or about to be)
+    bool happy = false;       // SNIFFER_HAPPY: it has just dug up a seed and feels happy about it (FeelingHappy)
+    std::vector<std::array<int, 3>> explored;  // SNIFFER_EXPLORED_POSITIONS: the blocks it has dug (20 kept, newest first)
+};
+
 struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
@@ -271,6 +285,7 @@ struct Mob {
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     WardenMind warden;  // a warden's brain (only a warden uses it)
     BreezeMind breeze;  // a breeze's pose and clocks (only a breeze uses it)
+    SnifferMind sniffer;  // a sniffer's state and digging clock (only a sniffer uses it)
     int croakTicks = 0;  // a frog's Croak behaviour: the ticks it has croaked (60 at most; its pose is CROAKING meanwhile)
     struct Effect {
         std::string id;

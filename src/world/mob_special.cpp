@@ -826,38 +826,116 @@ void parrotImitate(MobActs& a) {
     a.sound(event.c_str(), 0.7f, (a.random() - a.random()) * 0.2f + 1.0f);
 }
 
-// Sniffer: every few minutes it stops, noses into the ground and turns up an ancient seed (SnifferAi's sniffing and digging).
+// Sniffer.transitionTo and Sniffer.onSyncedDataUpdated: a change of state stops the five states' animations, and the new state's own starts from
+// this tick (the dig, the sniff, the rise, the happy and the scent; searching and idling have none).
+void setSnifferState(Mob& m, SnifferMind::State state) {
+    SnifferMind& s = m.sniffer;
+    s.state = state;
+    s.stateAge = 0;
+    for (const ModelAnim slot : {kAnimSnifferDig, kAnimSnifferSniff, kAnimSnifferRise, kAnimSnifferHappy, kAnimSnifferScent}) m.animStart[slot] = kAnimNotStarted;
+    if (state == SnifferMind::State::Digging) m.animStart[kAnimSnifferDig] = m.age;
+    if (state == SnifferMind::State::Rising) m.animStart[kAnimSnifferRise] = m.age;
+}
+
+// Sniffer.resetSniffing: the dig and its place are given up, and it is idle again (AnimalPanic and a dig that did not run its course).
+void resetSniffing(Mob& m) {
+    m.sniffer.digging = false;
+    setSnifferState(m, SnifferMind::State::Idling);
+}
+
+// Sniffer.canSniff: no food is tempting it, it is not panicking, in water, in love, riding or on a lead, and it stands on the ground.
+bool snifferCanSniff(const MobActs& a) {
+    const Mob& m = a.m;
+    if (a.in.foods != nullptr && a.distSq <= 100.0) {  // (Sniffer.isTempted: TEMPTING_PLAYER, a player within ten blocks holding its food)
+        for (const Item held : a.in.playerHolds) {
+            if (held != Item::Air && a.in.foods->isFood("sniffer", held)) return false;
+        }
+    }
+    return m.panic <= 0 && !m.inWater && m.love <= 0 && m.onGround && m.vehicle == 0 && !m.leashed;
+}
+
+// Sniffer.canDig: it may sniff, is not a baby, and the block under its head is one it digs, where it has not dug before. The head is 2.25 blocks
+// ahead of it (Sniffer.getHeadPosition), and the block below that (getHeadBlock().below()) is the one.
+bool snifferCanDig(const MobActs& a) {
+    const Mob& m = a.m;
+    if (m.baby() || !snifferCanSniff(a)) return false;
+    const double yaw = static_cast<double>(m.yaw / kDegrees);
+    const double headX = m.x - std::sin(yaw) * 2.25, headZ = m.z + std::cos(yaw) * 2.25;
+    const int x = static_cast<int>(std::floor(headX)), y = static_cast<int>(std::floor(m.y + 0.2)) - 1, z = static_cast<int>(std::floor(headZ));
+    const std::string_view ground = blockRegistry().type(a.level.block(x, y, z)).name;
+    if (ground != "grass_block" && ground != "dirt" && ground != "podzol" && ground != "coarse_dirt" && ground != "moss_block" && ground != "mud") return false;
+    for (const std::array<int, 3>& explored : m.sniffer.explored) {
+        if (explored[0] == x && explored[1] == y && explored[2] == z) return false;
+    }
+    return true;
+}
+
+// Sniffer.storeExploredPosition: the block it stands on goes first in its list, which keeps at most twenty of the older places (limit(20)).
+void storeSnifferExplored(Mob& m) {
+    std::vector<std::array<int, 3>>& explored = m.sniffer.explored;
+    if (explored.size() > 20) explored.resize(20);
+    explored.insert(explored.begin(), std::array<int, 3>{static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y - 0.2)), static_cast<int>(std::floor(m.z))});
+}
+
+// Sniffer and SnifferAi (the DIG activity): it noses the ground now and then and digs for a seed. The dig lasts 160 to 180 ticks, the seed comes up
+// 120 ticks in (Sniffer.onDiggingStart, dropSeed), and a dig that runs its course sends it up for 40 ticks (FinishedDigging: RISING), stores the place,
+// and makes it happy. The cooldown of 9600 ticks starts then (Digging.stop). A dig that the conditions stop is given up at once. The search for the
+// place (SnifferAi.Searching, and the sniff before it) is not here yet: for now it digs where it stands.
 bool sniffer(MobActs& a) {
     Mob& m = a.m;
-    if (m.hurtTime > 0 || m.panic > 0 || m.baby()) {
-        m.stateTicks = 0;
-        m.action = 0.0f;
-        m.animStart[kAnimSnifferDig] = kAnimNotStarted;
+    SnifferMind& s = m.sniffer;
+    if (s.cooldown > 0) --s.cooldown;  // SNIFF_COOLDOWN
+    if (m.age == s.seedAt) {  // Sniffer.dropSeed: on its tick, whatever the dig has done since
+        a.drop(a.randomInt(2) == 0 ? "torchflower_seeds" : "pitcher_pod", 1);
+        a.sound("entity.sniffer.drop_seed", 1.0f, 1.0f);
+        s.seedAt = -1;
+    }
+    if (m.hurtTime > 0 || m.panic > 0) {  // AnimalPanic.start: resetSniffing
+        resetSniffing(m);
         return false;
     }
-    if (m.stateTicks > 0) {
-        a.stop();
-        a.lookAhead();
-        m.action = std::min(1.0f, m.action + 0.05f);
-        if (m.stateTicks % 20 == 0) a.sound("entity.sniffer.digging", 1.0f, 1.0f);
-        if (--m.stateTicks == 0) {
-            m.animStart[kAnimSnifferDig] = kAnimNotStarted;  // the dig's state ends with the seed
-            a.drop(a.randomInt(2) == 0 ? "torchflower_seeds" : "pitcher_pod", 1);
-            a.sound("entity.sniffer.drop_seed", 1.0f, 1.0f);
-        }
-        return true;
+    ++s.stateAge;
+    switch (s.state) {
+        case SnifferMind::State::Digging:
+            // Digging.canStillUse: the dig is on, the place can still be dug and it is not in love. Its own clock runs out after its length.
+            if (!s.digging || !snifferCanDig(a) || m.love > 0) {
+                resetSniffing(m);
+                return false;
+            }
+            if (s.stateAge >= s.stateLength) {  // Digging.stop, timed out: the cooldown starts, and FinishedDigging rises it
+                s.cooldown = 9600;
+                setSnifferState(m, SnifferMind::State::Rising);
+                a.sound("entity.sniffer.digging_stop", 1.0f, 1.0f);  // (transitionTo RISING)
+            }
+            a.stop();
+            a.lookAhead();
+            return true;
+        case SnifferMind::State::Rising:
+            // FinishedDigging: 40 ticks, then the place is explored, the dig is over, and the sniffer is happy.
+            if (s.stateAge >= 40) {
+                storeSnifferExplored(m);
+                s.digging = false;
+                s.happy = true;
+                setSnifferState(m, SnifferMind::State::Idling);
+            }
+            a.stop();
+            a.lookAhead();
+            return true;
+        case SnifferMind::State::Idling:
+            // The DIG activity starts once it may sniff and its cooldown has run out. Until the sniff is ported, it picks its place here, at random.
+            if (s.cooldown <= 0 && snifferCanDig(a) && a.randomInt(2400) == 0) {
+                s.digging = true;
+                s.stateLength = 160 + a.randomInt(21);  // Digging(160, 180)
+                s.seedAt = m.age + 120;                 // Sniffer.onDiggingStart: DIGGING_DROP_SEED_OFFSET_TICKS
+                setSnifferState(m, SnifferMind::State::Digging);
+                a.stop();
+                a.lookAhead();
+                return true;
+            }
+            return false;
+        default:
+            return false;
     }
-    m.action = std::max(0.0f, m.action - 0.05f);
-    if (m.onGround && a.randomInt(2400) == 0) {
-        const std::string_view ground =
-            blockRegistry().type(a.level.block(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y - 0.5)), static_cast<int>(std::floor(m.z)))).name;
-        if (ground == "grass_block" || ground == "dirt" || ground == "podzol" || ground == "coarse_dirt" || ground == "moss_block" || ground == "mud") {
-            m.stateTicks = 120;
-            m.animStart[kAnimSnifferDig] = m.age;  // Sniffer.transitionTo(DIGGING): the dig animation starts
-            a.sound("entity.sniffer.sniffing", 1.0f, 1.0f);
-        }
-    }
-    return false;
 }
 
 // One item out of the allay's hand: AllayAi.throwItem removes one (removeItem(0, 1)), and GoAndGiveItemsToTarget sets the pickup cooldown to 60 after it.
