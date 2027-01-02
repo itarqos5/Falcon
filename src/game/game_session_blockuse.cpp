@@ -407,21 +407,27 @@ bool GameSession::useShelfBlock(ItemStack& stack, const BlockHit& hit) {
     if (hit.face != front) return false;
     const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
     if (registry_->get(shelf, "powered") == "true") {
-        // ShelfBlock.swapHotbar, for a shelf on its own: each of its three places trades with the hotbar slot that lies under it (9 - 3 + slot,
-        // the last three of the bar). Whatever is in the place goes to the hotbar and the hotbar's stack comes in; nothing moved is a click that
-        // is used up with no sound (ShelfBlock.useItemOn returns CONSUME).
-        BlockStorage& powered = storages_.ensure({hit.x, hit.y, hit.z}, StorageKind::Shelf);
+        // ShelfBlock.swapHotbar: the shelves of the chain this one is in (Redstone::shelfChain, left to right) each trade their three places with
+        // the hotbar. The chain's places are read from the last three of the nine slots in order: with n shelves, shelf i's place s is hotbar slot
+        // 9 - (n - i) * 3 + s. Whatever is in a place goes to the hotbar and the hotbar's stack comes in; nothing moved is a click that is used up
+        // with no sound (ShelfBlock.useItemOn returns CONSUME).
+        const std::vector<std::array<int, 3>> chain = redstone_ ? redstone_->shelfChain(hit.x, hit.y, hit.z) : std::vector<std::array<int, 3>>{{hit.x, hit.y, hit.z}};
         bool swapped = false;
-        for (int slot = 0; slot < 3; ++slot) {
-            ItemStack& hotbar = inventory_.item(6 + slot);
-            ItemStack& place = powered.items.item(slot);
-            ItemStack taken = std::move(hotbar);
-            hotbar = ItemStack();
-            ItemStack removed = std::move(place);
-            place = std::move(taken);
-            if (!place.isEmpty() || !removed.isEmpty()) {
-                hotbar = std::move(removed);
-                swapped = true;
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            BlockStorage& part = storages_.ensure({chain[i][0], chain[i][1], chain[i][2]}, StorageKind::Shelf);
+            for (int slot = 0; slot < 3; ++slot) {
+                const int hotbarSlot = 9 - (static_cast<int>(chain.size()) - static_cast<int>(i)) * 3 + slot;
+                if (hotbarSlot < 0) continue;
+                ItemStack& hotbar = inventory_.item(hotbarSlot);
+                ItemStack& place = part.items.item(slot);
+                ItemStack taken = std::move(hotbar);
+                hotbar = ItemStack();
+                ItemStack removed = std::move(place);
+                place = std::move(taken);
+                if (!place.isEmpty() || !removed.isEmpty()) {
+                    hotbar = std::move(removed);
+                    swapped = true;
+                }
             }
         }
         if (swapped) playWorldSound("block.shelf.multi_swap", SoundSource::Blocks, 1.0f, 1.0f, &where);

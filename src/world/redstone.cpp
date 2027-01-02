@@ -1264,11 +1264,11 @@ void Redstone::process() {
     std::size_t head = 0;
     int budget = 40000;
     while (budget-- > 0) {
-        // (a shelf put down is looked at before the queue: its POWERED state is set before anything reads it)
-        if (!shelfPlaced_.empty()) {
-            const std::array<int, 3> at = shelfPlaced_.back();
-            shelfPlaced_.pop_back();
-            shelfPlacedAt(at[0], at[1], at[2]);
+        // (a shelf that changed is looked at before the queue: its POWERED state and its neighbours' side chains are set before anything reads them)
+        if (!shelfChanges_.empty()) {
+            const ShelfChange change = shelfChanges_.front();
+            shelfChanges_.erase(shelfChanges_.begin());
+            shelfChanged(change);
             continue;
         }
         if (head >= queue_.size()) break;
@@ -1359,8 +1359,12 @@ void Redstone::blockChanged(int x, int y, int z, const Block* previous) {
         }
         for (const std::array<int, 3>& h : reached) hookState(h[0], h[1], h[2], -1, Block::Air);
     }
-    // A shelf that was not a shelf before (put down, or moved in by a piston) is set from the signal beside it in the next pass.
-    if (previous != nullptr && kindOf(block(x, y, z)) == kShelf && kindOf(*previous) != kShelf) shelfPlaced_.push_back({x, y, z});
+    // A shelf put down, moved in or taken away is looked at in the next pass, before anything else (shelfChanged): the game's onPlace and
+    // affectNeighborsAfterRemoval run on every change of block type, and a shelf's own POWERED and side chain change keep its type.
+    if (previous != nullptr && registry_.state(*previous).block != registry_.state(block(x, y, z)).block) {
+        if (kindOf(*previous) == kShelf) shelfChanges_.push_back({{x, y, z}, faceOf(*previous), true});
+        if (kindOf(block(x, y, z)) == kShelf) shelfChanges_.push_back({{x, y, z}, -1, false});
+    }
     // What is near looks at itself again: the block, its neighbours, and theirs (a powered solid block gives its power to the blocks next to it).
     enqueueAround(x, y, z);
     process();
@@ -1561,13 +1565,132 @@ bool Redstone::solveWireNetwork(int sx, int sy, int sz) {
     return true;
 }
 
-// ShelfBlock.getStateForPlacement: a shelf is put down with POWERED set from the signal beside it. The game's onPlace then runs with no
-// sound, which is why this sets the state silently where the block is changed to a shelf rather than letting evaluate() find it unpowered.
-void Redstone::shelfPlacedAt(int x, int y, int z) {
+namespace {
+
+// SideChainPart: the side_chain property of a shelf, which is how it is joined to the shelves beside it.
+enum class Side : std::uint8_t { Unconnected, Right, Center, Left };
+Side sideOf(std::string_view name) {
+    return name == "left" ? Side::Left : name == "right" ? Side::Right : name == "center" ? Side::Center : Side::Unconnected;
+}
+const char* sideName(Side s) {
+    switch (s) {
+        case Side::Left: return "left";
+        case Side::Right: return "right";
+        case Side::Center: return "center";
+        case Side::Unconnected: break;
+    }
+    return "unconnected";
+}
+// SideChainPart.whenConnectedToTheRight, whenConnectedToTheLeft, whenDisconnectedFromTheRight and whenDisconnectedFromTheLeft.
+Side connectedToRight(Side s) { return s == Side::Unconnected || s == Side::Left ? Side::Left : Side::Center; }
+Side connectedToLeft(Side s) { return s == Side::Unconnected || s == Side::Right ? Side::Right : Side::Center; }
+Side disconnectedFromRight(Side s) { return s == Side::Unconnected || s == Side::Left ? Side::Unconnected : Side::Right; }
+Side disconnectedFromLeft(Side s) { return s == Side::Unconnected || s == Side::Right ? Side::Unconnected : Side::Left; }
+// SideChainPart.isChainEnd: a shelf in the middle of a chain (center) joins on both sides, any other ends it.
+bool isChainEnd(Side s) { return s != Side::Center; }
+
+// ShelfBlock.getMaxChainLength: at most three shelves in one chain.
+constexpr int kShelfChainLength = 3;
+
+}  // namespace
+
+// ShelfBlock.isConnectable, and SideChainPartBlock.Neighbors.isConnectableToThisBlock: a powered shelf that faces the way the chain runs.
+bool Redstone::shelfJoins(int x, int y, int z, int facing) const {
+    const Block b = block(x, y, z);
+    return kindOf(b) == kShelf && isTrue(b, "powered") && faceOf(b) == facing;
+}
+
+// SideChainPartBlock.getAllBlocksConnectedTo, read from the bytecode: the shelf itself, with up to two more to its left and to its right that
+// are joined in a row (addBlocksConnectingTowards: a step out is kept when it joins towards this shelf, and the walk stops at the first shelf
+// whose part ends the chain or at the first block that is not a shelf of this facing).
+std::vector<std::array<int, 3>> Redstone::shelfChain(int x, int y, int z) const {
+    const Block b = block(x, y, z);
+    if (kindOf(b) != kShelf || !isTrue(b, "powered") || faceOf(b) < 0) return {};
+    const int facing = faceOf(b);
+    const auto walk = [&](int dir, Side endPart) {
+        std::vector<std::array<int, 3>> found;
+        for (int steps = 1; steps < kShelfChainLength; ++steps) {
+            const std::array<int, 3> at = step({x, y, z}, dir, steps);
+            if (!shelfJoins(at[0], at[1], at[2], facing)) break;
+            const Side part = sideOf(registry_.get(block(at[0], at[1], at[2]), "side_chain"));
+            if (part == Side::Center || part == endPart) found.push_back(at);
+            if (isChainEnd(part)) break;
+        }
+        return found;
+    };
+    // (Neighbors.left is the clockwise side and Neighbors.right the counter-clockwise one; the left run is put in front of the shelf itself)
+    const std::vector<std::array<int, 3>> left = walk(kRightTurn[facing], Side::Left);
+    const std::vector<std::array<int, 3>> right = walk(kLeftTurn[facing], Side::Right);
+    std::vector<std::array<int, 3>> chain(left.rbegin(), left.rend());
+    chain.push_back({x, y, z});
+    chain.insert(chain.end(), right.begin(), right.end());
+    return chain;
+}
+
+// Sets a shelf's side_chain, the way SideChainPartBlock.setPart does: only when it is not that already.
+void Redstone::shelfSetSide(int x, int y, int z, std::string_view side) {
+    const Block b = block(x, y, z);
+    if (registry_.get(b, "side_chain") != side) host_.setBlock(x, y, z, registry_.with(b, "side_chain", side));
+}
+
+// SideChainPartBlock.updateNeighborsAfterPoweringDown: the shelf on each side lets go of this one (for a shelf that is unpowered, or has gone).
+void Redstone::shelfLetGo(int x, int y, int z, int facing) {
+    if (facing < 0) return;
+    const std::array<int, 3> left = step({x, y, z}, kRightTurn[facing], 1), right = step({x, y, z}, kLeftTurn[facing], 1);
+    if (shelfJoins(left[0], left[1], left[2], facing)) {
+        const Block b = block(left[0], left[1], left[2]);
+        shelfSetSide(left[0], left[1], left[2], sideName(disconnectedFromRight(sideOf(registry_.get(b, "side_chain")))));
+    }
+    if (shelfJoins(right[0], right[1], right[2], facing)) {
+        const Block b = block(right[0], right[1], right[2]);
+        shelfSetSide(right[0], right[1], right[2], sideName(disconnectedFromLeft(sideOf(registry_.get(b, "side_chain")))));
+    }
+}
+
+// ShelfBlock.onPlace: a powered shelf joins the shelves beside it (SideChainPartBlock.updateSelfAndNeighborsOnPoweringUp: the run on each side,
+// if it has room for this shelf, and then this shelf's own part); an unpowered one lets go of them (updateNeighborsAfterPoweringDown). The game
+// skips the join when the shelf's own part was set by a neighbour just now (isBeingUpdatedByNeighbor); a change made here never is, since a shelf
+// put down or powered has an unconnected part.
+void Redstone::shelfOnPlace(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (kindOf(b) != kShelf || faceOf(b) < 0) return;
+    const int facing = faceOf(b);
+    if (!isTrue(b, "powered")) {
+        shelfLetGo(x, y, z, facing);
+        return;
+    }
+    const std::array<int, 3> leftAt = step({x, y, z}, kRightTurn[facing], 1), rightAt = step({x, y, z}, kLeftTurn[facing], 1);
+    const int leftRun = shelfJoins(leftAt[0], leftAt[1], leftAt[2], facing) ? static_cast<int>(shelfChain(leftAt[0], leftAt[1], leftAt[2]).size()) : 0;
+    const int rightRun = shelfJoins(rightAt[0], rightAt[1], rightAt[2], facing) ? static_cast<int>(shelfChain(rightAt[0], rightAt[1], rightAt[2]).size()) : 0;
+    Side self = Side::Unconnected;
+    int current = 1;
+    if (leftRun > 0 && current + leftRun <= kShelfChainLength) {
+        self = connectedToLeft(self);
+        const Block l = block(leftAt[0], leftAt[1], leftAt[2]);
+        shelfSetSide(leftAt[0], leftAt[1], leftAt[2], sideName(connectedToRight(sideOf(registry_.get(l, "side_chain")))));
+        current += leftRun;
+    }
+    if (rightRun > 0 && current + rightRun <= kShelfChainLength) {
+        self = connectedToRight(self);
+        const Block r = block(rightAt[0], rightAt[1], rightAt[2]);
+        shelfSetSide(rightAt[0], rightAt[1], rightAt[2], sideName(connectedToLeft(sideOf(registry_.get(r, "side_chain")))));
+    }
+    shelfSetSide(x, y, z, sideName(self));
+}
+
+// ShelfBlock.getStateForPlacement and affectNeighborsAfterRemoval: a shelf put down takes the signal's POWERED state with no sound (the game's
+// onPlace then joins or lets go of its neighbours); a shelf that has gone lets go of the shelves beside it.
+void Redstone::shelfChanged(const ShelfChange& change) {
+    const int x = change.at[0], y = change.at[1], z = change.at[2];
+    if (change.removed) {
+        shelfLetGo(x, y, z, change.facing);
+        return;
+    }
     const Block b = block(x, y, z);
     if (kindOf(b) != kShelf) return;
     const bool on = hasNeighborSignal(x, y, z);
     if (on != isTrue(b, "powered")) host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+    shelfOnPlace(x, y, z);
 }
 
 void Redstone::evaluate(int x, int y, int z) {
@@ -1835,7 +1958,10 @@ void Redstone::evaluate(int x, int y, int z) {
             // goes turns it off with the deactivate sound. (The side chain is let go when it powers down: see ShelfBlock.onPlace.)
             const bool on = hasNeighborSignal(x, y, z);
             if (on == isTrue(b, "powered")) return;
-            host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            Block next = registry_.with(b, "powered", on ? "true" : "false");
+            if (!on) next = registry_.with(next, "side_chain", "unconnected");  // (a shelf that goes off lets go of its chain, as ShelfBlock.neighborChanged does)
+            host_.setBlock(x, y, z, next);
+            shelfOnPlace(x, y, z);
             snd(on ? "block.shelf.activate" : "block.shelf.deactivate", 1.0f, 1.0f, x, y, z);
             vibrate(x, y, z, on ? vibration::blockActivate : vibration::blockDeactivate);
             return;

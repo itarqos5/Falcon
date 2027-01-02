@@ -291,6 +291,12 @@ private:
     void weightedPlateCheck(int x, int y, int z);
     // DaylightDetectorBlock.updateSignalStrength, every twenty ticks (its block entity's own ticker) and when it is toggled.
     void daylightCheck(int x, int y, int z);
+    // A shelf put down, moved or taken away (see blockChanged): its facing is the one it had when it went.
+    struct ShelfChange {
+        std::array<int, 3> at;
+        int facing;  // the facing of the shelf that went (removed), or -1 for one that was put down
+        bool removed;
+    };
     // ShelfBlock.onPlace and ShelfBlock.affectNeighborsAfterRemoval, run on a change of shelf (see shelfChanged).
     void shelfChanged(const ShelfChange& change);
     void shelfOnPlace(int x, int y, int z);
@@ -308,13 +314,7 @@ private:
     Host host_;
     std::mt19937 rng_;
     std::vector<Kind> kinds_;
-    // A shelf put down, moved or taken away since the last pass, in the order it changed (see blockChanged).
-    struct ShelfChange {
-        std::array<int, 3> at;
-        int facing;  // the facing of the shelf that went (removed), or -1 for one that was put down
-        bool removed;
-    };
-    std::vector<ShelfChange> shelfChanges_;
+    std::vector<ShelfChange> shelfChanges_;  // shelves put down, moved or taken away since the last pass, in the order they changed
     int wireIndex_ = -1;
     long long time_ = 0;
     mutable bool wiresGivePower_ = true;  // (off while a wire works out its own strength, so that dust does not read dust through the signal it gives)
