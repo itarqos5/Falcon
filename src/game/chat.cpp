@@ -609,8 +609,9 @@ ChatClick ChatComponent::clickAt(int mouseX, int mouseY, int guiHeight, const Ga
     const float x = static_cast<float>(mouseX / scale), y = static_cast<float>(mouseY / scale);
     const std::vector<Visible> shown = visibleLines(options, true);
     const int bottom = chatBottom(options, guiHeight);
+    const int lh = lineHeightOf(options), inset = textInset(options);
     for (std::size_t i = 0; i < shown.size(); ++i) {
-        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), bottom), x, y);
+        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), bottom, lh) + lh - inset, x, y);
         if (span.click.any()) return span.click;
     }
     return {};
@@ -622,8 +623,9 @@ StyledText ChatComponent::hoverAt(int mouseX, int mouseY, int guiHeight, const G
     const float x = static_cast<float>(mouseX / scale), y = static_cast<float>(mouseY / scale);
     const std::vector<Visible> shown = visibleLines(options, true);
     const int bottom = chatBottom(options, guiHeight);
+    const int lh = lineHeightOf(options), inset = textInset(options);
     for (std::size_t i = 0; i < shown.size(); ++i) {
-        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), bottom), x, y);
+        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), bottom, lh) + lh - inset, x, y);
         if (!span.hover.empty()) return span.hover;
     }
     return {};
@@ -640,6 +642,7 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
     g.pose().scale(static_cast<float>(scale));
     const int bottom = chatBottom(options, guiHeight);
     const int wrap = wrapWidth(options);
+    const int lh = lineHeightOf(options), inset = textInset(options);
     const Font& font = g.font();
     const TextMeasure measure = [&font](std::string_view text, bool bold) { return font.width(text, bold); };
     const double textOpacity = options.chatOpacity * 0.9 + 0.1;
@@ -653,10 +656,11 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
         // under it (the gradient the log fades out with).
         const double fade = focused ? 1.0 : timeFactor(clock_ - line.addedClock);
         if (fade <= 0.01) continue;
-        const int top = lineTop(static_cast<int>(i), bottom);
+        const int top = lineTop(static_cast<int>(i), bottom, lh);
+        const int textY = top + lh - inset;  // the text sits in the lower part of its line (ChatComponent: bottom - bgHeight)
         // The bar behind a line runs the whole width of the chat, however short the text (ChatComponent: fill(-4, .., width + 8) with the
         // text 4 in from the edge).
-        g.fill(0, top - 1, wrap + 12, top + kLineHeight - 1, alphaBits(fade * bgOpacity));
+        g.fill(0, top, wrap + 12, top + lh, alphaBits(fade * bgOpacity));
 
         float x = static_cast<float>(kIndent);
         std::uint32_t seed = 0;
@@ -668,23 +672,23 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
             if (span.text.italic) {
                 // The GUI text renderer draws upright glyphs only, so an italic piece is sheared to lean like the game's.
                 g.pushPose();
-                g.pose().translate(x + pen, static_cast<float>(top));
+                g.pose().translate(x + pen, static_cast<float>(textY));
                 g.pose().c = -0.22f;
                 g.text(drawn, 0.0f, 0.0f, argb, true, span.text.underlined, span.text.bold);
                 g.popPose();
             } else {
-                g.text(drawn, x, static_cast<float>(top), argb, true, span.text.underlined, span.text.bold);
+                g.text(drawn, x, static_cast<float>(textY), argb, true, span.text.underlined, span.text.bold);
             }
             const int width = font.width(drawn, span.text.bold);
             if (span.text.strikethrough) {  // a line through the middle of the piece, as the game draws it
-                g.fill(static_cast<int>(x + pen), top + 4, static_cast<int>(x + pen) + width, top + 5, argb);
+                g.fill(static_cast<int>(x + pen), textY + 4, static_cast<int>(x + pen) + width, textY + 5, argb);
             }
             x += static_cast<float>(width);
         }
         // A repeated message says how many times it arrived, in grey after its last line ("2x").
         if (shown[i].message->repeats > 1 && &line == &shown[i].message->lines.back()) {
             const std::string count = " (" + std::to_string(shown[i].message->repeats) + "x)";
-            g.text(count, x, static_cast<float>(top), alphaBits(fade * textOpacity) | 0xAAAAAAu, true);
+            g.text(count, x, static_cast<float>(textY), alphaBits(fade * textOpacity) | 0xAAAAAAu, true);
         }
     }
 
@@ -692,8 +696,8 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
     const int page = linesPerPage(options, focused);
     if (focused && static_cast<int>(lineCount()) > page) {
         const int total = static_cast<int>(lineCount());
-        const int totalPx = total * kLineHeight;
-        const int pagePx = page * kLineHeight;
+        const int totalPx = total * lh;
+        const int pagePx = page * lh;
         const int top = bottom - pagePx;
         const int barHeight = std::max(4, pagePx * pagePx / totalPx);
         const int range = pagePx - barHeight;

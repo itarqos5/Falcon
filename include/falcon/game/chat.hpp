@@ -56,6 +56,12 @@ public:
     [[nodiscard]] static int width(const GameOptions& o) { return static_cast<int>(o.chatWidth * 280.0 + 40.0); }
     [[nodiscard]] static int heightFocused(const GameOptions& o) { return static_cast<int>(o.chatHeightFocused * 160.0 + 20.0); }
     [[nodiscard]] static int heightUnfocused(const GameOptions& o) { return static_cast<int>(o.chatHeightUnfocused * 160.0 + 20.0); }
+    // ChatComponent.getLineHeight: the pitch of a line, 9 pixels stretched by the Line Spacing option (int(9 * (spacing + 1))).
+    [[nodiscard]] static int lineHeightOf(const GameOptions& o) { return static_cast<int>(9.0 * (o.chatLineSpacing + 1.0)); }
+    // The text sits this far above the bottom of its line: extractRenderState's bgHeight, Math.round(8 * (spacing + 1) - 4 * spacing).
+    [[nodiscard]] static int textInset(const GameOptions& o) {
+        return static_cast<int>(std::lround(8.0 * (o.chatLineSpacing + 1.0) - 4.0 * o.chatLineSpacing));
+    }
     // ChatComponent.getScale: the pose scale of the whole chat (the Chat Scale option; 0 shrinks it to nothing).
     [[nodiscard]] static double scaleOf(const GameOptions& o) { return o.chatScale; }
     // The word-wrap width in the chat's own, scaled units: ChatComponent.extractRenderState's Mth.ceil(getWidth() / scale).
@@ -138,7 +144,7 @@ public:
 
 private:
     [[nodiscard]] int linesPerPage(const GameOptions& o, bool focused) const {
-        return std::max(1, (focused ? heightFocused(o) : heightUnfocused(o)) / kLineHeight);
+        return std::max(1, (focused ? heightFocused(o) : heightUnfocused(o)) / lineHeightOf(o));
     }
 
     struct Line {
@@ -169,8 +175,8 @@ private:
     };
     // The lines on screen, newest first (`scrollPos_` lines up from the newest is the first one).
     [[nodiscard]] std::vector<Visible> visibleLines(const GameOptions& options, bool focused) const;
-    // Where a line sits: the top of its 9 pixels, `fromBottom` 0 being the newest line of the page (ChatComponent: bottom - index * lineHeight).
-    [[nodiscard]] static int lineTop(int fromBottom, int bottom) { return bottom - kLineHeight * (fromBottom + 1); }
+    // Where a line sits: the top of its box, `fromBottom` 0 being the newest line of the page (ChatComponent: bottom - index * lineHeight).
+    [[nodiscard]] static int lineTop(int fromBottom, int bottom, int lineHeight) { return bottom - lineHeight * (fromBottom + 1); }
 
     // Adds the message (or counts it as a repeat of the newest one: false then). True when a new message was put in the log.
     bool addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure, const GameOptions& options);
