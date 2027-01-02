@@ -1,11 +1,10 @@
-// Villagers' gossip (GossipContainer, GossipType, Villager.maybeDecayGossip): the values are kept by villager id, and a villager's memory is brought
-// up to date with its daily decay whenever it is read.
+// Villagers' gossip (GossipContainer, GossipType, Villager.maybeDecayGossip): each villager keeps its own memory (VillagerTrader::gossip), and it is
+// brought up to date with its daily decay whenever it is read.
 #include "falcon/world/villager_gossip.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <set>
-#include <unordered_map>
 #include <vector>
 
 namespace falcon {
@@ -16,8 +15,6 @@ constexpr long long kDecayEvery = 24000;  // Villager.maybeDecayGossip: once a d
 bool nothingLeft(const std::array<int, kGossipTypes>& values) {
     return std::all_of(values.begin(), values.end(), [](int v) { return v == 0; });
 }
-
-std::unordered_map<int, VillagerGossip> memories;
 
 }  // namespace
 
@@ -114,10 +111,7 @@ int GossipContainer::transferFrom(const GossipContainer& source, const std::func
     return static_cast<int>(picked.size());
 }
 
-VillagerGossip& villagerGossipAt(int id, long long gameTime) {
-    VillagerGossip& memory = memories[id];
-    if (gameTime < memory.lastSeen) memory = VillagerGossip{};  // a game time before the last one is a world loaded again
-    memory.lastSeen = gameTime;
+VillagerGossip& villagerGossipAt(VillagerGossip& memory, long long gameTime) {
     if (memory.lastDecayTime == 0) {
         memory.lastDecayTime = gameTime;
     } else if (gameTime >= memory.lastDecayTime + kDecayEvery) {
@@ -128,12 +122,12 @@ VillagerGossip& villagerGossipAt(int id, long long gameTime) {
     return memory;
 }
 
-int villagerReputation(int id, int target, long long gameTime) {
-    return villagerGossipAt(id, gameTime).gossips.reputation(target);
+int villagerReputation(VillagerGossip& memory, int target, long long gameTime) {
+    return villagerGossipAt(memory, gameTime).gossips.reputation(target);
 }
 
-void addVillagerGossip(int id, long long gameTime, int target, GossipType type, int amount) {
-    villagerGossipAt(id, gameTime).gossips.add(target, type, amount);
+void addVillagerGossip(VillagerGossip& memory, long long gameTime, int target, GossipType type, int amount) {
+    villagerGossipAt(memory, gameTime).gossips.add(target, type, amount);
 }
 
 }  // namespace falcon

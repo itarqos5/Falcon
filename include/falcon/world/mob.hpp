@@ -21,6 +21,7 @@
 #include "falcon/world/mount.hpp"
 #include "falcon/world/spawn_tables.hpp"
 #include "falcon/world/trading.hpp"
+#include "falcon/world/villager_gossip.hpp"
 
 #include <array>
 #include <cstdint>
@@ -186,6 +187,7 @@ struct VillagerTrader {
     int lastRestock = 0;                          // game time of the last restock
     int lastRestockDay = -1;                      // the day of it (the counter of the two a day)
     int food = 0;                                 // the points of the food it holds (Villager's inventory and foodLevel), for having children
+    VillagerGossip gossip;                        // what it thinks of each player (Villager.gossips)
 };
 
 // A warden's brain (world/mob_special.cpp: Warden, WardenAi, AngerManagement and the behaviours in ai/behavior/warden): its pose and how long it has

@@ -1,5 +1,5 @@
 // Villagers' gossip (ai/gossip/GossipContainer and GossipType): what each villager thinks of each player, as values that fade with the days, and
-// the reputation that the sum of them makes. What a villager remembers is kept here, by villager id, and is not saved with the world.
+// the reputation that the sum of them makes. What a villager remembers is kept by that villager (VillagerTrader::gossip) and saved with the world.
 #pragma once
 
 #include <array>
@@ -44,20 +44,18 @@ private:
 // The target of every gossip about the player (there is one, the local player: the game keys them by the player's UUID).
 inline constexpr int kPlayerGossipTarget = 0;
 
-// A villager's own memory: its gossips, when it last gossiped, and the last day's decay it has had.
+// A villager's own memory (held by its VillagerTrader): its gossips, and the last day's decay it has had.
 struct VillagerGossip {
     GossipContainer gossips;
-    long long lastGossipTime = 0;
     long long lastDecayTime = 0;  // (zero: not started yet)
-    long long lastSeen = 0;       // the game time it was last brought up to date at
 };
 
-// Villager.gossip's clock for villager `id` at game time `gameTime`: the memory is brought up to date first (its daily decay, which the game
-// does on the villager's own ticks). A game time before the memory's own means a world loaded again, so the memory starts over.
-VillagerGossip& villagerGossipAt(int id, long long gameTime);
+// Villager.gossip's clock for one villager at game time `gameTime`: the memory is brought up to date first (its daily decay, which the game
+// does on the villager's own ticks).
+VillagerGossip& villagerGossipAt(VillagerGossip& memory, long long gameTime);
 // The reputation one villager has of a target at this time.
-int villagerReputation(int id, int target, long long gameTime);
+int villagerReputation(VillagerGossip& memory, int target, long long gameTime);
 // Villager.onReputationEventFrom: the villager hears a gossip about the target.
-void addVillagerGossip(int id, long long gameTime, int target, GossipType type, int amount);
+void addVillagerGossip(VillagerGossip& memory, long long gameTime, int target, GossipType type, int amount);
 
 }  // namespace falcon

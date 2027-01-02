@@ -130,7 +130,7 @@ bool GameSession::openVillagerTrades(int mobId) {
     remoteMenu_->onSelectTrade = [this](int index) { selectVillagerTrade(index); };
     remoteMenu_->canTakeTrade = [this] { return canTakeVillagerTrade(); };
     remoteMenu_->onTradeTaken = [this] { takeVillagerTrade(); };
-    updateSpecialPrices(*villager->trader, villagerReputation(mobId, kPlayerGossipTarget, gameTime_), effectAmplifier("hero_of_the_village"));
+    updateSpecialPrices(*villager->trader, villagerReputation(villager->trader->gossip, kPlayerGossipTarget, gameTime_), effectAmplifier("hero_of_the_village"));
     const VillagerTrader& trader = *villager->trader;
     remoteMenu_->offers.clear();
     for (const MerchantOffer& offer : trader.offers) remoteMenu_->offers.push_back(listedOffer(offer));
@@ -223,8 +223,8 @@ void GameSession::takeVillagerTrade() {
     playWorldSound("entity.villager.trade", SoundSource::Neutral, 1.0f, 0.9f + randomFloat() * 0.2f, &where);
     // Villager.customServerAiStep's TRADE event (ReputationEventType.TRADE, a tick after the trade): the villager remembers the trade as a
     // TRADING gossip of 2 about the player, and its prices for this player are worked out again (Villager.onReputationEventFrom).
-    addVillagerGossip(mob->id, gameTime_, kPlayerGossipTarget, GossipType::Trading, 2);
-    updateSpecialPrices(trader, villagerReputation(mob->id, kPlayerGossipTarget, gameTime_), effectAmplifier("hero_of_the_village"));
+    addVillagerGossip(trader.gossip, gameTime_, kPlayerGossipTarget, GossipType::Trading, 2);
+    updateSpecialPrices(trader, villagerReputation(trader.gossip, kPlayerGossipTarget, gameTime_), effectAmplifier("hero_of_the_village"));
     remoteMenu_->traderLevel = trader.level;
     remoteMenu_->traderXp = trader.xp;
     remoteMenu_->offers.clear();
