@@ -59,6 +59,8 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
         }
         if (name == "damage" && value->isInteger()) {
             stack.damage = std::clamp(static_cast<int>(value->integer), 0, std::max(0, stack.maxDamage()));
+        } else if (name == "enchantable" && value->isInteger()) {  // the game's codec: at least 1
+            stack.enchantabilityComponent = std::max(1, static_cast<int>(value->integer));
         } else if (name == "rarity" && value->type == NbtTag::Type::String) {  // the game's Rarity codec: its lower-case name
             static const std::pair<const char*, Rarity> kRarities[] = {
                 {"common", Rarity::Common}, {"uncommon", Rarity::Uncommon}, {"rare", Rarity::Rare}, {"epic", Rarity::Epic}};

@@ -115,7 +115,7 @@ void GameSession::updateEnchantingOffers() {
     const ItemStack& item = menu->slot(0).getItem();
     const EnchantmentRegistry* registry = enchantments();
     if (registry == nullptr || item.isEmpty()) return;
-    const int enchantability = item.type().enchantability;
+    const int enchantability = item.enchantability();  // (the stack's enchantable component, else its item's)
     if (enchantability <= 0) return;  // (ItemStack.isEnchantable: no enchantable component, nothing to offer)
     const int power = enchantingTablePos_ ? bookshelfPowerAt((*enchantingTablePos_)[0], (*enchantingTablePos_)[1], (*enchantingTablePos_)[2]) : 0;
     // The costs come one after another from one stream seeded with the player's seed; each offer's roll is its own stream, seeded with

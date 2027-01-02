@@ -478,7 +478,7 @@ ComponentKind componentKindOf(const std::string& rawName) {
         {"attribute_modifiers", ComponentKind::AttributeModifiers}, {"custom_model_data", ComponentKind::CustomModelData}, {"tooltip_display", ComponentKind::TooltipDisplay},
         {"repair_cost", ComponentKind::VarInt}, {"enchantment_glint_override", ComponentKind::Bool}, {"food", ComponentKind::Food}, {"consumable", ComponentKind::Consumable},
         {"use_remainder", ComponentKind::ItemTemplate}, {"use_cooldown", ComponentKind::UseCooldown}, {"damage_resistant", ComponentKind::HolderSet}, {"tool", ComponentKind::Tool},
-        {"weapon", ComponentKind::Weapon}, {"attack_range", ComponentKind::AttackRange}, {"enchantable", ComponentKind::VarInt}, {"equippable", ComponentKind::Equippable},
+        {"weapon", ComponentKind::Weapon}, {"attack_range", ComponentKind::AttackRange}, {"enchantable", ComponentKind::Enchantable}, {"equippable", ComponentKind::Equippable},
         {"repairable", ComponentKind::HolderSet}, {"glider", ComponentKind::Unit}, {"tooltip_style", ComponentKind::Identifier}, {"death_protection", ComponentKind::ConsumeEffects},
         {"piercing_weapon", ComponentKind::PiercingWeapon}, {"attack_animation", ComponentKind::SwingAnimation}, {"interact_animation", ComponentKind::SwingAnimation},
         {"additional_trade_cost", ComponentKind::VarInt}, {"villager_food", ComponentKind::VarInt}, {"stored_enchantments", ComponentKind::Enchantments}, {"dye", ComponentKind::VarInt},
@@ -748,6 +748,11 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             r.varint();
             r.varint();
             return r.ok;
+        case ComponentKind::Enchantable: {  // Enchantable.value: the enchanting table's number for it (at least 1 by the game's codec)
+            const int value = r.varint();
+            if (stack != nullptr && r.ok && value > 0) stack->enchantabilityComponent = value;
+            return r.ok;
+        }
         case ComponentKind::ItemRarity: {  // Rarity (the enum's order: common, uncommon, rare, epic), which the item's own rarity gives way to
             const int rarity = r.varint();
             if (stack != nullptr && r.ok && rarity >= 0 && rarity <= 3) stack->rarityComponent = static_cast<Rarity>(rarity);
