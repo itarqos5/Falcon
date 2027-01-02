@@ -69,11 +69,17 @@ void GameSession::tickWeather() {
     if ((strikeDue || forced) && weather_.raining && weather_.thundering) {
         const auto target = weather::lightningTarget(player_.x, player_.z, weather::kStrikeRadius, rng_, [this](int x, int z) { return weatherTopAt(x, z); }, kMinY, kMaxY);
         if (target) {
+            // ServerLevel.tickThunder: a strike is a trap at the difficulty's chance (0.01 times its effective difficulty), with spawn_mobs on and no
+            // lightning rod below it. A trap sets a skeleton horse where it lands and the bolt is for show. Falcon has no regional difficulty, so the
+            // world's difficulty (0 to 3) stands in for the effective one.
+            const bool rodBelow = registry_->type(renderer_.level().block(target->x, target->y - 1, target->z)).name.ends_with("lightning_rod");
+            const bool trap = mobSim_ && gameRuleOn("spawn_mobs") && !rodBelow && randomFloat() < static_cast<float>(difficulty_) * 0.01f;
             std::array<int, 3> at = {target->x, target->y, target->z};
-            if (redstone_) {  // a rod that is the highest thing in its column draws the bolt to itself
+            if (redstone_ && !trap) {  // a rod that is the highest thing in its column draws the bolt to itself
                 if (const auto rod = redstone_->lightningRodNear(at[0], at[2], [this](int x, int y, int z) { return weatherTopAt(x, z) == y; })) at = *rod;
             }
-            strikeLightning(at[0], at[1], at[2]);
+            if (trap) mobSim_->spawnTrapHorse(at[0], at[1], at[2]);
+            strikeLightning(at[0], at[1], at[2], false, trap);
         }
     }
     tickRainSplashes();
