@@ -143,7 +143,9 @@ void GameSession::tickConduits() {
                     const double reach = frame / 7 * 16;
                     const double px = std::floor(player_.x) - x, py = std::floor(player_.y) - y, pz = std::floor(player_.z) - z;
                     if (wet && px * px + py * py + pz * pz < reach * reach) addEffect("conduit_power", 260, 0, true, true);
-                    if (frame >= 42) conduitAttack(x, y, z);  // (ConduitBlockEntity.updateHunting: only a whole frame hunts)
+                    // (ConduitBlockEntity.updateHunting: only a whole frame hunts; a conduit that stops hunting drops its target at once)
+                    if (frame >= 42) conduitAttack(x, y, z);
+                    else conduitTargets_.erase({x, y, z});
                 }
             }
         }
