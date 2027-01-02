@@ -1018,6 +1018,8 @@ private:
     [[nodiscard]] std::vector<std::string> functionTag(const std::string& tag, int depth = 0) const;
     void applyGameRule(const std::string& rule, const std::string& value);
     void tickBurning();
+    // ServerExplosion: the blast's push on the player is cut by the explosion_knockback_resistance attribute (blast protection, 15 % a level).
+    [[nodiscard]] double explosionKnockbackKeep();
     void tickContact();  // magma, cactus and the other blocks that hurt what touches them (game_session_contact.cpp)
     void trampleTurtleEgg(int x, int y, int z, int chance);  // TurtleEggBlock.destroyEgg: a walk or a fall may crack one egg out of a clutch
     // Powder snow (world/powder_snow.hpp): the cold a body takes inside it (Entity.freezeTime), the boots that keep it off, and the flames it puts

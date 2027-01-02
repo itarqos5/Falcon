@@ -531,9 +531,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     explosionImpactZ_ = player_.z;
                     explosionCause_ = explosionPushCause_;
                     player_.setIgnoreFallDamageFromCurrentImpulse(explosionPushCause_ == "wind_charge", player_.x, player_.y, player_.z);
-                    player_.vx += dx;
-                    player_.vy += dy;
-                    player_.vz += dz;
+                    // ServerExplosion: the push is cut by the player's explosion knockback resistance (blast protection).
+                    const double keep = explosionKnockbackKeep();
+                    player_.vx += dx * keep;
+                    player_.vy += dy * keep;
+                    player_.vz += dz * keep;
                 };
                 // ServerExplosion.hurtEntities' LivingEntity push (entity.push): the velocity of the blast adds to the mob's own.
                 host.pushEntity = [this](int id, double dx, double dy, double dz) {

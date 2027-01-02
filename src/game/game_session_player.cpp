@@ -1351,6 +1351,20 @@ void GameSession::tickHealth() {
 // lava cauldron sets whatever stands in it alight for the same fifteen seconds, without the four points a tick of lava itself
 // (LavaCauldronBlock.entityInside calls Entity.lavaHurt, which is the fire and not the lava's own damage). No flames are drawn on the screen yet
 // (the burning overlay).
+// The four armour pieces as the attributes see them (EntityEquipment: every slot counts, whatever it holds).
+static std::vector<ItemStack> wornPieces(const Inventory& inventory) {
+    return {inventory.item(Inventory::kHead), inventory.item(Inventory::kChest), inventory.item(Inventory::kLegs), inventory.item(Inventory::kFeet)};
+}
+
+// LivingEntity.getAttributeValue(EXPLOSION_KNOCKBACK_RESISTANCE) as ServerExplosion uses it: the push is multiplied by one minus that, and the
+// attribute is kept in 0..1. Blast protection adds 15 % a level to it for each piece.
+double GameSession::explosionKnockbackKeep() {
+    const EnchantmentRegistry* registry = enchantments();
+    if (registry == nullptr) return 1.0;
+    const float resistance = std::clamp(enchantmentAttribute(wornPieces(inventory_), "explosion_knockback_resistance", 0.0f, *registry), 0.0f, 1.0f);
+    return 1.0 - static_cast<double>(resistance);
+}
+
 void GameSession::tickBurning() {
     if (remote_) {  // on a server the flames come from its word that the player burns (the entity flags), and it does the damage
         burnTicks_ = selfOnFire_ ? 20 : 0;
