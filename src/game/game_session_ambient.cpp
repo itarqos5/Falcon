@@ -902,12 +902,20 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
         case 1502: puffs("smoke", 5, 0.2, 0.2, 0.2, 0.6, 0.6); break;             // a redstone torch burning out
         case 1503: puffs("smoke", 16, 0.3125, 0.8125, 0.3125, 0.375, 0.0); break;  // an eye set in a portal frame
         case 1505: growthParticles(x, y, z, data > 0 ? data : 15); break;
-        case 2000: {  // a dispenser's smoke, out of the face it points from (Direction by number)
+        case 2000:  // a dispenser's smoke, out of the face it points from
+        case 2010: {  // a crafter's: white smoke, the same puff (LevelEventHandler.shootParticles)
+            // LevelEventHandler.shootParticles: ten puffs from 0.6 of a block out of the face `data` names (Direction.from3DDataValue: down, up,
+            // north, south, west, east), a speed of 0.01 to 0.21 along that face, and a scatter of about a quarter of a block across it.
             static constexpr int kStep[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
             const int* step = kStep[((data % 6) + 6) % 6];
+            const double nx = step[0], ny = step[1], nz = step[2];
             for (int i = 0; i < 10; ++i) {
-                const double speed = randomFloat() * 0.2 + 0.01;
-                particles_.spawnNamed("smoke", x + 0.5 + step[0] * 0.6, y + 0.5 + step[1] * 0.6, z + 0.5 + step[2] * 0.6, step[0] * speed, step[1] * speed, step[2] * speed);
+                const double speed = static_cast<double>(randomFloat()) * 0.2 + 0.01;
+                const double px = x + nx * 0.6 + 0.5 + nx * 0.01 + (static_cast<double>(randomFloat()) - 0.5) * nz * 0.5;
+                const double py = y + ny * 0.6 + 0.5 + ny * 0.01 + (static_cast<double>(randomFloat()) - 0.5) * ny * 0.5;
+                const double pz = z + nz * 0.6 + 0.5 + nz * 0.01 + (static_cast<double>(randomFloat()) - 0.5) * nx * 0.5;
+                const double vx = nx * speed + gaussian() * 0.01, vy = ny * speed + gaussian() * 0.01, vz = nz * speed + gaussian() * 0.01;
+                particles_.spawnNamed(type == 2010 ? "white_smoke" : "smoke", px, py, pz, vx, vy, vz);
             }
             break;
         }
