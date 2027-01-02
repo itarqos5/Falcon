@@ -104,6 +104,26 @@
 
 namespace falcon {
 
+// SmoothDouble: the Cinematic Camera's mouse smoothing. Each call adds the movement to a target and hands out a part of what is still owed
+// (a step that grows toward what is left and never runs past it), as the game's SmoothDouble.getNewDeltaValue does.
+struct SmoothDouble {
+    double targetValue = 0.0;
+    double remainingValue = 0.0;
+    double lastAmount = 0.0;
+
+    double getNewDeltaValue(double delta, double factor) {
+        targetValue += delta;
+        double amount = targetValue - remainingValue;
+        const double eased = lastAmount + (amount - lastAmount) * 0.5;  // Mth.lerp(0.5, lastAmount, amount)
+        const double sign = amount > 0.0 ? 1.0 : amount < 0.0 ? -1.0 : 0.0;  // Math.signum
+        if (sign * amount > sign * lastAmount) amount = eased;
+        lastAmount = eased;
+        remainingValue += amount * factor;
+        return amount * factor;
+    }
+    void reset() { *this = SmoothDouble{}; }
+};
+
 // A world being played: the level and its renderer, the player, what they are looking at, the inventory (the hotbar is its
 // first nine slots), and the HUD. The main loop calls update() and renderWorld() every frame while a world is open, and the in-game screen
 // draws the HUD and passes keys and clicks in.
@@ -2543,6 +2563,10 @@ private:
     int fpsFrames_ = 0;
     FrameStats frameStats_;
     bool pinnedPose_ = false;  // teleported: the camera stays where it was put
+    // The Cinematic Camera's smoothing (MouseHandler.smoothTurnX / smoothTurnY) and when the look last ran (seconds; -1 before the first).
+    SmoothDouble smoothTurnX_;
+    SmoothDouble smoothTurnY_;
+    double lastLookSeconds_ = -1.0;
     bool trimPending_ = false;  // a burst of loading happened: give the memory it used back once things are quiet
     double quietSeconds_ = 0.0;
     Benchmark benchmark_;

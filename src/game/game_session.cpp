@@ -1541,6 +1541,10 @@ void GameSession::startLodBenchmark(int radiusChunks) {
     player_.flying = true;
 }
 void GameSession::applyLook(bool active) {
+    // The time since the last look (Blaze3D.getTime in MouseHandler.handleAccumulatedMovement), kept even while the window is not active.
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double elapsed = lastLookSeconds_ < 0.0 ? 0.0 : now - lastLookSeconds_;
+    lastLookSeconds_ = now;
     if (!active) return;
     double dx = 0.0;
     double dy = 0.0;
@@ -1552,7 +1556,18 @@ void GameSession::applyLook(bool active) {
     const double f = services_.options.mouseSensitivity * 0.6000000238418579 + 0.20000000298023224;
     const double f3x8 = f * f * f * 8.0;
     const double lookScale = usingSpyglass_ || zoomKeyHeld_ ? static_cast<double>(fovModifier_) : 1.0;  // (the look slows down with the view, as a spyglass's does)
-    player_.turn(dx * f3x8 * lookScale * (services_.options.invertXMouse ? -1.0 : 1.0), dy * f3x8 * lookScale * (services_.options.invertYMouse ? -1.0 : 1.0));
+    // The Cinematic Camera (MouseHandler.turnPlayer with Options.smoothCamera): the movement is handed out over the time since the last look,
+    // and a spyglass does not slow that look (the game's smooth branch takes no scope factor).
+    double turnX = dx * f3x8 * lookScale;
+    double turnY = dy * f3x8 * lookScale;
+    if (services_.options.smoothCamera) {
+        turnX = smoothTurnX_.getNewDeltaValue(dx * f3x8, elapsed * f3x8);
+        turnY = smoothTurnY_.getNewDeltaValue(dy * f3x8, elapsed * f3x8);
+    } else {
+        smoothTurnX_.reset();
+        smoothTurnY_.reset();
+    }
+    player_.turn(turnX * (services_.options.invertXMouse ? -1.0 : 1.0), turnY * (services_.options.invertYMouse ? -1.0 : 1.0));
     if (boat_ && riding()) clampRiderYaw(boat_->yaw);  // (Entity.turn: the vehicle is told, and a boat holds the rider's head within 105 degrees)
     if (LocalBoat* local = ridingLocalBoat() ? localBoat(ridingBoatId_) : nullptr) clampRiderYaw(local->body.yaw);
 }
@@ -2194,6 +2209,7 @@ void GameSession::actionPress(const KeyId& id, int mods) {
     if (services_.options.toggleCrouch && keyIs("key.sneak", id)) sneakLatched_ = !sneakLatched_;
     if (services_.options.toggleSprint && keyIs("key.sprint", id)) sprintLatched_ = !sprintLatched_;
     if (keyIs("key.pickItem", id)) pickBlockOrEntity((mods & GLFW_MOD_CONTROL) != 0);
+    if (keyIs("key.smoothCamera", id)) services_.options.smoothCamera = !services_.options.smoothCamera;  // Minecraft.handleKeybinds: the Cinematic Camera flips
     if (info_.gameType == 3 && keyIs("key.spectatorHotbar", id)) spectatorHotbarAction();  // the middle button: opens the menu, or chooses in it
     // Q throws the held item (Ctrl + Q the whole stack) out in front of the player.
     if (keyIs("key.drop", id) && ready_ && info_.gameType != 3 && !dead_ && remote_) {  // on a server it takes the item (DROP_ITEM, DROP_ALL_ITEMS)

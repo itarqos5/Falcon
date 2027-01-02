@@ -185,6 +185,8 @@ struct GameOptions {
     bool invertXMouse = false;
     bool invertYMouse = false;
     bool allowCursorChanges = true;
+    // The Cinematic Camera (key.smoothCamera turns it on and off). Not kept in the options file: the game's Options.smoothCamera is a plain field.
+    bool smoothCamera = false;
 
     // ---- online ----
     bool friendsListEnabled = false;      // needs a signed-in account, so off here
