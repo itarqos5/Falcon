@@ -508,6 +508,7 @@ void brute(MobActs& a) {
 // Camel: now and then it lies down for a while (CamelAi's RandomSitting) and gets up when it is hit. False while it stands, for the shared stroll.
 bool camel(MobActs& a) {
     Mob& m = a.m;
+    const bool wasSitting = m.stateTicks > 0;
     if (m.hurtTime > 0 || m.inWater) m.stateTicks = -200;
     if (m.stateTicks > 0) {  // sitting
         --m.stateTicks;
@@ -521,8 +522,21 @@ bool camel(MobActs& a) {
         ++m.stateTicks;
     } else if (m.onGround && m.panic == 0 && a.randomInt(600) == 0) {
         m.stateTicks = 600 + a.randomInt(600);
+        m.animStart[kAnimCamelSit] = m.age;  // Camel.setupAnimationStates: the sit down starts
         a.sound("entity.camel.sit", 1.0f, 1.0f);
     }
+    // Camel.setupAnimationStates: the sit down lasts 40 ticks (CAMEL_SIT), then the sitting pose holds (CAMEL_SIT_POSE); getting up
+    // (CAMEL_STANDUP) lasts 52 ticks, and it starts when the camel stops sitting, whether it stood up or was hit.
+    if (wasSitting && m.stateTicks <= 0) {
+        m.animStart[kAnimCamelSit] = kAnimNotStarted;
+        m.animStart[kAnimCamelSitPose] = kAnimNotStarted;
+        m.animStart[kAnimCamelStandUp] = m.age;
+    }
+    if (m.stateTicks > 0 && m.animStart[kAnimCamelSit] != kAnimNotStarted && m.age - m.animStart[kAnimCamelSit] >= 40) {
+        m.animStart[kAnimCamelSitPose] = m.animStart[kAnimCamelSit] + 40;
+        m.animStart[kAnimCamelSit] = kAnimNotStarted;
+    }
+    if (m.animStart[kAnimCamelStandUp] != kAnimNotStarted && m.age - m.animStart[kAnimCamelStandUp] >= 52) m.animStart[kAnimCamelStandUp] = kAnimNotStarted;
     m.action = std::clamp(m.action + (m.stateTicks > 0 ? 0.05f : -0.05f), 0.0f, 1.0f);
     return m.stateTicks > 0;
 }

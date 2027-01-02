@@ -22,6 +22,9 @@ enum ModelAnim : std::size_t {
     kAnimFrogCroak,        // Frog: the pose CROAKING (no Falcon frog croaks yet, so it stays stopped)
     kAnimFrogSwimIdle,     // Frog: swimIdleAnimationState, running while in water and not walking
     kAnimSnifferDig,       // Sniffer: the state DIGGING (Sniffer.onSyncedDataUpdated), from the moment it noses the ground to its seed
+    kAnimCamelSit,         // Camel: sitAnimationState, the sit down (CAMEL_SIT, 40 ticks), from the moment it starts to lie down
+    kAnimCamelSitPose,     // Camel: sitPoseAnimationState, held while it sits (CAMEL_SIT_POSE), from the end of the sit down
+    kAnimCamelStandUp,     // Camel: sitUpAnimationState, getting up (CAMEL_STANDUP, 52 ticks)
     kModelAnimCount
 };
 

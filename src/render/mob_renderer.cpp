@@ -1015,10 +1015,14 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     }
     const float swingA = std::cos(p) * 1.4f * s, swingB = std::cos(p + kPi) * 1.4f * s;
     if (loaded.kind == 'q') {  // QuadrupedModel.setupAnim: the legs on a diagonal go together
-        if (EntityPart* leg = model.find("right_hind_leg")) leg->rotation[0] = swingA;
-        if (EntityPart* leg = model.find("left_hind_leg")) leg->rotation[0] = swingB;
-        if (EntityPart* leg = model.find("right_front_leg")) leg->rotation[0] = swingB;
-        if (EntityPart* leg = model.find("left_front_leg")) leg->rotation[0] = swingA;
+        // (an adult camel is not a quadruped: CamelModel's walk is the keyed one in mob_anim.cpp, so the legs are not swung here)
+        const bool keyedCamel = (type == "camel" || type == "camel_husk") && !pose.baby;
+        if (!keyedCamel) {
+            if (EntityPart* leg = model.find("right_hind_leg")) leg->rotation[0] = swingA;
+            if (EntityPart* leg = model.find("left_hind_leg")) leg->rotation[0] = swingB;
+            if (EntityPart* leg = model.find("right_front_leg")) leg->rotation[0] = swingB;
+            if (EntityPart* leg = model.find("left_front_leg")) leg->rotation[0] = swingA;
+        }
         if (type == "hoglin") {  // HoglinModel.setupAnim's walk, on the raw walk position: the ears flap with the stride, and the legs step in pairs at 1.2 times
             // the stride (each hind leg copies the front leg across from it). The headbutt is not drawn: it needs an attack timer Falcon does not keep.
             const float pos = pose.walkPosition, speed = pose.walkSpeed;

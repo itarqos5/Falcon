@@ -74,6 +74,12 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("center_head", 0, pose.headPitch * 0.017453293f);
         turn("left_head", 0, std::sin(age * 0.05f) * 0.2f);
         turn("right_head", 0, std::cos(age * 0.05f) * 0.2f);
+    } else if ((type == "camel" || type == "camel_husk") && !pose.baby) {  // CamelModel.setupAnim: the walk (at 2 and 2.5), then the sit down, the sitting
+        // pose and getting up, each from its own start tick (a baby camel still has the hand-made sit below)
+        anim::applyWalk(anim::camel::CAMEL_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);
+        playKeyed(anim::camel::CAMEL_SIT(), pose, kAnimCamelSit, model);
+        playKeyed(anim::camel::CAMEL_SIT_POSE(), pose, kAnimCamelSitPose, model);
+        playKeyed(anim::camel::CAMEL_STANDUP(), pose, kAnimCamelStandUp, model);
     } else if (type == "camel") {  // CamelAnimation's sit: the body comes down and the legs fold under it
         const float t = pose.action;
         if (EntityPart* body = model.find("body")) body->offset[1] += 17.0f * t;
