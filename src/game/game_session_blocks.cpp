@@ -1378,6 +1378,11 @@ void GameSession::interact(double dt, bool active) {
                 if (useStack.components.find(std::string(kCalls[i]) + "_goat_horn") != std::string::npos) call = i;
             }
             playWorldSound("item.goat_horn.sound." + std::to_string(call), SoundSource::Players, 1.0f, 1.0f);
+            // InstrumentItem.use: GameEvent.INSTRUMENT_PLAY at the player (frequency 3), which a sculk sensor in range hears.
+            if (redstone_ && !remote_) {
+                redstone_->vibrate(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)),
+                                   vibration::instrumentPlay);
+            }
             startCooldown(hornName, 140);  // (InstrumentItem: the instrument's use_duration, seven seconds)
             addStat("used/goat_horn");  // InstrumentItem.use: Stats.ITEM_USED for the horn that plays
             placeCooldown_ = kPlaceDelay;

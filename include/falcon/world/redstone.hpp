@@ -29,6 +29,7 @@ constexpr int projectileLand = 2;
 constexpr int hitGround = 2;
 constexpr int splash = 2;
 constexpr int itemInteractFinish = 3;
+constexpr int instrumentPlay = 3;  // InstrumentItem.use: a goat horn blown (GameEvent.INSTRUMENT_PLAY)
 constexpr int projectileShoot = 3;
 constexpr int entityAction = 4;
 constexpr int elytraGlide = 4;  // LivingEntity.updateFallFlying: every ten ticks of a glide (VIBRATION_FREQUENCY_FOR_EVENT ELYTRA_GLIDE = 4)
