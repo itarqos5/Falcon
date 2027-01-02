@@ -1363,6 +1363,7 @@ void GameSession::interact(double dt, bool active) {
             player_.rocketBoostTicks = boost;
             placeCooldown_ = kPlaceDelay;
             playWorldSound("entity.firework_rocket.launch", SoundSource::Ambient, 3.0f, 1.0f);
+            addStat("used/firework_rocket");  // FireworkRocketItem.use: Stats.ITEM_USED for a rocket used in the air
             swingArm(useOffHand);
             return;
         }
@@ -1377,6 +1378,7 @@ void GameSession::interact(double dt, bool active) {
             }
             playWorldSound("item.goat_horn.sound." + std::to_string(call), SoundSource::Players, 1.0f, 1.0f);
             startCooldown(hornName, 140);  // (InstrumentItem: the instrument's use_duration, seven seconds)
+            addStat("used/goat_horn");  // InstrumentItem.use: Stats.ITEM_USED for the horn that plays
             placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
