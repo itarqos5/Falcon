@@ -544,6 +544,20 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "squid_ink" || name == "glow_squid_ink") {  // SquidInkParticle: a 0.5 blot, black or (glow) teal, flying on its speed exactly
+        p.size = 0.5f;
+        p.drag = 0.92f;
+        p.alpha = 1.0f;
+        p.color = name == "glow_squid_ink" ? std::array<float, 3>{0.2f, 0.8f, 0.6f} : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+        p.lifetime = static_cast<double>(static_cast<int>(0.5f * 12.0f / (r() * 0.8f + 0.2f)));
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.collide = false;
+        p.lifeFrames = true;
+        p.motion = Motion::Ink;
+        return true;
+    }
     return false;
 }
 
@@ -688,6 +702,16 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
                 p.age = p.lifetime;
             }
             break;
+        case Motion::Ink: {  // SquidInkParticle.tick: SingleQuadParticle's move and friction, then it fades from half its life, and in the open it sinks 0.0074 a tick
+            moveParticle(p, level);
+            slow(static_cast<double>(p.drag));
+            const double half = std::floor(p.lifetime / 2.0);  // (lifetime / 2 is an int division in the game)
+            if (p.age > half) p.alpha = static_cast<float>(1.0 - (p.age - half) / p.lifetime);
+            if (level != nullptr && level->block(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z))) == Block::Air) {
+                p.vy -= static_cast<double>(0.0074f);
+            }
+            break;
+        }
         case Motion::Gust: break;         // (GustParticle.tick only ages and steps the sprite: no move, no gravity, no collision)
         case Motion::GustEmitter: break;  // (handled in ParticleSystem::tick)
         case Motion::Physics: return;
