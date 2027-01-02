@@ -752,8 +752,17 @@ void GameSession::tickPlayerTridents() {
                         amount += enchantmentAttackBonus(t.stack, m.species != nullptr ? m.species->id : std::string(), *registry);
                     }
                 }
-                if (mobSim_->hurt(m.id, amount, t.x - t.vx, t.z - t.vz, 0.5f, true, false, killerLooting())) {
+                const int victimId = m.id;
+                if (mobSim_->hurt(victimId, amount, t.x - t.vx, t.z - t.vz, 0.5f, true, false, killerLooting())) {
                     advancementEvent("player_hurt_entity", "trident", "", "", "", "", "", 0, amount);  // (A Throwaway Joke)
+                }
+                // ThrownTrident: the player's trident that leaves the mob dead is a kill (Mob.awardKillScore through LivingEntity.die): the kill
+                // statistics and player_killed_entity, as a blow or an arrow gives.
+                if (const Mob* killed = mobSim_->find(victimId); killed != nullptr && killed->dead() && killed->species != nullptr) {
+                    const std::string species(killed->species->id);
+                    ++stats_["custom/mob_kills"];
+                    ++stats_["killed/" + species];
+                    advancementEvent("player_killed_entity", species);
                 }
                 hitMob = true;
                 playWorldSound("item.trident.hit", SoundSource::Players, 1.0f, 1.0f);
