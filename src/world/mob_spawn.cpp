@@ -289,6 +289,18 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos;
                 made->variant = warm ? 1 : cold ? 2 : 0;
             }
+            if (id == "chicken") {  // (Chicken.finalizeSpawn: VariantUtils.selectVariantToSpawn with the farm animals' warm and cold biome tags, else temperate)
+                // The two tags, written out: #is_jungle, #is_savanna, #is_nether, #is_badlands and the desert, the warm and lukewarm oceans and
+                // the mangrove swamp are warm; the snowy and frozen ones, the taigas, the windswept hills and forest, the dark deep, the ends and the cold oceans are cold.
+                const std::string_view name = std::string_view(biome).substr(biome.find(':') == std::string::npos ? 0 : biome.find(':') + 1);
+                const auto partOf = [&](std::string_view part) { return name.find(part) != std::string_view::npos; };
+                const bool warm = name == "desert" || name == "mangrove_swamp" || name.ends_with("warm_ocean") || partOf("jungle") || partOf("savanna") || partOf("nether") || partOf("badlands");
+                const bool cold = name.starts_with("snowy_") || name.starts_with("frozen_") || name.starts_with("end") || name == "the_end" || name == "small_end_islands" ||
+                                  name == "ice_spikes" || name == "jagged_peaks" || name == "stony_peaks" || name == "grove" || name == "deep_dark" || name == "taiga" ||
+                                  name.ends_with("_pine_taiga") || name.ends_with("_spruce_taiga") || name == "windswept_forest" || name == "windswept_hills" ||
+                                  name == "windswept_gravelly_hills" || name == "dappled_forest" || name.ends_with("cold_ocean");
+                made->variant = warm ? 1 : cold ? 2 : 0;
+            }
             // Spider.finalizeSpawn: one spider in a hundred carries a skeleton. Zombie.finalizeSpawn: one baby in twenty rides a chicken.
             const int madeId = made->id;
             if (id == "spider" && randomInt(100) == 0) {

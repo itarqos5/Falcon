@@ -2680,10 +2680,12 @@ struct MobBrain final : MobActs {
         } else {
             lookAhead();
         }
-        if (has(kMobLaysEggs) && --m.eggTimer <= 0) {
+        // Chicken.aiStep: a chick, and a chicken carrying a zombie (isChickenJockey), does not count down its egg time at all.
+        if (has(kMobLaysEggs) && !m.baby() && !m.jockeyed && --m.eggTimer <= 0) {
             m.eggTimer = 6000 + mobs.randomInt(6000);
             if (mobs.host_.sound) mobs.host_.sound("entity.chicken.egg", m.x, m.y, m.z, 1.0f, 1.0f + (mobs.random() - mobs.random()) * 0.2f, false);
-            const auto egg = itemRegistry().find("egg");
+            // chicken_lay.json: the egg's colour is the chicken's variant (temperate egg, warm brown_egg, cold blue_egg).
+            const auto egg = itemRegistry().find(m.variant == 1 ? "brown_egg" : m.variant == 2 ? "blue_egg" : "egg");
             if (egg && mobs.host_.dropItem) mobs.host_.dropItem(ItemStack(*egg, 1), m.x, m.y + 0.1, m.z);
         }
     }
