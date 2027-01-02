@@ -159,6 +159,8 @@ private:
         int repeats = 1;   // how many times the same text arrived inside kRepeatTicks
         std::string key;   // the plain text, which is what a repeat is judged by
         std::optional<net::MessageSignature> signature;  // a player's signed message (what a delete_chat names); empty for the rest
+        StyledText styled;              // the text as it was added, what a re-wrap at another width starts from
+        std::vector<ChatSpan> flagged;  // its spans with the chat's extras (click, hover, obfuscation)
     };
     // A delete_chat that waits: the message is replaced by `lines` (the deleted marker) once the clock reaches `due`.
     struct PendingDeletion {
@@ -166,8 +168,14 @@ private:
         int due = 0;
         std::vector<Line> lines;
         std::string key;
+        StyledText styled;             // the marker's text and spans, kept for a re-wrap
+        std::vector<ChatSpan> flagged;
     };
-    void replaceWithMarker(Message& message, const std::vector<Line>& lines, const std::string& key);
+    void replaceWithMarker(Message& message, const std::vector<Line>& lines, const std::string& key, const StyledText& styled,
+                           const std::vector<ChatSpan>& flagged);
+    // ChatComponent.refreshTrimmedMessages: when the chat's width or scale has changed, every message is wrapped again from its text
+    // (the log is drawn with the width it was wrapped to, so a new Chat Width takes effect on the messages already there).
+    void rewrapForWidth(const TextMeasure& measure, const GameOptions& options) const;
     void applyDueDeletions();
     [[nodiscard]] std::vector<Line> wrapLines(const StyledText& styled, const TextMeasure& measure, const GameOptions& options) const;
 
@@ -190,7 +198,9 @@ private:
         int clock = 0;
         int count = 1;
     };
-    std::deque<Message> messages_;       // oldest first, the newest at the back
+    // mutable: render() (const) re-wraps the log when the width changes, and clamps the scroll to the new line count.
+    mutable std::deque<Message> messages_;  // oldest first, the newest at the back
+    mutable int wrappedWidth_ = -1;         // the word-wrap width the lines are wrapped to (-1: not yet wrapped at any)
     std::vector<PendingDeletion> pendingDeletions_;  // delete_chat requests that wait for the three seconds
     std::deque<Recent> recent_;          // the texts of the last minute, for the repeat counter
     std::vector<std::string> sentHistory_;
@@ -199,7 +209,7 @@ private:
     std::string draftText_;              // what was typed and not sent (empty: no draft)
     bool draftCommand_ = false;
     int clock_ = 0;
-    int scrollPos_ = 0;                  // lines scrolled up from the newest
+    mutable int scrollPos_ = 0;          // lines scrolled up from the newest
 };
 
 }  // namespace falcon

@@ -376,6 +376,8 @@ bool ChatComponent::addParsed(const StyledText& styled, std::vector<ChatSpan> fl
     message.addedClock = clock_;
     message.repeats = count;
     message.key = std::move(key);
+    message.styled = styled;
+    message.flagged = flagged;
     message.lines.reserve(wrapped.size());
     for (ChatLine& line : wrapped) message.lines.push_back(Line{std::move(line), clock_});
     const auto added = static_cast<int>(message.lines.size());
@@ -430,23 +432,48 @@ void ChatComponent::deleteMessage(const net::MessageSignature& signature, const 
         text.italic = true;  // ChatFormatting.ITALIC
         marker.push_back(std::move(text));
         std::vector<Line> lines = wrapLines(marker, measure, options);
+        std::vector<ChatSpan> flagged;
+        for (const TextSpan& span : marker) flagged.push_back(ChatSpan{span, false, {}, {}});
         const int due = message.addedClock + 60;
         if (clock_ >= due) {
-            replaceWithMarker(message, lines, markerText);
+            replaceWithMarker(message, lines, markerText, marker, flagged);
         } else {
-            pendingDeletions_.push_back(PendingDeletion{signature, due, std::move(lines), markerText});
+            pendingDeletions_.push_back(PendingDeletion{signature, due, std::move(lines), markerText, marker, flagged});
         }
         return;
     }
 }
 
 // ChatComponent.createDeletedMarker: the message keeps its place and its time, and says it was deleted; it is no longer a signed one.
-void ChatComponent::replaceWithMarker(Message& message, const std::vector<Line>& lines, const std::string& key) {
+void ChatComponent::replaceWithMarker(Message& message, const std::vector<Line>& lines, const std::string& key, const StyledText& styled,
+                                      const std::vector<ChatSpan>& flagged) {
     message.signature.reset();
     message.repeats = 1;
     message.key = key;
+    message.styled = styled;
+    message.flagged = flagged;
     message.lines.clear();
     for (const Line& line : lines) message.lines.push_back(Line{line.spans, message.addedClock});
+}
+
+// ChatComponent.refreshTrimmedMessages: the log is wrapped again at the width the chat has now, from the text each message was
+// added with. The messages keep their times; a scrolled-up player keeps the scroll, clamped to the lines there now are.
+void ChatComponent::rewrapForWidth(const TextMeasure& measure, const GameOptions& options) const {
+    const int wrap = wrapWidth(options);
+    if (wrap == wrappedWidth_) return;
+    wrappedWidth_ = wrap;
+    for (Message& message : messages_) {
+        if (message.styled.empty()) continue;
+        std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, message.styled, wrap, kMaxWrappedLines), message.flagged);
+        // Each line keeps the time it was added (a repeat moves the message's time, not its lines').
+        const int clock = message.lines.empty() ? message.addedClock : message.lines.front().addedClock;
+        std::vector<Line> lines;
+        lines.reserve(wrapped.size());
+        for (ChatLine& line : wrapped) lines.push_back(Line{std::move(line), clock});
+        message.lines = std::move(lines);
+    }
+    const int page = linesPerPage(options, true);
+    scrollPos_ = std::clamp(scrollPos_, 0, std::max(0, static_cast<int>(lineCount()) - page));
 }
 
 void ChatComponent::applyDueDeletions() {
@@ -457,7 +484,7 @@ void ChatComponent::applyDueDeletions() {
         }
         for (Message& message : messages_) {
             if (message.signature && *message.signature == it->signature) {
-                replaceWithMarker(message, it->lines, it->key);
+                replaceWithMarker(message, it->lines, it->key, it->styled, it->flagged);
                 break;
             }
         }
@@ -635,6 +662,8 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
     (void)guiWidth;
     const double scale = scaleOf(options);
     if (!(scale > 0.0)) return;  // a scale of 0 shrinks the chat to nothing
+    const Font& measureFont = g.font();
+    rewrapForWidth(TextMeasure([&measureFont](std::string_view t, bool bold) { return measureFont.width(t, bold); }), options);
     const std::vector<Visible> shown = visibleLines(options, focused);
     if (shown.empty()) return;
     // The whole log is drawn in the chat's scaled units (ChatComponent.extractRenderState pushes the scale on the pose).
