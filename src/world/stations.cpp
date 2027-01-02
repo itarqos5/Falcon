@@ -426,24 +426,30 @@ std::optional<LoomResult> loomResult(const ItemStack& banner, const ItemStack& d
 GrindstoneResult grindstoneResult(const ItemStack& first, const ItemStack& second, const EnchantmentRegistry* enchantments) {
     GrindstoneResult out;
     if (first.isEmpty() && second.isEmpty()) return out;
+    // GrindstoneMenu.computeResult: nothing is ground unless both inputs have at most one item each.
+    if (first.count > 1 || second.count > 1) return out;
     const ItemStack& single = first.isEmpty() ? second : first;
     if (first.isEmpty() || second.isEmpty()) {
-        // One item: only something that wears can be ground (an enchanted book is not damageable, which is the game's rule that a book cannot be
-        // ground), and enchanting is taken off it whether or not it is worn.
-        if (!single.isDamageable()) return out;
+        // One item is ground only when it has an enchantment to take off (an enchanted book included, which is not worn). Nothing is repaired:
+        // GrindstoneMenu.removeNonCursesFrom only takes enchantments off.
+        if (single.enchantments.empty()) return out;
         out.result = single.copy();
         out.result.count = 1;
-        const int repaired = std::max(1, single.maxDamage() / 20);  // a twentieth of what it can take
-        out.result.damage = std::max(0, single.damage - repaired);
     } else {
-        // Two of one thing: the second goes into the first, with a twentieth of their length on top (as the anvil repairs), and one item comes out.
-        if (first.item != second.item || !first.isDamageable() || !second.isDamageable()) return out;
-        if (first.count != 1 || second.count != 1) return out;
-        const int max = first.maxDamage();
-        const int remaining = (max - first.damage) + (max - second.damage) + max / 20;
-        out.result = first.copy();
-        out.result.count = 1;
-        out.result.damage = std::max(0, max - remaining);
+        // GrindstoneMenu.mergeItems: two of one kind. Worn items become one with both of their wear left added up, plus a twentieth of
+        // their length (as the anvil repairs). Items that do not wear stack up to two, and only when they match.
+        if (first.item != second.item) return out;
+        if (first.isDamageable()) {
+            const int max = first.maxDamage();
+            const int remaining = (max - first.damage) + (max - second.damage) + max * 5 / 100;
+            out.result = first.copy();
+            out.result.count = 1;
+            out.result.damage = std::max(0, max - remaining);
+        } else {
+            if (first.maxStackSize() < 2 || !isSameItemSameComponents(first, second)) return out;
+            out.result = first.copy();
+            out.result.count = 2;
+        }
     }
     // EnchantmentHelper's rules for a grindstone: every enchantment that is no curse is taken off (and paid for), the curses stay.
     std::vector<AppliedEnchantment> kept;
@@ -461,6 +467,10 @@ GrindstoneResult grindstoneResult(const ItemStack& first, const ItemStack& secon
         }
     }
     out.result.enchantments = std::move(kept);
+    // GrindstoneMenu.removeNonCursesFrom: an enchanted book with nothing left on it is a plain book again.
+    if (out.result.type().name == "enchanted_book" && out.result.enchantments.empty()) {
+        if (const auto book = itemRegistry().find("book")) out.result.item = *book;
+    }
     return out;
 }
 

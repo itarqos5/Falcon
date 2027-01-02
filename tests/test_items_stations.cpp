@@ -84,7 +84,7 @@ void test_stations() {
         CHECK(!loomResult(S("white_banner"), S("iron_ingot"), pattern, itemRegistry()).has_value());  // not a dye: nothing
     }
 
-    // ---- the grindstone: one item is repaired by a twentieth of what it can take, two are put together ----
+    // ---- the grindstone: one item keeps its wear and loses its non-curse enchantments, two are put together ----
     {
         const auto enchantments = stationEnchantments();
         ItemStack pick = S("diamond_pickaxe");
@@ -92,7 +92,7 @@ void test_stations() {
         pick.enchantments = {{"minecraft:sharpness", 3}, {"minecraft:vanishing_curse", 1}};
         GrindstoneResult one = grindstoneResult(pick, ItemStack(), enchantments.get());
         CHECK(!one.result.isEmpty());
-        CHECK(one.result.damage == 1000 - 1561 / 20);              // 78 points back
+        CHECK(one.result.damage == 1000);                          // grinding one item repairs nothing
         CHECK(one.result.enchantments.size() == 1);                // the curse stays, sharpness goes
         CHECK(one.result.enchantments[0].id == "minecraft:vanishing_curse");
         CHECK(one.experience == 23);                               // sharpness III costs 1 + 11 * 2 levels; a curse pays nothing
@@ -106,10 +106,13 @@ void test_stations() {
         CHECK(two.result.damage == 1561 - 700);
         CHECK(two.result.count == 1);
 
-        // An enchanted book cannot be ground (EnchantmentHelper's rule: it does not wear), and neither can two different items.
+        // An item with nothing to take off is not ground, and neither are two different items.
         ItemStack book = S("apple");
         book.enchantments = {{"minecraft:sharpness", 1}};
-        CHECK(grindstoneResult(book, ItemStack(), enchantments.get()).result.isEmpty());
+        const GrindstoneResult plain = grindstoneResult(book, ItemStack(), enchantments.get());
+        CHECK(!plain.result.isEmpty());
+        CHECK(plain.result.enchantments.empty());
+        CHECK(grindstoneResult(S("diamond_pickaxe"), ItemStack(), enchantments.get()).result.isEmpty());
         CHECK(grindstoneResult(S("stone"), S("dirt"), enchantments.get()).result.isEmpty());
     }
 
