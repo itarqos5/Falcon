@@ -851,7 +851,18 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     // (the spyglass does not hide it: Hud.extractRenderState draws the crosshair and the hotbar over the scope's black, and only F1 hides them)
     if (!hudHidden_) {
         // Crosshair: 15x15 in the middle (only in first person), with the attack indicator under it while the attack is still charging.
-        if (perspective_ == 0) {
+        // Gui.extractCrosshair: a spectator sees the crosshair only on a block it can open or go through (canRenderCrosshairForSpectator: a block with a
+        // menu, or a portal). Nothing else is a spectator's: the entity picks are not menus here.
+        bool spectatorCanUse = false;
+        if (info_.gameType == 3 && target_) {
+            static const char* const kMenuBlocks[] = {"chest", "trapped_chest", "ender_chest", "barrel", "furnace", "blast_furnace", "smoker", "hopper", "dispenser",
+                                                      "dropper", "crafter", "brewing_stand", "crafting_table", "anvil", "chipped_anvil", "damaged_anvil",
+                                                      "enchanting_table", "grindstone", "loom", "smithing_table", "stonecutter", "cartography_table", "lectern",
+                                                      "beacon", "nether_portal", "end_portal", "end_gateway"};
+            const std::string& name = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
+            spectatorCanUse = name.ends_with("shulker_box") || std::find(std::begin(kMenuBlocks), std::end(kMenuBlocks), name) != std::end(kMenuBlocks);
+        }
+        if (perspective_ == 0 && (info_.gameType != 3 || spectatorCanUse)) {
             g.blitSprite("hud/crosshair", (guiWidth - 15) / 2, (guiHeight - 15) / 2, 15, 15);
             if (services_.options.attackIndicator == AttackIndicator::Crosshair) {
                 // Hud.extractCrosshair: the charge is read at partial tick 0, and the full picture shows over a living thing when the charge is done and the
