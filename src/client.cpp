@@ -1314,7 +1314,15 @@ int Client::run() {
             if (kind == "throw") throw std::runtime_error("a test error (FALCON_TEST_CRASH=throw)");
             if (kind == "thread") std::thread([] { throw std::logic_error("a test exception on a worker thread"); }).join();
         }
-        if (session != nullptr) music.setTrack(session->musicTrack());  // a world asks for its own music (the biome, the End's fight), as Minecraft.getSituationalMusic does
+        // Minecraft.getSituationalMusic: a screen that has its own background music (the end credits, Musics.CREDITS, which replaces the track
+        // playing) comes first, then a world's (the biome, the End's fight), then the menus' (Musics.MENU) when no world is loaded.
+        if (!screens.empty() && dynamic_cast<WinScreen*>(screens.back().get()) != nullptr) {
+            music.setTrack(MusicTrack{"music.credits", 0, 0, true});
+        } else if (session != nullptr) {
+            music.setTrack(session->musicTrack());
+        } else {
+            music.setTrack(MusicTrack{"music.menu", MusicManager::kMenuMinDelay, MusicManager::kMenuMaxDelay, true});
+        }
         music.update(deltaTicks);
         if (!silent && !audioReported && (audio.available() || !audio.error().empty())) {
             audioReported = true;
