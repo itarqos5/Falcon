@@ -224,10 +224,13 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
         int delay;
         double multiplier;
         int damageTicks, knockbackTicks;
+        int dismountTicks;      // dismount_conditions.max_duration_ticks
+        double dismountSpeed;   // dismount_conditions.min_speed (blocks a second along the look)
     };
-    static constexpr Numbers kSpears[] = {{"wooden_spear", 15, 0.7, 300, 200},  {"stone_spear", 14, 0.82, 275, 180},  {"copper_spear", 13, 0.82, 250, 165},
-                                          {"iron_spear", 12, 0.95, 225, 135},   {"golden_spear", 14, 0.7, 275, 170},  {"diamond_spear", 10, 1.075, 200, 130},
-                                          {"netherite_spear", 8, 1.2, 175, 110}};
+    static constexpr Numbers kSpears[] = {{"wooden_spear", 15, 0.7, 300, 200, 100, 14.0},   {"stone_spear", 14, 0.82, 275, 180, 90, 13.0},
+                                          {"copper_spear", 13, 0.82, 250, 165, 80, 12.0},   {"iron_spear", 12, 0.95, 225, 135, 50, 11.0},
+                                          {"golden_spear", 14, 0.7, 275, 170, 70, 13.0},    {"diamond_spear", 10, 1.075, 200, 130, 60, 10.0},
+                                          {"netherite_spear", 8, 1.2, 175, 110, 50, 9.0}};
     if (mobSim_ == nullptr || spear.isEmpty()) return;
     const Numbers* numbers = nullptr;
     for (const Numbers& n : kSpears) {
@@ -252,8 +255,10 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
     // KineticWeapon.damageEntities: each condition is its own test (Condition.test: the age, the attacker's speed, the relative speed).
     const bool damages = ticks <= numbers->damageTicks && closing >= 4.6;
     const bool knocks = ticks <= numbers->knockbackTicks && speed >= 5.1;
-    if (!damages && !knocks) return;
+    const bool dismounts = ticks <= numbers->dismountTicks && speed >= numbers->dismountSpeed;
+    if (!damages && !knocks && !dismounts) return;
     const std::string species = mob->species != nullptr ? mob->species->id : std::string();  // (read now: a hurt can change the mob list)
+    const bool rides = mob->vehicle != 0;
     // (KineticWeapon.damageEntities: the player's base attack damage, 1, without the spear's own modifier; then the closing speed times its multiplier)
     float amount = 1.0f + static_cast<float>(std::floor(closing * numbers->multiplier));
     if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && !spear.enchantments.empty()) {
@@ -278,6 +283,11 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
         mobSim_->push(id, 0.4f * (1.0f - meleeKnockbackResistance(species)), std::sin(yawRad), -std::cos(yawRad));
         player_.vx *= 0.6;
         player_.vz *= 0.6;
+        affected = true;
+    }
+    // LivingEntity.stabAttack: a dismount is a stop riding for a body that rides something (CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE is not in Falcon's data).
+    if (dismounts && rides) {
+        if (Mob* rider = mobSim_->find(id); rider != nullptr) rider->vehicle = 0;
         affected = true;
     }
     if (!affected) return;
