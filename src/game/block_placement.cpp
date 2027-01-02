@@ -198,12 +198,18 @@ Block blockStateForPlacement(const PlacementContext& context) {
         }
         return state;
     }
-    if (endsWith(name, "_door") && hasProperty(type, "hinge")) {  // DoorBlock: faces the player; the hinge is on the side the cursor is nearer to
+    if (endsWith(name, "_door") && hasProperty(type, "hinge")) {  // DoorBlock: faces the player; the hinge is on the left of the way it faces when the click was on the left
         set("facing", kFaceName[player]);
         set("half", "lower");
-        const double along = (player == kNorth || player == kSouth) ? context.cursor[0] : context.cursor[2];
-        const bool towardPositive = player == kNorth || player == kEast;  // (which end of the cross axis is the "left" one seen from the front)
-        set("hinge", (along < 0.5) == towardPositive ? "right" : "left");
+        // DoorBlock.getHinge measures the click from the cell the door goes into (BlockPlaceContext.getClickedPos), not from the block aimed at:
+        // the cursor is relative to the aimed block, so the offset between the two cells is added back.
+        const std::array<int, 3> into = context.replacingClicked ? std::array<int, 3>{context.hit.x, context.hit.y, context.hit.z} : context.hit.placePosition();
+        const double clickX = context.cursor[0] + (context.hit.x - into[0]);
+        const double clickZ = context.cursor[2] + (context.hit.z - into[2]);
+        const int stepX = player == kEast ? 1 : player == kWest ? -1 : 0;
+        const int stepZ = player == kSouth ? 1 : player == kNorth ? -1 : 0;
+        const bool left = (stepX >= 0 || !(clickZ < 0.5)) && (stepX <= 0 || !(clickZ > 0.5)) && (stepZ >= 0 || !(clickX > 0.5)) && (stepZ <= 0 || !(clickX < 0.5));
+        set("hinge", left ? "left" : "right");
         return state;
     }
     if (endsWith(name, "_fence_gate")) {
