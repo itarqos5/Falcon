@@ -49,7 +49,7 @@ struct TitleState {
     void show(const StyledText& text);
     // Gui.setSubtitle: the subtitle alone does not restart anything; it goes away with the title.
     void setSubtitle(const StyledText& text) { subtitle = text; }
-    // Gui.setTimes: how long the titles fade in, stay and fade out (negative counts as none).
+    // Gui.setTimes: how long the titles fade in, stay and fade out (a negative one keeps the time it had; a title on the screen restarts its animation).
     void setTimes(int fadeInTicks, int stayTicks, int fadeOutTicks);
     // Gui.clearTitles: `reset` takes the text away at once; without it the text stays and the fade out that was going to run anyway starts now (what a
     // server asks for when it sends ClearTitlesPacket(false)), so the title is seen going out.

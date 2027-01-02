@@ -118,10 +118,13 @@ void TitleState::show(const StyledText& text) {
     ticksLeft = totalTicks();
 }
 
+// Gui.setTimes: a negative time (a title animation packet sends -1 for "keep") leaves that time as it was, and a title on the screen is given the new
+// whole animation from where it is now (titleTime = fadeIn + stay + fadeOut when it is above 0).
 void TitleState::setTimes(int fadeInTicks, int stayTicks, int fadeOutTicks) {
-    fadeIn = nonNegative(fadeInTicks);
-    stay = nonNegative(stayTicks);
-    fadeOut = nonNegative(fadeOutTicks);
+    if (fadeInTicks >= 0) fadeIn = fadeInTicks;
+    if (stayTicks >= 0) stay = stayTicks;
+    if (fadeOutTicks >= 0) fadeOut = fadeOutTicks;
+    if (ticksLeft > 0) ticksLeft = totalTicks();
 }
 
 void TitleState::clear(bool reset) {
