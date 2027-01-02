@@ -48,6 +48,7 @@ struct MobPose {
     bool dancing = false;   // an allay dancing to a jukebox (Allay.isDancing): its head tilts and its root rocks to the beat
     bool glowing = false;   // the glowing outline (Entity.isCurrentlyGlowing): it has the glowing effect, from a potion or a spectral arrow's hit (white, no team)
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of the model started on (Mob.animStart); stopped when not set
+    bool swimming = false;  // in water (Entity.isInWater): a frog's walk is its swimming one (FrogRenderState.isSwimming)
     // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is
     // perched, or landing or taking off (and then how far off the podium is, squared), and how long it has been dying.
     const DragonFlightHistory* flight = nullptr;
@@ -84,8 +85,8 @@ struct MobPose {
     const Texture2D* skin = nullptr;    // a mannequin's own skin (null: the default one)
     int stance = 0;                     // a mannequin's pose (Mob::stance)
     bool carrying = false;              // an enderman with a block holds its arms forward
-    bool angry = false;                 // a wolf that was provoked wears the angry picture, red eyes and all
     bool creepy = false;                // an enderman with a target (Enderman.isCreepy): its head drops and its hat stays up
+    bool angry = false;                 // a wolf that was provoked wears the angry picture, red eyes and all
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
     bool ridden = false;                // with a rider: a saddled horse's reins show

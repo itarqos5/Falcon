@@ -33,12 +33,17 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
             turn("tail", 0, -0.1f - 0.1f * std::cos(age));
             turn("tail_fin", 0, -0.2f * std::cos(age));
         }
-    } else if (type == "frog") {  // FrogModel: the legs go with its walk
-        const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed;
-        turn("left_leg", 0, swing);
-        turn("right_leg", 0, -swing);
-        turn("left_arm", 0, -swing);
-        turn("right_arm", 0, swing);
+    } else if (type == "frog") {  // FrogModel.setupAnim: the jump, croak and tongue states, the walk (swimming, or on land), then the idle while it floats
+        playKeyed(anim::frog::FROG_JUMP(), pose, kAnimFrogJump, model);
+        playKeyed(anim::frog::FROG_CROAK(), pose, kAnimFrogCroak, model);
+        playKeyed(anim::frog::FROG_TONGUE(), pose, kAnimFrogTongue, model);
+        if (pose.swimming) anim::applyWalk(anim::frog::FROG_SWIM(), pose.walkPosition, pose.walkSpeed, 1.0f, 2.5f, model);
+        else anim::applyWalk(anim::frog::FROG_WALK(), pose.walkPosition, pose.walkSpeed, 1.5f, 2.5f, model);
+        playKeyed(anim::frog::FROG_IDLE_WATER(), pose, kAnimFrogSwimIdle, model);
+        // FrogModel: croakingBody.visible = croakAnimationState.isStarted(), so the throat is not drawn until a croak
+        if (EntityPart* body = model.find("body")) {
+            std::erase_if(body->children, [&pose](const EntityPart& part) { return part.name == "croaking_body" && pose.animStart[kAnimFrogCroak] == kAnimNotStarted; });
+        }
     } else if (type == "axolotl") {  // AxolotlModel: the tail sways and the legs paddle
         turn("tail", 1, 0.25f * std::sin(age * 0.2f));
         const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed;

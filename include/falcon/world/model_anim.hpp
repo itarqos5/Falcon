@@ -17,6 +17,10 @@ enum ModelAnim : std::size_t {
     kAnimWardenEmerge,     // Warden: the pose EMERGING
     kAnimWardenRoar,       // Warden: the pose ROARING
     kAnimWardenSniff,      // Warden: the pose SNIFFING
+    kAnimFrogJump,         // Frog: the pose LONG_JUMPING (LongJumpMidJump: from the jump until it lands)
+    kAnimFrogTongue,       // Frog: the pose USING_TONGUE (ShootTongue: from the catch, about ten ticks)
+    kAnimFrogCroak,        // Frog: the pose CROAKING (no Falcon frog croaks yet, so it stays stopped)
+    kAnimFrogSwimIdle,     // Frog: swimIdleAnimationState, running while in water and not walking
     kModelAnimCount
 };
 

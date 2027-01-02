@@ -215,6 +215,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.action = m.action;
         pose.animStart = m.animStart;
+        pose.swimming = m.inWater;
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;
         pose.crystalHidesBase = m.crystalHidesBase;
         if (dragon && m.dragonState) {

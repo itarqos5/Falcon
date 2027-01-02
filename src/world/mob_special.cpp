@@ -259,6 +259,18 @@ void axolotl(MobActs& a) {
 void frog(MobActs& a) {
     Mob& m = a.m;
     if (m.stateTicks > 0) --m.stateTicks;
+    // Frog.onSyncedDataUpdated: the jump's pose ends when the mid-jump ends on landing (LongJumpMidJump.stop), the tongue's about ten ticks after the
+    // catch (ShootTongue: the catch, the eat, then DONE and STANDING), and swimIdleAnimationState runs while in water and not walking (Frog.aiStep).
+    if (m.onGround) m.animStart[kAnimFrogJump] = kAnimNotStarted;
+    if (m.animStart[kAnimFrogTongue] != kAnimNotStarted && m.age - m.animStart[kAnimFrogTongue] >= 10) m.animStart[kAnimFrogTongue] = kAnimNotStarted;
+    {
+        const bool walking = std::hypot(m.vx, m.vz) > 0.01;  // (WalkAnimationState.isMoving, approximated by the ground speed)
+        if (m.inWater && !walking) {
+            if (m.animStart[kAnimFrogSwimIdle] == kAnimNotStarted) m.animStart[kAnimFrogSwimIdle] = m.age;
+        } else {
+            m.animStart[kAnimFrogSwimIdle] = kAnimNotStarted;
+        }
+    }
     Mob* prey = nearestMob(a, 6.0, [](const Mob& o) { return o.size == 1 && (o.species->traits & kMobCube) != 0 && std::string_view(o.species->id) != "sulfur_cube"; });
     if (prey != nullptr) {
         const double x = prey->x - m.x, z = prey->z - m.z;
@@ -272,6 +284,7 @@ void frog(MobActs& a) {
             const bool magma = std::string_view(prey->species->id) == "magma_cube";
             const int colour = m.variant;
             prey->killedByFrog = true;
+            m.animStart[kAnimFrogTongue] = m.age;  // ShootTongue: the catch sets USING_TONGUE
             a.mobs.hurt(prey->id, 100.0f, m.x, m.z, 0.0f, false, true);
             a.sound("entity.frog.eat", 1.0f, 1.0f);
             if (magma) a.drop(colour == 1 ? "pearlescent_froglight" : colour == 2 ? "verdant_froglight" : "ochre_froglight", 1);
@@ -288,6 +301,7 @@ void frog(MobActs& a) {
         m.vx = -std::sin(yaw) * 0.4;
         m.vz = std::cos(yaw) * 0.4;
         m.vy = 0.5;
+        m.animStart[kAnimFrogJump] = m.age;  // LongJumpMidJump.start: the pose LONG_JUMPING until it lands
         a.sound("entity.frog.long_jump", 1.0f, 1.0f);
     }
 }
