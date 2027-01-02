@@ -701,6 +701,13 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
             slot.onQuickCraft(stack, original);
         } else if (index < 2) {
             if (!moveItemStackTo(stack, 3, 39, false)) return ItemStack();
+        } else if (slots_[0]->hasItem() && slots_[1]->hasItem()) {
+            // (both inputs full: nothing more goes into them, so the inventory's own rules apply, as in the game's branch)
+            if (index >= 3 && index < 30) {
+                if (!moveItemStackTo(stack, 30, 39, false)) return ItemStack();
+            } else if (index >= 30 && index < 39 && !moveItemStackTo(stack, 3, 30, false)) {
+                return ItemStack();
+            }
         } else if (!moveItemStackTo(stack, 0, 2, false)) {
             return ItemStack();
         }
@@ -715,11 +722,18 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
             return ItemStack();
         }
     } else if (localBeacon_) {
-        // BeaconMenu.quickMoveStack: the payment into the inventory, and anything the beacon takes into its slot.
+        // BeaconMenu.quickMoveStack: the payment goes out of its slot from the end of the inventory; one item goes into an empty payment slot;
+        // the inventory's main part and its hotbar go to each other, and anything else is moved within the inventory.
         if (index == 0) {
-            if (!moveItemStackTo(stack, 1, 37, false)) return ItemStack();
-        } else if (isBeaconPayment && isBeaconPayment(stack)) {
+            if (!moveItemStackTo(stack, 1, 37, true)) return ItemStack();
+        } else if (!slots_[0]->hasItem() && isBeaconPayment && isBeaconPayment(stack) && stack.count == 1) {
             if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
+        } else if (index >= 1 && index < 28) {
+            if (!moveItemStackTo(stack, 28, 37, false)) return ItemStack();
+        } else if (index >= 28 && index < 37) {
+            if (!moveItemStackTo(stack, 1, 28, false)) return ItemStack();
+        } else if (!moveItemStackTo(stack, 1, 37, false)) {
+            return ItemStack();
         }
     } else if (localCartography_) {
         // CartographyTableMenu.quickMoveStack: the result into the inventory, the map and what goes with it out of it, and everything else
@@ -731,7 +745,11 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
             if (!moveItemStackTo(stack, 3, 39, false)) return ItemStack();
         } else if (stack.type().name == "filled_map") {
             if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
-        } else if (!moveItemStackTo(stack, 1, 2, false) && !moveItemStackTo(stack, 0, 1, false)) {
+        } else if (stack.type().name == "paper" || stack.type().name == "map" || stack.type().name == "glass_pane") {
+            if (!moveItemStackTo(stack, 1, 2, false)) return ItemStack();
+        } else if (index >= 3 && index < 30) {  // (anything else moves within the inventory, the main part to the hotbar and back)
+            if (!moveItemStackTo(stack, 30, 39, false)) return ItemStack();
+        } else if (index >= 30 && index < 39 && !moveItemStackTo(stack, 3, 30, false)) {
             return ItemStack();
         }
     } else if (localCrafter_) {
@@ -789,7 +807,7 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
 
 ItemStack RemoteMenu::quickMoveMerchant(int index) {
     // MerchantMenu.quickMoveStack: the result into the inventory (the hotbar last), the inventory's own slots between the two rows, and the two
-    // cost slots whatever the offer put there (they are not the player's).
+    // cost slots back into the inventory (the hotbar last, as any other slot out of it).
     ItemStack original;
     if (index < 0 || index >= slotCount()) return original;
     Slot& slot = *slots_[static_cast<std::size_t>(index)];
@@ -799,12 +817,12 @@ ItemStack RemoteMenu::quickMoveMerchant(int index) {
     if (index == 2) {
         if (!moveItemStackTo(stack, 3, 39, true)) return ItemStack();
         slot.onQuickCraft(stack, original);
-    } else if (index != 0 && index != 1) {
-        if (index >= 3 && index < 30) {
-            if (!moveItemStackTo(stack, 30, 39, false)) return ItemStack();
-        } else if (index >= 30 && index < 39 && !moveItemStackTo(stack, 3, 30, false)) {
-            return ItemStack();
-        }
+    } else if (index == 0 || index == 1) {
+        if (!moveItemStackTo(stack, 3, 39, false)) return ItemStack();
+    } else if (index >= 3 && index < 30) {
+        if (!moveItemStackTo(stack, 30, 39, false)) return ItemStack();
+    } else if (index >= 30 && index < 39 && !moveItemStackTo(stack, 3, 30, false)) {
+        return ItemStack();
     }
     if (stack.isEmpty()) slot.set(ItemStack());
     else slot.setChanged();
