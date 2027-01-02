@@ -426,7 +426,9 @@ bool GameSession::boostMount(bool offhand) {
 
 bool GameSession::showsJumpBar() const {
     const Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
-    return mob != nullptr && (isHorseKind(mob->species->id) || std::string_view(mob->species->id).ends_with("nautilus")) && mob->mount.saddled;
+    // (LocalPlayer.jumpableVehicle: any PlayerRideableJumping that can jump, so a saddled camel too, Camel.canJump)
+    return mob != nullptr && (isHorseKind(mob->species->id) || std::string_view(mob->species->id).starts_with("camel") || std::string_view(mob->species->id).ends_with("nautilus")) &&
+           mob->mount.saddled;
 }
 
 // JumpableVehicleBarRenderer: it takes the experience bar's place.
