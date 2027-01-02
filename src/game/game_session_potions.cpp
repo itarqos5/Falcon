@@ -309,7 +309,9 @@ void GameSession::tickPotions() {
         }
         const int bx = static_cast<int>(std::floor(p.x)), by = static_cast<int>(std::floor(p.y)), bz = static_cast<int>(std::floor(p.z));
         const bool water = by >= kMinY && by < kMaxY && FluidSimulator::waterAt(world.block(bx, by, bz)).water;
-        const double drag = water ? kPotionWaterDrag : kPotionDrag;
+        // A wind charge keeps its speed: AbstractWindCharge.getInertia and getLiquidInertia are 1.0, and its acceleration power is 0
+        // (AbstractHurtingProjectile.applyInertia), so it neither slows in the air nor in water.
+        const double drag = p.throwable == "wind_charge" ? 1.0 : water ? kPotionWaterDrag : kPotionDrag;
         p.vx *= drag;
         p.vz *= drag;
         p.vy = p.vy * drag - gravityOf(p.throwable);
