@@ -371,6 +371,9 @@ struct Mob {
     std::optional<std::array<int, 3>> likedNoteblock;
     int likedNoteblockCooldown = 0;
     bool likedPlayer = false;
+    // A panda's two genes (Panda.Gene's ids: 0 normal, 1 lazy, 2 worried, 3 playful, 4 brown, 5 weak, 6 aggressive). The main gene decides what it does
+    // and the hidden one only shows when both are the recessive brown or weak. Saved as MainGene and HiddenGene.
+    int mainGene = 0, hiddenGene = 0;
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.

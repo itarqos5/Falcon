@@ -1670,6 +1670,33 @@ bool Mobs::duplicateAllay(int id) {
     return true;
 }
 
+// Panda.Gene.getRandom: the gene a panda gets from one of sixteen rolls (lazy, worried, playful, aggressive, brown, weak, or normal).
+static int pandaGeneFromRoll(int roll) {
+    if (roll == 0) return 1;                           // LAZY
+    if (roll == 1) return 2;                           // WORRIED
+    if (roll == 2) return 3;                           // PLAYFUL
+    if (roll == 4) return 6;                           // AGGRESSIVE
+    if (roll == 9 || roll == 10) return 4;             // BROWN
+    if (roll >= 11) return 0;                          // NORMAL
+    return 5;                                          // WEAK (3, and 5 to 8)
+}
+
+// Panda.getVariantFromGenes: a recessive main gene (brown, weak) shows only when the hidden one is the same; otherwise the main gene is the look.
+static int pandaVariant(int mainGene, int hiddenGene) {
+    if (mainGene == 4 || mainGene == 5) return mainGene == hiddenGene ? mainGene : 0;
+    return mainGene;
+}
+
+// Panda.setAttributes: a weak panda has ten health and a lazy one walks at 0.07 (the panda's 0.15 otherwise).
+static void pandaAttributes(Mob& m) {
+    const int variant = pandaVariant(m.mainGene, m.hiddenGene);
+    if (variant == 5) {
+        m.baseHealth = 10.0f;
+        m.health = std::min(m.health, 10.0f);
+    }
+    if (variant == 1) m.baseSpeed = 0.07f;
+}
+
 // Allay.VibrationUser.canReceiveVibration and AllayAi.hearNoteblock: an allay within sixteen blocks hears a note block play when it likes no other
 // one. A liked note block is kept for 600 ticks from the last note it heard.
 void Mobs::noteBlockPlayed(int x, int y, int z) {
@@ -1822,6 +1849,21 @@ void Mobs::finishBirths() {
         }
         baby->baseSpeed = speed;
         baby->baseHealth = healthMax;
+        if (type == "panda") {  // Panda.setGeneFromParents: each gene of the young is one of its parents' at random, and a gene of a new kind one time in 32
+            const int youngId = baby->id;
+            Mob* pa = find(idA);
+            Mob* pb = find(idB);
+            Mob* young = find(youngId);
+            if (pa != nullptr && pb != nullptr && young != nullptr) {
+                const auto oneGene = [this](const Mob& p) { return randomInt(2) == 0 ? p.mainGene : p.hiddenGene; };
+                const bool firstMain = randomInt(2) == 0;
+                young->mainGene = firstMain ? oneGene(*pa) : oneGene(*pb);
+                young->hiddenGene = firstMain ? oneGene(*pb) : oneGene(*pa);
+                if (randomInt(32) == 0) young->mainGene = pandaGeneFromRoll(randomInt(16));
+                if (randomInt(32) == 0) young->hiddenGene = pandaGeneFromRoll(randomInt(16));
+                pandaAttributes(*young);
+            }
+        }
         baby->health = baby->healthValue();
         if (host_.bred) host_.bred(type, idA, idB);
         if (isHorseKind(type)) {  // (find again: spawning may have moved the parents)
@@ -3279,6 +3321,11 @@ void rollLook(Mob& m, std::string_view biome, const std::function<int(int)>& bel
         m.variant = snowy ? (roll < 80 ? 2 : 3) : biome == "desert" ? 4 : roll < 50 ? 1 : roll < 90 ? 5 : 6;
     } else if (species == "cat") {  // (every coat but the all-black one, which only a witch's hut or a full moon gives)
         m.variant = 1 + below(10);
+    } else if (species == "panda") {  // Panda.finalizeSpawn: the main gene, then the hidden one, each from sixteen rolls; then its attributes
+        m.mainGene = pandaGeneFromRoll(below(16));
+        m.hiddenGene = pandaGeneFromRoll(below(16));
+        pandaAttributes(m);
+        m.health = std::min(m.health, m.healthValue());
     } else if (species == "parrot") {
         m.variant = 1 + below(5);
     } else if (species == "fox") {
@@ -4533,6 +4580,10 @@ NbtTag Mobs::toNbt() const {
         t.put("health", flt(static_cast<double>(m.health)));
         t.put("persistent", NbtTag::ofBool(m.persistent));
         if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+        if (std::string_view(m.species->id) == "panda") {
+            t.put("MainGene", NbtTag::ofInteger(NbtTag::Type::Int, m.mainGene));
+            t.put("HiddenGene", NbtTag::ofInteger(NbtTag::Type::Int, m.hiddenGene));
+        }
         if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
         if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
@@ -4692,6 +4743,11 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));
+            if (std::string_view(m->species->id) == "panda") {
+                m->mainGene = static_cast<int>(t.getInt("MainGene"));
+                m->hiddenGene = static_cast<int>(t.getInt("HiddenGene"));
+                pandaAttributes(*m);
+            }
             m->needsLook = false;  // (a saved mob looks as it did)
             m->stateTicks = static_cast<int>(t.getInt("StateTicks"));
             m->angry = static_cast<int>(t.getInt("angry"));
