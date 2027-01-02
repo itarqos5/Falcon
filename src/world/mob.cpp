@@ -2768,6 +2768,101 @@ struct MobBrain final : MobActs {
         sound("entity.drowned.shoot", 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f));
     }
 
+    // ---- llama caravans ----
+    // Llama.getCaravanHead: the llama this one walks behind, or null when that llama is gone.
+    Mob* caravanHeadOf(const Mob& llama) { return llama.caravanHead != 0 ? mobs.find(llama.caravanHead) : nullptr; }
+
+    // LlamaFollowCaravanGoal.firstIsLeashed: a lead somewhere up the chain, eight links at most.
+    bool firstIsLeashed(const Mob& current, int counter) {
+        if (counter > 8) return false;
+        Mob* head = caravanHeadOf(current);
+        if (head == nullptr) return false;
+        return head->leashed ? true : firstIsLeashed(*head, counter + 1);
+    }
+
+    // Llama.leaveCaravan: the head forgets its tail, and this llama forgets its head.
+    void leaveCaravan() {
+        if (Mob* head = caravanHeadOf(m); head != nullptr) head->caravanTail = 0;
+        m.caravanHead = 0;
+    }
+
+    // LlamaFollowCaravanGoal.canContinueToUse, for a llama already in a caravan: the head is alive and a lead is up the chain. Past 26 blocks the
+    // pace rises by a fifth each time (to 3 at most); after that the goal gives up once its check counter has run out.
+    bool caravanContinues() {
+        Mob* head = caravanHeadOf(m);
+        if (head == nullptr || head->dead() || !firstIsLeashed(m, 0)) return false;
+        const double hx = head->x - m.x, hy = head->y - m.y, hz = head->z - m.z;
+        if (hx * hx + hy * hy + hz * hz > 676.0) {
+            if (m.caravanSpeed <= 3.0f) {
+                m.caravanSpeed *= 1.2f;
+                m.caravanCheck = 20;  // (Goal.reducedTickDelay(40))
+                return true;
+            }
+            if (m.caravanCheck == 0) return false;
+        }
+        if (m.caravanCheck > 0) --m.caravanCheck;
+        return true;
+    }
+
+    // LlamaFollowCaravanGoal.tick: walk to a point two blocks short of the head along the line to it (nothing when a fence holds this llama).
+    void caravanStep() {
+        Mob* head = caravanHeadOf(m);
+        if (head == nullptr || m.tied) return;
+        const double hx = head->x - m.x, hy = head->y - m.y, hz = head->z - m.z;
+        const double distance = std::sqrt(hx * hx + hy * hy + hz * hz);
+        double dx2 = 0.0, dy2 = 0.0, dz2 = 0.0;
+        if (distance >= 1.0e-4) {  // (Vec3.normalize gives zero for a vector this short)
+            const double scale = std::max(distance - 2.0, 0.0) / distance;
+            dx2 = hx * scale;
+            dy2 = hy * scale;
+            dz2 = hz * scale;
+        }
+        walkTo(m.x + dx2, m.y + dy2, m.z + dz2, m.caravanSpeed);
+    }
+
+    // LlamaFollowCaravanGoal (Llama.registerGoals, priority 2: under the llama's own fight, over its wandering). A llama on no lead joins the
+    // nearest llama that walks in a caravan with no tail yet, or else the nearest one on a lead, when it is two blocks or more away.
+    bool llamaCaravan() {
+        if (m.caravanHead != 0) {
+            if (!caravanContinues()) {
+                leaveCaravan();
+                m.caravanSpeed = 2.1f;
+                return false;
+            }
+            caravanStep();
+            return true;
+        }
+        if (m.leashed) return false;
+        // (the game's box is the llama's, inflated by nine across and four up; the llamas' own widths are counted in)
+        const auto inBox = [this](const Mob& other) {
+            return std::abs(other.x - m.x) <= 9.45 && std::abs(other.z - m.z) <= 9.45 && std::abs(other.y - m.y) <= 5.9;
+        };
+        const auto isLlama = [](const Mob& other) { const std::string_view s = other.species->id; return s == "llama" || s == "trader_llama"; };
+        Mob* closest = nullptr;
+        double closestDistSq = std::numeric_limits<double>::max();
+        const auto consider = [&](bool onLead) {
+            for (Mob& other : mobs.mobs()) {
+                if (other.id == m.id || other.dead() || !isLlama(other) || !inBox(other)) continue;
+                if (onLead ? !other.leashed : !(other.caravanHead != 0 && other.caravanTail == 0)) continue;
+                if (onLead && other.caravanTail != 0) continue;
+                const double ox = other.x - m.x, oy = other.y - m.y, oz = other.z - m.z;
+                const double d = ox * ox + oy * oy + oz * oz;
+                if (!(d > closestDistSq)) {
+                    closestDistSq = d;
+                    closest = &other;
+                }
+            }
+        };
+        consider(false);
+        if (closest == nullptr) consider(true);
+        if (closest == nullptr || closestDistSq < 4.0) return false;
+        if (!closest->leashed && !firstIsLeashed(*closest, 1)) return false;
+        m.caravanHead = closest->id;
+        closest->caravanTail = m.id;
+        caravanStep();
+        return true;
+    }
+
     // ---- hostile and neutral ----
     void hostile() {
         const bool wants = wantsPlayer();
@@ -2783,6 +2878,9 @@ struct MobBrain final : MobActs {
             if (m.meleeRunning) {  // (MeleeAttackGoal.stop: the goal is no longer running, so its navigation stops)
                 stop();
                 m.meleeRunning = false;
+            }
+            if (std::string_view(sp().id) == "llama" || std::string_view(sp().id) == "trader_llama") {
+                if (llamaCaravan()) return;  // (Llama.registerGoals: LlamaFollowCaravanGoal comes before the wandering)
             }
             if (animalGoals()) return;  // (a wolf or a llama in love, a tamed one that sits: it does not wander)
             wander();
