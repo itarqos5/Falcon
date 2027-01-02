@@ -3885,7 +3885,7 @@ void Mobs::addEffect(int id, const std::string& effect, int duration, int amplif
     if (m == nullptr || m->dead() || m->species == nullptr) return;
     const std::string_view name = m->species->id;
     const bool undead = name.find("zombie") != std::string_view::npos || name.find("skeleton") != std::string_view::npos || name.find("zombified") != std::string_view::npos ||
-                        name == "husk" || name == "drowned" || name == "stray" || name == "bogged" || name == "phantom" || name == "wither" || name == "zoglin";
+                        name == "husk" || name == "drowned" || name == "stray" || name == "bogged" || name == "parched" || name == "phantom" || name == "wither" || name == "zoglin";
     if (name == "parched" && effect == "weakness") return;  // Parched.canBeAffected: a parched is immune to weakness, which its own arrows carry
     if (effect == "instant_health" || effect == "instant_damage") {  // HealOrHarmMobEffect
         const bool heals = (effect == "instant_health") != undead;
@@ -4358,7 +4358,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if ((sp.traits & (kMobWaterBound | kMobSwims)) == 0) {
             const std::string_view id = m.species->id;
             const bool breathless = id.find("zombi") != std::string_view::npos || id.find("skeleton") != std::string_view::npos || id.find("golem") != std::string_view::npos ||
-                                    id == "cushion" || id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle";
+                                    id == "cushion" || id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle" || id == "parched";  // (the undead tag's skeletons include parched)
             if (breathless || !registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
                 m.air = 300;
             } else if (--m.air <= -20) {
