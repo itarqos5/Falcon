@@ -516,13 +516,26 @@ void GameSession::douseWithWater(double x, double y, double z) {
             playWorldSound("block.fire.extinguish", SoundSource::Blocks, 0.5f, 2.6f, &at);
         }
     }
-    if (std::abs(player_.x - x) < kSplashRadius && std::abs(player_.z - z) < kSplashRadius && std::abs(player_.y - y) < 2.0) burnTicks_ = 0;
+    // AbstractThrownPotion.affectEntitiesAround: a body whose box meets the box four blocks either way and two up and down of the bottle, and whose
+    // feet are less than four blocks from it (the squared distance under 16, Entity.distanceToSqr), is the one it reaches.
+    const auto reached = [&](const Aabb& box, double ex, double ey, double ez) {
+        if (box.maxX < x - 4.125 || box.minX > x + 4.125 || box.maxY < y - 2.125 || box.minY > y + 2.125 || box.maxZ < z - 4.125 || box.minZ > z + 4.125) return false;
+        const double dx = ex - x, dy = ey - y, dz = ez - z;
+        return dx * dx + dy * dy + dz * dz < 16.0;
+    };
+    // Entity.extinguishFire: a body on fire is put out (a creature with the sound of it, playEntityOnFireExtinguishedSound).
+    if (reached(player_.boundingBox(), player_.x, player_.y, player_.z)) burnTicks_ = 0;
     if (mobSim_ == nullptr) return;
-    std::vector<int> stung;
-    for (const Mob& m : mobSim_->mobs()) {
-        if (m.dead() || m.species == nullptr || std::abs(m.x - x) >= kSplashRadius || std::abs(m.z - z) >= kSplashRadius || std::abs(m.y - y) >= 2.0) continue;
+    std::vector<int> stung;  // (isSensitiveToWater: a blaze, an enderman, a snow golem and a strider)
+    for (Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.species == nullptr || !reached(m.box(), m.x, m.y, m.z)) continue;
         const std::string& species = m.species->id;
         if (species == "blaze" || species == "enderman" || species == "snow_golem" || species == "strider") stung.push_back(m.id);
+        if (m.burn > 0) {
+            m.burn = 0;
+            const std::array<double, 3> at = {m.x, m.y, m.z};
+            playWorldSound("entity.generic.extinguish_fire", SoundSource::Neutral, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f, &at);
+        }
     }
     for (const int id : stung) mobSim_->hurt(id, 1.0f, x, z, 0.0f, true, false, killerLooting());
 }
