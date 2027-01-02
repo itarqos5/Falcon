@@ -304,7 +304,10 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                     const bool onSoul = !player_.inWater && !player_.flying && (under == "soul_sand" || under == "soul_soil");
                     // The movement_speed attribute: the base, then the enchantment's own value on it (ADD_VALUE), then speed and slowness
                     // (applyEffectAttributes' modifiers, in the same order).
-                    double movement = baseMovementSpeed_ + (onSoul ? static_cast<double>(wornAttribute(feet, "movement_speed", 0.0f)) : 0.0);
+                    // LivingEntity.tryAddFrost: a body that has some cold and stands on a block gets a transient ADD_VALUE of -0.05 times its percent frozen
+                    // (Entity.getPercentFrozen: the ticks over 140, at most 1), so it is added to the base before the multipliers below.
+                    const double frost = player_.freezeTime > 0 && under != "air" ? -0.05 * static_cast<double>(std::min(player_.freezeTime, powdersnow::kFreezeTicks)) / powdersnow::kFreezeTicks : 0.0;
+                    double movement = baseMovementSpeed_ + frost + (onSoul ? static_cast<double>(wornAttribute(feet, "movement_speed", 0.0f)) : 0.0);
                     if (const int speed = effectAmplifier("speed"); speed >= 0) movement *= 1.0 + 0.2 * (speed + 1);
                     if (const int slow = effectAmplifier("slowness"); slow >= 0) movement *= 1.0 - 0.15 * (slow + 1);
                     player_.attributes.movementSpeed = movement;
