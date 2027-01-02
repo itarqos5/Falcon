@@ -38,7 +38,7 @@ void MusicManager::frequencyChanged() { nextSongDelay_ = nextMenuDelay(); }
 
 int MusicManager::maxDelay() const {
     if (situation_ == Situation::Menu) return kMenuMaxDelay;
-    return options_.musicFrequency == MusicFrequency::Frequent ? 6000 : 24000;
+    return 24000;  // Musics.GAME / CREATIVE's max_delay: the frequency setting only shortens the draw, it never caps the wait (MusicManager.tick)
 }
 
 void MusicManager::setSituation(Situation situation) {
