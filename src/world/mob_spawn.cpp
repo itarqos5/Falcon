@@ -280,7 +280,7 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 }
                 if (id == "slime") {
                     // Slime.checkSlimeSpawnRules: the swamps' surface at night, or deep down in a slime chunk.
-                    const bool swamp = biome.ends_with("swamp") && gy > 50 && gy < 70 && random() < surfaceSlimeChance(in.dayTime) && block <= randomInt(8);
+                    const bool swamp = biome.ends_with("swamp") && gy > 50 && gy < 70 && random() < surfaceSlimeChance(in.dayTime) && std::max(effective, block) <= randomInt(8);  // (Slime.checkSlimeSpawnRules: getMaxLocalRawBrightness <= nextInt(8), the sky darkened as well)
                     const bool deep = gy < 40 && randomInt(10) == 0 && isSlimeChunk(chunkOf(gx), chunkOf(gz), worldSeed_);
                     if (!swamp && !deep) continue;
                 } else if (block > 0 || sky > randomInt(32) || effective > randomInt(8)) {  // (Monster.isDarkEnoughToSpawn: the raw sky light, not darkened, against a random 0-31 first; then the light test against 0-7, darkened)
