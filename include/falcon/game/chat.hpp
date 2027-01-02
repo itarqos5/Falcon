@@ -110,6 +110,8 @@ public:
     // Scrolling while the chat is open.
     void scroll(int lines, const GameOptions& options);
     void resetScroll() { scrollPos_ = 0; }
+    // ChatComponent.getLinesPerPage with the chat open (the focused height over the line pitch): what Page Up and Page Down move by.
+    [[nodiscard]] int pageLines(const GameOptions& o) const { return linesPerPage(o, true); }
     [[nodiscard]] int scrollPos() const { return scrollPos_; }
     // The lines newer than the page on screen (the "+N pending line(s)" counter), 0 when the newest line is shown.
     [[nodiscard]] int hiddenLines() const { return scrollPos_; }

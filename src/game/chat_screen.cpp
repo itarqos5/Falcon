@@ -283,10 +283,11 @@ bool ChatScreen::keyPressed(int key, int mods) {
             else setFromHistory(1);
             return true;
         case kPageUp:
-            services_.session->chat().scroll(ChatComponent::heightFocused(services_.options) / ChatComponent::kLineHeight - 1, services_.options);
+            // ChatScreen.keyPressed: scrollChat(getLinesPerPage() - 1), the page at the real line pitch (line spacing included).
+            services_.session->chat().scroll(services_.session->chat().pageLines(services_.options) - 1, services_.options);
             return true;
         case kPageDown:
-            services_.session->chat().scroll(-(ChatComponent::heightFocused(services_.options) / ChatComponent::kLineHeight - 1), services_.options);
+            services_.session->chat().scroll(-(services_.session->chat().pageLines(services_.options) - 1), services_.options);
             return true;
         default:
             return true;  // swallow everything else so the world does not receive it
