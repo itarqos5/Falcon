@@ -799,6 +799,7 @@ NbtTag saveToNbt(const WorldSave& save) {
     }
     if (save.containers.type == NbtTag::Type::List) root.put("containers", save.containers);
     if (save.signs.type == NbtTag::Type::List && !save.signs.items.empty()) root.put("signs", save.signs);
+    if (save.structureBlocks.type == NbtTag::Type::List && !save.structureBlocks.items.empty()) root.put("structureBlocks", save.structureBlocks);
     if (save.maps.type == NbtTag::Type::List && !save.maps.items.empty()) root.put("maps", save.maps);
     if (save.sculk.type == NbtTag::Type::List && !save.sculk.items.empty()) root.put("sculk", save.sculk);
     {
@@ -1128,6 +1129,7 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
         }
     }
     if (const NbtTag* s = root.get("signs"); s != nullptr && s->type == NbtTag::Type::List) loaded.signs = *s;
+    if (const NbtTag* s = root.get("structureBlocks"); s != nullptr && s->type == NbtTag::Type::List) loaded.structureBlocks = *s;
     if (const NbtTag* c = root.get("containers"); c != nullptr && c->type == NbtTag::Type::List) loaded.containers = *c;
     if (const NbtTag* m = root.get("maps"); m != nullptr && m->type == NbtTag::Type::List) loaded.maps = *m;
     if (const NbtTag* s = root.get("sculk"); s != nullptr && s->type == NbtTag::Type::List) loaded.sculk = *s;

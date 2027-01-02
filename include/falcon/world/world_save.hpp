@@ -233,6 +233,7 @@ struct WorldSave {
     int thunderTime = 0;       // ticks until the thunder turns over
     int clearWeatherTime = 0;  // ticks of clear sky /weather asked for
     NbtTag signs;                                  // the signs' text (Signs::toNbt); type End: none stored
+    NbtTag structureBlocks;                        // the structure blocks' settings (StructureBlocks::toNbt); type End: none stored
     NbtTag containers;                             // what the chests, furnaces ... hold (BlockStorages::toNbt); type End: none stored
     NbtTag sculk;                                  // the charges walking out from the sculk catalysts (SculkCatalystBlockEntity.saveAdditional); type End: none
     NbtTag maps;                                   // the maps of this dimension (MapStore::toNbt); type End: none stored
