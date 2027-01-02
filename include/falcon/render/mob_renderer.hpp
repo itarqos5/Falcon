@@ -277,7 +277,9 @@ private:
     std::map<std::string, std::optional<EntityPart>> skullModels_;  // the skull a mob wears on its head, by the game's model name (read the first time)
     std::optional<EntityPart> leashKnotModel_;  // LeashKnotRenderer's model, read the first time a knot is drawn
     std::optional<EntityPart> elytraModel_;  // the elytra's wings (minecraft:elytra#main), read the first time an armour stand wears one
+    std::optional<EntityPart> elytraBabyModel_;  // (minecraft:elytra_baby#main: WingsLayer's wings for a baby)
     bool elytraTried_ = false;
+    bool elytraBabyTried_ = false;
     std::unique_ptr<Texture2D> leashKnotTexture_;
     bool leashKnotTried_ = false;
     struct FrameFace {

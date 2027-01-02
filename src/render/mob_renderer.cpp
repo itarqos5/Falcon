@@ -1623,17 +1623,25 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             if (trimFound->second) draw(list, *trimFound->second, 1.0f, 1.0f, 1.0f);
         }
     }
-    // WingsLayer: an armour stand with an elytra in its chest slot has its wings out. The layer does not pose them, so they are the model's own pose, drawn from
-    // the stand's root with the layer's 0.125 forward (the player's wings are drawn the same way).
-    if (type == "armor_stand" && pose.armor[1] == "elytra") {
-        if (!elytraTried_) {
+    // WingsLayer: an armour stand, or a HumanoidMobRenderer mob (a zombie, a skeleton, a piglin), with an elytra in its chest slot has its wings out. The layer
+    // does not pose them, so they are the model's own pose, drawn from the body's root with the layer's 0.125 forward (the player's wings are drawn the same way).
+    const bool humanoidBody = type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin" || type == "skeleton" ||
+                              type == "stray" || type == "bogged" || type == "parched" || type == "wither_skeleton" || type == "piglin" || type == "piglin_brute";
+    if ((type == "armor_stand" || humanoidBody) && pose.armor[1] == "elytra") {
+        if (!elytraTried_) {  // ELYTRA and ELYTRA_BABY are two models: WingsLayer takes the baby's for a baby
             elytraTried_ = true;
             std::string error;
             elytraModel_ = loadEntityModel(dataDir_, "minecraft:elytra#main", error);
         }
+        if (pose.baby && !elytraBabyTried_) {
+            elytraBabyTried_ = true;
+            std::string error;
+            elytraBabyModel_ = loadEntityModel(dataDir_, "minecraft:elytra_baby#main", error);
+        }
+        const std::optional<EntityPart>& wingModel = pose.baby ? elytraBabyModel_ : elytraModel_;
         const Texture2D* wingTexture = entityPicture("equipment/wings/elytra", false);
-        if (elytraModel_ && wingTexture != nullptr) {
-            EntityPart wings = *elytraModel_;
+        if (wingModel && wingTexture != nullptr) {
+            EntityPart wings = *wingModel;
             std::vector<Vertex> list;
             collect(wings, Xf{}, mul(entity, translation({0.0, 0.0, 0.125})), all, list);
             draw(list, *wingTexture, 1.0f, 1.0f, 1.0f);
