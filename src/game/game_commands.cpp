@@ -1916,7 +1916,7 @@ void CommandRunner::advancementCommand() {
     } else {
         const std::string path = stripNamespace(arg("advancement"));
         const int index = tree->indexOf(path);
-        if (index < 0) return fail(tr("commands.advancement.advancementNotFound", {"minecraft:" + path}));
+        if (index < 0) return fail(tr("advancement.advancementNotFound", {"minecraft:" + path}));  // (AdvancementArgument's error: "Unknown advancement '%s'")
         const AdvancementDef& def = tree->all()[static_cast<std::size_t>(index)];
         if (has("only")) ids.push_back(def.id);
         else if (has("until")) {  // the parents, not this one
