@@ -135,7 +135,7 @@ bool starFade(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out
 
 // RepairItemRecipe: two of the same damageable item make one with what both have left and a twentieth of its full durability more.
 // Enchantments are lost, curses are not.
-bool repair(const CraftingInput& input, ItemStack& out) {
+bool repair(const CraftingInput& input, ItemStack& out, const std::vector<std::string>& curses) {
     const std::vector<int> cells = filledCells(input);
     if (cells.size() != 2) return false;
     const ItemStack& a = cellOf(input, cells[0]);
@@ -147,7 +147,8 @@ bool repair(const CraftingInput& input, ItemStack& out) {
     out.damage = std::max(full - left, 0);
     for (const ItemStack* s : {&a, &b}) {
         for (const AppliedEnchantment& e : s->enchantments) {
-            if (e.id != "minecraft:binding_curse" && e.id != "minecraft:vanishing_curse") continue;
+            // RepairItemRecipe: the curses of both stacks are kept (EnchantmentTags.CURSE, the tag's own list), the others are lost.
+            if (std::find(curses.begin(), curses.end(), e.id) == curses.end()) continue;
             const auto same = std::find_if(out.enchantments.begin(), out.enchantments.end(), [&](const AppliedEnchantment& o) { return o.id == e.id; });
             if (same == out.enchantments.end()) out.enchantments.push_back(e);
             else same->level = std::max(same->level, e.level);
@@ -261,13 +262,13 @@ bool extendMap(const SpecialRecipe& r, const CraftingInput& input, ItemStack& ou
 
 }  // namespace
 
-bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
+bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept, const std::vector<std::string>& curses) const {
     kept = -1;
     switch (kind) {
         case SpecialKind::Dye: return slots.size() == 2 && dyeItem(*this, input, out);
         case SpecialKind::Star: return slots.size() == 8 && star(*this, input, out);
         case SpecialKind::StarFade: return slots.size() == 2 && starFade(*this, input, out);
-        case SpecialKind::Repair: return repair(input, out);
+        case SpecialKind::Repair: return repair(input, out, curses);
         case SpecialKind::Shield: return slots.size() == 2 && shield(*this, input, out);
         case SpecialKind::BookCloning: return slots.size() == 2 && cloneBook(*this, input, out, kept);
         case SpecialKind::BannerCopy: return slots.size() == 1 && copyBanner(*this, input, out, kept);

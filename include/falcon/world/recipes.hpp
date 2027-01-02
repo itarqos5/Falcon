@@ -113,7 +113,8 @@ struct SpecialRecipe {
     std::string group;  // the recipe book's group and category (crafting_dye's "dyed_armor": its five recipes share one button)
     RecipeCategory category = RecipeCategory::Misc;
     // True when the grid makes something: `out` is it, and `kept` the cell of the input that is not used up (-1: all are).
-    [[nodiscard]] bool assemble(const CraftingInput& input, ItemStack& out, int& kept) const;
+    // `curses` is the enchantment tag of curses (RecipeManager::curses_): the repair recipe keeps those.
+    [[nodiscard]] bool assemble(const CraftingInput& input, ItemStack& out, int& kept, const std::vector<std::string>& curses) const;
 };
 
 // smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
@@ -277,6 +278,7 @@ private:
     std::vector<SpecialRecipe> special_;
     std::vector<CookingRecipe> cooking_;
     std::vector<BrewingRecipe> brewing_;
+    std::vector<std::string> curses_;  // the ids of the curse enchantment tag (data/minecraft/tags/enchantment/curse.json)
 };
 
 // Item.getCraftingRemainder (Items' craftRemainder): what a crafting grid or a furnace leaves where one of this item was used up -- the

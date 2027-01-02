@@ -303,7 +303,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
     for (const SpecialRecipe& r : special_) {
         CraftingMatch match;
         match.recipeIndex = index++;
-        if (r.assemble(input, match.result, match.kept)) return match;
+        if (r.assemble(input, match.result, match.kept, curses_)) return match;
     }
     for (const RocketRecipe& r : rockets_) {
         const int here = index++;
@@ -332,6 +332,18 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
+// EnchantmentTags.CURSE: the values of data/minecraft/tags/enchantment/curse.json (the binding and vanishing curses in 26.3). A repair keeps
+// the curses of both items, as RepairItemRecipe does, whatever the list holds.
+std::vector<std::string> readCurseTag(const fs::path& dir) {
+    std::vector<std::string> out;
+    const auto doc = readJson(dir / "data" / "minecraft" / "tags" / "enchantment" / "curse.json");
+    if (!doc || !doc->is_object() || !doc->contains("values")) return out;
+    for (const auto& value : (*doc)["values"]) {
+        if (value.is_string()) out.push_back(value.get<std::string>());
+    }
+    return out;
+}
+
 constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'E'};  // (E: a transmute recipe with no result id (map_cloning) is kept; D: cooking recipes keep their recipe book category; C: map extending is a recipe now; B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
 }  // namespace
 
@@ -918,11 +930,13 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
     if (fingerprint && RecipeBuilder::readCache(cachePath, *fingerprint, *manager)) {
         manager->fromGameData_ = true;
         manager->fromCache_ = true;
+        manager->curses_ = readCurseTag(dir);  // (the cache keeps no tags, so the curses are read again)
         return manager;
     }
     manager = std::make_shared<RecipeManager>();
     std::string tagError;
     manager->tags_ = ItemTags::load(dir, items, tagError);
+    manager->curses_ = readCurseTag(dir);
     const fs::path root = dir / "data" / "minecraft" / "recipe";
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
