@@ -497,7 +497,7 @@ public:
     // A bolt of lightning comes down on the block (x, y, z): the flash, the two sounds, the fire it starts, and what it does to the living
     // things within three blocks (five points of damage, eight seconds of fire, and a pig that becomes a zombified piglin).
     // channeled: the bolt came from a trident's channeling, so a villager it hits is the player's (ChanneledLightningTrigger).
-    void strikeLightning(int x, int y, int z, bool channeled = false);
+    void strikeLightning(int x, int y, int z, bool channeled = false, bool visualOnly = false);
 
     // ---- health ----
     // LivingEntity.hurt for the player: false if it counted for nothing (creative, spectator, dead, or a hit weaker than the one just taken).

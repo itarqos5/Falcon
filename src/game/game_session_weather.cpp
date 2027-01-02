@@ -124,13 +124,15 @@ void GameSession::applyWeatherCommand(const std::string& kind, int durationTicks
 
 // LightningBolt: the bolt itself (drawn for weather::kFlashTicks), the two sounds, the fire it starts, and what it does to the living things
 // within three blocks of it.
-void GameSession::strikeLightning(int x, int y, int z, bool channeled) {
+void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visualOnly) {
     weather_.flashTicks = weather::kFlashTicks;
     renderer_.setLightning(x + 0.5, y + 1.0, z + 0.5, weather_.flashTicks);
     const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
     playWorldSound("entity.lightning_bolt.impact", SoundSource::Weather, 2.0f, 1.0f, &at);
     playWorldSound("entity.lightning_bolt.thunder", SoundSource::Weather, 10.0f, 1.0f);  // (it carries: the game makes it a global sound)
     falcon::log::line("lightning struck %d %d %d\n", x, y, z);
+    // A trap's bolt is for show only (LightningBolt.setVisualOnly): it flashes and sounds, and starts no fire, hurts nothing and changes nothing.
+    if (visualOnly) return;
     // A rod that was the highest thing in the struck column takes the bolt's charge for eight ticks (LightningBolt.powerLightningRod: the
     // block the bolt hit, if it is one), and the strike itself is a vibration a sculk sensor near it hears.
     if (redstone_) {
