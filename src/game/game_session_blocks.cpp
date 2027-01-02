@@ -592,6 +592,11 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
             return;
         }
         survival = survival && asked.drops;
+        // Block.playerWillDestroy: a block of the guarded_by_piglins tag (gold, chests, barrels, shulker boxes) angers the idle piglins near the player
+        // that see it, before the block goes (PiglinAi.angerNearbyPiglins). Only a survival or adventure player is a target for them.
+        if (!remote_ && mobSim_ && blockTags_ != nullptr && blockTags_->contains("#minecraft:guarded_by_piglins", static_cast<std::size_t>(registry_->state(broken).block))) {
+            mobSim_->angerPiglins(renderer_.level(), player_.x, player_.y, player_.z, player_.eyeY(), survivalBars());
+        }
     }
     // (what a pot's sides are, read before the block and what it holds are gone: a shattered one drops them)
     std::string sherds;
