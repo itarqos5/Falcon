@@ -1747,8 +1747,12 @@ void GameSession::interact(double dt, bool active) {
             if (!mayBuild || heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || (insidePlayer && !scaffolding)) return false;
             if (physics_ != nullptr && std::any_of(physics_->fallingBlocks().begin(), physics_->fallingBlocks().end(), [&](const FallingBlock& falling) { return cell.intersects(falling.box()); })) return false;
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};
+            const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
+            const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
+            // The states an item may take are asked whether they can stay where it goes (a torch turns through the directions the look runs along).
+            const auto stays = [&](Block candidate) { return !support_ || support_->canSurvive(candidate, place[0], place[1], place[2], at, &light); };
             Block placed = blockStateForPlacement({*registry_, heldBlock, *target_, player_.yaw, player_.pitch, player_.sneaking, cursor,
-                                                   renderer_.level().block(place[0], place[1] + 1, place[2]), replaceClicked});
+                                                   renderer_.level().block(place[0], place[1] + 1, place[2]), replaceClicked, stays});
             // SimpleWaterloggedBlock.getStateForPlacement: put into a water source, the block holds the water (a slab, stairs, a fence, a chest ...).
             const bool intoSource = registry_->type(there).name == "water" && registry_->state(there).fluidLevel == 0;
             if (!registry_->get(placed, "waterlogged").empty()) {
@@ -1758,15 +1762,13 @@ void GameSession::interact(double dt, bool active) {
             }
             // KelpBlock and SeagrassBlock.getStateForPlacement: only into a source of water.
             if ((registry_->type(placed).name == "kelp" || registry_->type(placed).name == "seagrass") && !intoSource) return false;
-            // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
-            const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
-            const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
             // BaseRailBlock.getStateForPlacement: a rail goes down the way the player faces, then joins what is around it (below).
             if (isRail(*registry_, placed)) {
                 const float turn = player_.yaw * 3.14159265f / 180.0f;
                 placed = registry_->with(placed, "shape", std::abs(std::sin(turn)) > std::abs(std::cos(turn)) ? "east_west" : "north_south");
             }
-            // A wall torch with nothing sturdy to hang on (a click on the side of a flower, say) falls back to the standing torch, as StandingAndWallBlockItem does.
+            // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
+            // (A torch's own choice of standing or hanging was made in blockStateForPlacement, from the states that stay.)
             if (support_ && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light) && registry_->defaultState(heldBlock) != placed) placed = registry_->defaultState(heldBlock);
             if (!registry_->get(placed, "hinge").empty()) placed = doorHingedByNeighbours(*registry_, placed, place[0], place[1], place[2], at);
             // HugeMushroomBlock.getStateForPlacement: a face is left out where the block beside it is the same kind (a cap or a stem joins up with it).

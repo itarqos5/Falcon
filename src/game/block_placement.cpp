@@ -57,6 +57,40 @@ int clockwise(int face) {  // Direction.getClockWise (about Y)
 
 }  // namespace
 
+std::array<int, 6> nearestLookingDirections(float yaw, float pitch, int clickedFace, bool replacingClicked) {
+    // Direction.orderedByNearest(entity): the look as a vector split into its three axes, the largest first (viewXRot is the pitch, and
+    // the yaw is negated as the game does).
+    constexpr float kRadians = 3.14159265f / 180.0f;
+    const float p = pitch * kRadians, y = -yaw * kRadians;
+    const float pitchSin = std::sin(p), pitchCos = std::cos(p), yawSin = std::sin(y), yawCos = std::cos(y);
+    const bool xPos = yawSin > 0.0f, yPos = pitchSin < 0.0f, zPos = yawCos > 0.0f;
+    const float xYaw = xPos ? yawSin : -yawSin;
+    const float yMag = yPos ? -pitchSin : pitchSin;
+    const float zYaw = zPos ? yawCos : -yawCos;
+    const float xMag = xYaw * pitchCos, zMag = zYaw * pitchCos;
+    const int axisX = xPos ? kEast : kWest, axisY = yPos ? kUp : kDown, axisZ = zPos ? kSouth : kNorth;
+    const auto ordered = [](int a, int b, int c) { return std::array<int, 6>{a, b, c, opposite(c), opposite(b), opposite(a)}; };
+    std::array<int, 6> directions{};
+    if (xYaw > zYaw) {
+        if (yMag > xMag) directions = ordered(axisY, axisX, axisZ);
+        else directions = zMag > yMag ? ordered(axisX, axisZ, axisY) : ordered(axisX, axisY, axisZ);
+    } else if (yMag > zMag) {
+        directions = ordered(axisY, axisZ, axisX);
+    } else {
+        directions = xMag > yMag ? ordered(axisZ, axisX, axisY) : ordered(axisZ, axisY, axisX);
+    }
+    if (!replacingClicked) {  // BlockPlaceContext.getNearestLookingDirections: the face the click came from goes to the front
+        const int from = opposite(clickedFace);
+        std::size_t index = 0;
+        while (index < directions.size() && directions[index] != from) ++index;
+        if (index > 0 && index < directions.size()) {
+            for (std::size_t i = index; i > 0; --i) directions[i] = directions[i - 1];
+            directions[0] = from;
+        }
+    }
+    return directions;
+}
+
 Block doorHingedByNeighbours(const BlockRegistry& registry, Block door, int x, int y, int z, const std::function<Block(int, int, int)>& at) {
     const std::string_view facing = registry.get(door, "facing");
     const int way = facing == "east" ? kEast : facing == "west" ? kWest : facing == "south" ? kSouth : kNorth;
@@ -99,12 +133,35 @@ Block blockStateForPlacement(const PlacementContext& context) {
         return state;
     }
 
-    // StandingAndWallBlockItem: a torch used on the side of a block hangs there as the wall torch (facing away from the wall); on top of one it stands.
+    // StandingAndWallBlockItem.getPlacementState: the directions the look runs along are tried in turn. The wall torch is the first horizontal one
+    // that can stay (WallTorchBlock.getStateForPlacement, facing away from it); then, in the same order, up is the standing torch and the wall torch
+    // is used at the first horizontal one. Down is never tried. Nothing that stays gives air, which the caller reads as no placement.
     const bool torch = endsWith(name, "torch") && name.find("wall_") == std::string::npos;
-    if (torch && sideClicked) {
+    if (torch) {
+        const auto stays = [&](Block candidate) { return !context.stays || context.stays(candidate); };
         // torch -> wall_torch, soul_torch -> soul_wall_torch, redstone_torch -> redstone_wall_torch
-        const std::string wall = name.substr(0, name.size() - 5) + "wall_torch";
-        if (const auto block = registry.findBlock(wall)) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
+        const auto wallBlock = registry.findBlock(name.substr(0, name.size() - 5) + "wall_torch");
+        const std::array<int, 6> directions = nearestLookingDirections(context.yaw, context.pitch, clicked, context.replacingClicked);
+        Block hung = Block::Air;
+        bool hangs = false;
+        for (const int direction : directions) {
+            if (direction == kDown || direction == kUp || !wallBlock) continue;
+            const Block candidate = registry.with(registry.defaultState(static_cast<int>(*wallBlock)), "facing", kFaceName[opposite(direction)]);
+            if (stays(candidate)) {
+                hung = candidate;
+                hangs = true;
+                break;
+            }
+        }
+        for (const int direction : directions) {
+            if (direction == kDown) continue;
+            if (direction == kUp) {
+                if (stays(registry.defaultState(context.blockIndex))) return registry.defaultState(context.blockIndex);
+            } else if (hangs) {
+                return hung;
+            }
+        }
+        return Block::Air;
     }
 
     // ... and a sign or a banner the same way (a hanging sign is its own thing).
