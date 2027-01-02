@@ -373,10 +373,18 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         return true;
     }
     if (name == "dripping_honey" || name == "falling_honey") {
-        p.color = {0.522f, 0.408f, 0.094f};
+        p.honey = true;
         p.vx = p.vy = p.vz = 0.0;
-        p.gameGravity = name == "dripping_honey" ? 0.0015f : 0.25f;
-        p.lifetime = name == "dripping_honey" ? 100.0 : lifeOf(64.0);
+        if (name == "dripping_honey") {  // DripHangParticle with HoneyHangProvider: hangs 100 ticks at 0.000012 a tick, then falls as honey
+            p.color = {0.622f, 0.508f, 0.082f};
+            p.motion = Motion::DripHang;
+            p.gameGravity = 0.0003f;
+            p.lifetime = 100.0;
+            return true;
+        }
+        p.color = {0.522f, 0.408f, 0.094f};
+        p.gameGravity = 0.25f;
+        p.lifetime = lifeOf(64.0);
         return true;
     }
     if (name == "bubble_column_up" || name == "current_down") {  // BubbleColumnUpParticle, WaterCurrentDownParticle
@@ -736,7 +744,7 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             // (A drop of lava cools as it hangs.)
             if (p.lava) p.color = {1.0f, 16.0f / static_cast<float>(p.age + 16.0), 4.0f / static_cast<float>(p.age + 8.0)};
             if (p.age + 1.0 >= p.lifetime) {
-                children_.push_back({p.tear ? "falling_obsidian_tear" : p.lava ? "falling_lava" : "falling_water", p.x, p.y, p.z, p.vx, p.vy, p.vz});
+                children_.push_back({p.tear ? "falling_obsidian_tear" : p.honey ? "falling_honey" : p.lava ? "falling_lava" : "falling_water", p.x, p.y, p.z, p.vx, p.vy, p.vz});
             }
             break;
         case Motion::DripFall:

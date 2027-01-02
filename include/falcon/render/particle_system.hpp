@@ -98,6 +98,7 @@ struct Particle {
     Glow glow = Glow::None;
     bool lava = false;                 // a drip of lava rather than of water
     bool tear = false;                 // a drip of an obsidian tear (purple, and its falling and landing children are tears too)
+    bool honey = false;                // a drip of honey: its hanging drop falls as honey, and a falling one lands as honey
     float roll = 0.0f, rollSpeed = 0.0f, rollAcceleration = 0.0f;  // a falling leaf turns as it falls (radians)
     bool swirl = false, flowAway = false;                          // FallingLeavesParticle's two kinds of wind
     float wind = 0.0f, windAngle = 0.0f;
