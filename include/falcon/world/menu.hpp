@@ -32,6 +32,8 @@ enum class BundleSound : std::uint8_t { Insert, InsertFail, RemoveOne };
 struct MenuPlayer {
     Inventory* inventory = nullptr;
     bool infiniteMaterials = false;  // creative
+    // A spectator looks at a menu and cannot change it: ContainerMenu.clicked does nothing (the server answers such a click by sending the slots again).
+    bool spectator = false;
     bool canDrop = true;
     // Items thrown out of the menu (Q, a click outside, a full inventory). The game spawns an item entity; here the
     // stack only goes to this function, so a test can see what was dropped.

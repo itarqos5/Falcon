@@ -111,6 +111,7 @@ int ContainerMenu::getQuickCraftPlaceCount(int slotCount, int type, const ItemSt
 
 void ContainerMenu::clicked(int slotIndex, int button, ClickType type) {
     if (slotIndex != kOutsideSlot && (slotIndex < -1 || slotIndex >= slotCount())) return;
+    if (player_.spectator) return;  // (ServerGamePacketListenerImpl.handleContainerClick: a spectator's click only resends the slots)
     if (!onClicked) {
         doClick(slotIndex, button, type);
         return;

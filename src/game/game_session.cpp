@@ -394,6 +394,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     MenuPlayer menuPlayer;
     menuPlayer.inventory = &inventory_;
     menuPlayer.infiniteMaterials = info.gameType == 1;
+    menuPlayer.spectator = info.gameType == 3;
     menuPlayer.dropHook = [this](const ItemStack& thrown) {
         if (remote_) return;  // (on a server the click is told to it and it throws the item)
         dropFromPlayer(thrown);
@@ -2131,6 +2132,7 @@ void GameSession::setGameType(int gameType) {
     info_.gameType = gameType;
     inventory_.infiniteMaterials = gameType == 1;
     inventoryMenu_->player().infiniteMaterials = gameType == 1;
+    inventoryMenu_->player().spectator = gameType == 3;
     player_.canFly = gameType == 1 || gameType == 3;
     player_.spectator = gameType == 3;
     if (gameType == 3) {
