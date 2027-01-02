@@ -204,9 +204,12 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
         playWorldSound("item.crossbow.shoot", SoundSource::Players, 1.0f, shotPitch);
         // ProjectileWeaponItem.shoot: each projectile wears the crossbow on its own (a rocket three times as much, CrossbowItem.getDurabilityUse),
         // and the loop stops the moment the crossbow is worn out.
-        if (!creative() && !wearSkipped(crossbow) && crossbow.isDamageable()) {
-            crossbow.damage += rocket ? 3 : 1;
-            if (crossbow.damage >= crossbow.maxDamage()) {
+        if (!creative() && crossbow.isDamageable()) {
+            // hurtAndBreak(3) for a rocket: each of its points is a roll of unbreaking of its own.
+            int points = 0;
+            for (int p = rocket ? 3 : 1; p > 0; --p) points += wearSkipped(crossbow) ? 0 : 1;
+            crossbow.damage += points;
+            if (points > 0 && crossbow.damage >= crossbow.maxDamage()) {
                 breakItem(crossbow.type());  // worn out
                 crossbow = ItemStack();
                 break;
