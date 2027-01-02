@@ -15,6 +15,7 @@ layout(std140, set = 0, binding = 0) uniform Block {
     float uHoleRadius2;
     float uTileFade;
     vec2 uGrain;
+    float uHaze;
 } u;
 // Three outputs and no more: this shader is what a long view costs, and on many graphics cards each output a vertex hands on is paid for.
 // The pixel shader works the rest out (the distance, the place in the picture) from where the pixel is.

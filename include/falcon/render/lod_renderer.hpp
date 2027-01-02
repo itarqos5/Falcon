@@ -353,7 +353,7 @@ private:
     BlockModels& models_;
     LodTextures textures_;
     ShaderProgram program_;
-    gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1, uTex_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1,
+    gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uHaze_ = -1, uEnvFog_ = -1, uTex_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1,
               uTileFade_ = -1;
     int uGrain_ = -1;
     gl::GLuint vao_ = 0, indexBuffer_ = 0;

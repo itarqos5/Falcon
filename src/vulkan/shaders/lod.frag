@@ -14,6 +14,7 @@ layout(std140, set = 0, binding = 0) uniform Block {
     float uHoleRadius2;
     float uTileFade;
     vec2 uGrain;
+    float uHaze;
 } u;
 layout(set = 1, binding = 0) uniform sampler2DArray uTex;
 layout(set = 1, binding = 2) uniform sampler2D uLightmap;
@@ -66,6 +67,7 @@ void main() {
     float fog = farOnly * farOnly;
     float env = clamp((vDist - u.uEnvFog.x) / max(1.0, u.uEnvFog.y - u.uEnvFog.x), 0.0, 1.0);
     fog = max(fog, env);
+    if (u.uHaze > 0.0) fog = max(fog, 1.0 - exp(-d / u.uHaze));
     vec3 col = rgb * vColorSky.rgb;
     vec3 lit = col * light;
     if (underChunks) lit = vec3(0.065);

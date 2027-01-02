@@ -72,6 +72,7 @@ uniform sampler2DArray uTex;           // the block pictures, mip-mapped: far aw
 uniform sampler2D uLightmap;           // the world's light map: sky light across, block light down
 uniform vec3 uFogColor;
 uniform vec2 uFogRange;                // the world's fog: start, end (distance from the camera)
+uniform float uHaze;                   // the End's: how many blocks past the chunks the ground takes to fade most of the way into the dark (0: none)
 uniform vec2 uEnvFog;                  // the fog of the medium the eyes are in (water); far away when there is none
 uniform float uCell;                   // the width of a cell in blocks (the same value the vertex shader has): the grain below is one cell at a time
 uniform vec3 uOffset;                  // the tile's corner relative to the camera (as in the vertex shader)
@@ -136,6 +137,8 @@ void main() {
     float fog = farOnly * farOnly;
     float env = clamp((vDist - uEnvFog.x) / max(1.0, uEnvFog.y - uEnvFog.x), 0.0, 1.0);
     fog = max(fog, env);
+    // The End's islands stand against a black sky: at full brightness to the horizon the ring of outer islands read as a pale seam round the main one.
+    if (uHaze > 0.0) fog = max(fog, 1.0 - exp(-d / uHaze));
     // The chunks are lit exactly this way: texture * biome tint * face shade * vertex AO * the light map. Face shade is
     // already in the vertex colour (buildVoxels), the vertex AO is the chunks' own curve, and the light map below is
     // sampled with the vertex's real sky/block light levels, exactly as the chunk fragment shader does.
@@ -148,6 +151,7 @@ void main() {
 
 constexpr int kCells = LodRenderer::kCells;
 constexpr int kSea = worldgen::LodSurface::kSeaLevel;
+constexpr float kEndHazeBlocks = 1600.0f;
 
 // A tile being made: its grid, filled a band of rows at a time by as many jobs as there are threads (LodRenderer::request). The last band to finish meshes it, so a
 // tile of the finest cells - about a tenth of a second of noise and density - is made in a tenth of that time on eight cores, which is what makes the horizon fill in
@@ -659,6 +663,7 @@ LodRenderer::LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> gen
     uCell_ = program_.uniform("uCell");
     uFogColor_ = program_.uniform("uFogColor");
     uFogRange_ = program_.uniform("uFogRange");
+    uHaze_ = program_.uniform("uHaze");
     uEnvFog_ = program_.uniform("uEnvFog");
     uHoleOrigin_ = program_.uniform("uHoleOrigin");
     uHoleRadius2_ = program_.uniform("uHoleRadius2");
@@ -2823,8 +2828,13 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     gl::Uniform1i(uLightmap_, 2);
     gl::UniformMatrix4fv(uViewProj_, 1, 0, viewProj.m.data());
     const auto [fogStart, fogEnd] = fogRange(settings_.radiusChunks, fogNearChunks >= 0 ? fogNearChunks : nearChunks);  // (a zoom's chunks reach further: the haze starts where they end)
-    gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
+    // The End's far ground goes into the dark of its sky, not into the terrain fog's colour: night vision brightens that to a pink white, and the far
+    // islands stood out pale all round the main one. (Component-wise, so blindness and darkness still take it to black.)
+    std::array<float, 3> farColor = fogColor;
+    if (dimension_ == 2) farColor = {std::min(farColor[0], 24.0f / 255.0f), std::min(farColor[1], 19.0f / 255.0f), std::min(farColor[2], 24.0f / 255.0f)};
+    gl::Uniform3f(uFogColor_, farColor[0], farColor[1], farColor[2]);
     gl::Uniform2f(uFogRange_, fogStart, fogEnd);
+    gl::Uniform1f(uHaze_, dimension_ == 2 ? kEndHazeBlocks : 0.0f);
     gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
     gl::Uniform2f(uHoleOrigin_, static_cast<float>(holeChunkX * 16 - camX), static_cast<float>(holeChunkZ * 16 - camZ));
     gl::Uniform1f(uHoleRadius2_, holeRadius2 >= 0 ? static_cast<float>(holeRadius2) : -1.0f);
