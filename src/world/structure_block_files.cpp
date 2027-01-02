@@ -45,7 +45,8 @@ std::optional<std::filesystem::path> structureFilePath(const std::filesystem::pa
 }
 
 NbtTag structureTemplateNbt(const BlockRegistry& registry, const std::function<Block(int, int, int)>& blockAt, std::array<int, 3> origin,
-                            std::array<int, 3> size, const std::string& author, const std::vector<std::string>& ignoredIds) {
+                            std::array<int, 3> size, const std::string& author, const std::vector<std::string>& ignoredIds,
+                            const std::function<std::optional<NbtTag>(int, int, int)>& blockEntityAt) {
     // A box with an empty side has no blocks (fillFromWorld does nothing for it).
     std::vector<NbtTag> palette;
     std::vector<NbtTag> blocks;
@@ -81,6 +82,9 @@ NbtTag structureTemplateNbt(const BlockRegistry& registry, const std::function<B
                     NbtTag info = NbtTag::compound();
                     info.put("pos", std::move(pos));
                     info.put("state", NbtTag::ofInteger(NbtTag::Type::Int, it->second));
+                    if (blockEntityAt) {
+                        if (std::optional<NbtTag> entity = blockEntityAt(origin[0] + x, origin[1] + y, origin[2] + z)) info.put("nbt", std::move(*entity));
+                    }
                     blocks.push_back(std::move(info));
                 }
             }
