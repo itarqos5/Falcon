@@ -149,7 +149,9 @@ void GameSession::applyPostAttackEffects(const ItemStack& held, int mobId) {
     if (!windBurstRequirementsMet(*windBurst->explode, player_.fallDistance, player_.flying || player_.fallFlying)) return;
     if (registry_ != nullptr) {
         const TriggerBlast blast = windBurstBlast(*windBurst->explode, windBurst->level, *registry_, *registry);
+        explosionPushCause_ = "player";  // (Wind Burst's explosion source is the player: the push is onExplosionHit with the player as cause)
         if (physics_ != nullptr) physics_->triggerExplosion(player_.x, player_.y, player_.z, blast);
+        explosionPushCause_.clear();
     }
     // ClientPacketListener.handleExplosion: the blast's sound (blocks, volume 4.0, the random 0.7..0.9 pitch) and its gust particles.
     // Wind Burst is radius 3.5 and interacts with blocks, so ServerExplosion.isSmall() is false: the packet's particle is the large emitter,

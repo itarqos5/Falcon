@@ -1924,6 +1924,12 @@ private:
     double enteredNetherX_ = 0.0, enteredNetherZ_ = 0.0;
     bool fallStarted_ = false;       // a fall has begun (ServerPlayer.startingToFallPosition is set)
     double fallStartY_ = 0.0;
+    // ServerPlayer.currentExplosionImpactPos and currentExplosionCause: set when a blast pushes the player (onExplosionHit), read and cleared when a
+    // fall begins (trackStartFallingPosition). explosionPushCause_ is set by the caller around triggerExplosion ("wind_charge" or "player").
+    bool explosionImpactSet_ = false;
+    double explosionImpactX_ = 0.0, explosionImpactY_ = 0.0, explosionImpactZ_ = 0.0;
+    std::string explosionCause_;
+    std::string explosionPushCause_;
     bool levitating_ = false;        // the levitation effect is on (LevitationTrigger's start is where it began)
     bool levitationTold_ = false;    // levitated has been told for this levitation
     double levitationStartY_ = 0.0;

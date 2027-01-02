@@ -353,6 +353,13 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 if (player_.fallDistance > 0.0 && !fallStarted_) {
                     fallStarted_ = true;
                     fallStartY_ = player_.y;
+                    // ServerPlayer.trackStartFallingPosition: when a fall begins at or above the blast that pushed the player, FallAfterExplosionTrigger
+                    // hears of it (the distance is how far the player is above the impact, as the game's call site can see it); then the blast is forgotten.
+                    if (explosionImpactSet_ && explosionImpactY_ <= player_.y) {
+                        advancementEvent("fall_after_explosion", explosionCause_, {}, {}, {}, {}, {}, -1, std::fabs(player_.y - explosionImpactY_));
+                    }
+                    explosionImpactSet_ = false;
+                    explosionCause_.clear();
                 } else if (player_.fallDistance <= 0.0 && fallStarted_) {
                     fallStarted_ = false;
                     if (advancementTree_ && vitals_.health > 0.0f) {

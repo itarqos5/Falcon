@@ -510,7 +510,9 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         // gust_emitter_small, added at the centre with speed (1, 0, 0).
         if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && registry_ != nullptr) {
             const TriggerBlast blast = windChargeBlast(*registry_, *registry);
+            explosionPushCause_ = "wind_charge";  // (the explosion's source is the wind charge: its push is onExplosionHit with that cause)
             if (physics_ != nullptr) physics_->triggerExplosion(shot.x, shot.y, shot.z, blast);
+            explosionPushCause_.clear();
         }
         playWorldSound("entity.wind_charge.wind_burst", SoundSource::Blocks, 4.0f, explosionSoundPitch(randomFloat(), randomFloat()), &where);
         particles_.spawnNamed("gust_emitter_small", shot.x, shot.y, shot.z, 1.0, 0.0, 0.0, true);
