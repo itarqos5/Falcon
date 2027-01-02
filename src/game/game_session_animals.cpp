@@ -235,15 +235,22 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // off, and wears the axe as it would on a block.
     if (std::string_view(mob->species->id) == "copper_golem" && !held.isEmpty()) {
         const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
-        if (held.type().name == "honeycomb" && copperGolemWax(*mob)) {
+        // The level events of the golem's own interaction are drawn on the faces of the block it stands in (its blockPosition).
+        const int bx = static_cast<int>(std::floor(mob->x)), by = static_cast<int>(std::floor(mob->y)), bz = static_cast<int>(std::floor(mob->z));
+        if (held.type().name == "honeycomb" && copperGolemWax(*mob)) {  // (level event 3003: the wax on the faces)
+            sparkleFaces("wax_on", bx, by, bz);
             if (!creative()) useUpOne(held);
             playWorldSound("item.honeycomb.wax_on", SoundSource::Neutral, 1.0f, 1.0f, &at);
             return true;
         }
-        if (held.type().name.ends_with("_axe") && copperGolemAxe(*mob)) {
-            playWorldSound("item.axe.scrape", SoundSource::Neutral, 1.0f, 1.0f, &at);
-            wearTool(held, 1);
-            return true;
+        if (held.type().name.ends_with("_axe")) {
+            const bool waxed = mob->copperWeatherTick == -2;  // (an axe takes the wax off first: level event 3004; otherwise a stage, 3005)
+            if (copperGolemAxe(*mob)) {
+                sparkleFaces(waxed ? "wax_off" : "scrape", bx, by, bz);
+                playWorldSound("item.axe.scrape", SoundSource::Neutral, 1.0f, 1.0f, &at);
+                wearTool(held, 1);
+                return true;
+            }
         }
     }
     // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
