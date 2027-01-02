@@ -141,6 +141,10 @@ public:
         // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.
         std::function<std::vector<PhysicsEntity>()> entities;
         std::function<void(int id, float damage, double pushX, double pushY, double pushZ)> hurtEntity;
+        // The armor stands of the world (ArmorStand, whose box is its feet up to 1.975 blocks) and what a blast does to one: it breaks it
+        // (ArmorStand.hurtServer, IS_EXPLOSION -> brokenByAnything). Only a blast that breaks blocks reaches them. Unset: no stand is hit.
+        std::function<std::vector<PhysicsEntity>()> stands;
+        std::function<void(int id)> breakStand;
         // A non-damaging blast (triggerExplosion) pushes a mob without hurting it, and asks a block to answer as BlockBehaviour.onExplosionHit.
         std::function<void(int id, double pushX, double pushY, double pushZ)> pushEntity;
         std::function<void(int x, int y, int z)> triggerBlock;

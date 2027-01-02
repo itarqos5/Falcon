@@ -909,6 +909,18 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
             host_.hurtEntity(e.id, static_cast<float>(static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f)), dx * impact, dy * impact, dz * impact);
         }
     }
+    // The armor stands near it (ArmorStand.ignoreExplosion is false for a visible one when the blast affects blocks, and hurtServer then breaks
+    // it: brokenByAnything). Its distance is from its feet, as Explosion.hurtEntities measures an entity's position. A blast that breaks no
+    // blocks leaves them standing.
+    if (breakBlocks && host_.stands && host_.breakStand) {
+        for (const PhysicsEntity& stand : host_.stands()) {
+            const double sx = (stand.box.minX + stand.box.maxX) * 0.5, sz = (stand.box.minZ + stand.box.maxZ) * 0.5;
+            double dx, dy, dz;
+            float impact;
+            if (!affect(sx, stand.box.minY, sz, stand.box.minY, 1.0f, dx, dy, dz, impact)) continue;
+            host_.breakStand(stand.id);
+        }
+    }
     // Dropped items (the bigger bangs destroy them) and other TNT (thrown about).
     for (ItemEntity& item : items_.items()) {
         double dx, dy, dz;

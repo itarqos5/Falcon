@@ -7,6 +7,7 @@
 #include "falcon/game/block_placement.hpp"
 #include "falcon/world/block_outlines.hpp"
 #include "falcon/world/data_packs.hpp"
+#include "falcon/world/enchantments.hpp"
 #include "falcon/world/decoration.hpp"
 #include "falcon/world/features.hpp"
 #include "falcon/game/creative_tabs.hpp"
@@ -618,6 +619,32 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                         mob->vy += pushY;
                         mob->vz += pushZ;
                     }
+                };
+                // Explosion.hurtEntities on the armor stands of this world: a visible stand takes the blast as a break (ArmorStand.hurtServer for
+                // IS_EXPLOSION): the sound, then what it wears drops one block up (brokenByAnything; curse of vanishing keeps it), and the stand
+                // is gone. Its box is the one the stand is drawn in: 0.5 wide and 1.975 tall, from its feet.
+                host.stands = [this] {
+                    std::vector<PhysicsEntity> near;
+                    if (remote_) return near;
+                    for (const LocalStand& stand : localStands_) {
+                        near.push_back(PhysicsEntity{stand.id, Aabb{stand.x - 0.25, stand.y, stand.z - 0.25, stand.x + 0.25, stand.y + 1.975, stand.z + 0.25}, 0.0});
+                    }
+                    return near;
+                };
+                host.breakStand = [this](int id) {
+                    const auto it = std::find_if(localStands_.begin(), localStands_.end(), [id](const LocalStand& stand) { return stand.id == id; });
+                    if (it == localStands_.end()) return;
+                    const std::array<double, 3> where = {it->x, it->y, it->z};
+                    playWorldSound("entity.armor_stand.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
+                    const EnchantmentRegistry* registry = enchantments();
+                    for (ItemStack& worn : it->slots) {
+                        if (worn.isEmpty()) continue;
+                        if (registry == nullptr || !enchantmentDestroysOnDeath(worn, *registry)) {
+                            itemEntities_.spawn(worn, it->x, it->y + 1.0, it->z, (randomFloat() - 0.5) * 0.2, 0.1, (randomFloat() - 0.5) * 0.2, 10, randomFloat() * 6.2831855f);
+                        }
+                        worn = ItemStack();
+                    }
+                    localStands_.erase(it);
                 };
                 host.beginBatch = [this] { renderer_.beginBatch(); };
                 host.endBatch = [this] { renderer_.endBatch(); };
