@@ -278,6 +278,7 @@ void Player::moveSelf(Vec3 delta) {
     if (spectator) {  // noPhysics: no collision at all
         setPos(x + delta.x, y + delta.y, z + delta.z);
         horizontalCollision = verticalCollision = verticalCollisionBelow_ = minorHorizontalCollision_ = false;
+        bounced = false;
     } else {
         if (stuck_.lengthSqr() > 1.0E-7) {  // cobweb, berries: the next move is squeezed and the velocity is lost
             delta = {delta.x * stuck_.x, delta.y * stuck_.y, delta.z * stuck_.z};
@@ -300,6 +301,7 @@ void Player::moveSelf(Vec3 delta) {
         const BlockPos onPos = getOnPos(0.2f);
         const Block landedOn = blockAt(onPos.x, onPos.y, onPos.z);
         checkFallDamage(actual.y, landedOn);
+        bounced = false;
         if ((yMoved && verticalCollision) || horizontalCollision) restituteMovementAfterCollisions(landedOn, xCol, zCol, actual);
         if (onGround && (traitsOf(blockRegistry(), landedOn) & kSlime) != 0) {  // SlimeBlock.stepOn: a slow walk on slime
             const double d = std::abs(vy);
@@ -403,6 +405,8 @@ void Player::checkFallDamage(double movedY, Block landedOn) {
 void Player::restituteMovementAfterCollisions(Block landedOn, bool xCol, bool zCol, const Vec3& actual) {
     const bool suppress = keys_.shift;
     double bounce = suppress ? 0.0 : attributes.bounciness;
+    // Entity.move: a bounce on the sides counts with the restitution the move started with, and any bounce at all is a bounce.
+    bool bouncedNow = bounce > 0.0 && (xCol || zCol);
     const Vec3 v{vx, vy, vz};
     Vec3 nv = v;
     if (xCol) nv.x = -v.x * bounce;
@@ -416,6 +420,7 @@ void Player::restituteMovementAfterCollisions(Block landedOn, bool xCol, bool zC
         double newY = 0.0;
         double drag = 1.0;
         if (bounce > 0.0) {
+            bouncedNow = true;
             const double ratio = actual.y / v.y;
             newY = ratio * gravity;
             const double airDrag = static_cast<double>(computeModifiedFriction(0.98f, static_cast<float>(attributes.airDragModifier)));
@@ -426,6 +431,7 @@ void Player::restituteMovementAfterCollisions(Block landedOn, bool xCol, bool zC
     vx = nv.x;
     vy = nv.y;
     vz = nv.z;
+    bounced = bouncedNow;
 }
 
 // Cobweb, sweet berry bushes and powder snow squeeze whoever is inside them (not while flying).

@@ -26,6 +26,7 @@ namespace vibration {
 constexpr int step = 1;
 constexpr int swim = 1;
 constexpr int projectileLand = 2;
+constexpr int bounce = 2;  // Entity.move: a block that bounces the entity (GameEvent.BOUNCE), where it is
 constexpr int hitGround = 2;
 constexpr int splash = 2;
 constexpr int itemInteractFinish = 3;

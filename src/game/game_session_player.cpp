@@ -361,6 +361,11 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 const Aabb spinBefore = player_.boundingBox();
                 player_.tick(input, renderer_.level());
                 if (!remote_ && spinTicks_ > 0) tickAutoSpin(spinBefore, player_.boundingBox());  // (a riptide spin: LivingEntity.baseTick)
+                // Entity.move's bounce: GameEvent.BOUNCE where the player is (frequency 2), which a sculk sensor hears, and a warden too (its tag has bounce).
+                if (player_.bounced && !remote_) {
+                    if (redstone_) redstone_->vibrate(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)), vibration::bounce);
+                    if (mobSim_) mobSim_->hearVibration(player_.x, player_.y, player_.z, true, survivalBars(), false);
+                }
                 // HoneyBlock.showParticles: `count` bits of the honey block's picture at the feet, with no speed. The game sends the client the event 54 when
                 // an entity lands on honey (HoneyBlock.fallOn: ten bits) and the event 53 now and then as it slides down (maybeDoSlideEffects: five).
                 const auto honeyBits = [this](int count) {

@@ -90,6 +90,7 @@ public:
     bool sprinting = false;
     bool horizontalCollision = false;
     bool verticalCollision = false;
+    bool bounced = false;  // the last move bounced off a block (Entity.move's "bounced": the BOUNCE game event, and the block's bounceOn)
     double fallDistance = 0.0;
     int foodLevel = 20;      // below 7 the player cannot start to sprint (survival will drive this later)
     bool usingItem = false;  // holding a use-key item: input slows to useItemSpeedMultiplier and sprint cannot start
