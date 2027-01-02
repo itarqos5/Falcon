@@ -161,7 +161,8 @@ bool GameSession::loadCrossbow(ItemStack& crossbow) {
     crossbow.charged = true;
     crossbow.loadedItem = arrow.item;
     crossbow.loadedPotion = arrow.potion.isEmpty() ? potionFromComponents(arrow.components) : arrow.potion.type;
-    playWorldSound("item.crossbow.loading_end", SoundSource::Players, 1.0f, 1.0f);
+    // (CrossbowItem.onUseTick: the end sound at volume 1 with a random pitch, 1 / (r * 0.5 + 1) + 0.2)
+    playWorldSound("item.crossbow.loading_end", SoundSource::Players, 1.0f, 1.0f / (randomFloat() * 0.5f + 1.0f) + 0.2f);
     return true;
 }
 

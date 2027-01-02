@@ -65,8 +65,6 @@ void GameSession::startUsingItem(bool offhand) {
     useTicksLeft_ = useDuration_ = ticks;
     usingItem_ = true;
     swingArm(offhand);
-    // CrossbowItem.use: the crossbow starts to wind up, which is heard (a bow being drawn and a shield going up are quiet).
-    if (type.name == "crossbow" && !held.charged) playWorldSound("item.crossbow.loading_start", SoundSource::Players, 0.5f, 1.0f);
     // Falcon's own mods: kEventItemUsed, for the item the player started using (the game's own definition of "using" an item: a bow
     // drawn, food being eaten).
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->itemUsed(type.name);
@@ -198,7 +196,14 @@ void GameSession::tickUsingItem() {
     // A draw: the charge is useDuration_ - useTicksLeft_ (the hand pose reads the same number), and a crossbow winds itself up.
     if (type.name == "crossbow" && !held.charged && !remote_) {
         const int chargeTicks = projectiles::crossbowChargeTicks(arrowHooks(held).quickCharge);
-        if (useDuration_ - useTicksLeft_ >= chargeTicks && loadCrossbow(held)) {
+        // CrossbowItem.onUseTick: the start sound is heard once the wind-up is a fifth done, the middle one at half. The tick that crosses
+        // each mark plays it (the previous tick had not reached it), at volume 0.5 and pitch 1.
+        const int elapsedTicks = useDuration_ - useTicksLeft_;
+        const float percent = static_cast<float>(elapsedTicks) / static_cast<float>(chargeTicks);
+        const float previous = static_cast<float>(elapsedTicks - 1) / static_cast<float>(chargeTicks);
+        if (percent >= 0.2f && previous < 0.2f) playWorldSound("item.crossbow.loading_start", SoundSource::Players, 0.5f, 1.0f);
+        if (percent >= 0.5f && previous < 0.5f) playWorldSound("item.crossbow.loading_middle", SoundSource::Players, 0.5f, 1.0f);
+        if (elapsedTicks >= chargeTicks && loadCrossbow(held)) {
             stopUsingItem();
             useHoldOff_ = true;  // the click that wound it does not also shoot it: the key is let go and pressed again
             useLatched_ = false;
