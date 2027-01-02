@@ -3327,6 +3327,8 @@ struct MobBrain final : MobActs {
             // Hoglin.ageBoundaryReached: a baby's ATTACK_DAMAGE is 0.5 (an adult's is 6).
             const float blow = cube ? cubeBlow : (std::string_view(sp().id) == "hoglin" && m.baby()) ? 0.5f : sp().attack;
             if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon, in.difficulty), m.x, m.z, shove);
+            // Warden.doHurtTarget broadcasts entity event 4, which starts the attack animation (handleEntityEvent: the roar stops)
+            if (std::string_view(sp().id) == "warden") m.animStart[kAnimWardenAttack] = m.age;
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
             // burning zombie passes on (Zombie.doHurtTarget).
             const std::string_view who = sp().id;

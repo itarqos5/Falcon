@@ -1,0 +1,34 @@
+#pragma once
+
+// The keyed animations a mob's model plays (the game's AnimationState objects on the entity). The mob records the tick each one started on, in
+// its slot here, where the game starts the state (an entity event, a pose change, a behaviour); the renderer plays the definition of the slot
+// (render/mob_anim.cpp, the tables in render/mob_animation_tables.hpp) from that tick on. kAnimNotStarted: the state is stopped.
+
+#include <array>
+#include <climits>
+#include <cstddef>
+
+namespace falcon {
+
+enum ModelAnim : std::size_t {
+    kAnimWardenAttack,     // Warden: the melee blow (entity event 4 in Warden.doHurtTarget)
+    kAnimWardenSonicBoom,  // Warden: the sonic boom (entity event 62)
+    kAnimWardenDig,        // Warden: the pose DIGGING
+    kAnimWardenEmerge,     // Warden: the pose EMERGING
+    kAnimWardenRoar,       // Warden: the pose ROARING
+    kAnimWardenSniff,      // Warden: the pose SNIFFING
+    kModelAnimCount
+};
+
+inline constexpr int kAnimNotStarted = INT_MIN;  // AnimationState's startTick when it is stopped
+
+using ModelAnimStarts = std::array<int, kModelAnimCount>;
+
+// Every state stopped: what a new mob, and a pose that nothing set, start with.
+[[nodiscard]] inline ModelAnimStarts noModelAnims() {
+    ModelAnimStarts starts{};
+    starts.fill(kAnimNotStarted);
+    return starts;
+}
+
+}  // namespace falcon

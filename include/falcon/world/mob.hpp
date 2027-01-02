@@ -15,6 +15,7 @@
 #include "falcon/world/dragon.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/model_anim.hpp"
 #include "falcon/world/mount.hpp"
 #include "falcon/world/spawn_tables.hpp"
 #include "falcon/world/trading.hpp"
@@ -369,6 +370,7 @@ struct Mob {
     int scuteTime = 0;      // an armadillo's ticks to its next scute (Armadillo.scuteTime); 0 until the first is picked
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
+    ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first
     // An allay or a parrot beside a jukebox that plays (Allay.setJukeboxPlaying, LivingEntity.setRecordPlayingNearby): the jukebox it dances to.
     bool dancing = false;
     std::array<int, 3> jukebox{};

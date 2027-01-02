@@ -1,10 +1,24 @@
 #include "mob_anim.hpp"
 
+#include "falcon/render/mob_animation_tables.hpp"
+#include "keyframe_animation.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace falcon {
+
+namespace {
+
+// AnimationState.ifStarted: a keyed animation of the model plays from the tick its slot started on, and not at all while the slot is stopped.
+void playKeyed(const anim::Definition& definition, const MobPose& pose, ModelAnim slot, EntityPart& model) {
+    anim::State state;
+    state.startTick = pose.animStart[slot];
+    anim::apply(definition, state, static_cast<float>(pose.ageTicks), 1.0f, model);
+}
+
+}  // namespace
 
 void animateMobModel(const std::string& type, EntityPart& model, const MobPose& pose) {
     const float age = static_cast<float>(pose.ageTicks);
@@ -160,6 +174,13 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         const float tendrilX = pose.tendril * (std::cos(age * 2.25f) * 3.14159265f * 0.1f);
         if (EntityPart* tendril = model.find("left_tendril")) tendril->rotation[0] = tendrilX;
         if (EntityPart* tendril = model.find("right_tendril")) tendril->rotation[0] = -tendrilX;
+        // WardenModel.setupAnim's keyed animations, in its order, each from its own start tick (a stopped one plays nothing)
+        playKeyed(anim::warden::WARDEN_ATTACK(), pose, kAnimWardenAttack, model);
+        playKeyed(anim::warden::WARDEN_SONIC_BOOM(), pose, kAnimWardenSonicBoom, model);
+        playKeyed(anim::warden::WARDEN_DIG(), pose, kAnimWardenDig, model);
+        playKeyed(anim::warden::WARDEN_EMERGE(), pose, kAnimWardenEmerge, model);
+        playKeyed(anim::warden::WARDEN_ROAR(), pose, kAnimWardenRoar, model);
+        playKeyed(anim::warden::WARDEN_SNIFF(), pose, kAnimWardenSniff, model);
     } else if (type == "wolf") {  // WolfRenderState.getBodyRollAngle, as WolfModel.shakeOffWater and AdultWolfModel.shakeOffWater roll the parts: the body
         // shakes from the back, the upper body and the tail from their own offsets (a baby has only the body's roll, and its head's is not drawn here)
         const auto roll = [&pose](float offset) {
