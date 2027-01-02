@@ -723,6 +723,24 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const Block block = renderer_.level().block(x, y, z);
                     const BlockStorage* storage = storages_.find({x, y, z});
                     if (const int own = stateAnalogSignal(*registry_, block); own >= 0) return own;
+                    // DetectorRailBlock.getAnalogOutputSignal: how full the container cart standing on a powered detector rail is.
+                    if (registry_->type(block).name.find("detector_rail") != std::string::npos) {
+                        if (registry_->get(block, "powered") != "true") return 0;
+                        for (LocalMinecart& cart : localMinecarts_) {
+                            const int slots = cart.items.size();
+                            if (cart.detector != std::array<int, 3>{x, y, z} || slots <= 0) continue;
+                            float fill = 0.0f;
+                            int holding = 0;
+                            for (int i = 0; i < slots; ++i) {
+                                const ItemStack& stack = cart.items.item(i);
+                                if (stack.isEmpty()) continue;
+                                fill += static_cast<float>(stack.count) / static_cast<float>(std::min(64, std::max(1, stack.maxStackSize())));
+                                ++holding;
+                            }
+                            return static_cast<int>(std::floor(fill / static_cast<float>(slots) * 14.0f)) + (holding > 0 ? 1 : 0);
+                        }
+                        return 0;
+                    }
                     // CopperBulbBlock.getAnalogOutputSignal: fifteen while the bulb is lit, and it has no block entity of its own.
                     if (registry_->type(block).name.find("copper_bulb") != std::string::npos) return registry_->get(block, "lit") == "true" ? 15 : 0;
                     if (storage == nullptr || storage->kind == StorageKind::EnderChest || storage->kind == StorageKind::Beacon || storage->kind == StorageKind::Spawner ||
