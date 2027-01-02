@@ -53,7 +53,7 @@ using RailSignal = std::function<int(int, int, int)>;
 
 // A minecart (or one of the five that carry cargo) on this machine: AbstractMinecart's own tick. On a rail it moves along the rail's shape,
 // is slowed by its own friction, gathers speed down a slope and loses it up one, is pushed by a powered rail that has redstone power and held
-// on a slope by one that has none; a rider steers nothing. Off a rail it falls like an entity. Its box is 0.98 by 0.7 of a block.
+// on a slope by one that has none; a rider only pushes a cart that stands still. Off a rail it falls like an entity. Its box is 0.98 by 0.7 of a block.
 //
 // The cart is not simulated by the server that owns a world of this computer: like a boat, the first player to sit in it is the one that
 // moves it, and the game's own client does the same.
@@ -102,8 +102,9 @@ public:
     float landedFall = 0.0f;
 
     // One game tick. `powered` says whether the redstone at a place reaches a rail there; `ridden` is whether the player sits in it (a ridden
-    // cart keeps more of its speed, as the game's does).
-    void tick(const Level& level, const RailSignal& powered, bool ridden);
+    // cart keeps more of its speed, as the game's does). `riderX`/`riderZ` are the rider's move intent on the ground (the keys turned with the
+    // yaw, to a length of one; zero for none): a rider pushes a cart that stands still (ServerPlayer.getLastClientMoveIntent).
+    void tick(const Level& level, const RailSignal& powered, bool ridden, double riderX = 0.0, double riderZ = 0.0);
     [[nodiscard]] Aabb boundingBox() const;
     // Whether the cart, where it is now, would be inside a block: what MinecartItem checks before it puts a cart down, and what a cart that
     // runs into a wall is stopped by.

@@ -1978,6 +1978,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         // somewhere, as the game's client does, so it falls if it was put in the air and the server is told where it is every tick.
         // Nothing of it is sent before the load is finished, and a player left hanging in the air for the four seconds this screen
         // can take is kicked for flying (getMaximumFlyingTicks = 80 ticks off the ground).
+        steeringThisTick_ = false;
         if (remote_) tickPlayer(frameSeconds, false);
         if (std::getenv("FALCON_NET_LOG") != nullptr) {  // (a lab aid: why the spawn area is not loading, a line a second)
             static double lastLogged = -1.0;
@@ -2082,6 +2083,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
     if (active || keepTicking) {  // (a pinned camera, for screenshots, freezes the player, not the world)
         const auto started = std::chrono::steady_clock::now();
+        steeringThisTick_ = active;
         tickPlayer(frameSeconds, active);
         const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         serverTickMs_ += (spent - serverTickMs_) * 0.1;

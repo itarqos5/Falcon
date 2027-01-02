@@ -1315,6 +1315,7 @@ private:
     [[nodiscard]] bool ridingLocalMinecart() const { return ridingMinecartId_ >= 0; }
     // One game tick of every cart that is in a loaded chunk (it takes no keys: a cart follows its rails, a rider steers nothing).
     void tickLocalMinecarts();
+    bool steeringThisTick_ = false;  // tickPlayer's steering flag for this tick: a rider's keys move a stopped cart only while the player is steering
     // An arrow in flight that reaches a minecart strikes it (AbstractArrow.onHitEntity): the cart takes the arrow's damage, and a burning arrow
     // sets a TNT cart off at once.
     void arrowsHitCarts();

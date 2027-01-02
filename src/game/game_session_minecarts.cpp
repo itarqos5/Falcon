@@ -7,7 +7,8 @@
 #include <cstdlib>
 
 // GameSession: minecarts put down in a world of this computer. MinecartItem.use puts a cart on the rail the player looks at; a right click
-// boards it; it follows its rails with AbstractMinecart's own motion (src/world/minecart.cpp) and the player who sits in it steers nothing.
+// boards it; it follows its rails with AbstractMinecart's own motion (src/world/minecart.cpp), and the player who sits in it only pushes it
+// when it stands still (OldMinecartBehavior).
 // A cart presses a detector rail and shows a powered one lit, and it is saved with the dimension it is in.
 
 namespace falcon {
@@ -444,7 +445,22 @@ void GameSession::tickLocalMinecarts() {
                                                                    static_cast<int>(std::floor(cart.body.z)))).has(kStateWater);
         // NewMinecartBehavior.getMaxSpeed: the rule is blocks a second, the body moves in ticks.
         cart.body.maxSpeed = std::atoi(gameRuleValue("max_minecart_speed").c_str()) / 20.0;
-        cart.body.tick(level, power, cart.id == ridingMinecartId_);
+        // ServerPlayer.getLastClientMoveIntent, for the rider: the keys held (a step each way, none when both or neither), brought to a length of one
+        // on a diagonal and turned with the rider's yaw as Entity.getInputVector turns it. A screen that has the keys gives none.
+        double riderX = 0.0, riderZ = 0.0;
+        if (cart.id == ridingMinecartId_ && steeringThisTick_) {
+            const PlayerInput keys = sampleInput();
+            const double left = keys.left == keys.right ? 0.0 : keys.left ? 1.0 : -1.0;
+            const double forward = keys.forward == keys.backward ? 0.0 : keys.forward ? 1.0 : -1.0;
+            if (left != 0.0 || forward != 0.0) {
+                const double len = std::sqrt(left * left + forward * forward);
+                const double lx = left / len, lz = forward / len;
+                const double yaw = static_cast<double>(player_.yaw) * 0.017453292519943295;
+                riderX = lx * std::cos(yaw) - lz * std::sin(yaw);
+                riderZ = lz * std::cos(yaw) + lx * std::sin(yaw);
+            }
+        }
+        cart.body.tick(level, power, cart.id == ridingMinecartId_, riderX, riderZ);
         // MinecartTNT.causeFallDamage: a TNT cart that lands from three blocks or more goes off, its blast taken from the fall over ten, squared
         // (the speed squared explode() is given).
         if (cart.type == "tnt_minecart" && cart.body.landedFall >= 3.0f) {

@@ -9,7 +9,7 @@
 
 // A minecart riding a rail: AbstractMinecart's own tick, kept to what a straight or an ascending rail does (RailBlock's shapes). The cart
 // follows the rail's line, is slowed by its own friction, gathers speed down a slope and loses it up one, is pushed along by a powered rail
-// that redstone has lit (PoweredRailBlock) and held on a slope by one that has not; a rider steers nothing. Off a rail it falls.
+// that redstone has lit (PoweredRailBlock) and held on a slope by one that has not; a rider only pushes a cart that stands still. Off a rail it falls.
 
 namespace falcon {
 
@@ -20,6 +20,7 @@ constexpr double kFriction = 0.96;         // a cart on a rail loses 4% of the s
 constexpr double kFrictionRidden = 0.997;  // with a player in it it keeps almost all of it
 constexpr double kPoweredPush = 0.06;      // what a lit powered rail adds to the speed along it, a tick
 constexpr double kLaunched = 0.02;         // ... and the speed it starts a cart that stands still at
+constexpr double kRiderPush = 0.001;       // what a rider's walk adds to a cart that stands nearly still, a tick (OldMinecartBehavior.moveAlongTrack)
 // The rail climbs a block over a block of ground, so the cart tips with it.
 constexpr float kSlopeTilt = 45.0f;
 constexpr double kStill = 1.0e-4;  // (a cart that goes slower than this is standing still)
@@ -356,7 +357,7 @@ void MinecartBody::hurt(float amount) {
     damage += amount * 10.0f;
 }
 
-void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridden) {
+void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridden, double riderX, double riderZ) {
     if (hurtTime > 0) --hurtTime;
     if (damage > 0.0f) damage = std::max(0.0f, damage - 1.0f);
     landedFall = 0.0f;  // (a landing is told for the tick it happens in only)
@@ -405,7 +406,10 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     }
     applyFurnacePush();
     double speed = std::min(2.0, std::hypot(vx, vz));
-    if (onPoweredRail && !poweredRailLit) {
+    // OldMinecartBehavior.moveAlongTrack: a rider who walks while the cart is nearly standing still (speed squared under 0.01) pushes it a thousandth
+    // of a block a tick the way they go, and that push stops the rail from halting it this tick. The push is kept (below) for the next tick.
+    const bool pushed = ridden && (riderX != 0.0 || riderZ != 0.0) && speed * speed < 0.01;
+    if (onPoweredRail && !poweredRailLit && !pushed) {
         // An unpowered powered rail brakes the cart: a slower one stops, a faster one loses half its speed (OldMinecartBehavior's haltTrack).
         speed = speed < 0.03 ? 0.0 : speed * 0.5;
     }
@@ -440,6 +444,10 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     // The speed it keeps goes on to the next tick, unless a wall took it.
     if (keepX) vx = speed * dirX;
     if (keepZ) vz = speed * dirZ;
+    if (pushed) {  // (the push is in the velocity the next tick reads, so it also decides which way a cart at rest goes off)
+        vx += riderX * kRiderPush;
+        vz += riderZ * kRiderPush;
+    }
     onGround = true;  // (the rail holds it up, whether or not the move was stopped by a wall)
     // Past an end of this rail, it goes on the way that end faces and is put on the line of the rail it has entered.
     if (const int nx = mthFloor(x), nz = mthFloor(z); (nx != rx || nz != rz) && speed != 0.0 && !horizontalCollision) {
