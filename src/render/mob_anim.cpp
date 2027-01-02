@@ -76,10 +76,47 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("left_mid_leg", 0, swing);
         turn("left_hind_leg", 0, -swing);
         turn("head", 0, 0.9f * pose.action + std::sin(age * 0.5f) * 0.1f * pose.action);
-    } else if (type == "allay") {  // AllayModel: the wings beat
-        const float flap = std::cos(age * 1.0f) * 0.4f;
-        turn("right_wing", 1, -flap);
-        turn("left_wing", 1, flap);
+    } else if (type == "allay") {  // AllayModel.setupAnim: the wings beat with the walk, the body leans as it flies, the arms hang and bob while it hovers,
+        // and a dancing allay (to a jukebox) tilts its head and rocks its root to the beat. Not modelled: the holding of an item (its arms raise) and
+        // the spin of a dance, which need the allay's own timers, so the arms stay down and the root does not turn.
+        const float deg = 0.017453293f;
+        const float speed = pose.walkSpeed, pos = pose.walkPosition;
+        const float flapAmount = std::cos(age * 20.0f * deg + pos) * 3.1415927f * 0.15f + speed;
+        const float idleBobSpeed = age * 9.0f * deg;
+        const float flying = std::min(speed / 0.3f, 1.0f);
+        const float idleBob = 1.0f - flying;
+        if (pose.dancing) {
+            const float danceSpeed = age * 8.0f * deg + speed;
+            const float danceFrequency = std::cos(danceSpeed) * 16.0f * deg;
+            if (EntityPart* root = model.find("root")) root->rotation[2] = danceFrequency;
+            if (EntityPart* head = model.find("head")) {
+                head->rotation[0] = 0.0f;
+                head->rotation[1] = std::cos(danceSpeed) * 30.0f * deg;
+                head->rotation[2] = std::cos(danceSpeed) * 14.0f * deg;
+            }
+        }
+        if (EntityPart* wing = model.find("right_wing")) {
+            wing->rotation[0] = 0.43633232f * (1.0f - flying);
+            wing->rotation[1] = -0.78539816f + flapAmount;
+        }
+        if (EntityPart* wing = model.find("left_wing")) {
+            wing->rotation[0] = 0.43633232f * (1.0f - flying);
+            wing->rotation[1] = 0.78539816f - flapAmount;
+        }
+        if (EntityPart* body = model.find("body")) body->rotation[0] = flying * 0.78539816f;
+        if (EntityPart* root = model.find("root")) root->offset[1] += std::cos(idleBobSpeed) * 0.25f * idleBob;
+        // (the arms' sway while it hovers: a fixed drop of 25 degrees, and the bob of 13.5 degrees either way, out and in)
+        const float armIdleBobAmount = 0.43633232f - std::cos(idleBobSpeed + 4.71238898f) * 3.1415927f * 0.075f * idleBob;
+        if (EntityPart* arm = model.find("left_arm")) {
+            arm->rotation[0] = 0.0f;
+            arm->rotation[1] = 0.0f;
+            arm->rotation[2] = -armIdleBobAmount;
+        }
+        if (EntityPart* arm = model.find("right_arm")) {
+            arm->rotation[0] = 0.0f;
+            arm->rotation[1] = 0.0f;
+            arm->rotation[2] = armIdleBobAmount;
+        }
     } else if (type == "breeze") {  // BreezeModel: the rods turn about it (the wind is a layer of its own)
         std::erase_if(model.children, [](const EntityPart& part) { return part.name == "wind_body"; });
         turn("rods", 1, age * 0.35f);

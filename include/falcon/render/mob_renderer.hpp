@@ -44,6 +44,7 @@ struct MobPose {
     float tendril = 0.0f, heart = 0.0f;  // a warden's tendril and heart animations, 0..1 (Warden.getTendrilAnimation, getHeartAnimation)
     float wetShade = 1.0f, shakeAnim = 0.0f;  // a wolf's wet shade of its body, 0.75..1 (Wolf.getWetShade), and how far its shake has come (getShakeAnim, 0..2)
     float headRoll = 0.0f;  // a wolf's head tilt as it begs (Wolf.getHeadRollAngle), in radians
+    bool dancing = false;   // an allay dancing to a jukebox (Allay.isDancing): its head tilts and its root rocks to the beat
     bool glowing = false;   // the glowing outline (Entity.isCurrentlyGlowing): it has the glowing effect, from a potion or a spectral arrow's hit (white, no team)
     // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is
     // perched, or landing or taking off (and then how far off the podium is, squared), and how long it has been dying.
