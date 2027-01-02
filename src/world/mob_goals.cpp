@@ -640,7 +640,7 @@ bool tickGoals(MobActs& a) {
     if (id == "creeper") {
         if (const Mob* cat = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "cat" || s == "ocelot"; })) {
             m.fuseDir = -1;
-            fleeFrom(a, cat->x, cat->z, 1.2f);
+            fleeFrom(a, cat->x, cat->z, 1.0f, 1.2f);
             return true;
         }
     }
