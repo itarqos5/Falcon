@@ -1101,6 +1101,7 @@ private:
     void showBookPage();
     void turnBookPage(int delta);
     void editBookPage(const std::string& text);  // the page's text as typed
+    void trimBlankBookPages();                   // BookEditScreen.eraseEmptyTrailingPages: a writable book's empty pages at its end go when it is closed or signed
     void signBook(const std::string& title);     // BookSignScreen: a written book from a writable one
     // CrafterBlock.useWithoutItem: its 3 x 3 grid, the switch on each slot, and the preview of what a pulse would make.
     bool openCrafter(int x, int y, int z);

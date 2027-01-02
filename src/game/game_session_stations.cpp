@@ -1212,11 +1212,13 @@ bool GameSession::openBook(int slot) {
     menu->onBookPageTyped = [this](const std::string& text) { editBookPage(text); };
     menu->onBookSigned = [this](const std::string& title) { signBook(title); };
     menu->onBookDone = [this] {
+        trimBlankBookPages();
         remoteMenuOpen_ = false;
         bookSlot_ = -1;
         requestContainerClose();
     };
     menu->onRemoved = [this] {
+        trimBlankBookPages();
         remoteMenuOpen_ = false;
         bookSlot_ = -1;
     };
@@ -1269,10 +1271,30 @@ void GameSession::editBookPage(const std::string& text) {
     stack.components = writableBookComponents(book.pages);  // (the item's own components say what is written in it, as the game's do)
 }
 
+// BookEditScreen.eraseEmptyTrailingPages: the empty pages at the end of a writable book go when it is closed or signed, and its
+// components follow the pages that are left.
+void GameSession::trimBlankBookPages() {
+    if (bookSlot_ < 0) return;
+    ItemStack& stack = inventory_.item(bookSlot_);
+    if (stack.type().name != "writable_book") return;
+    bool changed = false;
+    while (!stack.book.pages.empty()) {
+        bool blank = true;
+        for (const TextSpan& span : stack.book.pages.back()) {
+            if (!span.text.empty()) blank = false;
+        }
+        if (!blank) break;
+        stack.book.pages.pop_back();
+        changed = true;
+    }
+    if (changed) stack.components = writableBookComponents(stack.book.pages);
+}
+
 // BookSignScreen's finalise: a writable book becomes a written one, the pages kept, under the title that was typed and the player's name.
 void GameSession::signBook(const std::string& title) {
     RemoteMenu* menu = remoteMenu_.get();
     if (menu == nullptr || bookSlot_ < 0) return;
+    trimBlankBookPages();  // (the Sign button saves the pages first, as BookEditScreen's does)
     ItemStack& stack = inventory_.item(bookSlot_);
     if (stack.type().name != "writable_book") return;
     const std::string pageTitle = title.empty() ? std::string("Untitled") : title;
