@@ -785,34 +785,9 @@ void Structures::fortressChunk(Chunk& chunk, int chunkX, int chunkZ, bool lod, c
             const int sx = place[0], sz = place[1];
             if (std::abs(sx - chunkX) > kReach || std::abs(sz - chunkZ) > kReach) continue;
             if (forced == nullptr && !worldgen::structureRolls(group->placement, seed_, sx, sz)) continue;
-            // The set's weighted draw, as ChunkGenerator.createStructures makes it: a structure that does not fit is dropped
-            // and the draw made again among the rest.
-            std::vector<const Kind*> left;
-            for (const Kind& kind : group->kinds) left.push_back(&kind);
-            worldgen::JavaRandom pick;
-            pick.setLargeFeatureSeed(seed_, sx, sz);
-            bool here = forced != nullptr;
-            while (!here && !left.empty()) {
-                int total = 0;
-                for (const Kind* kind : left) total += std::max(1, kind->weight);
-                int roll = pick.nextInt(total);
-                std::size_t i = 0;
-                for (; i + 1 < left.size(); ++i) {
-                    roll -= std::max(1, left[i]->weight);
-                    if (roll < 0) break;
-                }
-                if (left[i] == fortress) {
-                    if (fortressAt(sx, sz)) {
-                        here = true;
-                        break;
-                    }
-                } else {
-                    const auto id = generator_.quartBiomeAt(sx * 4 + 2, 16, sz * 4 + 2);
-                    if (id < left[i]->allowed.size() && left[i]->allowed[id]) break;
-                }
-                left.erase(left.begin() + static_cast<std::ptrdiff_t>(i));
-            }
-            if (!here) continue;
+            // The set's draw is decorateImpl's (kindAt): the place holds a fortress only when the fortress is the kind that fits it, so a
+            // bastion that fits is the one built there and no fortress is drawn on top of it.
+            if (forced == nullptr && kindAt(*group, sx, sz) != fortress) continue;
             const auto layout = layoutOf(seed_, sx, sz);
             for (const Piece& piece : *layout) {
                 if (!piece.box.intersects({area.x0, piece.box.y0, area.z0, area.x1, piece.box.y1, area.z1})) continue;

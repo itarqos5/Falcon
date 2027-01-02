@@ -772,6 +772,54 @@ bool pieceHolding(const std::vector<std::array<int, 6>>& pieces, int x, int y, i
 }
 }  // namespace
 
+// (trailing return types: Kind is private, and a name written before the qualified declarator is not in the class's scope)
+auto Structures::pickOrder(const Group& group, int sx, int sz) const -> std::vector<const Kind*> {
+    // The order decorateImpl tries the set's kinds in: one weighted draw each, without replacement (no draw for a set of one). The draws do
+    // not depend on which kind fits, so the whole order is known up front.
+    std::vector<const Kind*> order;
+    if (group.kinds.size() == 1) {
+        order.push_back(&group.kinds.front());
+        return order;
+    }
+    std::vector<const Kind*> candidates;
+    for (const Kind& candidate : group.kinds) candidates.push_back(&candidate);
+    worldgen::JavaRandom pick;
+    pick.setLargeFeatureSeed(seed_, sx, sz);
+    while (!candidates.empty()) {
+        int total = 0;
+        for (const Kind* candidate : candidates) total += std::max(1, candidate->weight);
+        int roll = pick.nextInt(total);
+        std::size_t pos = 0;
+        for (; pos < candidates.size(); ++pos) {
+            roll -= std::max(1, candidates[pos]->weight);
+            if (roll < 0) break;
+        }
+        if (pos >= candidates.size()) pos = candidates.size() - 1;
+        order.push_back(candidates[pos]);
+        candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pos));
+    }
+    return order;
+}
+
+auto Structures::kindAt(const Group& group, int sx, int sz) const -> const Kind* {
+    for (const Kind* candidate : pickOrder(group, sx, sz)) {
+        if (candidate->anchor == Anchor::Jigsaw && candidate->hasJigsaw) {
+            const auto layout = worldgen::assembleJigsawAt(candidate->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
+            if (!layout || !layout->started || layout->blocks.empty()) continue;
+            // (dataJigsaw asks the biome at the layout's generation point)
+            const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
+            if (id < candidate->allowed.size() && candidate->allowed[id]) return candidate;
+            continue;
+        }
+        if (candidate->anchor == Anchor::Nether) {
+            if (fortressAt(sx, sz)) return candidate;
+            continue;
+        }
+        return nullptr;  // (a kind with no fit test here: whether it fits is not known)
+    }
+    return nullptr;
+}
+
 std::vector<Structures::StructureHit> Structures::structuresAt(int x, int y, int z) const {
     std::vector<StructureHit> hits;
     const int chunkX = floorDiv(x, 16), chunkZ = floorDiv(z, 16);
@@ -790,58 +838,18 @@ std::vector<Structures::StructureHit> Structures::structuresAt(int x, int y, int
                 const int sx = place[0], sz = place[1];
                 if (std::abs(sx - chunkX) > margin || std::abs(sz - chunkZ) > margin) continue;
                 if (!worldgen::structureRolls(group.placement, seed_, sx, sz)) continue;
-                // The order decorateImpl tries the set's kinds in: one weighted draw each, without replacement (no draw for a set of one).
-                // The draws do not depend on which kind fits, so the whole order is known up front.
-                std::vector<const Kind*> order;
-                if (group.kinds.size() == 1) {
-                    order.push_back(&group.kinds.front());
+                const Kind* kind = kindAt(group, sx, sz);
+                if (kind == nullptr) continue;
+                std::vector<std::array<int, 6>> boxes;
+                if (kind->anchor == Anchor::Nether) {
+                    fortressBoxes(sx, sz, boxes);
                 } else {
-                    std::vector<const Kind*> candidates;
-                    for (const Kind& candidate : group.kinds) candidates.push_back(&candidate);
-                    worldgen::JavaRandom pick;
-                    pick.setLargeFeatureSeed(seed_, sx, sz);
-                    while (!candidates.empty()) {
-                        int total = 0;
-                        for (const Kind* candidate : candidates) total += std::max(1, candidate->weight);
-                        int roll = pick.nextInt(total);
-                        std::size_t pos = 0;
-                        for (; pos < candidates.size(); ++pos) {
-                            roll -= std::max(1, candidates[pos]->weight);
-                            if (roll < 0) break;
-                        }
-                        if (pos >= candidates.size()) pos = candidates.size() - 1;
-                        order.push_back(candidates[pos]);
-                        candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pos));
-                    }
+                    const auto layout = worldgen::assembleJigsawAt(kind->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
+                    boxes.reserve(layout->pieces.size());
+                    for (const worldgen::PlacedPiece& piece : layout->pieces) boxes.push_back({piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1});
                 }
-                const auto settle = [&](const Kind& kind, const std::vector<std::array<int, 6>>& boxes) {
-                    std::array<int, 6> piece{}, whole{};
-                    if (pieceHolding(boxes, x, y, z, piece, whole)) hits.push_back(StructureHit{kind.name, sx * 16 + 8, sz * 16 + 8, piece, whole});
-                };
-                // The first kind in that order that fits this place decides it (decorateImpl's tryKind); a kind this query cannot box
-                // decides it too, with no answer, since whether it fits is not known here.
-                for (const Kind* candidate : order) {
-                    if (candidate->anchor == Anchor::Jigsaw && candidate->hasJigsaw) {
-                        const auto layout = worldgen::assembleJigsawAt(candidate->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
-                        if (!layout || !layout->started || layout->blocks.empty()) continue;
-                        // (dataJigsaw asks the biome at the layout's generation point)
-                        const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
-                        if (id >= candidate->allowed.size() || !candidate->allowed[id]) continue;
-                        std::vector<std::array<int, 6>> boxes;
-                        boxes.reserve(layout->pieces.size());
-                        for (const worldgen::PlacedPiece& piece : layout->pieces) boxes.push_back({piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1});
-                        settle(*candidate, boxes);
-                        break;
-                    }
-                    if (candidate->anchor == Anchor::Nether) {
-                        if (!fortressAt(sx, sz)) continue;
-                        std::vector<std::array<int, 6>> boxes;
-                        fortressBoxes(sx, sz, boxes);
-                        settle(*candidate, boxes);
-                        break;
-                    }
-                    break;
-                }
+                std::array<int, 6> piece{}, whole{};
+                if (pieceHolding(boxes, x, y, z, piece, whole)) hits.push_back(StructureHit{kind->name, sx * 16 + 8, sz * 16 + 8, piece, whole});
             }
         }
     }

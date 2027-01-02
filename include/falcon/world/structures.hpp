@@ -287,6 +287,11 @@ private:
     [[nodiscard]] bool fortressAt(int chunkX, int chunkZ) const;
     // The box of every piece of the fortress started in this chunk, x0 y0 z0 x1 y1 z1 each, appended to `out`.
     void fortressBoxes(int chunkX, int chunkZ, std::vector<std::array<int, 6>>& out) const;
+    // The order the game's weighted pick tries a set's kinds in for the place (sx, sz): one draw each, without replacement.
+    [[nodiscard]] std::vector<const Kind*> pickOrder(const Group& group, int sx, int sz) const;
+    // The kind the place holds: the first kind of pickOrder that fits it (a jigsaw kind whose layout has blocks and whose biome is allowed at its
+    // start, or the fortress where fortressAt says so). Null when no kind fits, or when the first kind that is not known here decides it.
+    [[nodiscard]] const Kind* kindAt(const Group& group, int sx, int sz) const;
     void fortressChunk(Chunk& chunk, int chunkX, int chunkZ, bool lod, const Forced* forced = nullptr) const;
     // The end city: the game's own templates (structure/end_city/*.nbt) stacked into a tower, the bridges out of it, and the ship at
     // the end of one of them. The pieces are the game's; the assembly is this client's reading of EndCityPieces.
