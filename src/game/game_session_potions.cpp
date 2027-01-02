@@ -554,7 +554,10 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
     // ThrownEgg.onHit: one egg in eight hatches a chick, and one of those in thirty-two hatches four.
     if (egg && !remote_ && mobSim_ != nullptr && randomFloat() < 0.125f) {
         for (int i = randomFloat() < 0.03125f ? 4 : 1; i > 0; --i) {
-            if (Mob* chick = mobSim_->spawn("chicken", shot.x, shot.y, shot.z)) chick->growingAge = -24000;
+            if (Mob* chick = mobSim_->spawn("chicken", shot.x, shot.y, shot.z)) {
+                chick->growingAge = -24000;
+                chick->variant = kind == "brown_egg" ? 1 : kind == "blue_egg" ? 2 : 0;  // (the egg's chicken_variant: warm, cold, temperate)
+            }
         }
     }
     for (int i = 0; i < 8; ++i) {
