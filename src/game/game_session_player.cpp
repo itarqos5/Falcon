@@ -1229,6 +1229,23 @@ bool GameSession::useTotem() {
         addEffect("regeneration", 900, 1);
         addEffect("absorption", 100, 1);
         addEffect("fire_resistance", 800, 0);
+        // LivingEntity's entity event 35 (ClientPacketListener, case 35): a TrackingEmitter of 30 ticks on the player, whose box is 0.6 wide and 1.8
+        // tall (1.5 crouched). Each tick it tries 16 points in a cube of side two, keeps those inside the unit sphere, and puts a TOTEM_OF_UNDYING bit
+        // out there with the offset as its speed (0.2 up added). Its constructor's tick is the first of the thirty.
+        const auto totemRound = [this] {
+            for (int i = 0; i < 16; ++i) {
+                const double xa = randomFloat() * 2.0 - 1.0, ya = randomFloat() * 2.0 - 1.0, za = randomFloat() * 2.0 - 1.0;
+                if (xa * xa + ya * ya + za * za > 1.0) continue;
+                const double height = player_.sneaking ? 1.5 : 1.8;
+                particles_.spawnWithOptions("totem_of_undying", player_.x + 0.6 * xa / 4.0, player_.y + height * (0.5 + ya / 4.0), player_.z + 0.6 * za / 4.0,
+                                            xa, ya + 0.2, za, ParticleOptions());
+            }
+        };
+        totemRound();
+        particles_.addTimed([totemRound](int age) {
+            totemRound();
+            return age < 28;
+        });
         playWorldSound("item.totem.use", SoundSource::Players, 1.0f, 1.0f);
         return true;
     }
