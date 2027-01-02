@@ -5273,6 +5273,16 @@ NbtTag Mobs::mobTag(const Mob& m) const {
         t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
     }
     if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
+    // (Fox.addAdditionalSaveData's Trusted list: the player it trusts, kept as a flag here; without it a fox fed by a player forgets them on a reload)
+    if (std::string_view(m.species->id) == "fox" && m.trustsPlayer) t.put("Trusted", NbtTag::ofBool(true));
+    // (Dolphin.addAdditionalSaveData: GotFish; the treasure it was sent to is kept with it, as the goal finds it once, when the fish is eaten)
+    if (std::string_view(m.species->id) == "dolphin" && m.gotFish) {
+        t.put("GotFish", NbtTag::ofBool(true));
+        t.put("TreasureX", NbtTag::ofInteger(NbtTag::Type::Int, m.treasure[0]));
+        t.put("TreasureZ", NbtTag::ofInteger(NbtTag::Type::Int, m.treasure[2]));
+    }
+    // (HappyGhast.addAdditionalSaveData: still_timeout, the ticks it stays still for a player standing on it)
+    if (std::string_view(m.species->id) == "happy_ghast" && m.ghastStill != 0) t.put("still_timeout", NbtTag::ofInteger(NbtTag::Type::Int, m.ghastStill));
     if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
         t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
         t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
@@ -5448,7 +5458,15 @@ void Mobs::fromNbt(const NbtTag& tag) {
                                                     : std::array<int, 3>{fl(m->x), fl(m->y), fl(m->z)};
                 m->turtleHasEgg = t.getBool("HasEgg");
             }
-            if (std::string_view(m->species->id) == "fox") m->foxSleeping = t.getBool("Sleeping");  // (Fox.readAdditionalSaveData)
+            if (std::string_view(m->species->id) == "fox") {  // (Fox.readAdditionalSaveData)
+                m->foxSleeping = t.getBool("Sleeping");
+                m->trustsPlayer = t.getBool("Trusted");
+            }
+            if (std::string_view(m->species->id) == "dolphin" && t.getBool("GotFish")) {  // (Dolphin.readAdditionalSaveData)
+                m->gotFish = true;
+                m->treasure = {static_cast<int>(t.getInt("TreasureX")), 0, static_cast<int>(t.getInt("TreasureZ"))};
+            }
+            if (std::string_view(m->species->id) == "happy_ghast") m->ghastStill = static_cast<int>(t.getInt("still_timeout", 0));  // (HappyGhast.readAdditionalSaveData)
             if (std::string_view(m->species->id) == "panda") {
                 m->mainGene = static_cast<int>(t.getInt("MainGene"));
                 m->hiddenGene = static_cast<int>(t.getInt("HiddenGene"));
