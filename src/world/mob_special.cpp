@@ -397,9 +397,15 @@ void guardian(MobActs& a) {
             a.particle("bubble", m.x + a.dx * t, m.eyeY() + (a.in.playerEyeY - 0.3 - m.eyeY()) * t, m.z + a.dz * t);
         }
     }
-    if (m.stateTicks >= (elder ? 60 : 80)) {
+    // Guardian.GuardianAttackGoal: attackTime starts at -10 and the beam (the active target) comes at 0; the blow is struck at ATTACK_TIME, 80
+    // (an elder's getAttackDuration, 60), so it comes ten ticks after the beam's start: 90 (70) ticks from the first tick of the attack.
+    if (m.stateTicks >= (elder ? 70 : 90)) {
         m.stateTicks = -20;
-        a.hurtPlayer(m.species->attack + (a.in.difficulty >= 3 ? 2.0f : 0.0f), 0.0f);
+        // The laser is indirect magic of 1 (2 more on hard, 2 more for an elder) that armour does not stop, and then the guardian's bite
+        // (Guardian.doHurtTarget: its attack damage, 6, or 8 for an elder).
+        const float magic = 1.0f + (a.in.difficulty >= 3 ? 2.0f : 0.0f) + (elder ? 2.0f : 0.0f);
+        a.hurtPlayerAsIs(magic, 0.0f);
+        a.hurtPlayer(m.species->attack, 0.0f);
     }
 }
 
