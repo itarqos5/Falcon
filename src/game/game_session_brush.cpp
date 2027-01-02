@@ -66,6 +66,37 @@ void GameSession::tickBrush(ItemStack& brush) {
     }
     brushAt_ = at;
     ++brushStrokes_;
+    // BrushItem.spawnDustParticles, on the backswing: 7 to 11 bits of the block's picture fly off the face the brush hit, along it (DustParticlesDelta
+    // from the view direction and the face), three times the way the brush goes and the arm that brushes decides which way: the arm is the main one, or
+    // the other when the brush is in the off hand.
+    {
+        const std::array<double, 3> eye = player_.eye(), look = player_.lookVector();
+        const double reach = target_->distance;
+        const double hx = eye[0] + look[0] * reach, hy = eye[1] + look[1] * reach, hz = eye[2] + look[2] * reach;
+        const double flip = services_.options.mainHandRight != usedOffhand_ ? 1.0 : -1.0;  // (BrushItem: the brushing arm's flip)
+        const int face = target_->face;
+        double xd = 0.1, zd = 1.0;  // EAST
+        if (face == kUp || face == kDown) {
+            xd = look[2];
+            zd = -look[0];
+        } else if (face == kNorth) {
+            xd = 1.0;
+            zd = -0.1;
+        } else if (face == kSouth) {
+            xd = -1.0;
+            zd = 0.1;
+        } else if (face == kWest) {
+            xd = -0.1;
+            zd = -1.0;
+        }
+        const int layer = static_cast<int>(models_.render(block).particleLayer);
+        const int count = 7 + randomInt(5);  // (level.getRandom().nextInt(7, 12))
+        for (int i = 0; i < count; ++i) {
+            // (the hit point is a hair off a west or north face, as the game nudges it)
+            const double px = hx - (face == kWest ? 1.0e-6 : 0.0), pz = hz - (face == kNorth ? 1.0e-6 : 0.0);
+            particles_.spawnTerrainBit(px, hy, pz, xd * flip * 3.0 * static_cast<double>(randomFloat()), 0.0, zd * flip * 3.0 * static_cast<double>(randomFloat()), layer, 0xFFFFFFu);
+        }
+    }
     playWorldSound(sand ? "item.brush.brushing.sand" : "item.brush.brushing.gravel", SoundSource::Blocks, 1.0f, 1.0f, &where);
     if (brushStrokes_ < 10) {
         const int dusted = brushStrokes_ < 3 ? 1 : brushStrokes_ < 6 ? 2 : 3;
