@@ -479,6 +479,7 @@ NbtTag stackToNbt(const ItemStack& stack) {
         t.put("lore", NbtTag::ofList(std::move(lines)));
     }
     if (stack.workPenalty != 0) t.put("repairCost", integer(stack.workPenalty));  // (what it has been through at an anvil: the game's repair_cost)
+    if (stack.maxStackComponent > 0) t.put("maxStack", integer(stack.maxStackComponent));
     if (!stack.components.empty()) t.put("components", NbtTag::ofString(stack.components));
     if (!stack.variantName.empty()) t.put("variant", NbtTag::ofString(stack.variantName));
     // A bottle keeps what is in it: the potion's name, which gives its effects and its colour back (world/potions.hpp).
@@ -518,6 +519,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         for (const NbtTag& line : lore->items) stack.lore.push_back(parseChatComponentJson(line.text));
     }
     stack.workPenalty = static_cast<int>(tag.getInt("repairCost", 0));
+    stack.maxStackComponent = static_cast<int>(tag.getInt("maxStack", 0));
     stack.components = tag.getString("components");
     stack.variantName = tag.getString("variant");
     if (const std::string potion = tag.getString("potion"); !potion.empty()) {

@@ -878,7 +878,12 @@ bool readComponentValueDepth(Reader& r, int type, const ComponentIds& ids, ItemS
         if (stack != nullptr) stack->workPenalty = penalty;
         return r.ok;
     }
-    if (type == ids.maxStackSize || type == ids.maxDamage) {
+    if (type == ids.maxStackSize) {  // (ItemStack.maxStackSize: replaces the item's own limit for this stack)
+        const int limit = r.varint();
+        if (stack != nullptr && r.ok) stack->maxStackComponent = limit;
+        return r.ok;
+    }
+    if (type == ids.maxDamage) {
         r.varint();
         return r.ok;
     }

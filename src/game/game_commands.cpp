@@ -187,9 +187,8 @@ void CommandRunner::give() {
     if (!picksPlayer(arg("targets"))) return;
     const std::optional<ItemStack> made = itemArgument(arg("item"));
     if (!made) return;
-    const Item* item = &made->item;
     const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : 1;
-    const int stackSize = itemRegistry().item(*item).maxStack;
+    const int stackSize = made->maxStackSize();  // (CommandGive: the stack's own limit, which a max_stack_size component changes)
     if (count > stackSize * 100) return fail(tr("commands.give.failed.toomanyitems", {std::to_string(stackSize * 100), itemDisplayName(*made, s.services_.language)}));
     int left = count;
     while (left > 0) {
