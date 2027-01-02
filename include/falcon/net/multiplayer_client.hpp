@@ -321,6 +321,9 @@ struct RemoteHandler {
     std::function<void(const StyledText&, const MessageSignature& signature)> signedChat;
     std::function<void(const MessageSignature& signature)> deleteChat;  // ClientboundDeleteChatPacket (31): the server removed that message
     std::function<void(const AdvancementUpdate& update)> advancements;   // ClientboundUpdateAdvancementsPacket (133)
+    // ClientboundShowDialogPacket (the common protocol's 143): a dialog the server sends inside the packet, as its NBT; one that a registry names is not followed.
+    std::function<void(const NbtTag& dialog)> showDialog;
+    std::function<void()> clearDialog;  // ClientboundClearDialogPacket (142): a dialog on the screen is closed (ClientCommonPacketListenerImpl.clearDialog)
     std::function<void(float health, int food, float saturation)> health;
     // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
     std::function<void(float yaw)> selfHurt;

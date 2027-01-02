@@ -1762,6 +1762,17 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && known && h.advancements) h.advancements(update);
             break;
         }
+        case 143: {  // show_dialog: a holder of a dialog, 0 and then the dialog inline as NBT (any other number names one of the registry's, not followed here)
+            if (r.varint() == 0) {
+                const NbtTag dialog = readNetworkNbt(r);
+                if (r.ok && h.showDialog) h.showDialog(dialog);
+            }
+            break;
+        }
+        case 142: {  // clear_dialog: no body
+            if (h.clearDialog) h.clearDialog();
+            break;
+        }
         case 31: {  // delete_chat (ClientboundDeleteChatPacket): the message with that signature, by its place in the cache or whole
             const std::optional<MessageSignature> signature = readPackedSignature(r, chatCache_);
             if (!r.ok || !signature) break;  // (the game disconnects for a place that is empty; a message that is not known is nothing here)

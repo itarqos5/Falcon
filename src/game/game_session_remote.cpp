@@ -2,6 +2,7 @@
 // is said back (the position, the keys, the sprint). The other players are drawn with their name over them, and Tab shows the player list.
 #include "game_session_internal.hpp"
 
+#include "command_runner.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/render/item_icons.hpp"
 #include "falcon/render/mob_renderer.hpp"
@@ -675,6 +676,13 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             if (const auto item = itemRegistry().find(def.icon)) icon = ItemStack(*item, 1);
             advancementToasts_.add(typeName, services_.language.get("advancements." + key + ".title"), icon, challenge);
         }
+    };
+    // ClientboundShowDialogPacket: the dialog is read as the command /dialog reads a written one (its JSON, which openDialog takes), so the
+    // dialog screen is the same. ClientboundClearDialogPacket: /dialog clear, which makes the dialog on screen give way.
+    h.showDialog = [this](const NbtTag& dialog) { showDialog(CommandRunner::jsonOfNbt(dialog).dump()); };
+    h.clearDialog = [this]() {
+        dialogRequest_.reset();
+        ++dialogGeneration_;
     };
     // ClientboundDeleteChatPacket (31): ChatComponent.deleteMessage, which leaves the deleted marker in the log's place of that message.
     h.deleteChat = [this](const net::MessageSignature& signature) {
