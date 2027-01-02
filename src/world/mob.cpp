@@ -1360,7 +1360,7 @@ void Mobs::die(Mob& m) {
         }
         // What it wore and held (Mob.dropCustomDeathLoot): every slot with something in it is rolled for, the game's DEFAULT_EQUIPMENT_DROP_CHANCE
         // of 8.5 % a piece, and a slot the mob set to 1 or more always drops (a zombie's iron sword is set to 2.0). What is taken up off the ground
-        // is dropped the same way, so a mob's kit is a thing to go and collect.
+        // is set to 2 when it is taken up (Mob.setGuaranteedDrop), so it always drops.
         for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
             if (m.equipment[slot].isEmpty()) continue;
             const float chance = m.equipmentDropChance[slot];
@@ -1436,7 +1436,14 @@ void Mobs::die(Mob& m) {
     // Piglin.getBaseExperienceReward is its plain xpReward.)
     const std::string_view kind = m.species->id;
     const bool zombieKind = kind == "zombie" || kind == "husk" || kind == "drowned" || kind == "zombie_villager" || kind == "zombified_piglin";
-    const int points = kind == "sulfur_cube" ? (m.size > 1 ? 1 + randomInt(2) : 0) : (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? (kind == "hoglin" ? 3 : zombieKind ? m.species->xp * 5 / 2 : m.species->xp) : m.species->xp) : m.species->xp == 0 ? 0 : 1 + randomInt(3);  // (0 pays nothing: a bat, an allay, a creaking has no experience in the game)
+    int points = kind == "sulfur_cube" ? (m.size > 1 ? 1 + randomInt(2) : 0) : (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? (kind == "hoglin" ? 3 : zombieKind ? m.species->xp * 5 / 2 : m.species->xp) : m.species->xp) : m.species->xp == 0 ? 0 : 1 + randomInt(3);  // (0 pays nothing: a bat, an allay, a creaking has no experience in the game)
+    // Mob.getBaseExperienceReward: a mob worth more than one adds 1 to 3 for each piece it holds whose drop chance is 1 or less (a piece it
+    // picked up is set to 2 and does not count). Piglin and Hoglin return their plain xpReward, so they do not get it.
+    if (kind != "sulfur_cube" && (m.species->traits & kMobCube) == 0 && m.species->xp > 1 && kind != "piglin" && kind != "hoglin") {
+        for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
+            if (!m.equipment[slot].isEmpty() && m.equipmentDropChance[slot] <= 1.0f) points += 1 + randomInt(3);
+        }
+    }
     if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
     if (byPlayer && host_.entityDied) host_.entityDied(m.x, m.y, m.z);
 }
