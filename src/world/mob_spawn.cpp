@@ -137,6 +137,8 @@ constexpr int kCapAreaChunks = 17 * 17;
 constexpr int kSpawnChunkRadius = 8;
 constexpr double kNearPlayer = 24.0;
 constexpr double kDespawnDistance = 128.0;
+// MobCategory.getDespawnDistance: the water ambient category (cod, salmon, pufferfish, tropical fish) is 64 blocks, every other category 128.
+double despawnDistanceOf(SpawnCategory category) { return category == SpawnCategory::WaterAmbient ? 64.0 : kDespawnDistance; }
 constexpr double kNoDespawnDistance = 32.0;
 constexpr int kNoDespawnAge = 600;
 constexpr int kDespawnRoll = 800;
@@ -242,6 +244,8 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
         }
         const double dx = gx + 0.5 - in.player[0], dy = gy - in.player[1], dz = gz + 0.5 - in.player[2];
         if (dx * dx + dy * dy + dz * dz < 24.0 * 24.0) continue;  // (the game keeps 24 blocks clear round a player)
+        // (isValidSpawnPostitionForType: every category but the creatures stays inside its despawn distance, the pack's members too)
+        if (category != SpawnCategory::Creature && dx * dx + dy * dy + dz * dz > despawnDistanceOf(category) * despawnDistanceOf(category)) continue;
         int sky = 0, block = 0;
         if (host_.light) host_.light(gx, gy, gz, sky, block);
         std::string biome;
@@ -382,6 +386,7 @@ void Mobs::despawn(const MobTick& in) {
         const double dx = m.x - in.player[0], dy = m.y - in.player[1], dz = m.z - in.player[2];
         const double distSq = dx * dx + dy * dy + dz * dz;
         const double maxDist = in.renderDistance > 0 ? static_cast<double>(in.renderDistance) * 16.0 : kDespawnDistance;
+        const double categoryDespawn = despawnDistanceOf(spawnCategoryOf(m.species->id));
         // Mob.checkDespawn: noActionTime counts the ticks a mob has spent with no player within 32 blocks. Past 600 of them, one tick in 800 sends it away — and at once
         // beyond 128 blocks (or beyond what Falcon has loaded and drawn).
         if (distSq < kNoDespawnDistance * kNoDespawnDistance) {
@@ -389,7 +394,7 @@ void Mobs::despawn(const MobTick& in) {
         } else {
             ++m.idle;
         }
-        if (distSq > kDespawnDistance * kDespawnDistance || distSq > maxDist * maxDist || (m.idle > kNoDespawnAge && randomInt(kDespawnRoll) == 0)) {
+        if (distSq > categoryDespawn * categoryDespawn || distSq > maxDist * maxDist || (m.idle > kNoDespawnAge && randomInt(kDespawnRoll) == 0)) {
             m.health = 0.0f;
             m.deathTime = 100;  // (gone: no drops, no sound)
         }
@@ -883,7 +888,8 @@ void Mobs::naturalSpawning(const MobTick& in) {
             if (water && !registry.state(level.block(x, y, z)).has(kStateWater)) continue;
             const double dx = x + 0.5 - in.player[0], dy = static_cast<double>(y) - in.player[1], dz = z + 0.5 - in.player[2];
             const double distSq = dx * dx + dy * dy + dz * dz;
-            if (distSq <= kNearPlayer * kNearPlayer || distSq > kDespawnDistance * kDespawnDistance) continue;
+            const double farLimit = despawnDistanceOf(category);  // (isValidSpawnPostitionForType: a mob that cannot spawn far from a player stays inside its category's despawn distance)
+            if (distSq <= kNearPlayer * kNearPlayer || distSq > farLimit * farLimit) continue;
             return true;
         }
         return false;
