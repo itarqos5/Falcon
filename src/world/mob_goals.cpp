@@ -446,6 +446,15 @@ bool tickGoals(MobActs& a) {
             }
         }
     }
+    // Cat.reassessTameGoals: an untamed cat keeps from a player within sixteen blocks (CatAvoidEntityGoal at 0.8, sprinting at 1.33 within seven
+    // blocks), unless the player holds out the fish it would be tempted by (its TemptGoal comes first).
+    if (id == "cat" && !m.tamed && a.in.playerTargetable && a.distSq < 256.0) {
+        const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
+        if (!offered) {
+            fleeFrom(a, a.in.player[0], a.in.player[2], a.distSq < 49.0 ? 1.33f : 0.8f);
+            return true;
+        }
+    }
     // Rabbit, Fox and Ocelot.registerGoals' AvoidEntityGoals: from the player (unless they hold out its food), and from what preys on it.
     if (id == "rabbit" || id == "fox" || id == "ocelot") {
         const double wary = id == "rabbit" ? 8.0 : id == "fox" ? 16.0 : 10.0;
