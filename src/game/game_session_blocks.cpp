@@ -931,7 +931,8 @@ void GameSession::interact(double dt, bool active) {
     const ItemStack& aimed = inventory_.selectedItem();
     const std::string& aimedName = aimed.type().name;
     const bool spear = !aimed.isEmpty() && aimedName.size() > 6 && aimedName.compare(aimedName.size() - 6, 6, "_spear") == 0;
-    const double entityReach = spear ? 4.0 : 3.0;
+    // Player.entityInteractionRange: 3 blocks (Attributes.ENTITY_INTERACTION_RANGE), and 2 more in creative (ServerPlayer's +2 modifier).
+    const double entityReach = (spear ? 4.0 : 3.0) + (creative() ? 2.0 : 0.0);
     // A spectator does nothing to the world (Minecraft.startAttack and startUseItem). An attack on a mob spectates it, and any other attack stops
     // spectating (MultiPlayerGameMode.spectate, spectatorNoAction). A use opens the menu of the block under the crosshair, read-only
     // (ServerPlayerGameMode.useItemOn: a spectator's MenuProvider). On a server the server is told, which is not done yet; here the camera rides on the mob.
