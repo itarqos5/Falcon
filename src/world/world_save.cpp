@@ -473,6 +473,7 @@ NbtTag stackToNbt(const ItemStack& stack) {
     NbtTag t = NbtTag::compound();
     t.put("id", NbtTag::ofString(stack.type().name)).put("count", integer(stack.count)).put("damage", integer(stack.damage));
     if (!stack.customName.empty()) t.put("name", NbtTag::ofString(plainText(stack.customName)));
+    if (!stack.itemName.empty()) t.put("itemName", NbtTag::ofString(loreLineToJson(stack.itemName)));
     if (!stack.lore.empty()) {  // (the game's lore component: one chat component a line)
         std::vector<NbtTag> lines;
         for (const StyledText& line : stack.lore) lines.push_back(NbtTag::ofString(loreLineToJson(line)));
@@ -532,6 +533,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     ItemStack stack(*item, static_cast<int>(tag.getInt("count", 1)));
     stack.damage = static_cast<int>(tag.getInt("damage", 0));
     stack.customName = parseLegacyFormatting(tag.getString("name"));
+    stack.itemName = parseChatComponentJson(tag.getString("itemName"));
     if (const NbtTag* lore = tag.get("lore"); lore != nullptr && lore->type == NbtTag::Type::List) {
         for (const NbtTag& line : lore->items) stack.lore.push_back(parseChatComponentJson(line.text));
     }

@@ -86,7 +86,9 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             stack.maxStackComponent = std::clamp(static_cast<int>(value->integer), 1, 99);
         } else if (name == "repair_cost" && value->isInteger()) {
             stack.workPenalty = std::max(0, static_cast<int>(value->integer));
-        } else if (name == "custom_name" || name == "item_name") {
+        } else if (name == "item_name") {
+            stack.itemName = component(written);
+        } else if (name == "custom_name") {
             stack.customName = component(written);
         } else if (name == "enchantments" || name == "stored_enchantments") {
             // {sharpness: 3}, or the older {levels: {...}}.

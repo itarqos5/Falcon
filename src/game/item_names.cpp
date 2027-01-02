@@ -44,6 +44,7 @@ std::string formatTooltipNumber(double value) {
 
 std::string itemDisplayName(const ItemStack& stack, const Language& language) {
     if (!stack.customName.empty()) return plainText(stack.customName);
+    if (!stack.itemName.empty()) return plainText(stack.itemName);  // (ItemStack.getHoverName: the item_name component replaces the item's own name)
     // A bottle is named for what is in it: "Potion of Strength", "Splash Potion of Swiftness" (the game's
     // item.minecraft.<bottle>.effect.<potion> keys, long and strong variants under the plain name).
     if (isPotionBottle(stack.item)) {
@@ -77,6 +78,7 @@ Rarity stackRarity(const ItemStack& stack) {
 
 StyledText itemNameStyled(const ItemStack& stack, const Language& language, std::uint32_t defaultRgb) {
     if (!stack.customName.empty()) return stack.customName;
+    if (!stack.itemName.empty()) return stack.itemName;
     return StyledText{TextSpan{itemDisplayName(stack, language), defaultRgb & 0xFFFFFFu, true, false, false, false, false}};
 }
 
@@ -87,6 +89,7 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     const ItemType& type = stack.type();
     TooltipLine name{itemDisplayName(stack, language), 0xFF000000u | rarityColor(stackRarity(stack))};
     if (!stack.customName.empty()) name.styled = stack.customName;  // a custom name keeps the colour it was sent with
+    else if (!stack.itemName.empty()) name.styled = stack.itemName;
     lines.push_back(std::move(name));
     for (const TooltipLine& e : extra) lines.push_back(e);
     appendComponentTooltip(lines, stack, language, advanced, withPicture);

@@ -621,7 +621,11 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             if (stack != nullptr && r.ok) stack->customName = std::move(owned);
             return r.ok;
         }
-        case ComponentKind::ItemName: (void)readComponent(r); return r.ok;
+        case ComponentKind::ItemName: {  // the item's name as a component (its own colours; no italics, unlike a custom name)
+            StyledText name = readComponent(r);
+            if (stack != nullptr && r.ok) stack->itemName = std::move(name);
+            return r.ok;
+        }
         case ComponentKind::Nbt: (void)readNetworkNbt(r); return r.ok;
         case ComponentKind::HolderSet: return skipHolderSet(r);
         case ComponentKind::SoundHolder: return skipSoundHolder(r);
