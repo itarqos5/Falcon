@@ -1523,6 +1523,12 @@ void GameSession::interact(double dt, bool active) {
                 swingArm(useOffHand);
                 return;
             }
+            // StructureBlock.useWithoutItem -> StructureBlockEntity.usedBy: a game master (creative, and an operator) right-clicks it and its settings open.
+            if (isBlockNamed(clicked, "structure_block") && !remote_ && info_.gameType == 1 && (info_.allowCommands || permissionLevel_ >= 2)) {
+                openStructureBlockEditor({target_->x, target_->y, target_->z});
+                swingArm(useOffHand);
+                return;
+            }
             // A jukebox: a disc goes in, or the one that is in comes out.
             if (!remote_ && useJukebox(useStack, target_->x, target_->y, target_->z)) {
                 swingArm(useOffHand);

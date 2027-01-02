@@ -155,6 +155,8 @@ struct SculkChargeCursor {
 // What the sculk spreader reads and does in the session (built by GameSession::sculkWorld).
 struct SculkWorld;
 
+enum class StructureBlockAction : std::uint8_t;  // the full type is in falcon/game/structure_block_edit_screen.hpp
+
 class GameSession {
     friend struct CommandRunner;
     friend class ModPlayer;
@@ -442,6 +444,12 @@ public:
     [[nodiscard]] bool commandEditValid() const;  // the cart being written is still there and in reach
     [[nodiscard]] std::string commandEditText() const;
     void finishCommandEdit(const std::string& command);  // Done: the cart keeps the command typed
+    // StructureBlock.useWithoutItem -> StructureBlockEntity.usedBy: an operator in creative who right-clicks a structure block opens its settings.
+    void openStructureBlockEditor(const std::array<int, 3>& pos);
+    [[nodiscard]] bool consumeStructureEditRequest() { return std::exchange(structureEditRequested_, false); }
+    [[nodiscard]] std::array<int, 3> structureEditPos() const { return structureEditPos_; }
+    [[nodiscard]] StructureBlockData structureEditData() const;  // the settings the block has now (its mode from the block state, if it has none yet)
+    void finishStructureBlockEdit(const std::array<int, 3>& pos, const StructureBlockData& data, StructureBlockAction action);
     [[nodiscard]] bool consumeGameModeSwitcherRequest() {
         const bool asked = switcherRequested_;
         switcherRequested_ = false;
@@ -2404,6 +2412,8 @@ private:
     StructureBlocks structureBlocks_;
     // SAVEs made without a file (StructureBlockEntity.saveStructure(false): a redstone SAVE), kept for this session as the game's template manager keeps them.
     std::map<std::string, NbtTag> structureTemplates_;
+    std::array<int, 3> structureEditPos_{};  // the structure block whose settings screen is asked for
+    bool structureEditRequested_ = false;
     void structureBlockSignal(int x, int y, int z, bool signal);  // StructureBlock.neighborChanged: a rising edge runs the block's mode
     void runStructureBlock(int x, int y, int z);                 // StructureBlock.trigger
     bool saveStructureBlock(int x, int y, int z, bool toDisk);   // StructureBlockEntity.saveStructure: the box the block marks, into the template (and its file)

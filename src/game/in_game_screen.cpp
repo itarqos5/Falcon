@@ -3,6 +3,7 @@
 #include "falcon/game/chat_screen.hpp"
 #include "falcon/game/social_screen.hpp"
 #include "falcon/game/command_edit_screen.hpp"
+#include "falcon/game/structure_block_edit_screen.hpp"
 #include "falcon/game/dialog_screen.hpp"
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/gamemode_switcher_screen.hpp"
@@ -33,6 +34,14 @@ void InGameScreen::render(GuiGraphics& graphics, int, int, const FrameTime& time
     }
     if (services_.session->consumeSignEditRequest()) navigator_.push(std::make_unique<SignEditScreen>(navigator_, services_));
     if (services_.session->consumeCommandEditRequest()) navigator_.push(std::make_unique<CommandEditScreen>(navigator_, services_));
+    if (services_.session->consumeStructureEditRequest()) {
+        GameSession* session = services_.session;
+        const std::array<int, 3> pos = session->structureEditPos();
+        navigator_.push(std::make_unique<StructureBlockEditScreen>(navigator_, session->structureEditData(),
+                                                                   [session, pos](const StructureBlockData& data, StructureBlockAction action) {
+                                                                       session->finishStructureBlockEdit(pos, data, action);
+                                                                   }));
+    }
     services_.session->renderHud(graphics, width_, height_);
     if (services_.session->takeWasmScreen()) navigator_.push(std::make_unique<WasmModScreen>(navigator_, services_));
     if (auto dialog = services_.session->takeDialog()) {
