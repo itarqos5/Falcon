@@ -1,4 +1,6 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/audio/sound_system.hpp"
+#include "falcon/game/screen_services.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/world/recipes.hpp"
@@ -63,7 +65,12 @@ std::vector<std::pair<std::array<int, 3>, BlockStorage*>> GameSession::hopperCon
         case StorageKind::Furnace:
         case StorageKind::BlastFurnace:
         case StorageKind::Smoker:
-        case StorageKind::BrewingStand: break;
+        case StorageKind::BrewingStand:
+        case StorageKind::ChiseledBookshelf:
+        case StorageKind::DecoratedPot:
+        case StorageKind::Jukebox:
+        case StorageKind::Crafter:
+        case StorageKind::Shelf: break;
         default: return out;
     }
     out.emplace_back(std::array<int, 3>{x, y, z}, &containerStorage({x, y, z}, kind));
@@ -81,6 +88,28 @@ std::vector<std::pair<std::array<int, 3>, BlockStorage*>> GameSession::hopperCon
             out.emplace_back(std::array<int, 3>{x + dx, y, z + dz}, &containerStorage({x + dx, y, z + dz}, kind));
     }
     return out;
+}
+
+// What the block shows of what it holds, after a hopper or a dropper has put something in or taken it out: the bookshelf's six places and
+// the jukebox's record, which starts to play when it goes in and stops when it comes out (JukeboxBlockEntity.setTheItem).
+void GameSession::holderChanged(const std::array<int, 3>& pos, const BlockStorage& holder) {
+    const Block block = renderer_.level().block(pos[0], pos[1], pos[2]);
+    if (holder.kind == StorageKind::ChiseledBookshelf) {
+        Block shown = block;
+        for (int i = 0; i < 6 && i < holder.items.size(); ++i) {
+            shown = registry_->with(shown, "slot_" + std::to_string(i) + "_occupied", holder.items.item(i).isEmpty() ? "false" : "true");
+        }
+        if (shown != block) setBlock(pos[0], pos[1], pos[2], shown);
+    } else if (holder.kind == StorageKind::Jukebox) {
+        const bool has = !holder.items.item(0).isEmpty();
+        if (has == (registry_->get(block, "has_record") == "true")) return;
+        setBlock(pos[0], pos[1], pos[2], registry_->with(block, "has_record", has ? "true" : "false"));
+        const std::array<double, 3> where = {pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
+        constexpr std::string_view kDisc = "music_disc_";
+        if (has && std::string_view(holder.items.item(0).type().name).starts_with(kDisc)) {
+            playWorldSound("music_disc." + holder.items.item(0).type().name.substr(kDisc.size()), SoundSource::Records, 4.0f, 1.0f, &where);
+        }
+    }
 }
 
 // HopperBlockEntity.addItem: one item of `stack` into the first of `targets` that will take it, from above or from the side. A furnace takes
@@ -103,6 +132,25 @@ bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<st
                     if (target->items.item(i).isEmpty()) slots.push_back(i);
                 }
             }
+        } else if (target->kind == StorageKind::ChiseledBookshelf) {  // (ItemTags.BOOKSHELF_BOOKS, one to a place)
+            const std::string& item = stack.type().name;
+            if (item == "book" || item == "written_book" || item == "writable_book" || item == "enchanted_book" || item == "knowledge_book") {
+                for (int i = 0; i < target->items.size(); ++i) {
+                    if (target->items.item(i).isEmpty()) slots.push_back(i);
+                }
+            }
+        } else if (target->kind == StorageKind::Jukebox) {  // (JukeboxBlockEntity.canPlaceItem: a disc into an empty box)
+            if (target->items.item(0).isEmpty() && stack.type().name.starts_with("music_disc_")) slots = {0};
+        } else if (target->kind == StorageKind::Crafter) {
+            // CrafterBlockEntity.canPlaceItem: a place that is switched on, the emptiest of those the stack can go in (the first of equals).
+            int best = -1;
+            for (int i = 0; i < target->items.size(); ++i) {
+                const ItemStack& there = target->items.item(i);
+                if (!crafterSlotEnabled(target->crafter, i)) continue;
+                if (!there.isEmpty() && (there.count >= there.maxStackSize() || !isSameItemSameComponents(there, stack))) continue;
+                if (best < 0 || there.count < target->items.item(best).count) best = i;
+            }
+            if (best >= 0) slots = {best};
         } else if (!(target->kind == StorageKind::Shulker && stack.type().name.ends_with("shulker_box"))) {
             slots = everySlot(target->items);
         }
@@ -110,6 +158,7 @@ bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<st
         if (!putOne(stack, target->items, slots)) continue;
         // HopperBlockEntity.tryMoveInItem: an empty hopper that is fed waits its own eight ticks before it passes the item on.
         if (target->kind == StorageKind::Hopper && wasEmpty) hopperCooldowns_[pos] = kHopperCooldown;
+        holderChanged(pos, *target);
         if (redstone_) redstone_->blockChanged(pos[0], pos[1], pos[2]);  // (a comparator reads the new fill)
         return true;
     }
@@ -158,6 +207,13 @@ bool GameSession::hopperPull(int x, int y, int z, Container& into) {
             ItemStack& stack = source->items.item(slot);
             if (stack.isEmpty() || !putOne(stack, into, everySlot(into))) continue;
             source->items.setChanged();
+            if (source->kind == StorageKind::Jukebox) {  // (the song stops with the record gone)
+                for (int i = 0; i < into.size(); ++i) {
+                    const std::string& name = into.item(i).isEmpty() ? std::string() : into.item(i).type().name;
+                    if (name.starts_with("music_disc_")) services_.sounds.stopWhere("music_disc." + name.substr(11), "");
+                }
+            }
+            holderChanged(pos, *source);
             if (slot == 2 && isFurnaceKind(source->kind) && stack.isEmpty()) source->furnace.recipesUsed.clear();  // (a hopper takes no experience out)
             if (redstone_) redstone_->blockChanged(pos[0], pos[1], pos[2]);
             return true;

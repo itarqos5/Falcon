@@ -733,6 +733,7 @@ private:
     std::map<std::array<int, 3>, ActiveConduit> activeConduits_;
     // ---- hoppers (game_session_hoppers.cpp)
     void tickHoppers();
+    void holderChanged(const std::array<int, 3>& pos, const BlockStorage& holder);  // the block states that show what a holder has
     bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove);
     bool hopperPush(int x, int y, int z, BlockStorage& hopper);
     bool hopperPull(int x, int y, int z, Container& into);  // (also a hopper cart's: its five slots are the target)
