@@ -35,7 +35,11 @@ MusicTrack GameSession::musicTrack() {
     }
     if (biomes != nullptr && id != worldgen::kNoBiome && id < biomes->size()) {
         const worldgen::BiomeInfo& biome = biomes->info(id);
-        if (biome.hasBackgroundMusic) return creative() && !biome.creativeMusic.sound.empty() ? trackOf(biome.creativeMusic) : trackOf(biome.defaultMusic);
+        if (biome.hasBackgroundMusic) {  // BackgroundMusic.select: the eyes in water pick the underwater track first, then creative mode the creative one
+            if (player_.isUnderWater() && !biome.underwaterMusic.sound.empty()) return trackOf(biome.underwaterMusic);
+            if (creative() && !biome.creativeMusic.sound.empty()) return trackOf(biome.creativeMusic);
+            return trackOf(biome.defaultMusic);
+        }
     }
     // No biome track: the dimension's (dimension_type JSON). The overworld plays game and creative music, the End its own, and the Nether
     // has none (its biomes all bring theirs).
