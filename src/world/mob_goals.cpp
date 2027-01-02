@@ -15,14 +15,15 @@
 namespace falcon {
 namespace {
 
-// The nearest live creature the test takes, within `range` (and no more than four blocks above or below, as AvoidEntityGoal's box has it).
-template <typename Test> Mob* nearest(MobActs& a, double range, Test test) {
+// The nearest live creature the test takes, within `range` and `reachY` blocks above or below. A targeting goal searches a box four blocks up and
+// down (TargetGoal.getTargetableArea: inflate(range, 4, range)); an AvoidEntityGoal, three (inflate(maxDist, 3, maxDist)).
+template <typename Test> Mob* nearest(MobActs& a, double range, Test test, double reachY = 4.0) {
     Mob* found = nullptr;
     double best = range * range;
     for (Mob& other : a.mobs.mobs()) {
         if (&other == &a.m || other.dead() || !test(other)) continue;
         const double x = other.x - a.m.x, y = other.y - a.m.y, z = other.z - a.m.z;
-        if (std::abs(y) > 4.0 || x * x + y * y + z * z >= best) continue;
+        if (std::abs(y) > reachY || x * x + y * y + z * z >= best) continue;
         best = x * x + y * y + z * z;
         found = &other;
     }
@@ -638,7 +639,7 @@ bool tickGoals(MobActs& a) {
     }
 // Creeper.registerGoals: AvoidEntityGoal for ocelots and cats, at six blocks.
     if (id == "creeper") {
-        if (const Mob* cat = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "cat" || s == "ocelot"; })) {
+        if (const Mob* cat = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "cat" || s == "ocelot"; }, 3.0)) {
             m.fuseDir = -1;
             fleeFrom(a, cat->x, cat->z, 1.0f, 1.2f);
             return true;
@@ -646,7 +647,7 @@ bool tickGoals(MobActs& a) {
     }
     // AbstractSkeleton.registerGoals: the skeleton family keeps away from wolves.
     if (id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton") {
-        if (const Mob* wolf = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; })) {
+        if (const Mob* wolf = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; }, 3.0)) {
             fleeFrom(a, wolf->x, wolf->z, 1.0f, 1.2f);  // (AbstractSkeleton: AvoidEntityGoal on Wolf, 6 blocks, walk 1.0, sprint 1.2)
             return true;
         }
@@ -838,9 +839,9 @@ bool tickGoals(MobActs& a) {
             const std::string_view s = o.species->id;
             if (id == "fox") return (s == "wolf" && !o.tamed) || s == "polar_bear";
             return s == "wolf" && id != "ocelot";
-        });
+        }, 3.0);
         // Rabbit.registerGoals: RabbitAvoidEntityGoal on a Monster within four blocks.
-        if (threat == nullptr && id == "rabbit") threat = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; });
+        if (threat == nullptr && id == "rabbit") threat = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; }, 3.0);
         if (threat != nullptr) {
             fleeFrom(a, threat->x, threat->z, walk, sprint);
             return true;
