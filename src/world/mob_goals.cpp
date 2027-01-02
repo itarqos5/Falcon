@@ -871,7 +871,8 @@ bool tickGoals(MobActs& a) {
     if ((id == "rabbit" && m.species->kind != MobKind::Hostile) || id == "fox" || id == "ocelot") {
         // (Ocelot.registerGoals: its AvoidEntityGoal on Player is 16 blocks, at 0.8 and sprinting at 1.33; Cat's is the same.)
         const double wary = id == "rabbit" ? 8.0 : 16.0;
-        const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
+        // (A fox has no TemptGoal, so the food in a player's hand does not hold it back: only the rabbit and the ocelot have one.)
+        const bool offered = id != "fox" && a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
         // Fox.registerGoals' AvoidEntityGoal on Player: not from a player it trusts (Fox.trusts).
         const bool trusted = id == "fox" && m.trustsPlayer;
         // The walk and sprint speeds of each AvoidEntityGoal: Rabbit 2.2 and 2.2 (its player, wolf and monster goals alike), Fox 1.6 and 1.4,
