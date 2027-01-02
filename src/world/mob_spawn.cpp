@@ -7,10 +7,15 @@
 #include "falcon/world/spawn_tables.hpp"
 #include "falcon/worldgen/random.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
 #include <random>
 #include <string>
 #include <string_view>
@@ -54,11 +59,42 @@ const std::vector<SpawnChoice>& fallback(int dimension, SpawnCategory category) 
     return category == SpawnCategory::Creature && dimension == 0 ? animals : none;
 }
 
-// What the two structures with spawns of their own (their structure's spawn_overrides) give, told by what they are built of.
-const std::vector<SpawnChoice>& fortressMonsters() {
-    static const std::vector<SpawnChoice> list = {{"blaze", 10, 2, 3}, {"zombified_piglin", 5, 4, 4}, {"wither_skeleton", 8, 5, 5}, {"skeleton", 2, 5, 5}, {"magma_cube", 3, 4, 4}};
-    return list;
+// A structure's own monster spawns: its file's spawn_overrides "monster" (worldgen/structure/<name>.json). `present` is whether the file
+// gives one at all (an empty list is one: the biome's monsters do not spawn there).
+struct MonsterOverride {
+    bool present = false;
+    std::vector<SpawnChoice> spawns;
+};
+// Read once per structure and kept. The counts are the game's: an int, or a uniform's min_inclusive and max_inclusive.
+const MonsterOverride& monsterOverride(const std::string& dataRoot, const std::string& structure) {
+    static std::map<std::string, MonsterOverride> cache;
+    const std::string key = dataRoot + "|" + structure;
+    if (const auto found = cache.find(key); found != cache.end()) return found->second;
+    MonsterOverride& out = cache[key];
+    std::ifstream file(std::filesystem::path(dataRoot) / "data" / "minecraft" / "worldgen" / "structure" / (structure + ".json"));
+    if (!file) return out;
+    const nlohmann::json doc = nlohmann::json::parse(file, nullptr, false, true);
+    if (!doc.is_object() || !doc.contains("spawn_overrides") || !doc["spawn_overrides"].is_object() || !doc["spawn_overrides"].contains("monster")) return out;
+    const nlohmann::json& monster = doc["spawn_overrides"]["monster"];
+    out.present = true;
+    if (!monster.is_object() || !monster.contains("spawns") || !monster["spawns"].is_array()) return out;
+    for (const nlohmann::json& spawn : monster["spawns"]) {
+        SpawnChoice choice;
+        choice.id = spawn.value("type", std::string());
+        if (choice.id.rfind("minecraft:", 0) == 0) choice.id.erase(0, 10);
+        choice.weight = spawn.value("weight", 1);
+        const nlohmann::json count = spawn.contains("count") ? spawn["count"] : nlohmann::json(1);
+        if (count.is_number_integer()) {
+            choice.minGroup = choice.maxGroup = count.get<int>();
+        } else if (count.is_object()) {
+            choice.minGroup = count.value("min_inclusive", 1);
+            choice.maxGroup = count.value("max_inclusive", choice.minGroup);
+        }
+        if (!choice.id.empty()) out.spawns.push_back(choice);
+    }
+    return out;
 }
+
 const std::vector<SpawnChoice>& monumentMonsters() {
     static const std::vector<SpawnChoice> list = {{"guardian", 1, 2, 4}};
     return list;
@@ -378,11 +414,18 @@ int Mobs::spawnableChunks(const MobTick& in) const {
 // The list a position draws from for a category: its biome's, or a structure's where one has its own.
 const std::vector<SpawnChoice>* Mobs::spawnList(const MobTick& in, SpawnCategory category, int x, int y, int z) const {
     if (in.spawns == nullptr || !in.biomeAt) return &fallback(in.dimension, category);
+    if (category == SpawnCategory::Monster && in.structuresAt) {
+        // (StructureManager.getAllStructuresAt: the first structure whose pieces hold the cell and that gives monsters of its own)
+        static const std::vector<SpawnChoice> none;
+        for (const std::string& structure : in.structuresAt(x, y, z)) {
+            const MonsterOverride& own = monsterOverride(in.dataRoot, structure);
+            if (own.present) return own.spawns.empty() ? &none : &own.spawns;
+        }
+    }
     if (category == SpawnCategory::Monster && in.level->isLoaded(x, z)) {
-        // (the floor under the point: the first block that holds something up, a few down)
+        // (the ocean monument has no box here yet, so it is still the floor under the point: the first block that holds something up, a few down)
         for (int down = 0; down < 6 && y - down > kMinY; ++down) {
             const std::string_view below = blockRegistry().type(in.level->block(x, y - down - 1, z)).name;
-            if (in.dimension == 1 && below == "nether_bricks") return &fortressMonsters();
             if (in.dimension == 0 && below.find("prismarine") != std::string_view::npos) return &monumentMonsters();
             if (below != "air" && below != "water") break;
         }

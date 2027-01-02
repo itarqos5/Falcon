@@ -696,6 +696,15 @@ void GameSession::tickMobs() {
     }
     in.spawns = spawnTables_.get();
     in.biomeAt = [this](int x, int y, int z, std::string& name) { return modWorld().biomeAt(x, y, z, name); };
+    // (the structures whose pieces hold the cell: a monster spawns by the structure's own list, mob_spawn.cpp spawnList)
+    in.dataRoot = dataRoot_.string();
+    in.structuresAt = [this](int x, int y, int z) {
+        std::vector<std::string> names;
+        if (const Structures* structures = dims_[static_cast<std::size_t>(dimension_)].structures; structures != nullptr) {
+            for (const Structures::StructureHit& hit : structures->structuresAt(x, y, z)) names.push_back(hit.structure);
+        }
+        return names;
+    };
     in.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };
     // The biome at a cell is a member of a biome tag the game's files name (without_zombie_sieges, without_wandering_trader_spawns): the tags are read
     // from the data folder once, and kept for the folder's life.
