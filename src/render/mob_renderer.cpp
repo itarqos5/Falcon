@@ -621,8 +621,9 @@ const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) 
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
-MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int variant) {
-    const std::string key = (baby ? type + "#baby" : type) + (variant != 0 ? "#" + std::to_string(variant) : std::string());
+MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int variant, bool toast) {
+    toast = toast && type == "rabbit";
+    const std::string key = (baby ? type + "#baby" : type) + (variant != 0 ? "#" + std::to_string(variant) : std::string()) + (toast ? "#toast" : "");
     const auto found = loaded_.find(key);
     if (found != loaded_.end()) return found->second;
     Loaded& entry = loaded_[key];
@@ -649,7 +650,9 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     if (!model && baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
-    const std::string picture = type == "tropical_fish" ? std::string(tropicalLarge ? "fish/tropical_b" : "fish/tropical_a") : variantPicture(type, variant, spec->texture);
+    const std::string picture = type == "tropical_fish" ? std::string(tropicalLarge ? "fish/tropical_b" : "fish/tropical_a")
+                                : toast                  ? std::string("rabbit/rabbit_toast")  // (its baby is rabbit_toast_baby, as the game's TOAST_BABY)
+                                                         : variantPicture(type, variant, spec->texture);
     std::optional<Image> image;
     if (baby && type == "panda") {  // PandaRenderer.BABY_TEXTURES: a baby's names are not the adult's with "_baby" added (lazy_panda_baby, brown_panda_baby ...)
         static const char* const kBabyNames[7] = {"panda_baby", "lazy_panda_baby", "worried_panda_baby", "playful_panda_baby", "brown_panda_baby", "weak_panda_baby", "aggressive_panda_baby"};
@@ -842,7 +845,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
 
 void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
                          const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands) {
-    Loaded& loaded = load(type, pose.baby, pose.variant);
+    Loaded& loaded = load(type, pose.baby, pose.variant, pose.toast);
     if (!loaded.ok) return;
     EntityPart model = loaded.kind == 'S' && (pose.standFlags & 1) != 0 && loaded.small ? *loaded.small : loaded.model;  // posed on a copy
     if (loaded.kind == 'S') {  // ArmorStandModel.setupAnim: every part turned as the pose says; the sticks follow the body; arms and the base plate only when the flags say so

@@ -83,6 +83,7 @@ struct MobPose {
     // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
     bool baby = false;
     int variant = 0;  // which of the type's pictures (an axolotl's colour, a frog's climate)
+    bool toast = false;  // a rabbit named Toast wears the rabbit_toast picture whatever its kind (RabbitRenderer.extractRenderState: checkMagicName)
     float action = 0.0f;  // how far into the species' own pose it is (Mob::action)
     float scale = 1.0f;
     // A transform for the whole model, applied after the mob's own pose and before its place in the world: the rows of a 3x4 affine matrix,
@@ -268,7 +269,7 @@ private:
         float scale = 1.0f;
     };
     // The model and picture of a type, or of a baby of it ("<model>_baby", drawn at half the size).
-    Loaded& load(const std::string& type, bool baby, int variant);
+    Loaded& load(const std::string& type, bool baby, int variant, bool toast = false);
     // One of the armour layers of a model (the game's "minecraft:<model>#helmet" ...), read the first time a mob of that type wears that piece.
     // Null when the game's model file has no such layer.
     const EntityPart* armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem);
