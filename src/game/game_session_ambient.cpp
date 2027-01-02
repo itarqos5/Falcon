@@ -142,6 +142,17 @@ void GameSession::tickAmbientParticles() {
             const Mob::Effect& e = m.effects[static_cast<std::size_t>(randomInt(static_cast<int>(m.effects.size())))];
             effectSwirl(m.x, m.y, m.z, m.width, m.height, static_cast<std::uint32_t>(mobEffectColor(e.id)), false, false, e.id);
         }
+        // Blaze.aiStep on the client: two puffs of large smoke a tick inside its box (Entity.getRandomX(0.5), getRandomY(), getRandomZ(0.5): the
+        // x and z spread half a width either side of the middle, y anywhere up the height).
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.dead() || std::string_view(m.species->id) != "blaze") continue;
+            for (int i = 0; i < 2; ++i) {
+                const double px = m.x + (2.0 * randomFloat() - 1.0) * 0.5 * m.width;
+                const double py = m.y + static_cast<double>(randomFloat()) * m.height;
+                const double pz = m.z + (2.0 * randomFloat() - 1.0) * 0.5 * m.width;
+                particles_.spawnNamed("large_smoke", px, py, pz, 0.0, 0.0, 0.0);
+            }
+        }
     }
     if (remote_) {
         for (const auto& [id, who] : remote_->players()) {
