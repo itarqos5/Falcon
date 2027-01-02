@@ -517,6 +517,9 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     if (!mobSim_) return;
                     if (const Mob* mob = mobSim_->spawn(species, x, y, z, true)) mobSim_->setAge(mob->id, -24000);
                 };
+                host.spawnMob = [this](const char* species, double x, double y, double z) {
+                    if (mobSim_) mobSim_->spawn(species, x, y, z, true);
+                };
                 host.levelEvent = [this](int event, int x, int y, int z) { levelEventParticles(event, x, y, z, 0); };
                 host.pushPlayer = [this](double dx, double dy, double dz) {
                     // ServerPlayer.onExplosionHit (only for a blast the player is in, and only while one is being made): the impact is where the

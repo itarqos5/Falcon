@@ -119,6 +119,8 @@ public:
         std::function<bool()> beforeDawn;
         std::function<bool()> nightTime;  // (the hours closed eyeblossoms open in) unset: they never change
         std::function<void(const char* species, double x, double y, double z)> hatchBaby;
+        // A mob set down at a spot as it is made, grown up (age 0) and kept (setPersistenceRequired): the frogspawn's tadpoles. Unset: none come out.
+        std::function<void(const char* species, double x, double y, double z)> spawnMob;
         // A level event at a cell (LevelEvent, with no data): the sniffer egg's crack shows its own particles (3009). Unset: nothing shows.
         std::function<void(int event, int x, int y, int z)> levelEvent;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity

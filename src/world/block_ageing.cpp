@@ -162,6 +162,8 @@ void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& a
     else if (name == "bubble_column") schedule(x, y, z, 5);
     else if (name == "sculk_shrieker" && registry_.get(b, "shrieking") == "true") schedule(x, y, z, 90);
     else if (name == "scaffolding") schedule(x, y, z, 1);
+    // FrogspawnBlock.onPlace: a tick in 3600 to 12000 ticks (random.nextInt(min, max)) to hatch.
+    else if (name == "frogspawn") schedule(x, y, z, 3600 + nextInt(8400));
     // DriedGhastBlock.randomTick: a block that is waterlogged or has some hydration asks for a tick in 5000 ticks (the game does it
     // at a random tick; here it is asked when the block changes, and the tick asks again while it still drinks).
     else if (name == "dried_ghast" && (registry_.get(b, "waterlogged") == "true" || std::atoi(std::string(registry_.get(b, "hydration")).c_str()) > 0)) {
@@ -195,6 +197,23 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
     }
     if (name == "soul_sand" || name == "magma_block" || name == "bubble_column") {
         updateBubbleColumn(x, name == "bubble_column" ? y : y + 1, z);
+        return;
+    }
+    if (name == "frogspawn") {  // FrogspawnBlock.tick: without water under it (or with fluid above) the eggs are destroyed; with it they hatch
+        // (hatchFrogspawn): the block goes, the hatch sound plays, and two to five tadpoles come out under it (nextInt(2, 6)).
+        if (!host_.setBlock) return;
+        const bool waterBelow = registry_.state(block(x, y - 1, z)).has(kStateWater);
+        const bool fluidAbove = registry_.state(block(x, y + 1, z)).has(kStateLiquid);
+        host_.setBlock(x, y, z, Block::Air);  // (level.destroyBlock, no drops)
+        if (!waterBelow || fluidAbove) return;
+        if (host_.sound) host_.sound("block.frogspawn.hatch", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+        const int tadpoles = 2 + nextInt(4);
+        for (int i = 0; i < tadpoles; ++i) {
+            // FrogspawnBlock.getRandomTadpolePositionOffset: a uniform draw clamped to 0.2 to 0.8 of the block, on both axes.
+            const auto offset = [this] { return std::clamp(static_cast<double>(nextFloat()), 0.2, 0.8); };
+            const double dx = offset(), dz = offset();
+            if (host_.spawnMob) host_.spawnMob("tadpole", x + dx, y - 0.5, z + dz);
+        }
         return;
     }
     if (name == "dried_ghast") {  // DriedGhastBlock.tick: waterlogged, it drinks to hydration 3 and then a happy ghastling (a baby) comes out;
