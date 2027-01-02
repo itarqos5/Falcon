@@ -357,6 +357,8 @@ struct RemoteHandler {
     // ClientboundCommandSuggestionsPacket: the server's answer to command_suggestion, with the number that packet carried. `start` and `length` are the
     // range of the command text (after the slash) the suggestions replace, and the texts are what may go there.
     std::function<void(int id, int start, int length, const std::vector<std::string>& suggestions)> commandSuggestions;
+    // ClientboundStopSoundPacket (121): the sounds to stop, as /stopsound does: the event's name ("" for any) and the SoundSource's number (-1 for any).
+    std::function<void(const std::string& event, int source)> stopSound;
     std::function<void(const std::string&)> disconnect;
 };
 

@@ -758,6 +758,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (inBed) sleepBed_ = {x, y, z};
         player_.setSleeping(inBed);
     };
+    // ClientPacketListener.handleStopSoundEvent: SoundManager.stop(sound, source), which is what /stopsound does (SoundSystem.stopWhere).
+    h.stopSound = [this](const std::string& event, int source) {
+        const std::string category = source < 0 ? std::string() : soundSourceName(static_cast<SoundSource>(std::min(source, kSoundSourceCount - 1)));
+        services_.sounds.stopWhere(event, category);
+    };
     h.sound = [this](const std::string& event, int source, double x, double y, double z, float volume, float pitch) {
         const std::array<double, 3> at = {x, y, z};
         playWorldSound(event, static_cast<SoundSource>(std::clamp(source, 0, kSoundSourceCount - 1)), volume, pitch, &at);

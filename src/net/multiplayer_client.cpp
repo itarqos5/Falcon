@@ -1735,6 +1735,17 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             break;
         }
         // ClientboundSoundEntityPacket: a sound at wherever an entity is (its feet, as the game takes the position before the packet is read).
+        case 121: {  // stop_sound (ClientboundStopSoundPacket): a flags byte; bit 1 is a SoundSource (a varint), bit 2 the sound's identifier
+            const int flags = r.u8();
+            const int source = (flags & 1) != 0 ? r.varint() : -1;
+            std::string name;
+            if ((flags & 2) != 0) {
+                name = r.string();
+                if (name.compare(0, 10, "minecraft:") == 0) name.erase(0, 10);
+            }
+            if (r.ok && h.stopSound) h.stopSound(name, source);
+            break;
+        }
         case 118: {
             const int holder = r.varint();
             std::string name;
