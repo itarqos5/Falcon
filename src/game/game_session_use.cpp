@@ -279,7 +279,8 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
     if (damages) {
         // (the hurt's own knockback: LivingEntity.dealDefaultKnockback's 0.4, whether or not the knockback condition passed)
         if (mobSim_->hurt(id, amount, player_.x, player_.z, 0.4f, true)) {
-            playWorldSound("item.spear.hit", SoundSource::Players, 1.0f, 1.0f, &where);
+            // The hit sound is the spear's material's: Item.Properties.spear gives a wooden spear SPEAR_WOOD_HIT, the others SPEAR_HIT.
+            playWorldSound(spear.type().name == "wooden_spear" ? "item.spear_wood.hit" : "item.spear.hit", SoundSource::Players, 1.0f, 1.0f, &where);
             affected = true;
         }
     }
