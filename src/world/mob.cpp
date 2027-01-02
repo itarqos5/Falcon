@@ -1301,7 +1301,9 @@ void Mobs::hurtByExplosion(int id, float amount, int dragonPart) {
     explosionDamage_ = before;
 }
 
-bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting, float armorBreach) {
+bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting, float armorBreach,
+                bool bypassEffects) {
+    lastHurtResisted_ = 0.0f;
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
     if (host_.hurting) {
@@ -1376,6 +1378,18 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     }
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn, armorBreach);
     if (std::string_view(m->species->id) == "armadillo" && m->armadilloState != 0) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (not idle, so scared: Armadillo.hurtServer)
+    // LivingEntity.getDamageAfterMagicAbsorb, after the armour: a Resistance effect keeps (25 - 5 * (amplifier + 1)) / 25 of a blow (none past level 4),
+    // unless the blow bypasses effects or resistance. What it takes is counted for the blower's damage_dealt_resisted statistic.
+    if (!bypassEffects) {
+        for (const Mob::Effect& effect : m->effects) {
+            if (effect.id != "resistance") continue;
+            const float kept = static_cast<float>(std::max(0, 25 - 5 * (effect.amplifier + 1))) / 25.0f;
+            const float after = applied * kept;
+            lastHurtResisted_ = applied - after;
+            applied = after;
+            break;
+        }
+    }
     if (applied <= 0.0f) return false;
     // Armadillo.actuallyHurt: a blow from a living thing is a danger for 80 ticks (DANGER_DETECTED_RECENTLY), and it rolls up (world/mob_special.cpp).
     if (std::string_view(m->species->id) == "armadillo" && (byPlayer || knockback > 0.0f)) m->armadilloDanger = 80;

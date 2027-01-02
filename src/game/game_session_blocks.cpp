@@ -279,6 +279,8 @@ void GameSession::attackMob(int id) {
     // CombatRules.getDamageAfterAbsorb: the held weapon's armor_effectiveness (Breach on a mace) is counted onto the armour fraction.
     const float armorBreach = registry != nullptr ? enchantmentEffectValue(held, "minecraft:armor_effectiveness", *registry) : 0.0f;
     const bool hurtLanded = mobSim_ != nullptr && mobSim_->hurt(id, result.damage, player_.x, player_.z, 0.4f, true, false, killerLooting(), armorBreach);
+    // LivingEntity.getDamageAfterMagicAbsorb: the Resistance the victim cut off this blow is the player's damage_dealt_resisted (in tenths).
+    if (hurtLanded && mobSim_->lastHurtResisted() > 0.0f) stats_["custom/damage_dealt_resisted"] += static_cast<std::int64_t>(std::lround(mobSim_->lastHurtResisted() * 10.0f));
     if (!hurtLanded) {  // Player.attack's else branch: PLAYER_ATTACK_NODAMAGE on the server-side channel (at the player)
         playWorldSound("entity.player.attack.nodamage", SoundSource::Players, 1.0f, 1.0f);
         postPiercingAttack(inventory_.selectedItem());  // (Player.attack: postPiercingAttack follows the blow whether or not it landed)

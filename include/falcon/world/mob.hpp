@@ -762,7 +762,11 @@ public:
     // The player hits a mob (or an explosion or a fall does): damage after armor, the knockback's strength, and where it came from. True when it counted.
     // `bypassArmor` is what the game's damage type tags say (`#minecraft:bypasses_armor`: fire, lava, falling, the void): those blows go through
     // a kit untouched, as they go through the player's armour.
-    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false, int looting = 0, float armorBreach = 0.0f);
+    // `bypassEffects` is the game's #minecraft:bypasses_effects or bypasses_resistance (the void, a /kill): a Resistance effect does not take any of it.
+    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false, int looting = 0, float armorBreach = 0.0f,
+              bool bypassEffects = false);
+    // What the last hurt() took off by a Resistance effect (LivingEntity.getDamageAfterMagicAbsorb's damageResisted), for the blower's statistic.
+    [[nodiscard]] float lastHurtResisted() const { return lastHurtResisted_; }
     // A blast's damage: the one kind besides the player's blows that the dragon takes, and one that does not set an end crystal off again.
     void hurtByExplosion(int id, float amount, int dragonPart = kDragonBody);
     // Starts a dragon phase (EnderDragonPhaseManager.setPhase).
@@ -911,6 +915,7 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     MobsHost host_;
     std::vector<Mob> mobs_;
     bool universalAnger_ = false;  // the universal_anger rule as the last tick read it (hurt() has no MobTick of its own)
+    float lastHurtResisted_ = 0.0f;  // see lastHurtResisted()
     int phantomNextTick_ = 0;      // PhantomSpawner.nextTick: ticks until the next try (one try every 1200 to 2400 ticks)
     int traderTickDelay_ = 1200;   // WanderingTraderSpawner.tickDelay: counts down to the next look at the spawn delay
     int traderSpawnDelay_ = 24000; // WanderingTraderData.spawnDelay (not saved with the world: a fresh load starts it again)

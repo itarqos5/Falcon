@@ -1473,7 +1473,7 @@ void CommandRunner::damageCommand() {
             Mob* mob = s.mobSim_->find(t.mobId);
             if (mob == nullptr || mob->dead()) continue;
             mob->invulnerable = 0;
-            if (s.mobSim_->hurt(mob->id, amount, fromX, fromZ, 0.0f, false, kind == DamageKind::OutOfWorld)) ++hit;
+            if (s.mobSim_->hurt(mob->id, amount, fromX, fromZ, 0.0f, false, kind == DamageKind::OutOfWorld, 0, 0.0f, kind == DamageKind::OutOfWorld)) ++hit;
         }
     }
     if (hit == 0) return fail(tr("commands.damage.invulnerable"));
