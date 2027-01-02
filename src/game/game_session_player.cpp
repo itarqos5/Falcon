@@ -1157,7 +1157,9 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (vitals_.health - applied > 0.0f) playWorldSound(cry, SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     }
     stats_["custom/damage_taken"] += static_cast<std::int64_t>(std::lround(applied * 10.0f));
-    if (!bypassArmor && !bypassCooldown) causeExhaustion(0.1f);  // (the generic damage type's exhaustion: falls, the void and starving have none)
+    // (the damage type's exhaustion: 0.1 for most; falls, the void, starving and cramming have none, cramming.json says 0.0)
+    const bool cramming = cause != nullptr && std::string_view(cause) == "cramming";
+    if (!bypassArmor && !bypassCooldown && !cramming) causeExhaustion(0.1f);
     // LivingEntity.actuallyHurt: the yellow hearts an absorption effect gave are spent before the player's own health, and the damage that outlives them goes on.
     if (absorption_ > 0.0f) {
         const float absorbed = std::min(absorption_, applied);
