@@ -272,7 +272,7 @@ ArgResult parseArgument(const CommandNode& node, const std::string& text, std::s
         bool seen[3] = {false, false, false};
         for (const char c : word) {
             const std::size_t axis = c == 'x' ? 0 : c == 'y' ? 1 : c == 'z' ? 2 : 3;
-            if (axis > 2 || seen[axis]) return fail("Invalid swizzle '" + word + "'");
+            if (axis > 2 || seen[axis]) return fail("Invalid swizzle: expected combination of 'x', 'y' and 'z'");  // (SwizzleArgument: arguments.swizzle.invalid)
             seen[axis] = true;
         }
         return done(we);
