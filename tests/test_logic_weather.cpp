@@ -152,14 +152,15 @@ void testWeather() {
         std::mt19937 commandRng(99);
         weather::Weather rain;
         weather::setWeather(rain, weather::Kind::Rain, 600, commandRng);
-        LCHECK(rain.raining && !rain.thundering && rain.rainTime == 600 && rain.clearWeatherTime == 0);
+        LCHECK(rain.raining && !rain.thundering && rain.rainTime == 600 && rain.thunderTime == 600 && rain.clearWeatherTime == 0);
         weather::Weather storm;
         weather::setWeather(storm, weather::Kind::Thunder, 0, commandRng);
         LCHECK(storm.raining && storm.thundering);
-        LCHECK(storm.rainTime >= 12000 && storm.rainTime <= 24000 && storm.thunderTime >= 3600 && storm.thunderTime <= 15600);
+        // (one duration, drawn from ServerLevel.THUNDER_DURATION, sets both counts)
+        LCHECK(storm.rainTime == storm.thunderTime && storm.thunderTime >= 3600 && storm.thunderTime <= 15600);
         weather::Weather clear;
         weather::setWeather(clear, weather::Kind::Clear, 1000, commandRng);
-        LCHECK(!clear.raining && !clear.thundering && clear.clearWeatherTime == 1000 && clear.rainTime == 1000);
+        LCHECK(!clear.raining && !clear.thundering && clear.clearWeatherTime == 1000 && clear.rainTime == 0 && clear.thunderTime == 0);
         clear.rainTime = 1;
         weather::tick(clear, commandRng, true, true);
         LCHECK(!clear.raining);  // (the rain count running out does not bring the rain back while /weather clear holds)

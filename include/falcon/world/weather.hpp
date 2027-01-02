@@ -52,8 +52,8 @@ struct Weather {
 // (ServerLevel.tickThunder: one tick in a hundred thousand, while it rains and thunders), which the caller turns into a bolt.
 bool tick(Weather& w, std::mt19937& random, bool cycle, bool skyLight);
 
-// What /weather sets (WeatherCommand.setWeather). `durationTicks` 0 picks a fresh spell the way the cycle does (ten to twenty minutes
-// of rain, about an hour to an hour and a half of clear sky).
+// What /weather sets (WeatherCommand.setWeather). `durationTicks` 0 draws the duration the command draws when none is given (the game's
+// RAIN_DELAY for clear, RAIN_DURATION for rain, THUNDER_DURATION for a storm).
 enum class Kind : std::uint8_t { Clear, Rain, Thunder };
 void setWeather(Weather& w, Kind kind, int durationTicks, std::mt19937& random);
 

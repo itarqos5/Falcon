@@ -73,13 +73,15 @@ void setWeather(Weather& w, Kind kind, int durationTicks, std::mt19937& random) 
     const bool thunder = kind == Kind::Thunder;
     w.raining = rain;
     w.thundering = thunder;
-    // The rain count runs the spell out: the duration that was asked for, or a fresh spell of it when there was none. The thunder count
-    // is left at zero unless a storm was asked for, so that the cycle draws its own the next tick and /weather rain does not leave a
-    // storm behind when the rain ends.
-    w.rainTime = durationTicks > 0 ? durationTicks : (rain ? rainSpell(random, true) : 0);
-    w.thunderTime = thunder ? (durationTicks > 0 ? durationTicks : thunderSpell(random, true)) : 0;
+    // WeatherCommand.getDuration: with no duration given, one is drawn from the game's range for the weather asked for (ServerLevel.RAIN_DELAY
+    // for clear, RAIN_DURATION for rain, THUNDER_DURATION for a storm), once.
+    const int duration = durationTicks > 0 ? durationTicks : kind == Kind::Clear ? rainSpell(random, false) : thunder ? thunderSpell(random, true) : rainSpell(random, true);
+    // MinecraftServer.setWeatherParameters: the rain count and the thunder count are both set to that one duration, whatever the weather
+    // (so /weather rain N leaves the thunder count at N as well, and the cycle turns the storm over when the rain ends).
+    w.rainTime = rain ? duration : 0;
+    w.thunderTime = rain ? duration : 0;
     // A clear spell asks the cycle to stand still for its length (ServerLevelData.clearWeatherTime); anything else clears that.
-    w.clearWeatherTime = kind == Kind::Clear ? std::max(durationTicks, 0) : 0;
+    w.clearWeatherTime = kind == Kind::Clear ? duration : 0;
 }
 
 bool fallsOn(const Weather& w, Precipitation falls, bool seeSky) { return w.raining && seeSky && falls != Precipitation::None; }
