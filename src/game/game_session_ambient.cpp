@@ -394,6 +394,24 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             if (weather_.rainLevel > 0.2f && randomInt(15) == 1 && precipitationAt(x, y + 1, z) == weather::Precipitation::Rain && !underIsFull) {
                 put("dripping_water", x + r(), y - 0.05, z + r());
             }
+            // AmbientLeavesBlockSoundPlayer.playAmbientLeavesSounds (LeavesBlock.animateTick, after the drips): a poplar's leaves rustle one time in 300
+            // when a natural overworld log (#required_for_poplar_leaf_ambience) is beside them and three of its own leaves are too, checked as each side
+            // is looked at in the order north, east, south, west. The other leaves have no ambient sound and draw no number here.
+            if (registry_->type(block).name.ends_with("poplar_leaves") && randomInt(300) == 0) {
+                constexpr int kSides[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+                const std::array<double, 3> corner = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};  // (playLocalSound at the block's corner)
+                int logs = 0, leaves = 0;
+                for (const auto& side : kSides) {
+                    const Block beside = renderer_.level().block(x + side[0], y, z + side[1]);
+                    const auto index = static_cast<std::size_t>(registry_->state(beside).block);
+                    if (blockTags_->contains("#minecraft:required_for_poplar_leaf_ambience", index)) ++logs;
+                    if (index == static_cast<std::size_t>(registry_->state(block).block)) ++leaves;
+                    if (logs == 1 && leaves == 3) {
+                        playWorldSound("block.poplar_leaves.ambient", SoundSource::Ambient, 1.0f, 1.0f, &corner);
+                        break;
+                    }
+                }
+            }
             // FallingParticlesLeavesBlock.makeFallingLeavesParticles: a leaf lets go with its block's chance (a plain spruce leaf never does).
             const std::string type = registry_->type(block).name;
             if (kind == kLeaves && type == "spruce_leaves") break;
