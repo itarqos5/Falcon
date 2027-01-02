@@ -80,26 +80,26 @@ void testOverlays() {
         LCHECK(title.ticksLeft == 0 && !title.visible());
     }
 
-    // Gui.clearTitles: the reset takes it away at once; without it the text stays and goes out over the fade out.
+    // Hud.clearTitles: the text goes at once with or without the packet's reset; the reset only puts the times back to their defaults.
     {
         TitleState title;
+        title.setTimes(3, 4, 5);
         title.show(text("Falcon"));
         title.clear(false);
-        LCHECK(title.ticksLeft == 20);  // the fade out from here, and the text is still there to fade
-        LCHECK(title.title.size() == 1 && title.title[0].text == "Falcon");
-        LCHECK(title.visible());
-        LCHECK(near(title.alpha(0.0), 1.0));  // (the first tick of a twenty-tick fade out is still full)
+        LCHECK(title.ticksLeft == 0 && !title.visible() && title.title.empty());
+        LCHECK(title.fadeIn == 3 && title.stay == 4 && title.fadeOut == 5);  // (the times are kept)
         TitleState reset;
+        reset.setTimes(3, 4, 5);
         reset.show(text("Falcon"));
         reset.clear(true);
         LCHECK(reset.ticksLeft == 0 && !reset.visible() && reset.title.empty());
-        // A title that was already into its fade out is not given a longer one.
+        LCHECK(reset.fadeIn == TitleState::kDefaultFadeIn && reset.stay == TitleState::kDefaultStay && reset.fadeOut == TitleState::kDefaultFadeOut);
+        // A title already into its fade out goes at once too.
         TitleState late;
         late.show(text("Falcon"));
         for (int i = 0; i < 95; ++i) late.tick();
-        LCHECK(late.ticksLeft == 5);
         late.clear(false);
-        LCHECK(late.ticksLeft == 5 && late.visible());
+        LCHECK(late.ticksLeft == 0 && !late.visible());
     }
 
     // ---- the action bar: Gui.setOverlayMessage ----

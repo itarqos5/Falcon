@@ -128,15 +128,16 @@ void TitleState::setTimes(int fadeInTicks, int stayTicks, int fadeOutTicks) {
 }
 
 void TitleState::clear(bool reset) {
-    if (reset) {  // gone at once: no text and no clock
-        title.clear();
-        subtitle.clear();
-        ticksLeft = 0;
-        return;
+    // Hud.clearTitles: the text and the clock go at once, whatever the packet asks (ClientPacketListener.handleTitlesClear calls it first). Only the
+    // packet's reset puts the times back to the defaults, in Hud.resetTitleTimes.
+    title.clear();
+    subtitle.clear();
+    ticksLeft = 0;
+    if (reset) {
+        fadeIn = kDefaultFadeIn;
+        stay = kDefaultStay;
+        fadeOut = kDefaultFadeOut;
     }
-    // Without reset the text is meant to go out rather than vanish, so it is left where it is and the fade out starts now (a title already further
-    // along keeps what it had left, which is less than a whole fade out anyway).
-    ticksLeft = std::min(ticksLeft, nonNegative(fadeOut));
 }
 
 void TitleState::tick() {
