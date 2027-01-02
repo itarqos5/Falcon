@@ -93,15 +93,82 @@ bool GameSession::useFishingRod(ItemStack& stack) {
     return true;
 }
 
+// FishingHook.checkCollision / canHitEntity: a bobber in flight catches hold of the first body or item lying about that its path crosses.
+void GameSession::hookWithBobber() {
+    FishingBobber& hook = fishing_->bobber;
+    if (hook.state != FishingBobber::State::Flying || hook.onGround || hook.dimension != dimension_) return;
+    constexpr int kSamples = 8;
+    for (int i = 1; i <= kSamples; ++i) {
+        const double t = static_cast<double>(i) / kSamples;
+        const double x = hook.x + hook.vx * t, y = hook.y + hook.vy * t, z = hook.z + hook.vz * t;
+        const Aabb at{x - kBobberHalf - 0.3, y - kBobberHalf - 0.3, z - kBobberHalf - 0.3, x + kBobberHalf + 0.3, y + kBobberHalf + 0.3, z + kBobberHalf + 0.3};
+        if (mobSim_) {
+            for (const Mob& m : mobSim_->mobs()) {
+                if (m.dead() || !at.intersects(m.box())) continue;
+                fishing_->hookedMob = m.id;
+                return;
+            }
+        }
+        for (const ItemEntity& item : itemEntities_.items()) {
+            if (!at.intersects(item.box())) continue;
+            fishing_->hookedItem = item.id;
+            return;
+        }
+    }
+}
+
+// FishingHook.tick while hooked in: the bobber rides four fifths up what it holds, and comes free when that is gone.
+bool GameSession::followHooked() {
+    if (fishing_->hookedMob < 0 && fishing_->hookedItem < 0) return false;
+    FishingBobber& hook = fishing_->bobber;
+    hook.xo = hook.x;
+    hook.yo = hook.y;
+    hook.zo = hook.z;
+    hook.vx = hook.vy = hook.vz = 0.0;
+    if (fishing_->hookedMob >= 0 && mobSim_) {
+        if (const Mob* m = mobSim_->find(fishing_->hookedMob); m != nullptr && !m->dead()) {
+            hook.x = m->x;
+            hook.y = m->y + static_cast<double>(m->height) * 0.8;
+            hook.z = m->z;
+            return true;
+        }
+    }
+    for (const ItemEntity& item : itemEntities_.items()) {
+        if (item.id != fishing_->hookedItem) continue;
+        hook.x = item.x;
+        hook.y = item.y + ItemEntity::kSize * 0.8;
+        hook.z = item.z;
+        return true;
+    }
+    fishing_->hookedMob = fishing_->hookedItem = -1;
+    return false;
+}
+
 // FishingHook.retrieve: the bobber is gone. A fish that was biting is rolled from the game's fishing table (the open-water flag picks
 // whether the treasure entries are in the draw at all), each thing it gives is thrown from the bobber at the player, and each one pays
 // one to six experience points; the rod wears a point (two when a bobber was lifted off the ground, none otherwise).
 void GameSession::reelInFishingRod(ItemStack& stack) {
     if (!fishing_) return;
     const FishingBobber hook = fishing_->bobber;
+    const int hookedMob = fishing_->hookedMob, hookedItem = fishing_->hookedItem;
     fishing_.reset();
     int wear = 0;
-    if (hook.biting()) {
+    if (hookedMob >= 0 || hookedItem >= 0) {  // FishingHook.pullEntity: what is held is drawn a tenth of the way to the player
+        const double dx = (player_.x - hook.x) * 0.1, dy = (player_.y - hook.y) * 0.1, dz = (player_.z - hook.z) * 0.1;
+        if (Mob* m = hookedMob >= 0 && mobSim_ ? mobSim_->find(hookedMob) : nullptr) {
+            m->vx += dx;
+            m->vy += dy;
+            m->vz += dz;
+            wear = 5;
+        }
+        for (ItemEntity& item : itemEntities_.items()) {
+            if (item.id != hookedItem) continue;
+            item.vx += dx;
+            item.vy += dy;
+            item.vz += dz;
+            wear = 3;
+        }
+    } else if (hook.biting()) {
         std::vector<ItemStack> caught;
         // Luck of the Sea (the data's fishing_luck_bonus, a level of luck a level of it): FishingHook.retrieve adds it to the loot's own
         // luck, which is what weighs the table's junk, fish and treasure entries by their quality.
@@ -162,6 +229,9 @@ void GameSession::tickFishing() {
     }
     hook.timeReductionTicks = static_cast<int>(std::lround(lureReduction * 20.0f));
     hook.wake.clear();
+    if (followHooked()) return;
+    hookWithBobber();
+    if (followHooked()) return;
     const bool bit = hook.tick(fishingLevel(), rng_);
     for (const auto& w : hook.wake) particles_.spawnNamed(w.name, w.x, w.y, w.z, w.vx, w.vy, w.vz);  // (the wake of FishingHook.catchingFish)
     if (bit) {  // the bite: the dip and the splash

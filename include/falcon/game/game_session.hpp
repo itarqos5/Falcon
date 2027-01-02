@@ -1173,7 +1173,11 @@ private:
     struct LocalFishing {
         FishingBobber bobber;
         bool announced = false;  // (a test aid: the log has said where the cast came down)
+        int hookedMob = -1, hookedItem = -1;  // FishingHook.hookedIn: the id of what the bobber has caught hold of
     };
+    // The bobber in flight against the mobs and the items lying about (FishingHook.checkCollision), and one that has hold of one going where it goes.
+    void hookWithBobber();
+    bool followHooked();
     // FishingRodItem.use: a rod with a bobber out reels that one in; a rod without one casts a new bobber out from the eye. False
     // when nothing happened (a server owns the world, the player is a spectator, or the rod could not be found).
     bool useFishingRod(ItemStack& stack);
