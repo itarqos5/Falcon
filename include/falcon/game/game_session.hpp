@@ -1696,7 +1696,6 @@ private:
     // The maps of the dimension that is open (world/maps.hpp), and the book a window has open: the lectern's block, or the slot of the
     // player's inventory the book was opened from (-1 for none).
     MapStore maps_;
-    int mapTickTimer_ = 0;           // ticks to the next time the maps the player carries are brought up to date
     std::optional<std::array<int, 3>> lecternPos_;  // the lectern whose window is open (its page is the block's)
     int bookSlot_ = -1;              // the inventory slot of the book the window shows, or -1 when the window is a lectern's
     int cartographyZoomId_ = -1;     // the map the open cartography table made by zooming (dropped again if nobody takes it)

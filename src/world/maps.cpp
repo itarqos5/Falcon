@@ -52,32 +52,80 @@ std::uint8_t MapData::paletteIndex(std::uint32_t rgb) {
     return static_cast<std::uint8_t>(palette.size() - 1);
 }
 
+namespace {
+
+// The palette index of one column's pixel (MapItem.update's colour and shade for a column): its block's colour, shaded by the column's
+// height against its four neighbours at `step` blocks. -1 when the column is not made, is void, or its block shows as nothing, and the
+// pixel is then left as it was.
+int columnIndex(MapData& map, const MapView& view, int wx, int wz, int step) {
+    if (view.loaded != nullptr && !view.loaded(wx, wz)) return -1;
+    const auto height = [&view](int x, int z) { return view.surfaceY(x, z); };
+    const int y = height(wx, wz);
+    if (y < kMinY) return -1;  // (a column of nothing: the void the map does not draw)
+    const std::uint32_t base = view.mapColor(view.blockAt(wx, y, wz));
+    if (base == 0) return -1;  // (a block a map shows as nothing: air, a torch, a flower)
+    // The neighbour average the shade is measured against (the four sides at the same scale).
+    const int north = height(wx, wz - step), south = height(wx, wz + step);
+    const int west = height(wx - step, wz), east = height(wx + step, wz);
+    const double average = (static_cast<double>(north) + south + west + east) / 4.0;
+    const int shade = shadeFor(static_cast<double>(y) - average);
+    return map.paletteIndex(mapShaded(base, shade));
+}
+
+}  // namespace
+
 // MapItem.update: the surface of every column of the 128 x 128 area the map covers, coloured by its block and shaded by its height
 // against its four neighbours. A column in a chunk that is not made is left as it was: a map only ever gains what the player has seen.
 int updateMap(MapData& map, const MapView& view) {
     if (view.surfaceY == nullptr || view.blockAt == nullptr || view.mapColor == nullptr) return 0;
     const int step = 1 << std::max(0, std::min(map.scale, kMaxMapScale));
-    const auto height = [&view](int x, int z) { return view.surfaceY(x, z); };
     int written = 0;
     for (int pz = 0; pz < kMapPixels; ++pz) {
         const int wz = map.centerZ + (pz - kMapPixels / 2) * step;
         for (int px = 0; px < kMapPixels; ++px) {
             const int wx = map.centerX + (px - kMapPixels / 2) * step;
-            if (view.loaded != nullptr && !view.loaded(wx, wz)) continue;
-            const int y = height(wx, wz);
-            if (y < kMinY) continue;  // (a column of nothing: the void the map does not draw)
-            const std::uint32_t base = view.mapColor(view.blockAt(wx, y, wz));
-            if (base == 0) continue;  // (a block a map shows as nothing: air, a torch, a flower)
-            // The neighbour average the shade is measured against (the four sides at the same scale).
-            const int north = height(wx, wz - step), south = height(wx, wz + step);
-            const int west = height(wx - step, wz), east = height(wx + step, wz);
-            const double average = (static_cast<double>(north) + south + west + east) / 4.0;
-            const int shade = shadeFor(static_cast<double>(y) - average);
-            const std::uint8_t value = map.paletteIndex(mapShaded(base, shade));
+            const int value = columnIndex(map, view, wx, wz, step);
+            if (value < 0) continue;
             if (map.at(px, pz) != value) {
-                map.set(px, pz, value);
+                map.set(px, pz, static_cast<std::uint8_t>(value));
                 ++written;
             }
+        }
+    }
+    return written;
+}
+
+int updateMapHeld(MapData& map, const MapView& view, double playerX, double playerZ) {
+    if (view.surfaceY == nullptr || view.blockAt == nullptr || view.mapColor == nullptr) return 0;
+    const int scale = 1 << std::max(0, std::min(map.scale, kMaxMapScale));
+    const int step = ++map.holdStep;  // (HoldingPlayer.step++, before the pass)
+    // MapItem.update: where the player is on the picture, Mth.floor(x - centre) / scale in whole numbers (Java's division, as C++'s, cuts
+    // towards zero), 64 at the centre.
+    const int playerImgX = static_cast<int>(std::floor(playerX - map.centerX)) / scale + kMapPixels / 2;
+    const int playerImgY = static_cast<int>(std::floor(playerZ - map.centerZ)) / scale + kMapPixels / 2;
+    int radius = kMapPixels / scale;
+    if (view.ceiling) radius /= 2;  // (a dimension with a ceiling shows half as far)
+    const int reach2 = radius * radius;
+    const int dither2 = (radius - 2) * (radius - 2);
+    int written = 0;
+    bool changed = false;  // (foundConsecutiveChanges: a column that changed makes the next one be done, whatever its step)
+    for (int imgX = playerImgX - radius + 1; imgX < playerImgX + radius; ++imgX) {
+        if ((imgX & 15) != (step & 15) && !changed) continue;
+        changed = false;
+        for (int imgY = playerImgY - radius - 1; imgY < playerImgY + radius; ++imgY) {
+            if (imgX < 0 || imgX >= kMapPixels || imgY < 0 || imgY >= kMapPixels) continue;
+            const int dx = imgX - playerImgX, dz = imgY - playerImgY;
+            const int distance2 = dx * dx + dz * dz;
+            if (distance2 >= reach2) continue;
+            if (distance2 > dither2 && ((imgX + imgY) & 1) == 0) continue;  // (the outer ring is dithered: every other pixel only)
+            // (MapItem.update's averaging area starts at the map's centre in whole scales: (centre / scale + img - 64) * scale)
+            const int wx = (map.centerX / scale + imgX - kMapPixels / 2) * scale;
+            const int wz = (map.centerZ / scale + imgY - kMapPixels / 2) * scale;
+            const int value = columnIndex(map, view, wx, wz, scale);
+            if (value < 0 || map.at(imgX, imgY) == value) continue;
+            map.set(imgX, imgY, static_cast<std::uint8_t>(value));
+            ++written;
+            changed = true;
         }
     }
     return written;
@@ -139,11 +187,7 @@ MapData* MapStore::create(int dimension, int centerX, int centerZ, int scale) {
     return &*maps_.insert(at, std::move(map));
 }
 
-// CartographyTableMenu's zoom: the same centre one scale further out. The area the old map covered is half the new one, so the old
-// 128 x 128 pixels become the middle 64 x 64 (each drawn 2 x 2) and the ring around them is left for the player to explore.
-// CartographyTableMenu's zoom: the same centre one scale further out, so the window covers twice the world. The area the old map covered is
-// therefore half the new one, in its middle: the old picture's 128 x 128 pixels are read two at a time (the north-west of each 2 x 2, since a
-// palette index cannot be averaged) and written as the middle 64 x 64, and the ring around them is left for the player to explore.
+// CartographyTableMenu's zoom: the same centre one scale further out (the scale is one more, the centre is kept).
 MapData* MapStore::zoomed(const MapData& source) {
     if (source.scale >= kMaxMapScale) return nullptr;
     const MapData old = source;  // (a copy: making the new map may move the list the old one is in)

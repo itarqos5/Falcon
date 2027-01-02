@@ -48,6 +48,7 @@ struct MapData {
     int dimension = 0;  // 0 the Overworld, 1 the Nether, 2 the End
     int scale = 0;      // 0..kMaxMapScale
     bool locked = false;
+    int holdStep = 0;  // MapItemSavedData.HoldingPlayer.step: the ticks the map has been held for (not saved; it starts again with the session)
     int centerX = 0, centerZ = 0;
     std::vector<std::uint8_t> pixels;             // kMapPixels * kMapPixels, row by row (z * kMapPixels + x); 0 not explored
     std::vector<std::uint32_t> palette{0};        // the shaded colours the pixels index; [0] is never drawn
@@ -89,12 +90,19 @@ struct MapView {
     std::function<int(int, int)> surfaceY;           // BlockGetter.getHeight(WORLD_SURFACE) - 1: the y of the highest block of a column
     std::function<bool(int, int)> loaded;            // the column's chunk is made: a map only keeps what has been explored
     std::function<std::uint32_t(Block)> mapColor;    // BlockState.getMapColor: the state's own colour, 0 for a block a map shows as nothing
+    bool ceiling = false;                            // the dimension has a ceiling (the Nether): a map fills in half as far round the player
 };
 
 // MapItem.update: the picture of the 128 x 128 area around the map's centre at its scale, one pixel a block, taken from the surface of
 // each column, coloured by the block's MapColor and shaded by how high the column stands against its four neighbours. A column whose
 // chunk is not made leaves its pixel as it was, so a map fills in as the player explores it. How many pixels were written.
 int updateMap(MapData& map, const MapView& view);
+
+// MapItem.inventoryTick -> MapItem.update, for a map in one of the player's hands, once a tick. The holder's step (MapData::holdStep) goes
+// up each tick, and only the columns of the picture whose x is that step's sixteenth are brought up to date, with a run of changed columns
+// going on past it, and only those within reach of the player (128 / scale pixels, half that in a dimension with a ceiling). So a map
+// fills in over the ticks it is held, not all at once. How many pixels were written.
+int updateMapHeld(MapData& map, const MapView& view, double playerX, double playerZ);
 
 // The map's picture as pixels, 128 x 128 RGBA: what the frame, the cartography window and the map's own texture show. An unexplored
 // pixel is transparent, so the parchment (or the window) shows through where the player has not been.

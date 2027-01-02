@@ -777,31 +777,25 @@ void GameSession::takeCartographyResult() {
 // ---------------------------------------------------------------------------------------------------------------
 // The maps
 
-// MapItem.update: once a second, every map the player carries (or has open in a window) is brought up to date from what they have explored of
-// the level it pictures. A map of another dimension is left alone: its picture is of the level it was drawn in.
+// MapItem.inventoryTick: every tick, a map in one of the player's hands is brought up to date from what they have explored of the level it
+// pictures (MapItem.update, a few columns at a time: updateMapHeld). A map in the pack or in a window is not changed until it is held, and a
+// locked map never is. A map of another dimension is left alone: its picture is of the level it was drawn in.
 void GameSession::tickMaps() {
     if (remote_ || !ready_) return;
-    if (++mapTickTimer_ < 20) return;
-    mapTickTimer_ = 0;
-    std::vector<int> ids;
-    const auto add = [&ids](int id) {
-        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
-    };
-    for (int slot = 0; slot < Inventory::kSize; ++slot) add(inventory_.item(slot).mapId);
-    if (RemoteMenu* menu = remoteMenuOpen_ ? remoteMenu_.get() : nullptr) {  // (a closed menu keeps its slots, not necessarily its containers)
-        for (int slot = 0; slot < menu->slotCount(); ++slot) add(menu->slot(slot).getItem().mapId);
-    }
-    if (ids.empty()) return;
     MapView view;
     view.blockAt = [this](int x, int y, int z) { return renderer_.level().block(x, y, z); };
     view.surfaceY = [this](int x, int z) { return mapSurfaceY(x, z); };
     view.loaded = [this](int x, int z) { return renderer_.level().isLoaded(x, z); };
     view.mapColor = [this](Block b) { return registry_->state(b).mapColor; };
-    for (const int id : ids) {
-        MapData* map = maps_.find(id);
-        if (map == nullptr || map->dimension != dimension_) continue;
-        const int written = updateMap(*map, view);
-        if (written > 0) falcon::log::line("map %d: %d pixel(s) filled in, %d of %d explored\n", map->id, written, map->exploredPixels(), kMapPixels * kMapPixels);
+    view.ceiling = dimension_ == 1;  // (the Nether has a ceiling: MapItem.update shows half as far)
+    const ItemStack* hands[2] = {&inventory_.selectedItem(), &inventory_.offhand()};
+    for (int hand = 0; hand < 2; ++hand) {
+        const ItemStack& stack = *hands[hand];
+        if (stack.isEmpty() || stack.type().name != "filled_map" || stack.mapId < 0) continue;
+        if (hand == 1 && hands[0]->mapId == stack.mapId) continue;  // (one map in both hands is one holder, not two)
+        MapData* map = maps_.find(stack.mapId);
+        if (map == nullptr || map->dimension != dimension_ || map->locked) continue;
+        updateMapHeld(*map, view, player_.x, player_.z);
     }
 }
 
