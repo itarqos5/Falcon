@@ -299,9 +299,10 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
     shot.yo = shot.y;
     shot.zo = shot.z;
     if (name != "ender_eye") {
-        double dir[3] = {look[0], look[1], look[2]};
         const bool bottle = name == "experience_bottle";  // (ExperienceBottleItem: twenty degrees above the look, and slower)
-        if (bottle) dir[1] = -std::sin((static_cast<double>(player_.pitch) - 20.0) * 0.017453292519943295);
+        // Projectile.spawnProjectileFromRotation: the whole direction is worked out from the yaw and the pitch less twenty degrees.
+        const std::array<double, 3> aim = bottle ? Look{player_.yaw, player_.pitch - 20.0f}.forward() : look;
+        double dir[3] = {aim[0], aim[1], aim[2]};
         for (double& d : dir) d += static_cast<double>(randomFloat() - randomFloat()) * 0.0172275;  // (Projectile.shoot's triangle)
         const double length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (length > 1.0e-6) {
