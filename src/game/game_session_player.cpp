@@ -1684,7 +1684,8 @@ void GameSession::tickGlide() {
     if (player_.gliderDamageDue) {
         player_.gliderDamageDue = false;
         ItemStack& chest = inventory_.item(Inventory::kChest);
-        if (!remote_ && !creative() && !chest.isEmpty()) chest.damage += 1;
+        // LivingEntity.updateFallFlying: hurtAndBreak(1, CHEST) for the elytra, so unbreaking may save the point.
+        if (!remote_ && !creative() && !chest.isEmpty() && !wearSkipped(chest)) chest.damage += 1;
     }
     if (const int wall = player_.takeFlyIntoWallDamage(); wall > 0 && !remote_ && survivalBars()) {
         playWorldSound(fallDamageEvent(wall), SoundSource::Players, 1.0f, 1.0f);
