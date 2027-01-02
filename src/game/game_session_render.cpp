@@ -1125,18 +1125,39 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         if (blink && points < displayHealth_) g.blitSprite(heartSprite(heartType, points + 1 == displayHealth_ ? "half" : "full", true), x, y, 9, 9);
         if (points < health) g.blitSprite(heartSprite(heartType, points + 1 == health ? "half" : "full", false), x, y, 9, 9);
     }
-    for (int icon = 0; icon < 10; ++icon) {
-        int y = l.rowY;
-        if (foodShakes(vitals_.saturation, vitals_.food, tick)) y += tickJitter(tick, icon, 3) - 1;
-        const int x = l.foodX(icon);
-        // Hud.extractFood: the Hunger effect turns the icons green.
-        const std::string rotten = hasEffect("hunger") ? "_hunger" : "";
-        g.blitSprite("hud/food_empty" + rotten, x, y, 9, 9);
-        const BarFill fill = foodFill(icon, vitals_.food);
-        if (fill != BarFill::Empty) g.blitSprite((fill == BarFill::Full ? "hud/food_full" : "hud/food_half") + rotten, x, y, 9, 9);
+    // Hud.getVehicleMaxHearts: a ridden living thing has its maximum health in hearts (half of it, rounded, at most 30) in the food's place.
+    const Mob* ridden = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    const int vehicleHearts = ridden != nullptr ? std::min(30, static_cast<int>(ridden->healthValue() + 0.5f) / 2) : 0;
+    if (vehicleHearts == 0) {
+        for (int icon = 0; icon < 10; ++icon) {
+            int y = l.rowY;
+            if (foodShakes(vitals_.saturation, vitals_.food, tick)) y += tickJitter(tick, icon, 3) - 1;
+            const int x = l.foodX(icon);
+            // Hud.extractFood: the Hunger effect turns the icons green.
+            const std::string rotten = hasEffect("hunger") ? "_hunger" : "";
+            g.blitSprite("hud/food_empty" + rotten, x, y, 9, 9);
+            const BarFill fill = foodFill(icon, vitals_.food);
+            if (fill != BarFill::Empty) g.blitSprite((fill == BarFill::Full ? "hud/food_full" : "hud/food_half") + rotten, x, y, 9, 9);
+        }
+    } else {
+        // Hud.extractVehicleHealth: the mount's hearts, ten to a row going up from the food's row, each two points of its health.
+        const int current = static_cast<int>(std::ceil(ridden->health));
+        int yo = l.rowY;
+        for (int base = 0, left = vehicleHearts; left > 0; base += 20, yo -= 10) {
+            const int rowHearts = std::min(left, 10);
+            left -= rowHearts;
+            for (int i = 0; i < rowHearts; ++i) {
+                const int x = l.right - i * 8 - 9;
+                g.blitSprite("hud/heart/vehicle_container", x, yo, 9, 9);
+                if (i * 2 + 1 + base < current) g.blitSprite("hud/heart/vehicle_full", x, yo, 9, 9);
+                if (i * 2 + 1 + base == current) g.blitSprite("hud/heart/vehicle_half", x, yo, 9, 9);
+            }
+        }
     }
     // The air bubbles above the food bar: shown under water and while the breath is coming back; a bubble that has just gone pops.
     // (FALCON_TEST_AIR=<0..300> shows that much breath whatever the player is doing: a pinned camera, --cam, has no ticks to use any up.)
+    // With a mount's hearts in the food's place the bubbles stand above them, a row higher for every ten (Hud.getAirBubbleYLine).
+    const int airRow = l.rowY - 10 - (vehicleHearts == 0 ? 0 : (vehicleHearts + 9) / 10 - 1) * 10;
     static const char* const testAir = std::getenv("FALCON_TEST_AIR");
     const int shownAir = testAir != nullptr ? std::clamp(std::atoi(testAir), -20, 300) : airSupply_;
     // Hud.extractAirBubbles: ten bubbles; the full ones are those the breath less two covers, one bubble pops (only under water) where the breath runs out
@@ -1154,9 +1175,9 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         for (int bubble = 1; bubble <= 10; ++bubble) {
             const int x = l.foodX(bubble - 1);
             if (bubble <= full) {
-                g.blitSprite("hud/air", x, l.rowY - 10, 9, 9);
+                g.blitSprite("hud/air", x, airRow, 9, 9);
             } else if (popping && bubble == popPosition && underWater) {
-                g.blitSprite("hud/air_bursting", x, l.rowY - 10, 9, 9);
+                g.blitSprite("hud/air_bursting", x, airRow, 9, 9);
                 if (lastBubblePop_ != bubble) {
                     const float volume = 0.5f + 0.1f * static_cast<float>(std::max(0, empty - 3 + 1));
                     const float pitch = 1.0f + 0.1f * static_cast<float>(std::max(0, empty - 5 + 1));
@@ -1165,7 +1186,7 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
                 }
             } else if (bubble > 10 - empty) {
                 const int wobble = empty == 10 && tick % 2 == 0 ? tickJitter(tick, bubble, 2) : 0;
-                g.blitSprite("hud/air_empty", x, l.rowY - 10 + wobble, 9, 9);
+                g.blitSprite("hud/air_empty", x, airRow + wobble, 9, 9);
             }
         }
     }
