@@ -66,6 +66,7 @@ struct ToolRule {
     bool hasSpeed = false;
     float speed = 1.0f;
     int correctForDrops = -1;  // -1: not stated, 0 false, 1 true
+    bool operator==(const ToolRule&) const = default;
 };
 
 // Everything the client needs to know about one item, from the game's exported items.json.

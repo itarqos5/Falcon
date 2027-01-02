@@ -494,6 +494,21 @@ NbtTag stackToNbt(const ItemStack& stack) {
         weapon.put("disableBlockingSeconds", flt(stack.weaponComponent->disableBlockingForSeconds));
         t.put("weapon", std::move(weapon));
     }
+    if (stack.toolComponent) {  // the tool component: its rules, and the speed and wear it gives when no rule says otherwise
+        NbtTag tool = NbtTag::compound();
+        std::vector<NbtTag> rules;
+        for (const ToolRule& rule : stack.toolComponent->rules) {
+            NbtTag written = NbtTag::compound();
+            written.put("blocks", NbtTag::ofString(rule.blocks));
+            if (rule.hasSpeed) written.put("speed", flt(rule.speed));
+            if (rule.correctForDrops >= 0) written.put("correctForDrops", NbtTag::ofBool(rule.correctForDrops == 1));
+            rules.push_back(std::move(written));
+        }
+        tool.put("rules", NbtTag::ofList(std::move(rules)));
+        tool.put("defaultMiningSpeed", flt(stack.toolComponent->defaultMiningSpeed));
+        tool.put("damagePerBlock", integer(stack.toolComponent->damagePerBlock));
+        t.put("tool", std::move(tool));
+    }
     if (!(stack.customModelData == CustomModelValues{})) {  // the four lists of custom_model_data, each written only when it has values
         const CustomModelValues& values = stack.customModelData;
         NbtTag model = NbtTag::compound();
@@ -585,6 +600,24 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         w.itemDamagePerAttack = static_cast<int>(weapon->getInt("itemDamagePerAttack", 1));
         w.disableBlockingForSeconds = static_cast<float>(weapon->getDouble("disableBlockingSeconds", 0.0));
         stack.weaponComponent = w;
+    }
+    if (const NbtTag* tool = tag.get("tool"); tool != nullptr && tool->type == NbtTag::Type::Compound) {
+        ToolComponent component;
+        component.defaultMiningSpeed = static_cast<float>(tool->getDouble("defaultMiningSpeed", 1.0));
+        component.damagePerBlock = static_cast<int>(tool->getInt("damagePerBlock", 1));
+        if (const NbtTag* rules = tool->get("rules")) {
+            for (const NbtTag& written : rules->items) {
+                ToolRule rule;
+                rule.blocks = written.getString("blocks");
+                if (written.contains("speed")) {
+                    rule.hasSpeed = true;
+                    rule.speed = static_cast<float>(written.getDouble("speed", 1.0));
+                }
+                if (written.contains("correctForDrops")) rule.correctForDrops = written.getBool("correctForDrops", false) ? 1 : 0;
+                component.rules.push_back(rule);
+            }
+        }
+        stack.toolComponent = component;
     }
     if (const NbtTag* model = tag.get("customModel"); model != nullptr && model->type == NbtTag::Type::Compound) {
         CustomModelValues& values = stack.customModelData;

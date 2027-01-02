@@ -11,18 +11,20 @@ bool MiningRules::ruleNames(const std::string& blocks, Block block) const {
     return registry_.blocks()[index].name == name;
 }
 
+// Tool.getMiningSpeed: the first rule that names the block and has a speed; the tool's default_mining_speed (1 for the items of the game)
+// when none does. A stack's own tool component (see ItemStack::toolRules) is read in place of the item's.
 float MiningRules::toolSpeed(const ItemStack& tool, Block block) const {
     if (tool.isEmpty()) return 1.0f;
-    for (const ToolRule& rule : tool.type().toolRules) {
+    for (const ToolRule& rule : tool.toolRules()) {
         if (rule.hasSpeed && ruleNames(rule.blocks, block)) return rule.speed;
     }
-    return 1.0f;
+    return tool.toolDefaultMiningSpeed();
 }
 
 bool MiningRules::correctForDrops(const ItemStack& tool, Block block) const {
     if (!registry_.state(block).has(kStateRequiresTool)) return true;
     if (tool.isEmpty()) return false;
-    for (const ToolRule& rule : tool.type().toolRules) {
+    for (const ToolRule& rule : tool.toolRules()) {
         if (rule.correctForDrops >= 0 && ruleNames(rule.blocks, block)) return rule.correctForDrops == 1;
     }
     return false;

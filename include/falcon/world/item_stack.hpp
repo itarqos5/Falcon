@@ -44,6 +44,16 @@ struct WeaponComponent {
     bool operator==(const WeaponComponent&) const = default;
 };
 
+// The game's tool component: the rules that say how fast a stack digs each block and whether it drops it (Tool.getMiningSpeed and
+// Tool.isCorrectForDrops), the speed for a block no rule names (default_mining_speed) and the wear a broken block puts on it
+// (damage_per_block). A stack that carries one digs by it, in place of its item's own tool rules (see ItemStack::toolRules).
+struct ToolComponent {
+    std::vector<ToolRule> rules;
+    float defaultMiningSpeed = 1.0f;
+    int damagePerBlock = 1;
+    bool operator==(const ToolComponent&) const = default;
+};
+
 // A pile of one kind of item, like the game's ItemStack: the item, how many, its wear, and the few "components" Falcon
 // keeps (a custom name, the lodestone a compass tracks, and the raw text of any other components, which only decides whether
 // two stacks are alike). An empty stack is Air or a count of 0 or less; any operation may leave one behind, like the game's.
@@ -104,6 +114,12 @@ struct ItemStack {
     std::optional<WeaponComponent> weaponComponent;
     [[nodiscard]] bool hasWeapon() const { return !isEmpty() && (weaponComponent.has_value() || type().weapon); }
     [[nodiscard]] int weaponDamagePerAttack() const { return weaponComponent ? weaponComponent->itemDamagePerAttack : type().weaponDamagePerAttack; }
+    // The tool component (empty: the item's own tool rules). A stack with one digs by its rules and wears by its damage per block.
+    std::optional<ToolComponent> toolComponent;
+    [[nodiscard]] bool isTool() const { return toolComponent.has_value() || (!isEmpty() && type().isTool); }
+    [[nodiscard]] const std::vector<ToolRule>& toolRules() const { return toolComponent ? toolComponent->rules : type().toolRules; }
+    [[nodiscard]] float toolDefaultMiningSpeed() const { return toolComponent ? toolComponent->defaultMiningSpeed : 1.0f; }
+    [[nodiscard]] int toolDamagePerBlock() const { return toolComponent ? toolComponent->damagePerBlock : type().toolDamagePerBlock; }
     // The food component: what eating the stack gives (nutrition, saturation, and whether it can be eaten when full). Empty: the item's own.
     std::optional<FoodInfo> foodComponent;
     [[nodiscard]] std::optional<FoodInfo> foodInfo() const { return foodComponent ? foodComponent : type().food; }
@@ -176,6 +192,7 @@ struct ItemStack {
         return false;
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
     if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData || a.weaponComponent != b.weaponComponent || a.hideTooltip != b.hideTooltip) return false;
+    if (a.toolComponent != b.toolComponent) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))

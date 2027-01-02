@@ -84,6 +84,23 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             weapon.itemDamagePerAttack = static_cast<int>(value->getInt("item_damage_per_attack", 1));
             weapon.disableBlockingForSeconds = static_cast<float>(value->getDouble("disable_blocking_for_seconds", 0.0));
             stack.weaponComponent = weapon;
+        } else if (name == "tool" && value->type == NbtTag::Type::Compound) {  // Tool: its rules, default_mining_speed (1) and damage_per_block (1)
+            ToolComponent tool;
+            tool.defaultMiningSpeed = static_cast<float>(value->getDouble("default_mining_speed", 1.0));
+            tool.damagePerBlock = std::max(0, static_cast<int>(value->getInt("damage_per_block", 1)));
+            if (const NbtTag* rules = value->get("rules")) {
+                for (const NbtTag& written_rule : rules->items) {  // Tool.Rule: blocks (one tag or id here), speed, correct_for_drops
+                    ToolRule rule;
+                    rule.blocks = written_rule.getString("blocks");
+                    if (written_rule.contains("speed")) {
+                        rule.hasSpeed = true;
+                        rule.speed = static_cast<float>(written_rule.getDouble("speed", 1.0));
+                    }
+                    if (written_rule.contains("correct_for_drops")) rule.correctForDrops = written_rule.getBool("correct_for_drops", false) ? 1 : 0;
+                    tool.rules.push_back(rule);
+                }
+            }
+            stack.toolComponent = tool;
         } else if (name == "consumable" && value->type == NbtTag::Type::Compound) {  // Consumable: consume_seconds is what this falls back to
             if (value->contains("consume_seconds")) stack.consumeSecondsComponent = static_cast<float>(value->getDouble("consume_seconds", 0.0));
         } else if (name == "use_cooldown" && value->type == NbtTag::Type::Compound) {  // UseCooldown: seconds, and cooldown_group when there is one

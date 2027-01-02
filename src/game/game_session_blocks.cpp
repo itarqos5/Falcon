@@ -567,7 +567,7 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     // Block.playerDestroy (Stats.BLOCK_MINED, then the exhaustion and the drops) runs only when the hand is the right tool for the block.
     if (survival) {
         const ItemStack& held = inventory_.selectedItem();
-        if (!held.isEmpty() && held.type().isTool) addStat("used/" + held.type().name);
+        if (!held.isEmpty() && held.isTool()) addStat("used/" + held.type().name);
         if (!mining_ || mining_->correctForDrops(held, broken)) ++stats_["mined/" + registry_->type(broken).name];
         // BeehiveBlock.playerDestroy (after Block.playerDestroy, so only with the right tool): BEE_NEST_DESTROYED, with the tool's enchantments.
         if (beesInside >= 0 && !remote_ && advancementTree_ && (!mining_ || mining_->correctForDrops(held, broken))) {
@@ -615,7 +615,7 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     const bool shears = !tool.isEmpty() && tool.type().name == "shears";
     const bool firePiece = behaviours_ && behaviours_->isFire(registry_->state(broken).block);
     const bool wears = shears ? !firePiece : registry_->state(broken).hardness != 0.0f;
-    if (!tool.isEmpty() && tool.type().isTool && wears) damageHeldTool(tool.type().toolDamagePerBlock);
+    if (!tool.isEmpty() && tool.isTool() && wears) damageHeldTool(tool.toolDamagePerBlock());
 }
 
 // FlintAndSteelItem.useOn / FireChargeItem.useOn, and TntBlock.useItemOn for TNT: the block clicked decides.
