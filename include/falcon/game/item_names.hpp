@@ -13,6 +13,10 @@ namespace falcon {
 // The anvil name if there is one, else the name of the item ("Diamond Pickaxe") in the player's language.
 [[nodiscard]] std::string itemDisplayName(const ItemStack& stack, const Language& language);
 
+// ItemStack.getRarity: an enchanted stack is one step rarer than its item (common and uncommon become rare, rare becomes epic). Only the
+// stack's own enchantments count: an enchanted book keeps its stored ones apart (STORED_ENCHANTMENTS), so it is not made rarer.
+[[nodiscard]] Rarity stackRarity(const ItemStack& stack);
+
 // The same name as styled text: a custom name with the colours it came with (in italics, as the game shows it), else the
 // item's own name in `defaultRgb` (its rarity colour).
 [[nodiscard]] StyledText itemNameStyled(const ItemStack& stack, const Language& language, std::uint32_t defaultRgb);

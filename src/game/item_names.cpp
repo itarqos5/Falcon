@@ -64,6 +64,17 @@ std::string itemDisplayName(const ItemStack& stack, const Language& language) {
     return language.get(type.translationKey.empty() ? "item.minecraft." + type.name : type.translationKey);
 }
 
+Rarity stackRarity(const ItemStack& stack) {
+    const Rarity base = stack.type().rarity;
+    if (stack.enchantments.empty() || stack.type().name == "enchanted_book") return base;
+    switch (base) {
+        case Rarity::Common:
+        case Rarity::Uncommon: return Rarity::Rare;
+        case Rarity::Rare: return Rarity::Epic;
+        default: return base;
+    }
+}
+
 StyledText itemNameStyled(const ItemStack& stack, const Language& language, std::uint32_t defaultRgb) {
     if (!stack.customName.empty()) return stack.customName;
     return StyledText{TextSpan{itemDisplayName(stack, language), defaultRgb & 0xFFFFFFu, true, false, false, false, false}};
@@ -74,7 +85,7 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     std::vector<TooltipLine> lines;
     if (stack.isEmpty()) return lines;
     const ItemType& type = stack.type();
-    TooltipLine name{itemDisplayName(stack, language), 0xFF000000u | rarityColor(type.rarity)};
+    TooltipLine name{itemDisplayName(stack, language), 0xFF000000u | rarityColor(stackRarity(stack))};
     if (!stack.customName.empty()) name.styled = stack.customName;  // a custom name keeps the colour it was sent with
     lines.push_back(std::move(name));
     for (const TooltipLine& e : extra) lines.push_back(e);
