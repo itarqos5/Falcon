@@ -23,6 +23,9 @@ constexpr int kIconX = 8, kIconY = 8;
 // The frame's name: -30465 (pink, for a challenge) and -256 (yellow, for a task or a goal) in the game.
 constexpr std::uint32_t kChallengeColour = 0xFFFF88FFu;
 constexpr std::uint32_t kTaskColour = 0xFFFFFF00u;
+// RecipeToast.extractRenderState: the title is -11534256 (dark purple) and the hint -16777216 (black), both without a shadow.
+constexpr std::uint32_t kRecipeTitleColour = 0xFF500050u;
+constexpr std::uint32_t kRecipeHintColour = 0xFF000000u;
 
 double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 
@@ -35,6 +38,34 @@ void AdvancementToastQueue::add(std::string typeName, std::string title, ItemSta
     card.icon = std::move(icon);
     card.challenge = challenge;
     queued_.push_back(std::move(card));
+}
+
+// RecipeToast.addOrUpdate: one card takes every recipe unlocked while it is up (or waiting); the first one makes it.
+void AdvancementToastQueue::addRecipe(std::string title, std::string hint, ItemStack station, ItemStack result) {
+    Card* card = nullptr;
+    for (Card& c : visible_) {
+        if (c.recipe) {
+            card = &c;
+            break;
+        }
+    }
+    if (card == nullptr) {
+        for (Card& c : queued_) {
+            if (c.recipe) {
+                card = &c;
+                break;
+            }
+        }
+    }
+    if (card == nullptr) {
+        queued_.emplace_back();
+        card = &queued_.back();
+        card->recipe = true;
+        card->typeName = std::move(title);
+        card->title = std::move(hint);
+    }
+    card->recipes.emplace_back(std::move(station), std::move(result));
+    card->changed = true;
 }
 
 void AdvancementToastQueue::clear() {
@@ -76,8 +107,19 @@ bool AdvancementToastQueue::tick(Card& card, double now, double displayTime) {
     const double p = clamp01((now - card.animationStart) / kSlideMillis);
     card.visiblePortion = card.shown ? p * p : 1.0 - p * p;
 
-    // AdvancementToast.update: shown while fullyVisibleFor is under 5000 ms times the multiplier.
-    const bool wantShown = card.fullyVisibleFor < kShowMillis * displayTime;
+    bool wantShown = card.fullyVisibleFor < kShowMillis * displayTime;  // AdvancementToast.update: shown while fullyVisibleFor is under 5000 ms times the multiplier
+    if (card.recipe && !card.recipes.empty()) {
+        // RecipeToast.update: shown for five seconds from the last change, and the recipe shown moves on with time (the list's share of the five seconds).
+        if (card.changed) {
+            card.lastChanged = now;
+            card.changed = false;
+        }
+        wantShown = now - card.lastChanged < kShowMillis * displayTime;
+        const double share = std::max(1.0, kShowMillis * displayTime / static_cast<double>(card.recipes.size()));
+        card.displayedIndex = static_cast<int>(std::fmod(now / share, static_cast<double>(card.recipes.size())));
+    } else if (card.recipe) {
+        wantShown = false;  // (an empty recipe card has nothing to say)
+    }
     if (wantShown != card.shown) {
         // The slide picks up from where the card is now (the game keeps the int of the part still to go).
         card.animationStart = now - std::floor((1.0 - card.visiblePortion) * kSlideMillis);
@@ -134,6 +176,23 @@ void AdvancementToastQueue::draw(GuiGraphics& g, ItemIcons& icons, int guiWidth)
         const float x = static_cast<float>(guiWidth) - static_cast<float>(kWidth) * static_cast<float>(card.visiblePortion);
         g.pushPose();
         g.pose().translate(x, static_cast<float>(card.firstSlot * kSlotHeight));
+        if (card.recipe) {
+            // RecipeToast.extractRenderState: the title in purple and the hint in black, the station picture at 0.6 times in the corner, and the
+            // recipe's result beside it (the picture of the recipe shown now).
+            g.blitSprite("toast/recipe", 0, 0, kWidth, kHeight);
+            g.text(card.typeName, static_cast<float>(kTextX), 7.0f, kRecipeTitleColour, false);
+            g.text(card.title, static_cast<float>(kTextX), 18.0f, kRecipeHintColour, false);
+            if (!card.recipes.empty()) {
+                const auto& shown = card.recipes[static_cast<std::size_t>(card.displayedIndex)];
+                g.pushPose();
+                g.pose().scale(0.6f);
+                drawItem(g, icons, shown.first, 3, 3);
+                g.popPose();
+                drawItem(g, icons, shown.second, 8, 8);
+            }
+            g.popPose();
+            continue;
+        }
         g.blitSprite("toast/advancement", 0, 0, kWidth, kHeight);
 
         const std::vector<std::string> lines = wrapText(g.font(), card.title, kTextWidth);

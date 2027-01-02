@@ -6,6 +6,7 @@
 #include <array>
 #include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace falcon {
@@ -16,6 +17,8 @@ class ItemIcons;
 // advancement is made. It shows the frame's name ("Advancement Made!", "Goal Reached!" or "Challenge Complete!") and the advancement's title, with its
 // icon on the left. It stays for five seconds times the notification display time, then slides out. Five slots of 32 pixels stack the cards from the top;
 // a card that finds no free slot waits in the queue until one is freed.
+//
+// The same queue holds the recipe toast (RecipeToast): one card for all the recipes unlocked together, which shows each of them in turn.
 class AdvancementToastQueue {
 public:
     static constexpr int kWidth = 160;
@@ -24,6 +27,9 @@ public:
     // AdvancementToast's constructor: the name of the frame, the translated title, the icon, and whether the frame is a challenge (its name and its
     // sound are the challenge ones).
     void add(std::string typeName, std::string title, ItemStack icon, bool challenge);
+    // RecipeToast.addOrUpdate: a recipe unlocked. A card that is up (or waiting) takes it; otherwise a card is made. `title` and `hint` are the
+    // translated "New Recipe(s) Unlocked!" and "Check your recipe book"; `station` is the item the recipe is made at and `result` what it makes.
+    void addRecipe(std::string title, std::string hint, ItemStack station, ItemStack result);
     void clear();
     [[nodiscard]] bool empty() const { return visible_.empty() && queued_.empty(); }
 
@@ -50,6 +56,12 @@ private:
         double fullyVisibleFor = 0.0;
         double visiblePortion = 0.0;
         bool shown = false;
+        // A recipe card (RecipeToast): `typeName` is its title and `title` its hint. `recipes` holds (station, result) for each recipe unlocked.
+        bool recipe = false;
+        std::vector<std::pair<ItemStack, ItemStack>> recipes;
+        bool changed = false;  // RecipeToast.addItem: the list grew since the last update
+        double lastChanged = 0.0;
+        int displayedIndex = 0;  // RecipeToast.displayedRecipeIndex: the recipe shown now
     };
 
     // ToastInstance.update: true when the card has slid out and can go.

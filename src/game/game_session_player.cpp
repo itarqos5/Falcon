@@ -1234,6 +1234,7 @@ void GameSession::tickStatistics(bool jumped) {
     statPosition_ = now;
     statPositionKnown_ = true;
     if (gameTime_ % 20 == 0) checkAdvancements();
+    checkRecipeUnlocks();
 }
 
 // Every second: what the player holds and where they are, against the advancements that are not done.
@@ -1257,7 +1258,41 @@ void GameSession::checkAdvancements() {
     });
 }
 
-void GameSession::advancementEvent(const char* trigger, const std::string& entity, const std::string& item, const std::string& block, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance) {
+// RecipeToast.addOrUpdate (the game's ClientPacketListener.handleRecipeBookAdd, for each entry that asks for a notification): a recipe the player
+// did not know before is told of, with its station and its result. Falcon's book works out what is known from the stock (RecipeBook.refresh), so a
+// recipe is unlocked the moment the inventory holds one of the things it takes. The first look at a world only learns what is known (the game's login
+// packet asks for no notification), and creative or spectator players already have every recipe, so they are told nothing.
+void GameSession::checkRecipeUnlocks() {
+    if (remote_) return;
+    const RecipeBook::Stock stock = RecipeBook::stockOf(inventory_);
+    if (recipeToastsReady_ && stock == recipeStock_) return;
+    recipeStock_ = stock;
+    const std::set<std::string> before = recipeUnlocks_.state().known;
+    recipeUnlocks_.refresh(stock);
+    const bool announce = recipeToastsReady_ && !creative() && info_.gameType != 3;
+    recipeToastsReady_ = true;
+    if (!announce) return;
+    const RecipeManager* recipes = recipeManager();
+    for (int i = 0; i < recipeUnlocks_.size(); ++i) {
+        const RecipeBook::Entry& entry = recipeUnlocks_.recipe(i);
+        if (before.count(entry.id) != 0 || recipeUnlocks_.state().known.count(entry.id) == 0) continue;
+        // RecipeDisplay.craftingStation: a smithing recipe is made at the smithing table, the others at the crafting table.
+        bool smithing = false;
+        if (recipes != nullptr) {
+            for (const TransmuteRecipe& transmute : recipes->transmute()) {
+                if (transmute.id == entry.id) {
+                    smithing = true;
+                    break;
+                }
+            }
+        }
+        const auto station = itemRegistry().find(smithing ? "smithing_table" : "crafting_table");
+        advancementToasts_.addRecipe(services_.language.get("recipe.toast.title"), services_.language.get("recipe.toast.description"),
+                                     station ? ItemStack(*station, 1) : ItemStack(), entry.result);
+    }
+}
+
+void GameSession::advancementEvent(const char* trigger,const std::string& entity, const std::string& item, const std::string& block, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance) {
     if (!advancementTree_ || remote_) return;
     advancementTree_->happened(advancements_, trigger, entity, item, block, [this](const AdvancementDef& d) {
         advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)

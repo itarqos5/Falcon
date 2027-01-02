@@ -74,6 +74,7 @@ public:
 
     [[nodiscard]] const std::vector<Button>& buttons() const { return buttons_; }  // the current tab's, over all its pages
     [[nodiscard]] const Entry& recipe(int index) const { return all_[static_cast<std::size_t>(index)]; }
+    [[nodiscard]] int size() const { return static_cast<int>(all_.size()); }  // every recipe there is (recipe(0) .. recipe(size() - 1))
     [[nodiscard]] bool craftable(int index) const { return craftable_[static_cast<std::size_t>(index)] != 0; }
     [[nodiscard]] bool tabVisible(int tab) const;
     [[nodiscard]] int tab() const { return tab_; }

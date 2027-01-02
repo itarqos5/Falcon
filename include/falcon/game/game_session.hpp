@@ -785,6 +785,8 @@ private:
     void awardExperienceOrbs(int points, double x, double y, double z);
     void tickStatistics(bool jumped);     // the time, the distances and, every second, the advancements (game_session_player.cpp)
     void checkAdvancements();
+    // The recipe toast: a recipe the inventory has just unlocked (RecipeToast), checked every tick the stock changes (game_session_player.cpp).
+    void checkRecipeUnlocks();
     // A criterion trigger of the game's happened (see AdvancementTree::happened).
     void advancementEvent(const char* trigger, const std::string& entity = {}, const std::string& item = {}, const std::string& block = {}, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0);
     // A beacon's pyramid level as found now: stored, and construct_beacon told when it rises to a level that builds something.
@@ -2167,6 +2169,9 @@ private:
     // game's Gui does, so a title a mod puts up does not freeze behind the pause menu.
     Overlays overlays_;
     AdvancementToastQueue advancementToasts_;  // the cards for advancements made (game/advancement_toast.hpp)
+    RecipeBook recipeUnlocks_{2, 2};           // the recipes the inventory unlocks, kept apart from the book's own (checkRecipeUnlocks)
+    RecipeBook::Stock recipeStock_;            // what the inventory held at the last check
+    bool recipeToastsReady_ = false;           // the first look at a world only learns what is known: the game's login packet is not announced
     double overlayTickAccumulator_ = 0.0;
     const Font* chatFont_ = nullptr;  // grabbed from the HUD's graphics, so a message can be wrapped when sent
     bool sneakLatched_ = false;   // "toggle" mode for Sneak and Sprint
