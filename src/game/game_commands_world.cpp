@@ -209,8 +209,8 @@ void CommandRunner::placeCommand() {
     if (turned == "clockwise_90") rotation = 1;
     else if (turned == "180") rotation = 2;
     else if (turned == "counterclockwise_90") rotation = 3;
-    if (flipped == "front_back") mirror = 1;
-    else if (flipped == "left_right") mirror = 1, rotation += 2;  // (a flip of z is a flip of x turned half way round)
+    if (flipped == "front_back") mirror = 2;        // Mirror.FRONT_BACK flips x
+    else if (flipped == "left_right") mirror = 1;  // Mirror.LEFT_RIGHT flips z
     worldgen::TemplateProcessors processors;
     const std::string integrity = arg("integrity");
     const float kept = integrity.empty() ? 1.0f : static_cast<float>(std::atof(integrity.c_str()));
