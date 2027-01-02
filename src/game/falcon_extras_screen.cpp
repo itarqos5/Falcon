@@ -121,7 +121,11 @@ void FalconExtrasScreen::init() {
     discord.tooltip = "Shows that you are playing Falcon on your Discord profile: whether you are in the menus, in singleplayer or in multiplayer, and the dimension. No world name, "
                       "server address or player name is sent.";
 
-    const int buttonTop = switchTop + 44;
+    CheckboxWidget& intro = addCheckbox("Startup animation", leftX_ + kPad, switchTop + 42, services_.options.introAnimation,
+                                        [this](bool on) { services_.options.introAnimation = on; });
+    intro.tooltip = "Plays Falcon's animation when the client starts. Any key or click skips it.";
+
+    const int buttonTop = switchTop + 64;
     addButton("LOD Settings", {controlX_, buttonTop, controlWidth, 20}, [this] { navigator_.push(std::make_unique<VideoSettingsScreen>(navigator_, services_)); });
     panelBottom_ = std::min(std::max(cardsBottom, buttonTop + 24) + kPad, height_ - kFooterHeight - 4);
     addButton(text("gui.done"), {(width_ - kDoneWidth) / 2, height_ - kFooterHeight + 3, kDoneWidth, kDoneHeight}, [this] { onClose(); });

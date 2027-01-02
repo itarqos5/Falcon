@@ -124,6 +124,7 @@ void GameOptions::save(OptionsFile& f) const {
     f.set("zoomReach", zoomReach);
     f.set("lodOverlay", lodOverlay);
     f.set("discordPresence", discordPresence);
+    f.set("introAnimation", introAnimation);
     f.set("sky", skyEnabled);
     f.set("sun", sunEnabled);
     f.set("moon", moonEnabled);
@@ -268,6 +269,7 @@ void GameOptions::load(const OptionsFile& f) {
     zoomReach = std::clamp(f.getInt("zoomReach", zoomReach), 10, 60);
     lodOverlay = f.getBool("lodOverlay", lodOverlay);
     discordPresence = f.getBool("discordPresence", discordPresence);
+    introAnimation = f.getBool("introAnimation", introAnimation);
     skyEnabled = f.getBool("sky", skyEnabled);
     sunEnabled = f.getBool("sun", sunEnabled);
     moonEnabled = f.getBool("moon", moonEnabled);

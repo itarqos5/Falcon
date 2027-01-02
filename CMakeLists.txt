@@ -773,6 +773,7 @@ add_library(falcon_core
     src/game/edition_badge.cpp
     src/game/splash_manager.cpp
     src/game/title_screen.cpp
+    src/game/intro_screen.cpp
     src/game/options_screen.cpp
     src/game/touch_controls.cpp
     src/game/now_playing_toast.cpp

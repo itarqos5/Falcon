@@ -5,6 +5,7 @@ What the code does have is not proven to match the game: much of it has never be
 
 ## Menus
 
+- There is no Mojang Studios loading screen: Falcon plays an animation of its own at startup (Falcon Extras turns it off).
 - Superflat worlds get no structures or decoration.
 - No **Realms**. LAN worlds are found and joined, but a Falcon world cannot be opened to LAN.
 - F3 is partial: no allocation rate, network rates read 0, the profiler chart has three slices, the ping chart is empty, dump textures writes only the lightmap, and the sound entries and targeted entity and fluid tags are missing.

@@ -59,6 +59,7 @@
 #include "falcon/world/new_world.hpp"
 #include "falcon/game/edition_badge.hpp"
 #include "falcon/game/panorama.hpp"
+#include "falcon/game/intro_screen.hpp"
 #include "falcon/game/splash_manager.hpp"
 #include "falcon/ui/sprite_manager.hpp"
 #include "falcon/game/title_screen.hpp"
@@ -931,6 +932,11 @@ int Client::run() {
     std::optional<std::pair<std::string, std::string>> disconnected;  // a server session that ended: the title (a language key) and the reason, shown once the world is gone
     std::vector<std::unique_ptr<Screen>> screens;  // [0] is the main menu; others open on top
     screens.push_back(std::make_unique<TitleScreen>(navigator, services, titleOptions));
+    // The startup animation, over the title screen, for a player who starts the client (not a scripted run, and not the software renderer).
+    const bool scripted = options_.play || options_.connect || options_.capturePath || options_.recordPath || options_.benchmark || options_.fpsTest;
+    if (options_.intro || (gameOptions.introAnimation && !scripted && services.graphicsApi != GraphicsApi::Software)) {
+        screens.push_back(std::make_unique<IntroScreen>(navigator, services, resources));
+    }
     // The screens a mod opens for itself (game/mod_screens.hpp): one window per mod, opened through the navigator like every
     // other screen, and closed the moment the mod or the world behind it is gone.
     ModScreens modScreens(navigator);
@@ -1272,10 +1278,11 @@ int Client::run() {
         const double realMillis = std::chrono::duration<double, std::milli>(now - start).count();
         // --record starts once the world has settled: ready, and --record-after seconds of real time gone by so the chunks around
         // the camera and their meshes are there (a frame taken on the first ready one shows the terrain still arriving).
-        if (options_.recordPath && !recording && session != nullptr && session->ready() &&
-            dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr) {
+        const bool recordIntro = options_.intro && !options_.play && !options_.connect;  // (from the first frame: there is no world to wait for)
+        if (options_.recordPath && !recording &&
+            (recordIntro || (session != nullptr && session->ready() && dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr))) {
             if (recordSettledAt < 0.0) recordSettledAt = realMillis;
-            if (realMillis - recordSettledAt >= options_.recordAfterSeconds * 1000.0) {
+            if (recordIntro || realMillis - recordSettledAt >= options_.recordAfterSeconds * 1000.0) {
                 recording = true;
                 falcon::log::line("recording %lld frames at %d a second (%.2f s)\n", recordTotal, options_.recordFps,
                                   static_cast<double>(recordTotal) * recordFrameMillis / 1000.0);

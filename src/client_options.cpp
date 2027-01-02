@@ -75,6 +75,7 @@ std::string usageText() {
            "  --capture-after <s>     Seconds to run before capturing (default 4)\n"
            "  --record <dir>          Write every frame of the world as frame_000000.png ... for a video, then exit: a hidden,\n"
            "                          unpaced run on a fixed clock, so the same run makes the same frames\n"
+           "  --intro                 Play the startup animation, also with --capture or --record\n"
            "  --record-length <s>     How much of the world to record (default 10)\n"
            "  --record-fps <n>        Frames a second to record (default 60)\n"
            "  --record-after <s>      Real seconds the world gets to finish loading before the first frame (default 3)\n"
@@ -155,6 +156,8 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.capturePath = std::filesystem::path(nextValue(i, argc, argv));
         } else if (arg == "--capture-after") {
             o.captureAfterSeconds = std::stod(nextValue(i, argc, argv));
+        } else if (arg == "--intro") {
+            o.intro = true;
         } else if (arg == "--record") {
             o.recordPath = std::filesystem::path(nextValue(i, argc, argv));
         } else if (arg == "--record-length") {
@@ -427,7 +430,7 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
     if (o.recordPath && o.capturePath) throw std::invalid_argument("--record and --capture are two different runs: pick one");
     // A recording starts when a world is ready and stops after the last frame; with no world to open it would wait for ever,
     // in a hidden window nobody can click, and the scripted clicks that could open one do not fire before the recording starts.
-    if (o.recordPath && !o.play && !o.connect) throw std::invalid_argument("--record needs a world to record: give it --play <world> (or --connect <server>)");
+    if (o.recordPath && !o.play && !o.connect && !o.intro) throw std::invalid_argument("--record needs a world to record: give it --play <world> (or --connect <server>)");
     return o;
 }
 

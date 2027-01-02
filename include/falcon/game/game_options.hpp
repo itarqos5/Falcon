@@ -156,6 +156,7 @@ struct GameOptions {
     // Falcon Extras (game/falcon_extras_screen.cpp): how far the zoom key's cone of real chunks reaches (chunks), and whether the debug overlay shows a line about the LODs.
     int zoomReach = 40;
     bool lodOverlay = true;
+    bool introAnimation = true;   // Falcon's animation at startup (game/intro_screen.hpp)
     bool discordPresence = true;  // "Playing Falcon" on the player's Discord profile (platform/discord_presence.hpp)
 
     // ---- video: the sky (the Sky page) ----

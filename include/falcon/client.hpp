@@ -97,6 +97,7 @@ struct ClientOptions {
     std::optional<std::filesystem::path> recordPath;
     double recordSeconds = 10.0;                      // --record-length <s>: how many seconds of the world to record
     int recordFps = 60;                               // --record-fps <n>
+    bool intro = false;                               // --intro: play the startup animation, even in a scripted run
     double recordAfterSeconds = 3.0;                  // --record-after <s>: real seconds the world gets to finish loading first
     std::optional<std::filesystem::path> cameraPath;  // --cam-path <file>: keyframes the pinned camera follows (seconds x y z yaw pitch a line)
     std::optional<unsigned> seed;                      // --seed <n>: fixes the splash text
