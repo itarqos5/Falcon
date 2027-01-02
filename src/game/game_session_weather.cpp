@@ -122,10 +122,16 @@ void GameSession::tickWeather() {
             // ServerLevel.tickThunder: a strike is a trap at the difficulty's chance (0.01 times its effective difficulty), with spawn_mobs on and no
             // lightning rod below it (a rod's bolt is never a trap). A trap sets a skeleton horse where it lands and the bolt is for show. Falcon has
             // no regional difficulty, so the world's difficulty (0 to 3) stands in for the effective one.
-            const bool rodBelow = registry_->type(renderer_.level().block(at[0], at[1] - 1, at[2])).name.ends_with("lightning_rod");
-            const bool trap = mobSim_ && gameRuleOn("spawn_mobs") && randomFloat() < static_cast<float>(difficulty_) * 0.01f && !rodBelow;
-            if (trap) mobSim_->spawnTrapHorse(at[0], at[1], at[2]);
-            strikeLightning(at[0], at[1], at[2], false, trap);
+            // ServerLevel.tickThunder: a bolt comes down only where it is raining on the air over its block (Level.isRainingAt: rain, not snow,
+            // with the sky open). The struck block is one below that air, so the check is made on the cell above it.
+            int skyAbove = 15, blockAbove = 0;
+            renderer_.lightAt(at[0], at[1] + 1, at[2], skyAbove, blockAbove);
+            if (skyAbove >= 15 && precipitationAt(at[0], at[1] + 1, at[2]) == weather::Precipitation::Rain) {
+                const bool rodBelow = registry_->type(renderer_.level().block(at[0], at[1] - 1, at[2])).name.ends_with("lightning_rod");
+                const bool trap = mobSim_ && gameRuleOn("spawn_mobs") && randomFloat() < static_cast<float>(difficulty_) * 0.01f && !rodBelow;
+                if (trap) mobSim_->spawnTrapHorse(at[0], at[1], at[2]);
+                strikeLightning(at[0], at[1], at[2], false, trap);
+            }
         }
     }
     tickRainSplashes();
