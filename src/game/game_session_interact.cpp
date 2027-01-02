@@ -2,6 +2,10 @@
 
 #include "falcon/game/game_session.hpp"
 
+#include "falcon/world/block_render.hpp"
+#include "falcon/world/block_support.hpp"
+#include "falcon/world/mod_world.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -61,6 +65,73 @@ void GameSession::popItem(const char* name, int count, int x, int y, int z) {
     if (!item || count <= 0) return;
     itemEntities_.spawn(ItemStack(*item, count), x + 0.25 + randomFloat() * 0.5, y + 0.25 + randomFloat() * 0.5, z + 0.25 + randomFloat() * 0.5, randomFloat() * 0.2 - 0.1,
                         0.2, randomFloat() * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+}
+
+bool GameSession::growWaterPlant(const BlockHit& hit) {
+    static constexpr const char* kColours[] = {"tube", "brain", "bubble", "fire", "horn"};
+    static constexpr const char* kHorizontal[] = {"north", "east", "south", "west"};
+    const std::array<int, 3> from = hit.placePosition();
+    const auto at = [this](int x, int y, int z) { return renderer_.level().block(x, y, z); };
+    const auto source = [&](int x, int y, int z) {
+        const Block b = at(x, y, z);
+        return registry_->type(b).name == "water" && registry_->get(b, "level") == "0";
+    };
+    if (!source(from[0], from[1], from[2])) return false;
+    const char* clickedSide = hit.face == kEast ? "east" : hit.face == kWest ? "west" : hit.face == kSouth ? "south" : hit.face == kNorth ? "north" : nullptr;
+
+    for (int j = 0; j < 128; ++j) {
+        std::array<int, 3> pos = from;
+        bool blocked = false;
+        for (int i = 0; i < j / 16 && !blocked; ++i) {
+            pos[0] += randomInt(3) - 1;
+            const int up = randomInt(3) - 1;
+            pos[1] += up * randomInt(3) / 2;
+            pos[2] += randomInt(3) - 1;
+            const Block there = at(pos[0], pos[1], pos[2]);
+            blocked = !registry_->isAir(there) && support_->isSupport(there);
+        }
+        if (blocked) continue;
+
+        std::string grows = "seagrass";
+        bool wall = false;
+        std::string biome;
+        if (modWorld().biomeAt(pos[0], pos[1], pos[2], biome) && biome.substr(biome.find(':') + 1) == "warm_ocean") {  // (produces_corals_from_bonemeal)
+            if (j == 0 && clickedSide != nullptr) {  // (the wall fan faces out of the side that was clicked)
+                grows = std::string(kColours[randomInt(5)]) + "_coral_wall_fan[facing=" + clickedSide + "]";
+                wall = true;
+            } else if (randomInt(4) == 0) {  // (underwater_bonemeals: seagrass, the corals and fans, the wall fans)
+                const int pick = randomInt(16);
+                if (pick >= 11) {
+                    grows = std::string(kColours[pick - 11]) + "_coral_wall_fan[facing=north]";
+                    wall = true;
+                } else if (pick >= 6) {
+                    grows = std::string(kColours[pick - 6]) + "_coral_fan";
+                } else if (pick >= 1) {
+                    grows = std::string(kColours[pick - 1]) + "_coral";
+                }
+            }
+        }
+        std::optional<Block> state = registry_->parse(grows);
+        if (!state) continue;
+        bool stands = support_->canSurvive(*state, pos[0], pos[1], pos[2], at);
+        for (int d = 0; wall && !stands && d < 4; ++d) {
+            state = registry_->with(*state, "facing", kHorizontal[randomInt(4)]);
+            stands = support_->canSurvive(*state, pos[0], pos[1], pos[2], at);
+        }
+        if (!stands) continue;
+        if (source(pos[0], pos[1], pos[2])) {
+            setBlock(pos[0], pos[1], pos[2], *state);
+        } else if (registry_->type(at(pos[0], pos[1], pos[2])).name == "seagrass" && source(pos[0], pos[1] + 1, pos[2]) && randomInt(10) == 0) {
+            // (SeagrassBlock.performBonemeal: it grows tall)
+            const auto lower = registry_->parse("tall_seagrass[half=lower]"), upper = registry_->parse("tall_seagrass[half=upper]");
+            if (lower && upper) {
+                setBlock(pos[0], pos[1], pos[2], *lower);
+                setBlock(pos[0], pos[1] + 1, pos[2], *upper);
+            }
+        }
+    }
+    growthParticles(from[0], from[1], from[2], 15);
+    return true;
 }
 
 bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
@@ -300,6 +371,12 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
     // BoneMealItem.useOn: the same growth a dispenser gets, from the hand.
     if (item == "bone_meal" && physics_ != nullptr && physics_->boneMeal(x, y, z)) {
         growthParticles(x, y, z, 15);
+        sound("item.bone_meal.use");
+        useUpOne(stack);
+        return true;
+    }
+    // BoneMealItem.growWaterPlant: against a sturdy face with a full water source beyond it, 128 tries scatter seagrass; in a warm ocean corals too.
+    if (item == "bone_meal" && support_ != nullptr && support_->isSupport(clicked) && growWaterPlant(hit)) {
         sound("item.bone_meal.use");
         useUpOne(stack);
         return true;

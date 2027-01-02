@@ -1319,6 +1319,9 @@ private:
     std::map<std::array<int, 3>, Geyser> geysers_;
     void tickGeysers();
 
+    // BoneMealItem.growWaterPlant: false when there is no water source past the clicked face.
+    bool growWaterPlant(const BlockHit& hit);
+
     // The copper golem's trips between chests (game_session_golems.cpp), by the golem's id.
     struct GolemTrip {
         std::optional<std::array<int, 3>> target;
