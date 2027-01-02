@@ -590,7 +590,8 @@ void BlockPhysics::checkBurnOut(int x, int y, int z, int chance, int age) {
     if (registry_.get(b, "waterlogged") == "true") return;
     const int burn = behaviours_->burnOdds(index);
     if (burn <= 0 || nextInt(chance) >= burn) return;
-    if (nextInt(age + 10) < 5) {
+    // FireBlock.checkBurnOut: a block the rain falls on burns away rather than catching fire.
+    if (nextInt(age + 10) < 5 && !(host_.rainsAt && host_.rainsAt(x, y, z))) {
         const int newAge = std::min(age + nextInt(5) / 4, 15);
         host_.setBlock(x, y, z, fireWithAge(x, y, z, newAge, [this](int a, int c, int d) { return block(a, c, d); }));
     } else {
@@ -614,9 +615,12 @@ void BlockPhysics::fireTick(int x, int y, int z) {
         host_.setBlock(x, y, z, Block::Air);
         return;
     }
-    // A fire the rain falls on goes out: FireBlock ages it three times as fast in the rain and it does not spread from there, so a
-    // storm clears what it catches soon after it starts.
-    const bool rainedOn = host_.rainsAt && host_.rainsAt(x, y, z);
+    // FireBlock.isNearRain: rain on the fire, or on one of its four side neighbours, puts it out and holds back its spread.
+    const auto rainsOn = [this](int a, int b, int c) { return host_.rainsAt && host_.rainsAt(a, b, c); };
+    const auto nearRain = [&rainsOn](int a, int b, int c) {
+        return rainsOn(a, b, c) || rainsOn(a - 1, b, c) || rainsOn(a + 1, b, c) || rainsOn(a, b, c - 1) || rainsOn(a, b, c + 1);
+    };
+    const bool rainedOn = nearRain(x, y, z);
     const Block below = block(x, y - 1, z);
     const std::string& belowName = registry_.type(below).name;
     // #minecraft:infiniburn_overworld, and the bedrock that #infiniburn_end adds.
@@ -627,7 +631,7 @@ void BlockPhysics::fireTick(int x, int y, int z) {
         host_.setBlock(x, y, z, Block::Air);
         return;
     }
-    const int newAge = std::min(15, age + nextInt(3) / 2 + (rainedOn ? 3 : 0));
+    const int newAge = std::min(15, age + nextInt(3) / 2);  // (FireBlock.tick: the rain does not age a fire faster, it puts it out)
     if (age != newAge) {
         state = registry_.with(state, "age", std::to_string(newAge));
         host_.setBlock(x, y, z, state);
@@ -649,7 +653,6 @@ void BlockPhysics::fireTick(int x, int y, int z) {
     checkBurnOut(x, y + 1, z, 250, age);
     checkBurnOut(x, y, z - 1, 300, age);
     checkBurnOut(x, y, z + 1, 300, age);
-    if (rainedOn) return;  // (nothing catches while it is wet: FireBlock spreads only out of the rain)
     for (int dx = -1; dx <= 1; ++dx) {
         for (int dz = -1; dz <= 1; ++dz) {
             for (int dy = -1; dy <= 4; ++dy) {
@@ -660,7 +663,7 @@ void BlockPhysics::fireTick(int x, int y, int z) {
                 const int ignite = igniteOddsAround(mx, my, mz);
                 if (ignite <= 0) continue;
                 const int odds = (ignite + 40 + difficulty_ * 7) / (age + 30);  // (FireBlock.tick: harder worlds burn faster)
-                if (odds > 0 && nextInt(rate) <= odds) {
+                if (odds > 0 && nextInt(rate) <= odds && !nearRain(mx, my, mz)) {  // (FireBlock.tick: not into the rain)
                     const int fireAge = std::min(15, age + nextInt(5) / 4);
                     host_.setBlock(mx, my, mz, fireWithAge(mx, my, mz, fireAge, at));
                 }
