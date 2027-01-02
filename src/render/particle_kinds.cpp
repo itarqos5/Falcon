@@ -239,7 +239,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
-    if (name == "effect" || name == "instant_effect" || name == "entity_effect") {  // SpellParticle
+    if (name == "effect" || name == "instant_effect" || name == "entity_effect" || name == "witch" || name == "infested" || name == "raid_omen" || name == "trial_omen") {  // SpellParticle
         scatterVelocity(0.5 - static_cast<double>(r()), ys, 0.5 - static_cast<double>(r()), p.vx, p.vy, p.vz);
         p.vy *= 0.2;
         if (xs == 0.0 && zs == 0.0) {
@@ -253,6 +253,10 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.speedUpWhenYMotionIsBlocked = true;
         p.collide = false;
         p.lifeFrames = true;
+        if (name == "witch") {  // SpellParticle.WitchProvider: a purple, at a random brightness of 0.35 to 0.85
+            const float bright = r() * 0.5f + 0.35f;
+            p.color = {bright, 0.0f, bright};
+        }
         return true;
     }
     const bool water = name == "dripping_water" || name == "falling_water" || name == "dripping_dripstone_water" || name == "falling_dripstone_water";
