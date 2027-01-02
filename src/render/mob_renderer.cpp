@@ -261,6 +261,10 @@ void poseDragon(EntityPart& model, const MobPose& pose) {
 
 // The pictures of the types that come in several looks.
 std::string variantPicture(const std::string& type, int variant, const char* usual) {
+    if (type == "copper_golem") {  // CopperGolemOxidationLevels: the picture of each weathering stage (copper, exposed, weathered, oxidized)
+        static const char* const kStages[4] = {"", "_exposed", "_weathered", "_oxidized"};
+        return std::string(usual) + kStages[std::clamp(variant, 0, 3)];
+    }
     if (type == "axolotl") {
         static const char* const kColours[5] = {"lucy", "wild", "gold", "cyan", "blue"};
         return std::string("axolotl/axolotl_") + kColours[std::clamp(variant, 0, 4)];
@@ -791,7 +795,9 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     const std::string eyes = type == "enderman" ? "enderman/enderman_eyes"
                              : type == "spider" || type == "cave_spider" ? "spider/spider_eyes"
                              : type == "phantom" ? "phantom/phantom_eyes" : type == "ender_dragon" ? "enderdragon/dragon_eyes"
-                             : type == "breeze" ? "breeze/breeze_eyes" : type == "creaking" ? "creaking/creaking_eyes" : "";
+                             : type == "breeze" ? "breeze/breeze_eyes" : type == "creaking" ? "creaking/creaking_eyes"
+                             : type == "copper_golem" ? std::string("copper_golem/copper_golem_eyes") + (variant == 1 ? "_exposed" : variant == 2 ? "_weathered" : variant == 3 ? "_oxidized" : "")
+                                                      : "";
     if (!eyes.empty()) {
         if (const auto eyesImage = readPicture("textures/entity/" + eyes + ".png"); eyesImage && !eyesImage->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImage, FilterMode::Nearest);

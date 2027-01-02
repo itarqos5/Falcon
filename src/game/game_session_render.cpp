@@ -176,7 +176,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.scale = m.renderScale();
         // A villager's variant is its biome type (1..7, set where it first stands), not a different base picture.
         const bool villagerKind = std::string_view(m.species->id) == "villager" || std::string_view(m.species->id) == "zombie_villager";
-        pose.variant = villagerKind ? 0 : m.variant;
+        // A copper golem's picture is its weathering stage (CopperGolemOxidationLevels: copper, exposed, weathered, oxidized).
+        pose.variant = villagerKind ? 0 : std::string_view(m.species->id) == "copper_golem" ? m.copperStage : m.variant;
         if (std::string_view(m.species->id) == "mannequin") mannequinSkin(m, pose);
         if (std::string_view(m.species->id) == "cushion") pose.bodyYaw += 180.0f;  // (its model is turned the other way about from a living one's)
         if (villagerKind) {
