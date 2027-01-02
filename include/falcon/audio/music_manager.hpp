@@ -40,6 +40,10 @@ public:
     void setSituation(Situation situation);
     [[nodiscard]] Situation situation() const { return situation_; }
 
+    // The game's "Loading terrain" screen is up (MusicManager.tick checks for LevelLoadingScreen): the wait for the next track is held, and
+    // the track is not started, until the world is ready. The track already playing goes on.
+    void setLoadingLevel(bool loading) { loadingLevel_ = loading; }
+
     // The track the current situation plays (Minecraft.getSituationalMusic). A world asks for its own every tick, from its biome and dimension,
     // and a track that replaces the one playing (replaceCurrentMusic) stops it at once; any other waits for the one playing to end.
     void setTrack(const MusicTrack& track);
@@ -62,6 +66,7 @@ private:
     float tickAccumulator_ = 0.0f;
     int nextSongDelay_ = kStartingDelay;
     bool currentMusic_ = false;  // a track was started and has not been seen to end yet
+    bool loadingLevel_ = false;  // see setLoadingLevel
     int tracksStarted_ = 0;
     Situation situation_ = Situation::Menu;
     MusicTrack track_{"music.menu", 20, 600, true};  // Musics.MENU until a situation says otherwise

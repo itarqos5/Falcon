@@ -71,7 +71,8 @@ void MusicManager::tick() {
         nextSongDelay_ = std::min(nextSongDelay_, nextMenuDelay());
     }
     nextSongDelay_ = std::min(nextSongDelay_, maxDelay());
-    if (!currentMusic_ && --nextSongDelay_ <= 0) startPlaying();
+    // MusicManager.tick: the count does not run while LevelLoadingScreen is the screen.
+    if (!currentMusic_ && !loadingLevel_ && --nextSongDelay_ <= 0) startPlaying();
 }
 
 void MusicManager::startPlaying() {

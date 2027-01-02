@@ -1323,6 +1323,7 @@ int Client::run() {
         } else {
             music.setTrack(MusicTrack{"music.menu", MusicManager::kMenuMinDelay, MusicManager::kMenuMaxDelay, true});
         }
+        music.setLoadingLevel(session != nullptr && !session->ready());
         music.update(deltaTicks);
         if (!silent && !audioReported && (audio.available() || !audio.error().empty())) {
             audioReported = true;
