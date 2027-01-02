@@ -1654,6 +1654,22 @@ void Mobs::setAge(int id, int growingAge) {
     applyAgeSize(*m);
 }
 
+// Allay.duplicateAllay: the copy is made where the allay is and is kept (persistent); both go into DUPLICATION_COOLDOWN_TICKS, and the allay throws
+// its hearts (entity event 18) and the amethyst block chimes (Allay.mobInteract, AMETHYST_BLOCK_CHIME).
+bool Mobs::duplicateAllay(int id) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead() || !m->dancing || m->allayDuplicateCooldown > 0) return false;
+    if (m->species == nullptr || std::string_view(m->species->id) != "allay") return false;
+    const double x = m->x, y = m->y, z = m->z;
+    m->allayDuplicateCooldown = 6000;
+    Mob* copy = spawn("allay", x, y, z, true);  // (this may move the list: `m` is not used after it)
+    if (copy == nullptr) return false;
+    copy->allayDuplicateCooldown = 6000;
+    if (Mob* self = find(id); self != nullptr) emitAround(*self, "heart", 7);
+    if (host_.sound) host_.sound("block.amethyst_block.chime", x, y, z, 2.0f, 1.0f, false);
+    return true;
+}
+
 // Animal.mobInteract with a food: a grown animal that is not already in love and not in its cooldown falls in love (600 ticks of hearts), and a baby
 // grows a tenth of the way it had left. Anything else takes the food for nothing, which the caller answers by not using one up.
 Mobs::Fed Mobs::feed(int id) {

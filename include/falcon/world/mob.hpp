@@ -638,6 +638,9 @@ public:
     void setAge(int id, int growingAge);
     // Animal.mobInteract with a food. The caller uses one item up when this is not Nothing.
     Fed feed(int id);
+    // Allay.mobInteract with an amethyst shard (the duplicates_allays tag): a dancing allay that is off cooldown is copied beside itself, and both wait
+    // 6000 ticks. True when the copy was made; the caller then uses the shard up.
+    bool duplicateAllay(int id);
     // AbstractHorse.fedFood: what a horse, a donkey, a mule or a llama gets from this item. False when it takes nothing and the item is not used.
     bool feedMount(int id, std::string_view item);
     // RunAroundLikeCrazyGoal: an untamed animal with the player on it. Now and then it either gives in (the likelier the higher its temper) or

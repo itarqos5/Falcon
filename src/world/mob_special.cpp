@@ -639,6 +639,7 @@ bool sniffer(MobActs& a) {
 void allay(MobActs& a) {
     Mob& m = a.m;
     if (m.shootCooldown > 0) --m.shootCooldown;
+    if (m.allayDuplicateCooldown > 0) --m.allayDuplicateCooldown;  // (Allay.updateDuplicationCooldown, each server tick)
     if (m.age % 10 == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
     const bool holds = !m.equipment[kMobHand].isEmpty();
     double tx = m.x, ty = m.y, tz = m.z;

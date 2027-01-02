@@ -231,6 +231,14 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     }
     // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
     if (std::string_view(mob->species->id) == "allay") {
+        // Allay.mobInteract: an amethyst shard (the duplicates_allays tag) copies a dancing allay, and the shard is used up.
+        if (!held.isEmpty() && held.type().name == "amethyst_shard" && mobSim_->duplicateAllay(mobId)) {
+            if (!creative()) {
+                held.shrink(1);
+                if (held.isEmpty()) held = ItemStack();
+            }
+            return true;
+        }
         ItemStack& kept = mob->equipment[kMobHand];
         if (kept.isEmpty() && !held.isEmpty()) {
             kept = held.copyWithCount(1);
