@@ -2059,6 +2059,8 @@ void Mobs::finishBirths(const AnimalFoods* foods) {
         if (const Mob* parent = find(random() < 0.5f ? idA : idB); parent != nullptr) {  // (the young take after one of the two)
             baby = find(baby->id);
             baby->variant = parent->variant;
+            // Axolotl.getBreedOffspring: one baby in 1200 is the rare blue (variant 4, the only uncommon colour), else the parent's colour.
+            if (type == "axolotl" && randomInt(1200) == 0) baby->variant = 4;
             // Sheep.getBreedOffspring: the lamb's wool is DyeColor.getMixedColor of the two parents' dyes, and only when no recipe mixes them is it one
             // of the two at random (the parent picked above).
             const int mixed = foods != nullptr ? foods->mixDyes(woolA, woolB) : -1;
