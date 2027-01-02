@@ -150,6 +150,21 @@ void readMusic(const JsonValue* v, BiomeMusic& out) {
     if (const JsonValue* x = v->find("replace_current_music"); x && x->kind == JsonValue::Kind::Bool) out.replaceCurrent = x->boolean;
 }
 
+// The "mood" of "minecraft:audio/ambient_sounds" (AmbientMoodSettings: sound, tick_delay, block_search_extent, offset).
+void readMood(const JsonValue* v, BiomeMood& out) {
+    if (!v || !v->isObject()) return;
+    if (const JsonValue* s = v->find("sound"); s && s->isString()) {
+        out.sound = s->text.starts_with("minecraft:") ? s->text.substr(10) : s->text;
+    }
+    std::int32_t n = 0;
+    if (const JsonValue* x = v->find("tick_delay"); x && x->toInt(n)) out.tickDelay = n;
+    if (const JsonValue* x = v->find("block_search_extent"); x && x->toInt(n)) out.blockSearchExtent = n;
+    if (const JsonValue* x = v->find("offset"); x && x->isNumber()) {
+        double d = 0.0;
+        if (x->toDouble(d)) out.offset = d;
+    }
+}
+
 bool parseBiome(const JsonValue& js, BiomeInfo& b) {
     if (!js.isObject()) return false;
     float f = 0.0f;
@@ -182,6 +197,10 @@ bool parseBiome(const JsonValue& js, BiomeInfo& b) {
             readMusic(m->find("default"), b.defaultMusic);
             readMusic(m->find("creative"), b.creativeMusic);
             readMusic(m->find("underwater"), b.underwaterMusic);
+        }
+        if (const JsonValue* s = a->find("minecraft:audio/ambient_sounds"); s && s->isObject()) {
+            b.hasAmbientSounds = true;
+            readMood(s->find("mood"), b.mood);
         }
     }
     return true;

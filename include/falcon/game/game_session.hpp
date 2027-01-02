@@ -593,6 +593,10 @@ private:
     void playBlockSound(Block block, const char* kind, SoundMix mix, SoundSource source, const std::array<double, 3>* at = nullptr);
     // The music this world asks for now (Minecraft.getSituationalMusic), checked every tick (game_session_music.cpp).
     [[nodiscard]] MusicTrack musicTrack();
+    // The biome of a block (its chunk's biome cell) with the biome's data, or null when it is not known (game_session_music.cpp).
+    [[nodiscard]] const worldgen::BiomeInfo* biomeInfoAt(int x, int y, int z);
+    // BiomeAmbientSoundsHandler.tick: the cave mood of the dark, a sound now and then from a block near the player (game_session_music.cpp).
+    void tickAmbientMood();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1779,6 +1783,7 @@ private:
     std::map<std::string, std::vector<ModEntityPartDraw>> modEntityModels_;
     std::array<DimensionState, 3> dims_;
     int dimension_ = 0;
+    float moodiness_ = 0.0f;  // BiomeAmbientSoundsHandler.moodiness: charged in the dark, a mood sound is due at 1 (not saved)
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;

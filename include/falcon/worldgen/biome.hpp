@@ -48,6 +48,15 @@ struct BiomeMusic {
     bool replaceCurrent = false;
 };
 
+// The biome's mood (AmbientMoodSettings): a sound played now and then in the dark, from a random block within `blockSearchExtent` of the
+// player, placed `offset` blocks beyond it. An empty sound is no mood.
+struct BiomeMood {
+    std::string sound;  // "ambient.nether_wastes.mood"
+    int tickDelay = 6000;
+    int blockSearchExtent = 8;
+    double offset = 2.0;
+};
+
 struct BiomeInfo {
     std::string name;  // "minecraft:plains"
     float temperature = 0.5f;
@@ -62,6 +71,10 @@ struct BiomeInfo {
     // pale garden's is). Without `underwater` or `creative` tracks, the default plays.
     bool hasBackgroundMusic = false;
     BiomeMusic defaultMusic, creativeMusic, underwaterMusic;
+    // "minecraft:audio/ambient_sounds": when the biome sets it, it replaces the dimension's (the loop and additions too); its mood is empty
+    // when it has none.
+    bool hasAmbientSounds = false;
+    BiomeMood mood;
 };
 
 class BiomeRegistry {

@@ -82,6 +82,7 @@ Ambient ambientOf(const std::string& n) {
 }  // namespace
 
 void GameSession::tickAmbientParticles() {
+    tickAmbientMood();  // the cave mood (BiomeAmbientSoundsHandler.tick): a sound, but it runs with the ambience, once a tick
     const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
     // ClientLevel.animateTick: 667 random blocks within 16 of the player and 667 within 32, each given a chance to put something out.
     for (int i = 0; i < 667; ++i) {
