@@ -520,9 +520,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
                 };
                 host.coldAt = [this](int x, int y, int z) { return precipitationAt(x, y, z) == weather::Precipitation::Snow; };
+                // The turtle eggs' hatch chance is 1 (every random tick) from tick 21062 to 21905 and 0.002 the rest of the day: the day timeline's
+                // gameplay/turtle_egg_hatch_chance (a constant ease, so the one keyframe holds until the next), with the maximum of the default.
                 host.beforeDawn = [this] {
                     const long long hour = dayTime_ % 24000;
-                    return hour >= 21600 && hour < 22550;
+                    return hour >= 21062 && hour < 21905;
                 };
                 host.nightTime = [this] {
                     const long long hour = dayTime_ % 24000;
