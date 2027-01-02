@@ -327,6 +327,8 @@ bool MinecartBody::applyFurnacePush() {
 // halved on the ground, moved, and in the air slowed to 0.95 of itself (getAirDrag). A furnace's push is not used off the rail.
 void MinecartBody::fall(const Level& level) {
     vy -= inWater ? 0.005 : 0.04;
+    // Entity.move: a cart in the air counts the blocks it falls; the tick it lands, that is what it fell (causeFallDamage).
+    if (!onGround && vy < 0.0) fallDistance += static_cast<float>(-vy);
     double cap = furnace ? (inWater ? maxSpeed * 0.5 * 0.75 : maxSpeed * 0.5) : (inWater ? maxSpeed * 0.5 : maxSpeed);
     vx = std::clamp(vx, -cap, cap);
     vz = std::clamp(vz, -cap, cap);
@@ -336,6 +338,10 @@ void MinecartBody::fall(const Level& level) {
         vz *= 0.5;
     }
     move(level);
+    if (onGround && fallDistance > 0.0f) {
+        landedFall = fallDistance;
+        fallDistance = 0.0f;
+    }
     if (!onGround) {
         vx *= 0.95;
         vy *= 0.95;
@@ -353,6 +359,7 @@ void MinecartBody::hurt(float amount) {
 void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridden) {
     if (hurtTime > 0) --hurtTime;
     if (damage > 0.0f) damage = std::max(0.0f, damage - 1.0f);
+    landedFall = 0.0f;  // (a landing is told for the tick it happens in only)
     // Entity.setOldPosAndRot's bookkeeping is the session's (it keeps where the cart was a tick ago, for the frames between ticks).
     const BlockRegistry& registry = blockRegistry();
     // AbstractMinecart.getCurrentRailPosition: the block the cart is in, or the one under it when that is a rail.
@@ -369,6 +376,7 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
         return;
     }
     railShape = *shape;
+    fallDistance = 0.0f;  // (AbstractMinecart.moveAlongTrack: a cart on a rail has not fallen)
     onPoweredRail = isPoweredRail(registry, railBlock);
     onDetectorRail = isDetectorRail(registry, railBlock);
     // PoweredRailBlock.isRailPowered: redstone power at the rail or at the block above it (a redstone block laid over a rail lights it).

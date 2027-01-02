@@ -96,6 +96,11 @@ public:
     int hurtTime = 0;
     int hurtDir = 1;
 
+    // Entity.fallDistance: the blocks the cart has fallen off its rail since it last stood on something. landedFall is what it fell the tick
+    // it landed (0 otherwise): MinecartTNT.causeFallDamage blows a TNT cart up when that is three blocks or more.
+    float fallDistance = 0.0f;
+    float landedFall = 0.0f;
+
     // One game tick. `powered` says whether the redstone at a place reaches a rail there; `ridden` is whether the player sits in it (a ridden
     // cart keeps more of its speed, as the game's does).
     void tick(const Level& level, const RailSignal& powered, bool ridden);

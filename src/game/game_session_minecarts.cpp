@@ -445,6 +445,12 @@ void GameSession::tickLocalMinecarts() {
         // NewMinecartBehavior.getMaxSpeed: the rule is blocks a second, the body moves in ticks.
         cart.body.maxSpeed = std::atoi(gameRuleValue("max_minecart_speed").c_str()) / 20.0;
         cart.body.tick(level, power, cart.id == ridingMinecartId_);
+        // MinecartTNT.causeFallDamage: a TNT cart that lands from three blocks or more goes off, its blast taken from the fall over ten, squared
+        // (the speed squared explode() is given).
+        if (cart.type == "tnt_minecart" && cart.body.landedFall >= 3.0f) {
+            const double fallBlast = cart.body.landedFall / 10.0;
+            blasts.emplace_back(cart.id, fallBlast * fallBlast);
+        }
         // MinecartFurnace.tick: the fuel burns a tick at a time, and with none left the push is gone.
         if (cart.body.furnace) {
             if (cart.fuel > 0) --cart.fuel;
