@@ -200,6 +200,7 @@ void GuiGraphics::drawTextPass(std::string_view text, float x, float y, std::uin
 void GuiGraphics::setTooltip(const std::string& text, int mouseX, int mouseY, int wx, int wy, int ww, int wh) {
     tooltipPending_ = true;
     itemTooltipLines_.clear();
+    itemTooltipImage_ = {};
     tooltipText_ = text;
     tooltipMouseX_ = mouseX;
     tooltipMouseY_ = mouseY;
@@ -209,10 +210,11 @@ void GuiGraphics::setTooltip(const std::string& text, int mouseX, int mouseY, in
     tooltipH_ = wh;
 }
 
-void GuiGraphics::setItemTooltip(std::vector<TooltipLine> lines, int mouseX, int mouseY) {
+void GuiGraphics::setItemTooltip(std::vector<TooltipLine> lines, int mouseX, int mouseY, TooltipImage image) {
     tooltipPending_ = !lines.empty();
     tooltipText_.clear();
     itemTooltipLines_ = std::move(lines);
+    itemTooltipImage_ = std::move(image);
     itemTooltipMouseX_ = mouseX;
     itemTooltipMouseY_ = mouseY;
 }
@@ -223,6 +225,10 @@ void GuiGraphics::renderTooltip() {
         tooltipPending_ = false;
         const std::vector<TooltipLine> lines = std::move(itemTooltipLines_);
         itemTooltipLines_.clear();
+        // Taken out before anything is drawn: the picture may ask for a tooltip of its own, which draws in this same call.
+        const TooltipImage image = std::move(itemTooltipImage_);
+        itemTooltipImage_ = {};
+        const bool pictured = static_cast<bool>(image.draw);
         const auto lineWidth = [&](const TooltipLine& l) {
             if (l.styled.empty()) return font_.width(l.text);
             int w = 0;
@@ -231,7 +237,10 @@ void GuiGraphics::renderTooltip() {
         };
         int width = 0;
         for (const TooltipLine& l : lines) width = std::max(width, lineWidth(l));
-        const int height = lines.size() == 1 ? 8 : 10 * static_cast<int>(lines.size()) + 2;
+        if (pictured) width = std::max(width, image.width);
+        // With a picture: the lines at 10 each, the 2 pixel gap under the first (it comes before the picture even for one line), the picture.
+        const int height = pictured ? 10 * static_cast<int>(lines.size()) + 2 + image.height
+                                    : lines.size() == 1 ? 8 : 10 * static_cast<int>(lines.size()) + 2;
         // DefaultTooltipPositioner.
         int x = itemTooltipMouseX_ + 12;
         int y = itemTooltipMouseY_ - 12;
@@ -254,6 +263,10 @@ void GuiGraphics::renderTooltip() {
                 }
             }
             lineY += 10 + (i == 0 ? 2 : 0);
+            if (pictured && i == 0) {
+                image.draw(*this, x, lineY);
+                lineY += image.height;
+            }
         }
         return;
     }

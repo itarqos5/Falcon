@@ -1,6 +1,8 @@
 #include "falcon/game/item_tooltip.hpp"
 
 #include "falcon/game/item_names.hpp"
+#include "falcon/game/item_render.hpp"
+#include "falcon/text/text_layout.hpp"
 #include "falcon/world/books.hpp"
 #include "falcon/world/bundle.hpp"
 #include "falcon/world/components.hpp"
@@ -199,7 +201,7 @@ std::string formatTickDuration(int ticks) {
     return buffer;
 }
 
-void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool advanced) {
+void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool advanced, bool withPicture) {
     const std::string& name = stack.type().name;
     if (isPotionBottle(stack.item) || name == "tipped_arrow") {
         // (the potion_duration_scale of the item: a lingering cloud's share and a tipped arrow's)
@@ -257,8 +259,9 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             lines.push_back({language.get("block.minecraft.banner." + std::string(pattern) + "." + std::string(color)), kTooltipGray});
         }
     }
-    // BundleItem's tooltip: what it holds and how full it is (the game draws these as a grid and a bar; here they are lines).
-    if (bundle::isBundle(stack)) {
+    // BundleItem's tooltip: what it holds and how full it is (the game draws these as a grid and a bar; here they are lines, unless
+    // bundleTooltipImage draws them).
+    if (bundle::isBundle(stack) && !withPicture) {
         if (stack.contents.empty()) {
             lines.push_back({language.get("item.minecraft.bundle.empty.description"), kTooltipGray});
         } else {
@@ -373,6 +376,119 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
     if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
     if (name == "disc_fragment_5") lines.push_back({language.get("item.minecraft.disc_fragment_5.desc"), kTooltipGray});
+}
+
+namespace {
+
+// ClientBundleTooltip's sizes: GRID_WIDTH, SLOT_SIZE, PROGRESSBAR_HEIGHT and PROGRESSBAR_FILL_MAX.
+constexpr int kBundleWidth = 96;
+constexpr int kBundleSlot = 24;
+constexpr int kBundleBarHeight = 13;
+constexpr int kBundleBarFillMax = 94;
+
+// Bundle.getSlotCount: the grid shows at most twelve stacks, four a row; Mth.positiveCeilDiv(slots, 4) rows.
+int bundleRows(const ItemStack& bundle) {
+    const int slots = std::min(12, static_cast<int>(bundle.contents.size()));
+    return (slots + 3) / 4;
+}
+
+// ClientBundleTooltip.extractBundleWithItemsTooltip's grid: the stacks from the bottom right, the last one filled first, so the newest
+// (the first in the bundle) is the last cell. With more than twelve stacks, the corner cell (1, 1) says how many are left out.
+void drawBundleGrid(GuiGraphics& g, int x, int y, const ItemStack& bundle, ItemIcons& icons) {
+    const std::vector<ItemStack>& held = bundle.contents;
+    const int size = static_cast<int>(held.size());
+    const int shown = std::min(size, bundle::numberOfItemsToShow(bundle));  // getShownItems: the first ones
+    int hidden = 0;  // getAmountOfHiddenItems: the counts of the stacks after the shown ones
+    for (int i = shown; i < size; ++i) hidden += held[static_cast<std::size_t>(i)].count;
+    const bool surplus = size > 12;
+    const int rows = bundleRows(bundle);
+    const int gridRight = x + kBundleWidth;  // (the content offset is 0 at the picture's width of 96)
+    const int gridBottom = y + rows * kBundleSlot;
+    int next = 1;  // counted from the end of the shown stacks, as the game's extractSlot index is
+    for (int row = 1; row <= rows; ++row) {
+        for (int col = 1; col <= 4; ++col) {
+            const int cellX = gridRight - col * kBundleSlot;
+            const int cellY = gridBottom - row * kBundleSlot;
+            if (surplus && col * row == 1) {
+                // extractCount: "+N" centred at (12, 10) of the cell, white.
+                const std::string count = "+" + std::to_string(hidden);
+                g.text(count, static_cast<float>(cellX + kBundleSlot / 2 - g.textWidth(count) / 2), static_cast<float>(cellY + 10), kWhite);
+            } else if (next <= shown) {
+                const std::size_t which = static_cast<std::size_t>(shown - next);
+                const bool selected = bundle.bundleSelected == static_cast<int>(which);
+                g.blitSprite(selected ? "container/bundle/slot_highlight_back" : "container/bundle/slot_background", cellX, cellY, kBundleSlot,
+                             kBundleSlot);
+                drawItemStack(g, icons, held[which], cellX + 4, cellY + 4);  // (the stack sits 4 pixels in, as in the game)
+                if (selected) g.blitSprite("container/bundle/slot_highlight_front", cellX, cellY, kBundleSlot, kBundleSlot);
+                ++next;
+            }
+        }
+    }
+}
+
+// ClientBundleTooltip.extractSelectedItemTooltip: the selected stack's name, its own tooltip centred 15 pixels above the grid. The
+// anchor is the cursor position the default positioner takes (it adds 12 to x and subtracts 12 from y).
+void drawSelectedName(GuiGraphics& g, int x, int y, const ItemStack& bundle, const Language& language) {
+    if (bundle.bundleSelected < 0 || bundle.bundleSelected >= static_cast<int>(bundle.contents.size())) return;
+    const std::vector<TooltipLine> lines = itemTooltipLines(bundle.contents[static_cast<std::size_t>(bundle.bundleSelected)], language, false);
+    if (lines.empty()) return;
+    const TooltipLine& name = lines.front();
+    int width = 0;
+    if (name.styled.empty()) {
+        width = g.font().width(name.text);
+    } else {
+        for (const TextSpan& span : name.styled) width += g.font().width(span.text, span.bold);
+    }
+    g.setItemTooltip({name}, x + kBundleWidth / 2 - 12 - width / 2, y - 15);
+    g.renderTooltip();
+}
+
+// ClientBundleTooltip.extractProgressbar: the fill (at most 94 pixels, with a full sprite once the bundle is full), the border over
+// the 96 pixels, and "Empty" or "Full" in white in the middle of it; nothing between the two.
+void drawBundleBar(GuiGraphics& g, int x, int y, int weight, const Language& language) {
+    const int fill = std::clamp(weight * kBundleBarFillMax / bundle::kFull, 0, kBundleBarFillMax);
+    if (fill > 0) {
+        g.blitSprite(weight >= bundle::kFull ? "container/bundle/bundle_progressbar_full" : "container/bundle/bundle_progressbar_fill", x + 1, y,
+                     fill, kBundleBarHeight);
+    }
+    g.blitSprite("container/bundle/bundle_progressbar_border", x, y, kBundleWidth, kBundleBarHeight);
+    std::string label;
+    if (weight <= 0) {
+        label = language.get("item.minecraft.bundle.empty");
+    } else if (weight >= bundle::kFull) {
+        label = language.get("item.minecraft.bundle.full");
+    }
+    if (!label.empty()) g.text(label, static_cast<float>(x + kBundleWidth / 2 - g.textWidth(label) / 2), static_cast<float>(y + 3), kWhite);
+}
+
+}  // namespace
+
+TooltipImage bundleTooltipImage(const ItemStack& bundle, const Font& font, ItemIcons& icons, const Language& language) {
+    const bool empty = bundle.contents.empty();
+    // The words of an empty bundle, wrapped to the grid's width: 9 pixels a line.
+    const int descriptionLines = empty ? static_cast<int>(wrapText(font, language.get("item.minecraft.bundle.empty.description"), kBundleWidth).size()) : 0;
+    // ClientBundleTooltip.getHeight: the grid (or the words) and the bar, with 4 pixels above the bar and 4 below it.
+    const int body = empty ? descriptionLines * 9 : bundleRows(bundle) * kBundleSlot;
+    TooltipImage image;
+    image.width = kBundleWidth;
+    image.height = body + 4 + kBundleBarHeight + 4;
+    image.draw = [stack = bundle, &icons, &language](GuiGraphics& g, int x, int y) {
+        if (stack.contents.empty()) {
+            // extractEmptyBundleDescriptionText: the words in grey, then the bar 4 pixels below them (as it is empty, at zero).
+            const std::vector<std::string> words = wrapText(g.font(), language.get("item.minecraft.bundle.empty.description"), kBundleWidth);
+            int lineY = y;
+            for (const std::string& word : words) {
+                g.text(word, static_cast<float>(x), static_cast<float>(lineY), kTooltipGray);
+                lineY += 9;
+            }
+            drawBundleBar(g, x, lineY + 4, 0, language);
+            return;
+        }
+        drawBundleGrid(g, x, y, stack, icons);
+        drawSelectedName(g, x, y, stack, language);
+        drawBundleBar(g, x, y + bundleRows(stack) * kBundleSlot + 4, bundle::contentWeight(stack), language);
+    };
+    return image;
 }
 
 }  // namespace falcon

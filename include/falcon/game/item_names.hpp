@@ -21,9 +21,10 @@ namespace falcon {
 // ("Sharpness III", in the order the game's tooltip_order tag gives, the curses in red); for tools and armor the
 // "When in Main Hand:" attribute lines; with `advanced` (F3 + H) the item id and the durability. `extra` lines (the blue creative
 // tab names) go right after the name, like the game inserts them. `enchantments` (may be null) is read for that order.
+// `withPicture`: the caller draws a bundle's picture (bundleTooltipImage), which shows what it holds, so the text leaves that out.
 [[nodiscard]] std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language& language, bool advanced,
                                                         const std::vector<TooltipLine>& extra = {},
-                                                        const EnchantmentRegistry* enchantments = nullptr);
+                                                        const EnchantmentRegistry* enchantments = nullptr, bool withPicture = false);
 
 // 5592405 and friends: the colours the tooltip lines use (ChatFormatting).
 inline constexpr std::uint32_t kTooltipGray = 0xFFAAAAAAu;

@@ -8,11 +8,14 @@
 #include "falcon/ui/sprite_manager.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace falcon {
+
+class GuiGraphics;
 
 inline constexpr std::uint32_t kWhite = 0xFFFFFFFFu;
 
@@ -26,6 +29,15 @@ struct TooltipLine {
     std::string text;
     std::uint32_t argb = 0xFFFFFFFFu;
     StyledText styled{};  // a line of more than one style (an item name the server coloured): drawn instead of `text`
+};
+
+// A picture in an item tooltip, under its first line (the game's ClientBundleTooltip, a tooltip component that extracts an image):
+// `width` x `height` pixels, drawn by `draw` at its top-left corner with the same graphics. `draw` may ask for a tooltip of its own
+// (the bundle's selected stack names itself above the picture), which is drawn over the rest.
+struct TooltipImage {
+    int width = 0;
+    int height = 0;
+    std::function<void(GuiGraphics& graphics, int x, int y)> draw;
 };
 
 // The draw API the screens use: texture blits, nine-slice sprites and text. Everything is
@@ -84,8 +96,9 @@ public:
     void setTooltip(const std::string& text, int mouseX, int mouseY, int wx, int wy, int ww, int wh);
     void renderTooltip();
     // An item's tooltip (the game's default positioner: beside the cursor, 12 right and 12 up, kept on the screen): lines
-    // in their own colours with a 2 pixel gap under the first, which is the item's name. The last request of a frame wins.
-    void setItemTooltip(std::vector<TooltipLine> lines, int mouseX, int mouseY);
+    // in their own colours with a 2 pixel gap under the first, which is the item's name. A picture (`image.draw`) goes
+    // under that first line, with the gap before it, and the other lines under the picture. The last request of a frame wins.
+    void setItemTooltip(std::vector<TooltipLine> lines, int mouseX, int mouseY, TooltipImage image = {});
 
     // A solid rectangle (GUI units).
     void fill(int x0, int y0, int x1, int y1, std::uint32_t argb) {
@@ -133,6 +146,7 @@ private:
     double timeMillis_ = 0.0;
     bool tooltipPending_ = false;
     std::vector<TooltipLine> itemTooltipLines_;
+    TooltipImage itemTooltipImage_;
     int itemTooltipMouseX_ = 0;
     int itemTooltipMouseY_ = 0;
     std::string tooltipText_;

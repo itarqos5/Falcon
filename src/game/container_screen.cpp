@@ -3,6 +3,7 @@
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
+#include "falcon/game/item_tooltip.hpp"
 #include "falcon/util/log.hpp"
 #include "falcon/world/bundle.hpp"
 
@@ -98,7 +99,8 @@ bool ContainerScreen::mouseScrolled(double x, double y, double dy) {
 }
 
 std::vector<TooltipLine> ContainerScreen::tooltipLines(const SlotView& view) {
-    return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips(), {}, session().loadedEnchantments());
+    // (a bundle's contents are left to its picture, which render() draws for every bundle it shows a tooltip of)
+    return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips(), {}, session().loadedEnchantments(), true);
 }
 
 bool ContainerScreen::shouldAddToQuickCraft(const SlotView& view) const {
@@ -226,9 +228,15 @@ void ContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const Frame
     }
     drawOverSlots(g, mouseX, mouseY);
     drawCarried(g, mouseX, mouseY);
-    // The tooltip of the hovered stack, unless the cursor holds one.
+    // The tooltip of the hovered stack, unless the cursor holds one. A bundle's picture shows what it holds (ClientBundleTooltip).
     if (hovered_ != nullptr && hovered_->slot->hasItem() && menu().carried().isEmpty()) {
-        g.setItemTooltip(tooltipLines(*hovered_), mouseX, mouseY);
+        const ItemStack& stack = hovered_->slot->getItem();
+        if (bundle::isBundle(stack)) {
+            g.setItemTooltip(tooltipLines(*hovered_), mouseX, mouseY,
+                             bundleTooltipImage(stack, g.font(), session().itemIcons(), services_.language));
+        } else {
+            g.setItemTooltip(tooltipLines(*hovered_), mouseX, mouseY);
+        }
     }
     g.renderTooltip();
 }
