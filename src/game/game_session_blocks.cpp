@@ -1148,7 +1148,8 @@ void GameSession::interact(double dt, bool active) {
                 const bool taken = room.intersects(player_.boundingBox()) ||
                                    std::any_of(mobSim_->mobs().begin(), mobSim_->mobs().end(), [&](const Mob& m) { return !m.dead() && room.intersects(m.box()); });
                 if (!taken) {
-                    mobSim_->spawn("end_crystal", x + 0.5, y, z + 0.5, true);
+                    if (Mob* crystal = mobSim_->spawn("end_crystal", x + 0.5, y, z + 0.5, true)) crystal->crystalHidesBase = true;
+                    tryRespawnDragon();
                     if (!creative()) {
                         useStack.shrink(1);
                         if (useStack.isEmpty()) useStack = ItemStack();

@@ -47,6 +47,7 @@ struct MobPose {
     float flightPartial = 0.0f;
     bool dragonSitting = false, dragonLanding = false;
     double eggDistanceSq = 0.0;
+    bool crystalHidesBase = false;  // an end crystal a player set down shows no bedrock base
     float dragonDeathTime = 0.0f;
     float chickenFlap = 0.0f, chickenFlapSpeed = 0.0f;  // a chicken's wing beat: its phase and how far the wings are out (ChickenRenderState.flap, flapSpeed)
     int eatTick = 0;          // a sheep's Sheep.eatAnimationTick: 40 when a graze starts, run down to 0 (its head dips while above 0)

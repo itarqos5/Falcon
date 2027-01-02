@@ -803,9 +803,9 @@ int BlockPhysics::explodeByBlock(double x, double y, double z, float radius, boo
     return destroyed;
 }
 
-int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fire) {
+int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fire, bool breakBlocks) {
     std::set<std::array<int, 3>> destroyed;
-    for (int j = 0; j < 16; ++j) {
+    for (int j = 0; breakBlocks && j < 16; ++j) {
         for (int k = 0; k < 16; ++k) {
             for (int l = 0; l < 16; ++l) {
                 if (j != 0 && j != 15 && k != 0 && k != 15 && l != 0 && l != 15) continue;

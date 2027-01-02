@@ -329,6 +329,12 @@ struct Mob {
     int dragonCrystalId = -1;
     int dragonFlameCount = 0;
     std::shared_ptr<DragonState> dragonState;  // the flight record, the parts and the phase's own state (made on its first tick)
+    // EndCrystal: whether its bedrock base is left undrawn (one a player set down), whether nothing can break it (the pillars' crystals while the dragon
+    // is being called back) and the cell its beam goes to.
+    bool crystalHidesBase = false;
+    bool crystalInvulnerable = false;
+    bool hasBeamTarget = false;
+    std::array<int, 3> beamTarget{};
     int dragonXp = 12000;  // EnderDragon.tickDeath: 12000 the first kill, 500 after (hasPreviouslyKilledDragon)
     float oFlapTime = 0.0f, flapTime = 0.0f;
     // A chicken's wing beat (Chicken.flap, flapSpeed, flapping and their old values): not saved, as the game does not save them.

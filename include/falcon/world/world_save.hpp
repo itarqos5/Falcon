@@ -214,7 +214,7 @@ struct WorldSave {
     ModWorldData modData;                          // what the mods keep for this dimension (a mod that generates a structure, or tracks its own progress)
     std::vector<SavedModEntity> modEntities;       // the mod entities that asked to be saved (world/mod_entity.hpp), in this dimension
     NbtTag mobs;                                   // the mobs and the chunks that had their animals (Mobs::toNbt); type End: none stored
-    int dragonState = 0;                           // 0 the Ender Dragon has not been met, 1 it is in the End, 2 it was killed
+    int dragonState = 0;                           // 0 the Ender Dragon has not been met, 1 it is in the End, 2 it was killed, 3 it was killed once and called back
     int dimension = 0;                             // the dimension the player is in: 0 Overworld, 1 Nether, 2 End
     long long dayTime = -1;                        // the time of day in ticks (world/day_cycle.hpp); -1: not stored (a world from before there was a clock)
     long long gameTime = 0;                        // the ticks the world has run

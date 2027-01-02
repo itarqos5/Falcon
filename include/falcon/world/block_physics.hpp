@@ -166,7 +166,7 @@ public:
     void primeTnt(int x, int y, int z, int fuse = 80, bool byPlayer = false);
     // An explosion at a point, as ServerExplosion does it. `radius` is the game's power: a TNT is 4, a creeper 3, a charged creeper 6. `fire` is the
     // game's own fire flag (Level.explode): when it is set, a third of the blocks the bang blew up catch fire. Returns how many blocks it destroyed.
-    int explode(double x, double y, double z, float radius, bool fire = false);
+    int explode(double x, double y, double z, float radius, bool fire = false, bool breakBlocks = true);  // (false: Level.ExplosionInteraction.NONE)
     // The same for a block that blows up (a bed in the Nether, a respawn anchor): the game's BLOCK explosion, which decays its drops by
     // block_explosion_drop_decay and not by the mob rule.
     int explodeByBlock(double x, double y, double z, float radius, bool fire = false);

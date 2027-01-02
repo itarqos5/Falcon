@@ -53,6 +53,7 @@
 #include "falcon/world/display.hpp"
 #include "falcon/world/mod_entity.hpp"
 #include "falcon/world/mob.hpp"
+#include "falcon/world/nether_decoration.hpp"
 #include "falcon/world/mod_world.hpp"
 #include "falcon/platform/window.hpp"
 #include "falcon/render/block_icons.hpp"
@@ -1467,6 +1468,15 @@ private:
     void renderLocalMobs(const std::array<double, 3>& camPos);
     void renderDragonBeams(const std::array<double, 3>& camPos);  // the beam from the crystal that heals the dragon, and a dying dragon's light
     void renderCrystalBeam(const std::array<double, 3>& camPos, const std::array<double, 3>& from, const std::array<double, 3>& delta, float ageTicks);
+    // EnderDragonFight: four crystals set down round the open exit portal call the dragon back (DragonRespawnStage).
+    void createDragon(int experience);
+    void tryRespawnDragon();
+    void tickDragonRespawn();
+    void rebuildEndSpike(const EndSpike& spike);
+    int respawnStage_ = -1;  // -1 none, 0 start, 1 preparing to summon the pillars, 2 summoning them, 3 summoning the dragon
+    int respawnTime_ = 0;
+    std::vector<int> respawnCrystals_;
+    bool dragonPreviouslyKilled_ = false;
     void renderDragonRays(const std::array<double, 3>& camPos, const Mob& dragon);
     // The entity visibility cull of this frame (started at the top of renderWorld, taken back before the entities are drawn): the
     // conservative bounding spheres of the local mobs and projectiles (or the server's entities) are tested against the view

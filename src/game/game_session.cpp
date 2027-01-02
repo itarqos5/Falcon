@@ -1015,10 +1015,12 @@ void GameSession::loadSave() {
         weather_.thunderLevel = weather_.thundering ? 1.0f : 0.0f;
     }
     dragonStarted_ = saved.dragonState >= 1;
-    dragonDead_ = saved.dragonState >= 2;
+    dragonDead_ = saved.dragonState == 2;
+    dragonPreviouslyKilled_ = saved.dragonState >= 2;
+    respawnStage_ = -1;
     exitPortalY_ = -1;
     exitPortalBuilt_ = false;
-    dragonEggPlaced_ = false;
+    dragonEggPlaced_ = dragonPreviouslyKilled_;  // (the egg is the first kill's only)
     dragonGatewayOrder_.clear();
     endGatewayPositions_.clear();
     if ((saved.dimension == 1 || saved.dimension == 2) && saved.hasPlayer) travelTo(saved.dimension, saved.player.x, saved.player.y, saved.player.z, false);  // (back in the Nether or the End)
@@ -1085,7 +1087,7 @@ void GameSession::save(bool inBackground) {
     out.clearWeatherTime = weather_.clearWeatherTime;
     out.mobs = dims_[0].mobs;
     out.dimension = (dead_ && !info_.hardcore) ? 0 : dimension_;
-    out.dragonState = dragonDead_ ? 2 : dragonStarted_ ? 1 : 0;
+    out.dragonState = dragonDead_ ? 2 : dragonPreviouslyKilled_ ? 3 : dragonStarted_ ? 1 : 0;
     out.gameTime = gameTime_;
     // Everything to be written is now a copy (the block edits, shared with the game, lock themselves): making the files and writing them needs no more of the game.
     struct OtherDimension {

@@ -54,6 +54,171 @@ bool isBlockNamedIn(const BlockRegistry& registry, Block b, std::string_view nam
 
 }  // namespace
 
+// EnderDragonFight.createNewDragon: at the origin, 128 blocks up, facing a random way, in the holding pattern.
+void GameSession::createDragon(int experience) {
+    if (Mob* dragon = mobSim_->spawn("ender_dragon", 0.0, 128.0, 0.0, true)) {
+        dragon->yaw = dragon->yawo = randomFloat() * 360.0f;
+        mobSim_->setDragonPhase(*dragon, kDragonHolding);
+        dragon->dragonXp = experience;  // (EnderDragon.tickDeath: 12000 the first kill, 500 after)
+    }
+}
+
+// EnderDragonFight.tryRespawn: with the dragon dead, a crystal three blocks out from the middle of the exit portal on each of its four sides.
+void GameSession::tryRespawnDragon() {
+    if (dimension_ != 2 || !mobSim_ || !dragonDead_ || respawnStage_ >= 0 || exitPortalY_ < 0) return;
+    static constexpr int kSides[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+    std::vector<int> found;
+    for (const auto& side : kSides) {
+        const double x = side[0] * 3, y = exitPortalY_ + 1, z = side[1] * 3;
+        const Aabb cell{x, y, z, x + 1.0, y + 1.0, z + 1.0};
+        bool any = false;
+        for (const Mob& m : mobSim_->mobs()) {
+            if ((m.species->traits & kMobCrystal) == 0 || m.dead() || !cell.intersects(m.box())) continue;
+            any = true;
+            if (std::find(found.begin(), found.end(), m.id) == found.end()) found.push_back(m.id);
+        }
+        if (!any) return;
+    }
+    // respawnDragon: the portal shuts, and the ritual begins.
+    makeExitPortal(false);
+    respawnStage_ = 0;
+    respawnTime_ = 0;
+    respawnCrystals_ = std::move(found);
+}
+
+// DragonRespawnStage.SUMMONING_PILLARS's end: the pillar is cleared, blown up and made again with its crystal, which nothing can break and which
+// beams at the sky over the portal.
+void GameSession::rebuildEndSpike(const EndSpike& spike) {
+    const auto obsidian = registry_->find("obsidian"), bedrock = registry_->find("bedrock"), fire = registry_->find("fire"), bars = registry_->find("iron_bars");
+    if (!obsidian || !bedrock || !fire || !bars) return;
+    const auto put = [&](int x, int y, int z, Block block) {
+        if (y < kMinY || y >= kMaxY) return;
+        if (renderer_.level().isLoaded(x, z) && renderer_.level().block(x, y, z) == block) return;
+        writeEndBlock(x, y, z, block);
+    };
+    portalEdit_ = true;
+    for (int x = spike.centerX - 10; x <= spike.centerX + 10; ++x) {
+        for (int y = spike.height - 10; y <= spike.height + 10; ++y) {
+            for (int z = spike.centerZ - 10; z <= spike.centerZ + 10; ++z) put(x, y, z, Block::Air);
+        }
+    }
+    if (physics_) physics_->explodeByBlock(spike.centerX + 0.5, spike.height, spike.centerZ + 0.5, 5.0f);
+    // EndSpikeFeature.placeSpike
+    const int radius = spike.radius;
+    for (int x = spike.centerX - radius; x <= spike.centerX + radius; ++x) {
+        for (int z = spike.centerZ - radius; z <= spike.centerZ + radius; ++z) {
+            const int dx = x - spike.centerX, dz = z - spike.centerZ;
+            for (int y = 0; y <= spike.height + 10; ++y) {
+                if (dx * dx + dz * dz <= radius * radius + 1 && y < spike.height) put(x, y, z, *obsidian);
+                else if (y > 65) put(x, y, z, Block::Air);
+            }
+        }
+    }
+    if (spike.guarded) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            for (int dz = -2; dz <= 2; ++dz) {
+                for (int dy = 0; dy <= 3; ++dy) {
+                    const bool top = dy == 3, xEdge = std::abs(dx) == 2 || top, zEdge = std::abs(dz) == 2 || top;
+                    if (std::abs(dx) != 2 && std::abs(dz) != 2 && !top) continue;
+                    Block state = *bars;
+                    state = registry_->with(state, "north", xEdge && dz != -2 ? "true" : "false");
+                    state = registry_->with(state, "south", xEdge && dz != 2 ? "true" : "false");
+                    state = registry_->with(state, "west", zEdge && dx != -2 ? "true" : "false");
+                    state = registry_->with(state, "east", zEdge && dx != 2 ? "true" : "false");
+                    put(spike.centerX + dx, spike.height + dy, spike.centerZ + dz, state);
+                }
+            }
+        }
+    }
+    put(spike.centerX, spike.height, spike.centerZ, *bedrock);
+    put(spike.centerX, spike.height + 1, spike.centerZ, *fire);
+    portalEdit_ = false;
+    if (Mob* crystal = mobSim_->spawn("end_crystal", spike.centerX + 0.5, static_cast<double>(spike.height) + 1.0, spike.centerZ + 0.5, true)) {
+        crystal->crystalInvulnerable = true;
+        crystal->hasBeamTarget = true;
+        crystal->beamTarget = {0, 128, 0};
+    }
+}
+
+// EnderDragonFight.tick while it is calling the dragon back, and DragonRespawnStage.
+void GameSession::tickDragonRespawn() {
+    std::vector<Mob*> crystals;
+    for (const int id : respawnCrystals_) {
+        if (Mob* m = mobSim_->find(id); m != nullptr && !m->dead()) crystals.push_back(m);
+    }
+    // EnderDragonFight.onCrystalDestroyed / abortRespawnSequence: one of the four broken and the ritual is off.
+    const auto releaseSpikeCrystals = [&] {  // resetSpikeCrystals
+        for (const EndSpike& spike : endSpikes(info_.seed)) {
+            for (const Mob& m : mobSim_->mobs()) {
+                if ((m.species->traits & kMobCrystal) == 0 || std::abs(m.x - spike.centerX) > spike.radius || std::abs(m.z - spike.centerZ) > spike.radius) continue;
+                if (Mob* crystal = mobSim_->find(m.id)) crystal->crystalInvulnerable = crystal->hasBeamTarget = false;
+            }
+        }
+    };
+    if (crystals.size() != respawnCrystals_.size()) {
+        respawnStage_ = -1;
+        for (Mob* crystal : crystals) crystal->hasBeamTarget = false;
+        releaseSpikeCrystals();
+        makeExitPortal(true);
+        return;
+    }
+    const auto aim = [&](int x, int y, int z) {
+        for (Mob* crystal : crystals) {
+            crystal->hasBeamTarget = true;
+            crystal->beamTarget = {x, y, z};
+        }
+    };
+    const auto next = [&](int stage) {
+        respawnStage_ = stage;
+        respawnTime_ = 0;
+    };
+    const auto growl = [&] {  // level event 3001
+        const std::array<double, 3> at = {0.5, 128.5, 0.5};
+        playWorldSound("entity.ender_dragon.growl", SoundSource::Hostile, 64.0f, 0.8f + randomFloat() * 0.3f, &at);
+    };
+    const int time = respawnTime_++;
+    switch (respawnStage_) {
+        case 0:  // START
+            aim(0, 128, 0);
+            next(1);
+            break;
+        case 1:  // PREPARING_TO_SUMMON_PILLARS
+            if (time >= 100) next(2);
+            else if (time == 0 || time == 50 || time == 51 || time == 52 || time >= 95) growl();
+            break;
+        case 2: {  // SUMMONING_PILLARS: a pillar every two seconds
+            if (time % 40 != 0 && time % 40 != 39) break;
+            const auto spikes = endSpikes(info_.seed);
+            const auto index = static_cast<std::size_t>(time / 40);
+            if (index >= spikes.size()) {
+                if (time % 40 == 0) next(3);
+                break;
+            }
+            if (time % 40 == 0) aim(spikes[index].centerX, spikes[index].height + 1, spikes[index].centerZ);
+            else rebuildEndSpike(spikes[index]);  // (the list of mobs has moved under crystals: it is not used after this)
+            break;
+        }
+        default:  // SUMMONING_DRAGON
+            if (time >= 100) {
+                respawnStage_ = -1;
+                dragonDead_ = false;
+                releaseSpikeCrystals();
+                std::vector<std::array<double, 3>> at;
+                for (const Mob* crystal : crystals) at.push_back({crystal->x, crystal->y, crystal->z});
+                mobSim_->remove([&](const Mob& m) { return std::find(respawnCrystals_.begin(), respawnCrystals_.end(), m.id) != respawnCrystals_.end(); });
+                for (const std::array<double, 3>& where : at) {
+                    if (physics_) physics_->explode(where[0], where[1], where[2], 6.0f, false, /*breakBlocks=*/false);
+                }
+                createDragon(500);
+            } else if (time == 0) {
+                aim(0, 128, 0);
+            } else if (time >= 80 || time < 5) {
+                growl();
+            }
+            break;
+    }
+}
+
 void GameSession::startDragonFight() {
     if (!mobSim_ || dimension_ != 2) return;
     const Level& level = renderer_.level();
@@ -68,12 +233,7 @@ void GameSession::startDragonFight() {
     const bool wasStarted = dragonStarted_;
     dragonStarted_ = true;
     if (findDragon(*mobSim_) != nullptr) return;  // (it is there already: saved with the End, or this is a return to it)
-    // EnderDragonFight.createNewDragon: at the origin, 128 blocks up, facing a random way, in the holding pattern. The first fight's experience is 12000 (a later one 500).
-    if (Mob* dragon = mobSim_->spawn("ender_dragon", 0.0, 128.0, 0.0, true)) {
-        dragon->yaw = dragon->yawo = randomFloat() * 360.0f;
-        mobSim_->setDragonPhase(*dragon, kDragonHolding);
-        dragon->dragonXp = 12000;
-    }
+    createDragon(dragonPreviouslyKilled_ ? 500 : 12000);
     if (!wasStarted || countCrystals(*mobSim_) == 0) {
         for (const EndSpike& spike : endSpikes(info_.seed)) mobSim_->spawn("end_crystal", spike.centerX + 0.5, static_cast<double>(spike.height) + 1.0, spike.centerZ + 0.5, true);
     }
@@ -408,6 +568,7 @@ void GameSession::tickDragonFight() {
     if (!mobSim_ || dimension_ != 2) return;
     if (!exitPortalBuilt_ || (!dragonStarted_ && !dragonDead_)) startDragonFight();
     if (!exitPortalBuilt_) return;
+    if (respawnStage_ >= 0) tickDragonRespawn();
     const Mob* dragon = findDragon(*mobSim_);
     if (dragon != nullptr && dragon->dead() && dragon->deathTime >= 180 && dragon->deathTime <= 200) {
         // EnderDragon.tickDeath: a big bang somewhere on it every tick of the last second.
@@ -439,6 +600,7 @@ void GameSession::tickDragonFight() {
     if (dragonDead_ || !dragonStarted_) return;
     if (dragon == nullptr) {  // it is gone (it was removed 200 ticks after its death): the fight is won
         dragonDead_ = true;
+        dragonPreviouslyKilled_ = true;
         makeExitPortal(true);
         placeDragonEgg();
         spawnNewGateway();
@@ -581,6 +743,18 @@ void GameSession::renderDragonRays(const std::array<double, 3>& camPos, const Mo
 // The beam from the crystal that is healing the dragon, and the light of a dying one.
 void GameSession::renderDragonBeams(const std::array<double, 3>& camPos) {
     if (!mobSim_ || dimension_ != 2) return;
+    const float partial = partialTick_;
+    const auto bob = [](float age) {  // EndCrystalRenderer.getY
+        const float h = std::sin(age * 0.2f) / 2.0f + 0.5f;
+        return static_cast<double>((h * h + h) * 0.4f - 1.4f);
+    };
+    // EndCrystalRenderer: a crystal with a beam target (while the dragon is being called back) is joined to it.
+    for (const Mob& m : mobSim_->mobs()) {
+        if (!m.hasBeamTarget || m.dead()) continue;
+        const float age = static_cast<float>(m.age) + partial;
+        const std::array<double, 3> target = {m.beamTarget[0] + 0.5, m.beamTarget[1] + 0.5, m.beamTarget[2] + 0.5};
+        renderCrystalBeam(camPos, target, {m.x - target[0], m.y + bob(age) - target[1], m.z - target[2]}, age);
+    }
     const Mob* dragon = nullptr;
     for (const Mob& m : mobSim_->mobs()) {
         if ((m.species->traits & kMobDragon) != 0) {
@@ -596,12 +770,9 @@ void GameSession::renderDragonBeams(const std::array<double, 3>& camPos) {
     if (dragon->dragonCrystalId < 0) return;
     const Mob* crystal = mobSim_->find(dragon->dragonCrystalId);
     if (crystal == nullptr || crystal->dead()) return;
-    const float partial = partialTick_;
     const std::array<double, 3> at = {dragon->xo + (dragon->x - dragon->xo) * partial, dragon->yo + (dragon->y - dragon->yo) * partial, dragon->zo + (dragon->z - dragon->zo) * partial};
     const float age = static_cast<float>(crystal->age) + partial;
-    const float h = std::sin(age * 0.2f) / 2.0f + 0.5f;  // EndCrystalRenderer.getY
-    const double lift = static_cast<double>((h * h + h) * 0.4f - 1.4f);
-    renderCrystalBeam(camPos, at, {crystal->x - at[0], crystal->y + lift - at[1], crystal->z - at[2]}, age);
+    renderCrystalBeam(camPos, at, {crystal->x - at[0], crystal->y + bob(age) - at[1], crystal->z - at[2]}, age);
 }
 
 // BossHealthOverlay.render: every boss bar, twelve units from the top and nineteen apart, its name centred over it and its fill drawn as far as the

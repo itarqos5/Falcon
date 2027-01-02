@@ -786,6 +786,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             part->offset[1] = 24.0f + static_cast<float>(bob);
             setEuler(*part, multiply(spin, tilt));
         }
+        if (EntityPart* part = model.find("base"); part != nullptr && pose.crystalHidesBase) part->polygons.clear();
         if (EntityPart* part = model.find("inner_glass")) setEuler(*part, multiply(tilt, spin));
         if (EntityPart* part = model.find("cube")) setEuler(*part, multiply(tilt, spin));
     }

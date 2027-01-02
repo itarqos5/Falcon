@@ -1184,6 +1184,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         return true;
     }
     const bool dragon = (m->species->traits & kMobDragon) != 0;
+    if (m->crystalInvulnerable) return false;
     if (dragon) {
         // EnderDragon.hurt: a dying dragon takes no more blows; anywhere but the head and neck takes a quarter of the blow (and up to one more); and only a
         // player or a blast (#always_hurts_ender_dragons) does it any harm at all.
@@ -3055,7 +3056,11 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     }
     const MobSpecies& sp = *m.species;
     const bool flies = (sp.traits & kMobFlies) != 0;
-    if ((sp.traits & kMobCrystal) != 0) return;  // (an end crystal hangs where it is until something hurts it)
+    if ((sp.traits & kMobCrystal) != 0) {  // (an end crystal hangs where it is until something hurts it)
+        // EndCrystal.tick: in the End it keeps a fire burning where it stands.
+        if (in.dimension == 2 && host_.lightFire && in.level->block(fl(m.x), fl(m.y), fl(m.z)) == Block::Air) host_.lightFire(fl(m.x), fl(m.y), fl(m.z));
+        return;
+    }
 
     // ---- AgeableMob's age, and Animal's love ----
     // The age counts towards 0: a baby's up to being grown (twenty minutes), a parent's down through the five minutes it takes to be ready again. At 0
@@ -4224,6 +4229,16 @@ NbtTag Mobs::toNbt() const {
             if (m.canPickUpLoot) kit.put("canPickUpLoot", NbtTag::ofBool(true));
             if (!kit.fields.empty()) t.put("equipment", std::move(kit));
         }
+        if ((m.species->traits & kMobCrystal) != 0) {  // EndCrystal's own tags: ShowBottom, Invulnerable, beam_target
+            t.put("ShowBottom", NbtTag::ofBool(!m.crystalHidesBase));
+            if (m.crystalInvulnerable) t.put("Invulnerable", NbtTag::ofBool(true));
+            if (m.hasBeamTarget) {
+                NbtTag target;
+                target.type = NbtTag::Type::IntArray;
+                for (const int part : m.beamTarget) target.numbers.push_back(part);
+                t.put("beam_target", std::move(target));
+            }
+        }
         if ((m.species->traits & kMobDragon) != 0) {  // EnderDragon's own tags: DragonPhase, sitting_damage_received, and the wing beat
             t.put("DragonPhase", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonPhase));
             t.put("DragonFlameCount", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonFlameCount));
@@ -4387,6 +4402,14 @@ void Mobs::fromNbt(const NbtTag& tag) {
             }
             m->health = std::min(static_cast<float>(t.getDouble("health", static_cast<double>(m->health))), m->healthValue());
             applyAgeSize(*m);  // (a baby's box is half its species' again)
+            if ((m->species->traits & kMobCrystal) != 0) {
+                m->crystalHidesBase = t.get("ShowBottom") != nullptr && !t.getBool("ShowBottom");
+                m->crystalInvulnerable = t.getBool("Invulnerable");
+                if (const NbtTag* target = t.get("beam_target"); target != nullptr && target->numbers.size() == 3) {
+                    m->hasBeamTarget = true;
+                    for (std::size_t i = 0; i < 3; ++i) m->beamTarget[i] = static_cast<int>(target->numbers[i]);
+                }
+            }
             if ((m->species->traits & kMobDragon) != 0) {
                 setDragonPhase(*m, std::clamp(static_cast<int>(t.getInt("DragonPhase")), 0, 10));
                 m->dragonFlameCount = static_cast<int>(t.getInt("DragonFlameCount"));
