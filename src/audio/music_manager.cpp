@@ -44,9 +44,8 @@ void MusicManager::setSituation(Situation situation) {
         case Situation::Survival: track_ = MusicTrack{"music.game", 12000, 24000, false}; break;
         case Situation::Creative: track_ = MusicTrack{"music.creative", 12000, 24000, false}; break;
     }
-    sounds_.stopMusic();  // the old situation's track ends
-    currentMusic_ = false;
-    nextSongDelay_ = kStartingDelay;  // the first song comes a few seconds in
+    // The track playing is not stopped here and the delay is not reset: the game's MusicManager.tick decides that from the new track (a
+    // track that replaces the one playing stops it, the others play on until they end), and a world's Musics.GAME does not replace the menu's.
 }
 
 void MusicManager::setTrack(const MusicTrack& track) {

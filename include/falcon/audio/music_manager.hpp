@@ -35,7 +35,7 @@ public:
     [[nodiscard]] int tracksStarted() const { return tracksStarted_; }
 
     // What is going on decides which music plays: the menu tracks, or the tracks of a world (creative mode has its own).
-    // Changing it stops the current track and schedules the next one soon.
+    // Changing it only changes the tracks on offer: setTrack decides whether the one playing is replaced.
     enum class Situation { Menu, Survival, Creative };
     void setSituation(Situation situation);
     [[nodiscard]] Situation situation() const { return situation_; }
