@@ -1304,6 +1304,13 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                     at = mul(at, translation({0.0625, 0.0, 0.0}));
                     column(at, hands->right);
                 }
+            } else if (type == "vex") {  // VexModel.translateToHand: the arm's own space (root, body, arm), 0.55 of the size, then down and out a little (offsetStackPosition)
+                Xf arm;
+                if (findPartWorld(model, Xf{}, entity, "right_arm", arm)) {
+                    Xf at = mul(arm, scaling({0.55, 0.55, 0.55}));
+                    at = mul(at, translation({0.046875, -0.15625, 0.078125}));
+                    column(at, hands->right);
+                }
             } else {
                 column(mul(root, partTransform(*rightArm)), hands->right);
             }
