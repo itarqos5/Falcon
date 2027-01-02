@@ -383,6 +383,22 @@ struct Mob {
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
     int growingAge = 0;
+    // A turtle (Turtle): its home beach (turtleHome, where it spawned, saved), whether it carries an egg (turtleHasEgg, saved), the laying clock
+    // (layEggCounter: 0 when it is not laying, else the ticks it has dug), whether it is going home and the place it swims to (travelPos).
+    // turtleEgg and turtleWater are the two MoveToBlockGoals (the sand it lays on, the water it goes to): the spot, the ticks to the next search, the tries.
+    struct TurtleMove {
+        std::optional<std::array<int, 3>> spot;
+        int wait = 0;
+        int tries = 0;
+        bool stuck = false;  // (going home: no way on was found)
+    };
+    std::array<int, 3> turtleHome{};
+    bool turtleHasEgg = false;
+    int layEggCounter = 0;
+    bool goingHome = false;
+    std::optional<std::array<int, 3>> travelPos;
+    TurtleMove turtleEgg, turtleWater, turtleHomeMove;  // (turtleHomeMove: the going-home goal's tries and stuck flag)
+
     int love = 0;
     bool sneezing = false;  // Panda's FLAG_SNEEZE: a sneeze is on
     int sneezeCounter = 0;  // Panda.getSneezeCounter: the ticks into it (past 20 it is over)
@@ -500,6 +516,8 @@ struct MobsHost {
     // A mob was killed by the player at (x, y, z) (the game's ENTITY_DIE with a living source): the sculk catalysts in reach bloom.
     std::function<void(double x, double y, double z)> entityDied;
     std::function<void(int ticks)> burnPlayer;
+    // The bits of a block breaking out at (x, y, z) (levelEvent 2001, as a turtle digging its nest makes them from the sand under it).
+    std::function<void(Block broken, int x, int y, int z)> blockBreak;
     std::function<void(double x, double y, double z)> barter;  // a piglin pays for its gold: one roll of the game's bartering table
     std::function<void(double x, double y, double z)> catGift;  // a tamed cat that lay on its owner's bed: one roll of gameplay/cat_morning_gift
     // A baby is born of two animals (BreedGoal.breed): the species of the child, and the ids of its parents.

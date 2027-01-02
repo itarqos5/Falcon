@@ -974,6 +974,8 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.ambientTimer = 0;  // (LivingEntity.ambientSoundTime has no initialiser: it starts at 0, not at a random time)
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
+    // Turtle.finalizeSpawn: the beach it was born on is its home, and it goes back there to lay.
+    if (std::string_view(type) == "turtle") m.turtleHome = {fl(x), fl(y), fl(z)};
     if (type == "axolotl") m.variant = randomInt(4);  // (the four common colours; the blue one only comes of breeding)
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
@@ -1732,6 +1734,7 @@ Mobs::Fed Mobs::feed(int id) {
     falcon::log::line("animal: %s #%d is in love\n", m->species->id, m->id);
     return Fed::InLove;
 }
+    if (m->turtleHasEgg) return Fed::Nothing;  // Turtle.canFallInLove: a turtle carrying an egg is not in love
 
 // TamableAnimal.tame, with the chance of the species (Wolf, Cat and Ocelot one in three, Parrot one in ten, the ridden horse family one in three). The
 // caller rolls nothing: the attempt has already cost it the bone, the cod or the seeds, as the game does.
@@ -1814,6 +1817,14 @@ void Mobs::breed(Mob& a, Mob& b) {
     }
     births_.push_back({a.id, b.id});
 }
+    // Turtle.TurtleBreedGoal.breed: no baby. The female (either one here) carries an egg back to its beach, the stat is counted, and a blow of
+    // experience (1 to 7) drops between them.
+    if (std::string_view(a.species->id) == "turtle") {
+        a.turtleHasEgg = true;
+        if (host_.bred) host_.bred("turtle", a.id, b.id);
+        if (host_.addExperience) host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), a.x, a.y + 0.5, a.z);
+        return;
+    }
 
 // And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
 // twentieth either way), and the player paid the one to seven points a new animal is worth.
@@ -2644,6 +2655,7 @@ struct MobBrain final : MobActs {
             const double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
             if (d2 > reach || d2 >= best) continue;
             best = d2;
+            if (m.turtleHasEgg || other.turtleHasEgg) continue;  // (TurtleBreedGoal.canUse: not while it carries an egg)
             partner = &other;
         }
         return partner;
@@ -2725,6 +2737,247 @@ struct MobBrain final : MobActs {
     // danger at 0.75 (the panic package's f * 1.5); a wandering trader strolls at 0.35 (WaterAvoidingRandomStrollGoal(this, 0.35)) and runs at 0.5 (PanicGoal(this, 0.5)
     // and its AvoidEntityGoals at 0.5). With the square of the movement speed attribute (Mob.setSpeed makes the forward input the speed too) the villager's rounds are
     // 2.7 blocks a second and its panic 6.1, while the trader's are 2.6 and 5.3.
+    // ---- the turtle (Turtle.registerGoals, in the game's priority order) ----
+    // MoveToBlockGoal.findNearestBlock: rings of cells round the mob, nearest first, in the game's own order. The block tested is the one under
+    // each cell (y - 1 from the feet), over the heights from `verticalStart` to `verticalRange` in the game's order (0, 1, -1 for the laying
+    // search; -1 alone for the water search). The first that `accept` takes is the spot.
+    template <typename Accept> bool turtleNearest(int range, int verticalStart, int verticalRange, Accept accept, std::array<int, 3>& found) const {
+        const int mx = fl(m.x), my = fl(m.y), mz = fl(m.z);
+        for (int y = verticalStart; y <= verticalRange; y = y > 0 ? -y : 1 - y) {
+            for (int r = 0; r < range; ++r) {
+                for (int x = 0; x <= r; x = x > 0 ? -x : 1 - x) {
+                    for (int z = x < r && x > -r ? r : 0; z <= r; z = z > 0 ? -z : 1 - z) {
+                        const int bx = mx + x, by = my + y - 1, bz = mz + z;
+                        if (accept(bx, by, bz)) {
+                            found = {bx, by, bz};
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] bool turtleSandAt(int x, int y, int z) const {  // TurtleEggBlock.isSand
+        const std::string_view name = blockRegistry().type(level.block(x, y, z)).name;
+        return name == "sand" || name == "red_sand";
+    }
+    [[nodiscard]] bool turtleWaterAt(int x, int y, int z) const { return std::string_view(blockRegistry().type(level.block(x, y, z)).name) == "water"; }
+    [[nodiscard]] bool turtleAirAt(int x, int y, int z) const { return blockRegistry().isAir(level.block(x, y, z)); }
+    // Turtle.homePos.closerToCenterThan(position, r): within r of the middle of its home block.
+    [[nodiscard]] bool turtleHomeWithin(double r) const {
+        const double dx = m.turtleHome[0] + 0.5 - m.x, dy = m.turtleHome[1] + 0.5 - m.y, dz = m.turtleHome[2] + 0.5 - m.z;
+        return dx * dx + dy * dy + dz * dz < r * r;
+    }
+    // DefaultRandomPos.getPosTowards: a random place within `h` across and `v` up of the mob that lies in the cone of `angle` either side of the way
+    // to (tx, tz). Ten tries; none in the cone gives false.
+    bool turtleTowards(double tx, double tz, int h, int v, double angle, std::array<double, 3>& out) {
+        double dx = tx - m.x, dz = tz - m.z;
+        const double len = std::sqrt(dx * dx + dz * dz);
+        if (len < 1.0e-6) return false;
+        dx /= len;
+        dz /= len;
+        for (int i = 0; i < 10; ++i) {
+            const double px = static_cast<double>(randomInt(2 * h + 1) - h), pz = static_cast<double>(randomInt(2 * h + 1) - h);
+            const double py = static_cast<double>(randomInt(2 * v + 1) - v);
+            const double pl = std::sqrt(px * px + pz * pz);
+            if (pl < 1.0e-6 || (px * dx + pz * dz) / pl < std::cos(angle)) continue;
+            out = {m.x + px, m.y + py, m.z + pz};
+            return true;
+        }
+        return false;
+    }
+    // The turtle's goals, in the game's priority: its panic (0), its breeding and laying (1), the food held out to it (2), the water (3), going home (4)
+    // and swimming about (7). Whatever does not take the tick falls to the passive brain, which looks about and strolls; a turtle in the water, going
+    // home or carrying an egg does not stroll (TurtleRandomStrollGoal), so it stands and looks instead.
+    bool turtleGoals() {
+        // Turtle.aiStep: a laying turtle digs, and every fifth tick the sand under it breaks out (levelEvent 2001, the sand's own bits).
+        const int fx = fl(m.x), fy = fl(m.y), fz = fl(m.z);
+        if (m.layEggCounter >= 1 && m.layEggCounter % 5 == 0 && turtleSandAt(fx, fy - 1, fz) && mobs.host_.blockBreak) {
+            mobs.host_.blockBreak(level.block(fx, fy - 1, fz), fx, fy, fz);
+        }
+        // TurtlePanicGoal: a fright runs for water within seven blocks, or else to a place five to eight blocks off, at 1.2.
+        if (m.panic > 0) {
+            --m.panic;
+            if (m.pathIndex >= m.path.size()) {
+                std::array<int, 3> water{};
+                if (turtleNearest(7, 0, 1, [this](int x, int y, int z) { return turtleWaterAt(x, y, z); }, water)) {
+                    walkTo(water[0] + 0.5, water[1], water[2] + 0.5, 1.2f);
+                } else {
+                    const double a = static_cast<double>(mobs.random()) * 2.0 * kPi, r = 5.0 + static_cast<double>(mobs.random()) * 3.0;
+                    walkTo(m.x + std::cos(a) * r, m.y, m.z + std::sin(a) * r, 1.2f);
+                }
+            } else {
+                follow();
+            }
+            lookAhead();
+            return true;
+        }
+        // TurtleBreedGoal: a grown turtle with no egg breeds as the other animals do (Mobs::breed makes the egg).
+        if (!m.turtleHasEgg && seekPartner()) return true;
+        // TurtleLayEggGoal: carrying an egg within nine blocks of home, it goes to the sand and lays there.
+        if (m.turtleHasEgg && turtleHomeWithin(9.0) && turtleLayEgg()) return true;
+        if (tempted()) return true;  // TemptGoal: seagrass held out
+        if (turtleGoToWater()) return true;
+        if (turtleGoHome()) return true;
+        if (turtleTravel()) return true;
+        if (m.inWater || m.turtleHasEgg || m.goingHome) {  // (no stroll: it stands and looks about)
+            lookAhead();
+            return true;
+        }
+        return false;
+    }
+
+    // TurtleLayEggGoal: a MoveToBlockGoal to sand with air over it, within sixteen blocks, re-searched after 100 to 200 ticks (reducedTickDelay of
+    // 200 + nextInt(200)). Reached (within one block of the air above the sand), it digs for 200 ticks (adjustedTickDelay(200) is not halved
+    // here: MoveToBlockGoal updates every tick) and lays one to four eggs there, and is in love for 600 ticks after. Returns true while it runs.
+    bool turtleLayEgg() {
+        TurtleMove& g = m.turtleEgg;
+        if (g.spot) {
+            const std::array<int, 3> s = *g.spot;
+            if (!turtleAirAt(s[0], s[1] + 1, s[2]) || !turtleSandAt(s[0], s[1], s[2]) || g.tries > 1200) g.spot.reset();  // (canContinueToUse)
+        }
+        if (!g.spot) {
+            if (g.wait > 0) {
+                --g.wait;
+                return false;
+            }
+            g.wait = (200 + mobs.randomInt(200) + 1) / 2;
+            std::array<int, 3> found{};
+            if (!turtleNearest(16, 0, 1, [this](int x, int y, int z) { return turtleAirAt(x, y + 1, z) && turtleSandAt(x, y, z); }, found)) return false;
+            g.spot = found;  // (start: moveMobToBlock, the tries counted from 0)
+            g.tries = 0;
+            walkTo(found[0] + 0.5, found[1] + 1.0, found[2] + 0.5, 1.0f);
+            return true;
+        }
+        const std::array<int, 3> s = *g.spot;
+        // MoveToBlockGoal.tick: the target is the air above the sand; it is re-pathed every forty ticks until reached.
+        const double dx = s[0] + 0.5 - m.x, dy = s[1] + 1.5 - m.y, dz = s[2] + 0.5 - m.z;
+        if (dx * dx + dy * dy + dz * dz >= 1.0) {
+            if (++g.tries % 40 == 0) walkTo(s[0] + 0.5, s[1] + 1.0, s[2] + 0.5, 1.0f);
+            return true;
+        }
+        --g.tries;
+        stop();
+        if (m.inWater) return true;  // (no digging in the water)
+        if (m.layEggCounter < 1) {  // setLayingEgg(true): the clock starts at one
+            m.layEggCounter = 1;
+            return true;
+        }
+        if (m.layEggCounter > 200) {  // TurtleLayEggGoal.tick: the eggs are laid on the sand's top, one to four, and the turtle is in love for 600 ticks
+            const int eggs = mobs.randomInt(4) + 1;
+            if (const auto egg = blockRegistry().find("turtle_egg")) setBlock(s[0], s[1] + 1, s[2], blockRegistry().with(*egg, "eggs", std::to_string(eggs)));
+            sound("entity.turtle.lay_egg", 0.3f, 0.9f + random() * 0.2f);
+            m.turtleHasEgg = false;
+            m.layEggCounter = 0;
+            m.love = 600;
+            g.spot.reset();
+            return true;
+        }
+        ++m.layEggCounter;
+        return true;
+    }
+
+    // TurtleGoToWaterGoal: a baby that is not in the water, or a grown turtle that is not going home, has no egg and is not in the water, walks to the
+    // water: a MoveToBlockGoal for water two blocks under its feet, within twenty-four blocks, re-pathed every 160 ticks and given up after 1200.
+    // A baby walks at 2.0.
+    bool turtleGoToWater() {
+        TurtleMove& g = m.turtleWater;
+        if (m.inWater) {  // (canContinueToUse: no longer needed once it is in the water)
+            g.spot.reset();
+            return false;
+        }
+        const float speed = m.baby() ? 2.0f : 1.0f;
+        if (g.spot) {
+            const std::array<int, 3> s = *g.spot;
+            if (!turtleWaterAt(s[0], s[1], s[2]) || g.tries > 1200) g.spot.reset();
+        }
+        if (!g.spot) {
+            if (!m.baby() && (m.goingHome || m.turtleHasEgg)) return false;  // (canUse: a grown turtle only when it may)
+            if (g.wait > 0) {
+                --g.wait;
+                return false;
+            }
+            g.wait = (200 + mobs.randomInt(200) + 1) / 2;
+            std::array<int, 3> found{};
+            if (!turtleNearest(24, -1, 1, [this](int x, int y, int z) { return turtleWaterAt(x, y, z); }, found)) return false;
+            g.spot = found;
+            g.tries = 0;
+            walkTo(found[0] + 0.5, found[1] + 1.0, found[2] + 0.5, speed);
+            return true;
+        }
+        const std::array<int, 3> s = *g.spot;
+        const double dx = s[0] + 0.5 - m.x, dy = s[1] + 1.5 - m.y, dz = s[2] + 0.5 - m.z;
+        if (dx * dx + dy * dy + dz * dz >= 1.0) {
+            if (++g.tries % 160 == 0) walkTo(s[0] + 0.5, s[1] + 1.0, s[2] + 0.5, speed);
+            return true;
+        }
+        --g.tries;
+        stop();
+        return true;
+    }
+
+    // TurtleGoHomeGoal: a turtle with an egg goes home at once; a grown one that has strayed sixty-four blocks from home goes about one tick in
+    // 350 (reducedTickDelay(700)). It stops within seven blocks of home, when it cannot find a way on, or after 300 ticks within sixteen of home
+    // without getting there (adjustedTickDelay(600)). On its way it walks to a random place towards home, from its own cone (getPosTowards).
+    bool turtleGoHome() {
+        TurtleMove& g = m.turtleHomeMove;
+        if (m.baby()) {
+            m.goingHome = false;
+            return false;
+        }
+        if (!m.goingHome) {
+            if (!m.turtleHasEgg && (mobs.randomInt(350) != 0 || turtleHomeWithin(64.0))) return false;
+            m.goingHome = true;  // start(): stuck cleared, the tries counted from 0
+            g.stuck = false;
+            g.tries = 0;
+        }
+        if (turtleHomeWithin(7.0) || g.stuck || g.tries > 300) {  // canContinueToUse
+            m.goingHome = false;
+            return false;
+        }
+        const double hx = m.turtleHome[0] + 0.5, hy = m.turtleHome[1] + 0.5, hz = m.turtleHome[2] + 0.5;
+        const bool closeToHome = turtleHomeWithin(16.0);
+        if (closeToHome) ++g.tries;
+        if (m.pathIndex < m.path.size()) return true;  // (navigation not done: it keeps on)
+        std::array<double, 3> next{};
+        bool found = turtleTowards(hx, hz, 16, 3, kPi / 10.0, next) || turtleTowards(hx, hz, 8, 7, kPi / 2.0, next);
+        if (found && !closeToHome && !turtleWaterAt(fl(next[0]), fl(next[1]), fl(next[2]))) found = turtleTowards(hx, hz, 16, 5, kPi / 2.0, next);
+        if (!found) {
+            g.stuck = true;
+            return true;
+        }
+        walkTo(next[0], next[1], next[2], 1.0f);
+        return true;
+    }
+
+    // TurtleTravelGoal: a turtle in the water that is not going home and has no egg picks a place up to 512 blocks off (four blocks up or down, and
+    // level with the sea, 63, when that is not so) and swims towards it a step at a time. It stops when the way is gone, and when it leaves the water.
+    bool turtleTravel() {
+        if (!m.inWater || m.goingHome || m.turtleHasEgg) {
+            m.travelPos.reset();
+            return false;
+        }
+        if (!m.travelPos) {
+            const int xt = mobs.randomInt(1025) - 512;
+            int yt = mobs.randomInt(9) - 4;
+            const int zt = mobs.randomInt(1025) - 512;
+            if (yt + fl(m.y) > 63 - 1) yt = 0;  // (TurtleTravelGoal.start: the sea level less one)
+            m.travelPos = std::array<int, 3>{fl(m.x) + xt, fl(m.y) + yt, fl(m.z) + zt};
+        }
+        if (m.pathIndex < m.path.size()) return true;
+        const std::array<int, 3> t = *m.travelPos;
+        std::array<double, 3> next{};
+        bool found = turtleTowards(t[0] + 0.5, t[2] + 0.5, 16, 3, kPi / 10.0, next) || turtleTowards(t[0] + 0.5, t[2] + 0.5, 8, 7, kPi / 2.0, next);
+        if (found && !level.isLoaded(fl(next[0]), fl(next[2]))) found = false;  // (hasChunksAt: the chunks the swim would reach)
+        if (!found) {
+            m.travelPos.reset();
+            return true;
+        }
+        walkTo(next[0], next[1], next[2], 1.0f);
+        return true;
+    }
+
     float strollSpeed() const {
         const std::string_view id = sp().id;
         return id == "villager" ? 0.5f : id == "wandering_trader" ? 0.35f : 1.0f;
@@ -3462,6 +3715,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) tickDragon(m, in);
         else if (flies) brain.flyer();
+        else if (std::string_view(sp.id) == "turtle" && brain.turtleGoals()) {}
         else brain.hostile();
         // Creeper: the fuse swells or calms; at 30 (a second and a half) it goes off. Creeper.explodeCreeper: power 3, and Explosion's hurt for the player and the mobs alike
         // ((impact² + impact) / 2 * 7 * power + 1 at the middle of the blast, nothing past six blocks); only the blocks themselves are held back by mobGriefing.
@@ -4631,6 +4885,12 @@ NbtTag Mobs::toNbt() const {
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         if (m.charged) t.put("powered", NbtTag::ofBool(true));
         if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
+        if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
+            t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
+            t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
+            t.put("HomeZ", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[2]));
+            t.put("HasEgg", NbtTag::ofBool(m.turtleHasEgg));
+        }
         if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
         if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
         if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
@@ -4794,6 +5054,12 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->stateTicks = static_cast<int>(t.getInt("StateTicks"));
             m->angry = static_cast<int>(t.getInt("angry"));
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
+            if (std::string_view(m->species->id) == "turtle") {
+                // (a save without a home takes the place the turtle stands on, as the game's read does)
+                m->turtleHome = t.contains("HomeX") ? std::array<int, 3>{static_cast<int>(t.getInt("HomeX")), static_cast<int>(t.getInt("HomeY")), static_cast<int>(t.getInt("HomeZ"))}
+                                                    : std::array<int, 3>{fl(m->x), fl(m->y), fl(m->z)};
+                m->turtleHasEgg = t.getBool("HasEgg");
+            }
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->captain = t.getBool("PatrolLeader", false);
             m->tamed = t.getBool("Tame");

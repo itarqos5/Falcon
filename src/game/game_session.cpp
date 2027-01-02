@@ -881,6 +881,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 if (std::string_view(name) == "explosion_emitter") explosionParticles(x, y, z, 6.0f);
                 else particles_.spawnNamed(name, x, y, z, vx, vy, vz);
             };
+            mobHost.blockBreak = [this](Block broken, int x, int y, int z) { spawnBlockBreakParticles(broken, x, y, z); };
             mobHost.dragonFlame = [this](bool on, double x, double y, double z) { dragonFlame(on, x, y, z); };
             mobHost.pushPlayer = [this](double vx, double vy, double vz) {
                 player_.vx += vx;
