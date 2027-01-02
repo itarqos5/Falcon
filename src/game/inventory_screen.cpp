@@ -259,6 +259,9 @@ std::vector<TooltipLine> CreativeScreen::tooltipLines(const SlotView& view) {
     const bool category = logic_->tab().type == CreativeTabType::Category;
     std::vector<TooltipLine> extra;
     if (!(category && overGrid)) {
+        // CreativeModeInventoryScreen.getTooltipFromContainerItem: each tab's name is inserted at line 1 in turn and the tags before them, so the
+        // tab names come first, in tab order, and the tags after them.
+        for (const CreativeTab* tab : tabs_->tabsContaining(stack)) extra.push_back({tabName(*tab), kTooltipBlue});
         if (logic_->tab().type == CreativeTabType::Search && overGrid && !logic_->searchText().empty() && logic_->searchText()[0] == '#') {
             if (const CreativeTab* search = tabs_->find("minecraft:search")) {
                 for (const CreativeEntry& e : search->entries) {
@@ -271,7 +274,6 @@ std::vector<TooltipLine> CreativeScreen::tooltipLines(const SlotView& view) {
                 }
             }
         }
-        for (const CreativeTab* tab : tabs_->tabsContaining(stack)) extra.push_back({tabName(*tab), kTooltipBlue});
     }
     // (a bundle's picture shows its contents, as ContainerScreen::render draws it)
     return itemTooltipLines(stack, services_.language, session().advancedTooltips(), extra, session().loadedEnchantments(), true, session().creative());
