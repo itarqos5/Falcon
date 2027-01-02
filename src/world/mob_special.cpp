@@ -316,7 +316,8 @@ void frog(MobActs& a) {
             m.animStart[kAnimFrogSwimIdle] = kAnimNotStarted;
         }
     }
-    Mob* prey = nearestMob(a, 6.0, [](const Mob& o) { return o.size == 1 && (o.species->traits & kMobCube) != 0 && std::string_view(o.species->id) != "sulfur_cube"; });
+    // FrogAttackablesSensor.TARGET_DETECTION_DISTANCE: a small slime or magma cube within ten blocks is a target for the tongue (the sensor is closerThan 10).
+    Mob* prey = nearestMob(a, 10.0, [](const Mob& o) { return o.size == 1 && (o.species->traits & kMobCube) != 0 && std::string_view(o.species->id) != "sulfur_cube"; });
     if (prey != nullptr) {
         const double x = prey->x - m.x, z = prey->z - m.z;
         a.turnBody(yawTowards(x, z), 30.0f);
