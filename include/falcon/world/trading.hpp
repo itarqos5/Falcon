@@ -42,13 +42,10 @@ struct MerchantOffer {
     [[nodiscard]] ItemStack getCostA() const { return priced(costA); }
     [[nodiscard]] ItemStack getCostB() const { return priced(costB); }
     [[nodiscard]] ItemStack priced(const ItemStack& base) const;
-    // MerchantOffer.increaseUses: one more use, and the demand follows (`2 * uses - maxUses`, see updateDemand).
+    // MerchantOffer.increaseUses: one more use.
     void increaseUses();
-    // MerchantOffer.resetUses: a restock puts the offer back to its first use, and to the price that goes with it.
-    void resetUses() {
-        uses = 0;
-        updateDemand();
-    }
+    // MerchantOffer.resetUses: a restock puts the offer back in stock (Villager.restock calls updateDemand first).
+    void resetUses() { uses = 0; }
     void updateDemand();
 };
 

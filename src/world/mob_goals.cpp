@@ -219,11 +219,20 @@ static void villagerRestockAtWork(Mob& m, long long gameTime) {
     trader.lastRestockDay = day;
     if (isNewDay) {
         trader.lastRestock = static_cast<int>(gameTime);
+        // Villager.catchUpDemand: the restocks that did not happen yesterday still move the demand, as restocks of unsold offers.
+        const int missed = 2 - trader.restocksToday;
+        if (missed > 0) {
+            for (MerchantOffer& offer : trader.offers) offer.resetUses();
+        }
+        for (int i = 0; i < missed; ++i) {
+            for (MerchantOffer& offer : trader.offers) offer.updateDemand();
+        }
         trader.restocksToday = 0;
     }
     const bool allowed = trader.restocksToday == 0 || (trader.restocksToday < 2 && gameTime > static_cast<long long>(trader.lastRestock) + 2400);
     const bool needs = std::any_of(trader.offers.begin(), trader.offers.end(), [](const MerchantOffer& offer) { return offer.uses > 0; });
     if (!allowed || !needs) return;
+    for (MerchantOffer& offer : trader.offers) offer.updateDemand();  // (Villager.restock: the demand moves by what was sold, then the stock is back)
     for (MerchantOffer& offer : trader.offers) offer.resetUses();
     ++trader.restocksToday;
     trader.lastRestock = static_cast<int>(gameTime);

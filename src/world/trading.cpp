@@ -101,16 +101,12 @@ ItemStack MerchantOffer::priced(const ItemStack& base) const {
     return out;
 }
 
-// MerchantOffer.increaseUses: one more use of the offer, and the price follows (see updateDemand).
-void MerchantOffer::increaseUses() {
-    ++uses;
-    updateDemand();
-}
+// MerchantOffer.increaseUses: one more use of the offer. The price does not move until the villager restocks (see updateDemand).
+void MerchantOffer::increaseUses() { ++uses; }
 
-// MerchantOffer.updateDemand: the price follows how far through its uses the offer is — no effect (0 or less) while plenty are left, and more
-// for the last few, which is what keeps a nearly-used-up offer dear. The game accumulates that difference into a demand it keeps; Falcon writes
-// it from the uses, so a restocked offer starts again at its base price (resetUses recomputes it too).
-void MerchantOffer::updateDemand() { demand = uses - (maxUses - uses); }
+// MerchantOffer.updateDemand: at a restock the demand the offer keeps goes up by how far past half its uses it was sold, and down by how far
+// short of half it stayed. Only a demand above zero raises the price.
+void MerchantOffer::updateDemand() { demand += uses - (maxUses - uses); }
 
 int villagerLevelForXp(int xp) { return levelOfXp(xp); }
 

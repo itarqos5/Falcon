@@ -133,10 +133,13 @@ void testVillagers() {
             LCHECK(offer.getCostA().count == 20);  // no demand yet
             for (int i = 0; i < 16; ++i) offer.increaseUses();
             LCHECK(offer.outOfStock());
-            LCHECK(offer.getCostA().count > 20);  // the last uses of an offer are dearer
+            LCHECK(offer.getCostA().count == 20);  // the price does not move while the offer is being used
+            offer.updateDemand();
             offer.resetUses();
             LCHECK(!offer.outOfStock());
-            LCHECK(offer.getCostA().count == 20);  // a restock starts again at the base price
+            LCHECK(offer.getCostA().count > 20);  // sold out: dearer after the restock
+            offer.updateDemand();
+            LCHECK(offer.getCostA().count == 20);  // left unsold until the next one: the base price again
             offer.maxUses = 2;
             offer.increaseUses();
             LCHECK(!offer.outOfStock());
