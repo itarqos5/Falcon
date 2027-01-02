@@ -1788,6 +1788,12 @@ void GameSession::interact(double dt, bool active) {
             if (support_ && registry_->get(placed, "hanging") == "false" && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light)) {
                 placed = registry_->with(placed, "hanging", "true");
             }
+            // DoorBlock.getStateForPlacement: a door put down where a signal reaches either of its halves is open and powered from the start (both halves
+            // carry it: the upper one is made from this state).
+            if (!remote_ && redstone_ && registry_->type(placed).name.ends_with("_door") &&
+                (redstone_->hasNeighborSignal(place[0], place[1], place[2]) || redstone_->hasNeighborSignal(place[0], place[1] + 1, place[2]))) {
+                placed = registry_->with(registry_->with(placed, "open", "true"), "powered", "true");
+            }
             const bool tall = support_ && support_->isLowerHalf(placed);
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);
