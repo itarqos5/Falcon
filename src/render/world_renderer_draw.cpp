@@ -1321,7 +1321,14 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
     // The lines round the block's OUTLINE shape (a torch's small post, a slab's half block, a fence's posts and rails), shifted the
     // way the block is drawn when it is a plant, and a hair bigger so the block's own faces do not hide them.
     const Block block = level_.block(x, y, z);
-    const OutlineShape& outline = blockOutlines().shape(block);
+    // With a light in the hand a light's outline is its whole cube (LightBlock.getShape), as raycastBlocks aims it.
+    OutlineShape lightCube;
+    const bool asLightCube = selectionHoldsLight_ && blockRegistry().type(block).name == "light";
+    if (asLightCube) {
+        lightCube.boxes = {Aabb{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}};
+        lightCube.edges = boxEdges(lightCube.boxes);
+    }
+    const OutlineShape& outline = asLightCube ? lightCube : blockOutlines().shape(block);
     if (outline.edges.empty()) return;
     double offsetX = 0.0, offsetZ = 0.0;
     if (blockRegistry().state(block).has(kStateHasOffset)) {

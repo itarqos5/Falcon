@@ -779,7 +779,10 @@ void GameSession::interact(double dt, bool active) {
     if (sleeping_) return;
     const auto look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
-    target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
+    // LightBlock.getShape: a light is aimed at and outlined as a whole block only while the main hand holds a light (isHoldingItem).
+    const bool holdingLight = inventory_.selectedItem().type().name == "light";
+    renderer_.setSelectionHoldsLight(holdingLight);
+    target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);
     // End portal frames have a raised outline. If a stale or minimal outline table omitted that shape, the normal ray
     // would miss the frame and the EnderEyeItem fallback would launch the eye. A frame-specific cell probe keeps the
     // interaction reliable without changing how any other block is aimed at.
@@ -1516,9 +1519,9 @@ void GameSession::interact(double dt, bool active) {
         // (the bedrock floor too: under it is the void)
         if (remote_) remote_->sendDig(net::kActionStartDestroy, target_->x, target_->y, target_->z, target_->face);
         breakBlockAt(target_->x, target_->y, target_->z, false);
-        target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
+        target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);
     }
-    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach);  // (a block that was dug is gone: aim past it)
+    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);  // (a block that was dug is gone: aim past it)
     if (use && placeCooldown_ <= 0.0 && target_) {
         placeCooldown_ = kPlaceDelay;
         if (remote_ && !useItemRemote(useOffHand)) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)

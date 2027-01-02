@@ -351,6 +351,8 @@ public:
     // How many times the view is zoomed in (1: the normal view; the spyglass is 10, Falcon Extras' zoom key 2..10): the LODs are chosen by the cells' size on the
     // screen, so the zoomed view refines them further out, and the first tiles built are the ones in the cone looked through (setZoom's direction).
     void setLodZoom(float zoom) { lodZoom_ = zoom > 1.0f ? zoom : 1.0f; }
+    // The player holds a light in the main hand: the block outline of a light is then a whole block (LightBlock.getShape).
+    void setSelectionHoldsLight(bool holding) { selectionHoldsLight_ = holding; }
     // How far, in chunks, the world is drawn as chunks now: the render distance, or the reach of the zoom's cone when that is further.
     [[nodiscard]] int drawRadius(int renderDistance) const { return renderDistance > zoomReach_ ? renderDistance : zoomReach_; }
     // The far plane of the chunks' pictures: across, the render distance (and a bit more); up and down, the farthest the world goes from the eyes. A camera at y 430 looks at chunks
@@ -755,6 +757,7 @@ private:
     using ChunkSet = std::unordered_set<ChunkPos, ChunkPosHash>;
     ZoomCone zoomRequest_;
     float lodZoom_ = 1.0f;                                // setLodZoom: how many times the view is zoomed in now (the LOD quadtree's screen-space scale)
+    bool selectionHoldsLight_ = false;                    // setSelectionHoldsLight: a light in the hand, so a light's outline is the whole block
     int zoomReach_ = 0;                                   // the reach of the cone in force, in chunks: 0 when there is none
     std::array<int, 6> zoomKey_{-1, 0, 0, 0, 0, 0};       // what the sets were made for
     std::vector<std::pair<ChunkPos, int>> zoomOrder_;     // the chunks to generate, nearest first, with their squared distance (main thread)

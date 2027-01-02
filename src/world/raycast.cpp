@@ -43,7 +43,7 @@ bool rayEntersBox(const std::array<double, 3>& origin, const std::array<double, 
 }  // namespace
 
 std::optional<BlockHit> raycastBlocks(const Level& level, const std::array<double, 3>& origin, const std::array<double, 3>& direction,
-                                      double reach) {
+                                      double reach, bool holdingLight) {
     int cell[3];
     int step[3];
     double tMax[3];
@@ -80,6 +80,9 @@ std::optional<BlockHit> raycastBlocks(const Level& level, const std::array<doubl
         // Aim at the block's outline, not its cell: a torch is a small post, a slab half a block, a fence its posts and rails. A ray
         // that passes through the empty part of the cell goes on to whatever is behind.
         const OutlineShape& outline = blockOutlines().shape(block);
+        // LightBlock.getShape: with a light in the hand (CollisionContext.isHoldingItem(Items.LIGHT)) a light is a whole block to aim at.
+        static const std::vector<Aabb> kLightCube{Aabb{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}};
+        const std::vector<Aabb>& boxes = holdingLight && blockRegistry().type(block).name == "light" ? kLightCube : outline.boxes;
         double dx = 0.0, dz = 0.0;
         if (info.has(kStateHasOffset)) {  // flowers and grass are drawn shifted, and so is what you aim at
             const std::array<double, 2> offset = blockOffset(cell[0], cell[2]);
@@ -88,7 +91,7 @@ std::optional<BlockHit> raycastBlocks(const Level& level, const std::array<doubl
         }
         double best = std::numeric_limits<double>::infinity();
         int bestAxis = -1;
-        for (const Aabb& box : outline.boxes) {
+        for (const Aabb& box : boxes) {
             const double lo[3] = {cell[0] + box.minX + dx, cell[1] + box.minY, cell[2] + box.minZ + dz};
             const double hi[3] = {cell[0] + box.maxX + dx, cell[1] + box.maxY, cell[2] + box.maxZ + dz};
             double t = 0.0;
