@@ -388,6 +388,24 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "dust_plume") {  // DustPlumeParticle: a BaseAshSmokeParticle pushed out (0.7, 0.6, 0.7) and up 0.15, lit grey-violet, no physics
+        scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+        p.vx = p.vx * 0.7 + xs;
+        p.vy = p.vy * 0.6 + ys + 0.15;
+        p.vz = p.vz * 0.7 + zs;
+        const float shift = r() * 0.2f;  // (colour 12235202, 186/177/194 of 255, less a random shift)
+        p.color = {0.7294118f - shift, 0.6941176f - shift, 0.7607843f - shift};
+        p.size *= 0.75f;
+        p.lifetime = std::max(1.0, lifeOf(7.0));
+        p.gameGravity = 0.5f;
+        p.drag = 0.96f;
+        p.collide = false;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.sizeCurve = Curve::Snap;
+        p.lifeFrames = true;
+        p.motion = Motion::Plume;
+        return true;
+    }
     if (name == "glow") {  // GlowParticle.GlowSquidProvider: a teal or pale-green mote that drifts as a spell does, for 8 to 16 ticks
         scatterVelocity(0.5 - static_cast<double>(r()), ys, 0.5 - static_cast<double>(r()), p.vx, p.vy, p.vz);
         p.vy *= 0.2;
@@ -893,6 +911,10 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             break;
         case Motion::Gust: break;         // (GustParticle.tick only ages and steps the sprite: no move, no gravity, no collision)
         case Motion::GustEmitter: break;  // (handled in ParticleSystem::tick)
+        case Motion::Plume:  // DustPlumeParticle.tick: its gravity and its friction are each cut a little more every tick (0.88, 0.92); then it flies on
+            p.gameGravity *= 0.88f;
+            p.drag *= 0.92f;
+            return;
         case Motion::Physics: return;
     }
     if (p.lifeFrames && p.frameCount > 1) {
