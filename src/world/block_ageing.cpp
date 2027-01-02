@@ -162,6 +162,11 @@ void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& a
     else if (name == "bubble_column") schedule(x, y, z, 5);
     else if (name == "sculk_shrieker" && registry_.get(b, "shrieking") == "true") schedule(x, y, z, 90);
     else if (name == "scaffolding") schedule(x, y, z, 1);
+    // DriedGhastBlock.randomTick: a block that is waterlogged or has some hydration asks for a tick in 5000 ticks (the game does it
+    // at a random tick; here it is asked when the block changes, and the tick asks again while it still drinks).
+    else if (name == "dried_ghast" && (registry_.get(b, "waterlogged") == "true" || std::atoi(std::string(registry_.get(b, "hydration")).c_str()) > 0)) {
+        schedule(x, y, z, 5000);
+    }
     else if (name == "sniffer_egg") {  // SnifferEggBlock.onPlace: a third of a day to the next crack, half that on moss
         const bool boosted = registry_.type(at(x, y - 1, z)).name == "moss_block";
         schedule(x, y, z, (boosted ? 12000 : 24000) / 3 + nextInt(300));
@@ -190,6 +195,26 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
     }
     if (name == "soul_sand" || name == "magma_block" || name == "bubble_column") {
         updateBubbleColumn(x, name == "bubble_column" ? y : y + 1, z);
+        return;
+    }
+    if (name == "dried_ghast") {  // DriedGhastBlock.tick: waterlogged, it drinks to hydration 3 and then a happy ghastling (a baby) comes out;
+        // dry, it gives back one level of hydration
+        if (!host_.setBlock) return;
+        const int hydration = std::atoi(std::string(registry_.get(b, "hydration")).c_str());
+        if (registry_.get(b, "waterlogged") == "true") {
+            if (hydration < 3) {  // tickWaterlogged: the transition sound, one level more
+                if (host_.sound) host_.sound("block.dried_ghast.transition", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+                host_.setBlock(x, y, z, registry_.with(b, "hydration", std::to_string(hydration + 1)));
+                schedule(x, y, z, 5000);
+            } else {  // spawnGhastling: the block goes, and a baby happy ghast is set down where it stood
+                host_.setBlock(x, y, z, Block::Air);
+                if (host_.hatchBaby) host_.hatchBaby("happy_ghast", x + 0.5, y, z + 0.5);
+                if (host_.sound) host_.sound("entity.ghastling.spawn", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+            }
+        } else if (hydration > 0) {
+            host_.setBlock(x, y, z, registry_.with(b, "hydration", std::to_string(hydration - 1)));
+            if (hydration - 1 > 0) schedule(x, y, z, 5000);
+        }
         return;
     }
     if (name == "sniffer_egg") {  // SnifferEggBlock.tick: two cracks, then out comes a snifflet
