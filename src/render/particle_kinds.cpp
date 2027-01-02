@@ -589,6 +589,20 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         }
         return true;
     }
+    if (name == "sculk_charge" || name == "sculk_charge_pop") {  // SculkChargeParticle (1.5 size) and its pop (1.0): still, flying on the speed it was given, lit from within
+        const bool pop = name == "sculk_charge_pop";
+        p.vx = xs;  // (setParticleSpeed)
+        p.vy = ys;
+        p.vz = zs;
+        p.size *= pop ? 1.0f : 1.5f;
+        p.lifetime = static_cast<double>(pop ? randomInt(4) + 6 : randomInt(12) + 8);
+        p.drag = 0.96f;
+        p.collide = false;
+        p.lifeFrames = true;
+        p.blockLit = true;
+        p.block = 15;
+        return true;
+    }
     return false;
 }
 
