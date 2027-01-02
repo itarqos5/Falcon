@@ -89,6 +89,16 @@ bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& con
             facts->insert(value["is_baby"].get<bool>() ? "is_baby=true" : "is_baby=false");  // (EntityFlagsPredicate: the baby flag)
             continue;
         }
+        if (facts != nullptr && key == "minecraft:equipment" && value.is_object() && value.size() == 1 && value.contains("head") && value["head"].is_object()) {
+            // (a raid captain's head: the white banner with the ominous banner's name, Raid.getOminousBannerInstance, as the fact "ominous_banner_head")
+            const nlohmann::json& head = value["head"];
+            const bool banner = head.value("items", std::string()) == "minecraft:white_banner";
+            const bool ominous = head.contains("components") && head["components"].is_object() && head["components"].contains("minecraft:item_name") &&
+                                 head["components"]["minecraft:item_name"].value("translate", std::string()) == "block.minecraft.ominous_banner";
+            if (!banner || !ominous) return false;
+            facts->insert("ominous_banner_head");
+            continue;
+        }
         if (facts != nullptr && key == "minecraft:components" && value.is_object()) {  // (DataComponentPredicate: a variant, as "minecraft:frog/variant=minecraft:cold")
             for (const auto& [component, want] : value.items()) facts->insert(component + "=" + (want.is_string() ? want.get<std::string>() : want.dump()));
             continue;

@@ -765,7 +765,7 @@ void GameSession::tickPlayerTridents() {
                     const std::string species(killed->species->id);
                     ++stats_["custom/mob_kills"];
                     ++stats_["killed/" + species];
-                    advancementEvent("player_killed_entity", species);
+                    advancementEvent("player_killed_entity", species, {}, {}, {}, {}, {}, -1, -1.0, killed->captain ? std::set<std::string>{"ominous_banner_head"} : std::set<std::string>());
                 }
                 hitMob = true;
                 playWorldSound("item.trident.hit", SoundSource::Players, 1.0f, 1.0f);

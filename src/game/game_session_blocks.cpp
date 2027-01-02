@@ -387,7 +387,7 @@ void GameSession::attackMob(int id) {
             if (m.id == id && (m.dead() || ((m.species->traits & kMobDragon) != 0 && m.dragonPhase == 9))) {
                 ++stats_["custom/mob_kills"];
                 ++stats_["killed/" + species];
-                advancementEvent("player_killed_entity", species);
+                advancementEvent("player_killed_entity", species, {}, {}, {}, {}, {}, -1, -1.0, m.captain ? std::set<std::string>{"ominous_banner_head"} : std::set<std::string>());  // (a raid captain: its ominous banner)
             }
         }
     }
