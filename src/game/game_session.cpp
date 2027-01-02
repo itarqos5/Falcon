@@ -905,7 +905,18 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 loveCause_.erase(parentA);
                 loveCause_.erase(parentB);
                 if (byPlayer) {
-                    advancementEvent("bred_animals", child);
+                    // BredAnimalsTrigger: the child, and the species of each parent (the frog, sniffer and turtle criteria name the parents).
+                    std::string parent, partner;
+                    if (mobSim_) {
+                        if (const Mob* a = mobSim_->find(parentA); a != nullptr) parent = std::string(a->species->id);
+                        if (const Mob* b = mobSim_->find(parentB); b != nullptr) partner = std::string(b->species->id);
+                    }
+                    if (advancementTree_ && !remote_) {
+                        advancementTree_->bred(advancements_, child, parent, partner, [this](const AdvancementDef& d) {
+                            advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
+                            grantAdvancement(d.id);
+                        });
+                    }
                     addStat("custom/animals_bred");  // Animal.spawnChildFromBreeding: cause.awardStat(Stats.ANIMALS_BRED), once for the pair
                 }
             };

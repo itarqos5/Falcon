@@ -33,6 +33,7 @@ struct AdvancementDef {
         std::set<std::string> entities, items, blocks;  // what an event must be about (empty: anything)
     std::set<std::string> potions;                  // brewed_potion: the potions it is about (empty: any)
         std::set<std::string> recipes;
+        std::set<std::string> parents, partners;  // bred_animals: the species of each parent (empty: any); they are met by bred(), not happened()
         std::set<std::string> lootTables;  // player_generates_container_loot: the loot tables it is about
         std::set<std::string> biomes;      // location: the biomes the player is in (empty: any); the dimension is `dimension` as for changed_dimension
         bool hasY = false;                 // location (and fall_from_height's player): position.y is bounded by yMin and yMax
@@ -82,6 +83,11 @@ public:
     // Something happened in the game ("consume_item" of an "apple"): the criteria of that trigger which it satisfies are met.
     void happened(std::set<std::string>& progress, const std::string& trigger, const std::string& entity, const std::string& item, const std::string& block,
                   const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0) const;
+    // A pair was bred (BredAnimalsTrigger): the child's species, and the species of each parent. Criteria that name a parent or a partner are met here only.
+    void bred(std::set<std::string>& progress, const std::string& child, const std::string& parent, const std::string& partner,
+              const std::function<void(const AdvancementDef&)>& onDone) const;
+    // A villager was traded with by a player standing at height `y` (VillagerTradeTrigger): the criteria that name a height are met here only.
+    void traded(std::set<std::string>& progress, double y, const std::function<void(const AdvancementDef&)>& onDone) const;
     // A fall that ended (FallFromHeightTrigger): from the height it began at, to the height it ended at, `distance` blocks down.
     void fell(std::set<std::string>& progress, double startY, double endY, double distance, const std::function<void(const AdvancementDef&)>& onDone) const;
     // Whether the advancement shows in its tab: a root does, a done one does, and so do the ones next to what is done (vanilla shows two steps ahead).

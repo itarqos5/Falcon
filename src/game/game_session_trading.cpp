@@ -187,7 +187,12 @@ void GameSession::takeVillagerTrade() {
     Mob* mob = tradeVillager();
     if (mob == nullptr || remoteMenu_ == nullptr) return;
     addStat("custom/traded_with_villager");
-    advancementEvent("villager_trade");
+    if (advancementTree_ && !remote_) {  // VillagerTradeTrigger: the trade, and the height the player trades at (trade_at_world_height)
+        advancementTree_->traded(advancements_, player_.y, [this](const AdvancementDef& d) {
+            advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
+            grantAdvancement(d.id);
+        });
+    }
     const int index = tradeSelection_;
     VillagerTrader& trader = *mob->trader;
     if (index < 0 || index >= static_cast<int>(trader.offers.size())) return;

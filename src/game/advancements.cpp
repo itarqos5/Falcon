@@ -150,6 +150,8 @@ bool locationOnly(const std::filesystem::path& base, const nlohmann::json& playe
         } else if (key == "position") {
             if (!value.is_object() || value.size() != 1 || !value.contains("y") || !value["y"].is_object()) return false;
             const nlohmann::json& y = value["y"];
+            c.yMin = -1e9;  // (a bound that is not named is no bound: "min" alone is a height at or above it)
+            c.yMax = 1e9;
             for (const auto& [bound, number] : y.items()) {
                 if (!number.is_number()) return false;
                 if (bound == "min") c.yMin = number.get<double>();
@@ -233,7 +235,7 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             const bool useOnBlock = c.trigger == "minecraft:item_used_on_block" || c.trigger == "minecraft:allay_drop_item_on_block";
             const bool known = useOnBlock ? useOnBlockOnly(base, value, c) : matchBlockOnly(base, value, c.blocks);
             if (!known) c.unchecked = true;
-        } else if (key == "player" && (c.trigger == "minecraft:location" || c.trigger == "minecraft:fall_from_height")) {  // LocationTrigger, and the player where a fall ends
+        } else if (key == "player" && (c.trigger == "minecraft:location" || c.trigger == "minecraft:fall_from_height" || c.trigger == "minecraft:villager_trade")) {  // LocationTrigger, the player where a fall ends, and the trader's height
             if (!locationOnly(base, value, c)) c.unchecked = true;
         } else if (key == "projectile") {  // TargetBlockTrigger: the projectile's distance from its origin, and nothing else
             const nlohmann::json& predicate = value.is_object() && value.contains("predicate") ? value["predicate"] : nlohmann::json();
@@ -302,6 +304,8 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             if (!plainNames(value, c.lootTables)) c.unchecked = true;
         } else if (key == "recipes") {  // RecipeCraftedTrigger: the recipe ids named in "recipes"
             if (!plainNames(value, c.recipes)) c.unchecked = true;
+        } else if ((key == "parent" || key == "partner") && c.trigger == "minecraft:bred_animals") {  // BredAnimalsTrigger: the species of each parent
+            if (!entityTypeOnly(base, value, key == "parent" ? c.parents : c.partners)) c.unchecked = true;
         } else if (key == "blocks") {
             collectNames(base, "block", value, c.blocks);
         } else if (key == "potion" && value.is_object() && value.size() == 1 && value.contains("potions")) {
@@ -519,6 +523,7 @@ void AdvancementTree::happened(std::set<std::string>& progress, const std::strin
         bool changed = false;
         for (const auto& [name, c] : d.criteria) {
             if (c.trigger != full || c.unchecked) continue;
+            if (c.hasY || !c.parents.empty() || !c.partners.empty()) continue;  // (a height, or the parents of a breeding: bred() and traded() are told those)
             if (!c.entities.empty() && c.entities.count(entity) == 0) continue;
             if (!c.items.empty() && c.items.count(item) == 0) continue;
             if (!c.blocks.empty() && c.blocks.count(block) == 0) continue;
@@ -528,6 +533,35 @@ void AdvancementTree::happened(std::set<std::string>& progress, const std::strin
             if (c.hasLevel && (value < c.levelMin || value > c.levelMax)) continue;
             if (c.horizontalMin > 0.0 && distance < c.horizontalMin) continue;
             if (c.verticalMin > 0.0 && distance < c.verticalMin) continue;
+            changed = progress.insert(d.id + "#" + name).second || changed;
+        }
+        if (changed) complete(progress, d, onDone);
+    }
+}
+
+void AdvancementTree::bred(std::set<std::string>& progress, const std::string& child, const std::string& parent, const std::string& partner,
+                           const std::function<void(const AdvancementDef&)>& onDone) const {
+    for (const AdvancementDef& d : defs_) {
+        if (progress.count(d.id) != 0) continue;
+        bool changed = false;
+        for (const auto& [name, c] : d.criteria) {
+            if (c.trigger != "minecraft:bred_animals" || c.unchecked) continue;
+            if (!c.entities.empty() && c.entities.count(child) == 0) continue;
+            if (!c.parents.empty() && c.parents.count(parent) == 0) continue;
+            if (!c.partners.empty() && c.partners.count(partner) == 0) continue;
+            changed = progress.insert(d.id + "#" + name).second || changed;
+        }
+        if (changed) complete(progress, d, onDone);
+    }
+}
+
+void AdvancementTree::traded(std::set<std::string>& progress, double y, const std::function<void(const AdvancementDef&)>& onDone) const {
+    for (const AdvancementDef& d : defs_) {
+        if (progress.count(d.id) != 0) continue;
+        bool changed = false;
+        for (const auto& [name, c] : d.criteria) {
+            if (c.trigger != "minecraft:villager_trade" || c.unchecked) continue;
+            if (c.hasY && (y < c.yMin || y > c.yMax)) continue;  // (the player's feet, as the predicate's position)
             changed = progress.insert(d.id + "#" + name).second || changed;
         }
         if (changed) complete(progress, d, onDone);
