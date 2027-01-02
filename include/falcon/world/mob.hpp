@@ -414,6 +414,12 @@ struct Mob {
     int foxPounce = 0;            // ticks since a pounce began (FoxPounceGoal): 0 when it is not pouncing
     bool foxSleeping = false;     // Fox.isSleeping (FLAG 32): it lies down by day under cover, curled up (Fox.SleepGoal)
     int foxSleepCountdown = 0;    // SleepGoal's countdown: ticks of waiting before it may lie down again (reducedTickDelay(140), a random start)
+    // A panda's states (Panda; not saved, as the game does not save them): lying on its back (pandaOnBack) and the tick it may lie down again
+    // (pandaBackCooldown), its roll (pandaRolling, the ticks into it, the speed it rolls at), its eating clock (pandaEat: 0 when it is not eating) and
+    // the tick it may sit down again (pandaSitCooldown).
+    bool pandaOnBack = false, pandaRolling = false;
+    int pandaBackCooldown = 0, pandaRollCount = 0, pandaEat = 0, pandaSitCooldown = 0;
+    double pandaRollX = 0.0, pandaRollZ = 0.0;
     std::optional<std::array<int, 3>> berryBush;  // the ripe sweet berry bush a fox is walking to (FoxEatBerriesGoal's target); its stateTicks count the wait there
     bool gotFish = false;          // Dolphin.gotFish: it was given a fish and swims to the treasure it was sent to (DolphinSwimToTreasureGoal)
     std::array<int, 3> treasure{}; // the shipwreck or ocean ruin nearest the dolphin when the fish went in (its x and z; y unused)

@@ -397,6 +397,183 @@ static bool foxSleep(MobActs& a) {
     a.lookAhead();
     return true;
 }
+// The cell a coordinate lies in (the game's Mth.floor).
+static int floorCell(double v) { return static_cast<int>(std::floor(v)); }
+
+// Panda.getVariant (Panda.Gene.getVariantFromGenes, as mob.cpp's pandaVariant): a recessive main gene (brown, weak) shows only when the hidden one
+// is the same. The variants are 0 normal, 1 lazy, 2 worried, 3 playful, 4 brown, 5 weak, 6 aggressive.
+static int pandaVariantOf(const Mob& m) {
+    if (m.mainGene == 4 || m.mainGene == 5) return m.mainGene == m.hiddenGene ? m.mainGene : 0;
+    return m.mainGene;
+}
+
+// Panda.canPerformAction: not on its back, not scared (worried in a thunderstorm), not eating, not rolling and not sitting.
+static bool pandaCanAct(const Mob& m, const MobTick& in) {
+    const bool scared = pandaVariantOf(m) == 2 && in.thundering;
+    return !m.pandaOnBack && !scared && m.pandaEat == 0 && !m.pandaRolling && !m.sitting;
+}
+
+// The panda's goals and its own ticking (Panda.tick, handleRoll, handleEating), in the game's priority order: a worried panda avoids a player within
+// eight blocks and a monster within four (PandaAvoidGoal, 2.0); a sitting one eats the bamboo it holds (PandaSitGoal, handleEating: one tick in 80
+// to start, 20 ticks of eating, and past 100 the item is gone); a lazy one lies on its back (PandaLieOnBackGoal); a baby or a playful one rolls
+// (PandaRollGoal: 32 ticks of roll, the speed and the lift of handleRoll); an aggressive one fights the player who struck it (PandaAttackGoal, 1.2).
+// Returns true while it took the tick. Not ported: the walk to bamboo on the ground, the alert of other aggressive pandas, and the breeding refusal.
+static bool pandaGoals(MobActs& a) {
+    Mob& m = a.m;
+    const int variant = pandaVariantOf(m);
+    const bool lazy = variant == 1, worried = variant == 2, playful = variant == 3, aggressive = variant == 6;
+    const bool baby = m.baby();
+    const bool scared = worried && a.in.thundering;
+    constexpr double kPiRad = 3.14159265358979323846;
+
+    // Panda.tick: a worried one in a thunderstorm, out of the water, sits down and stops eating; otherwise it gets up unless it is eating.
+    if (worried) {
+        if (scared && !m.inWater) {
+            m.sitting = true;
+            m.pandaEat = 0;
+        } else if (m.pandaEat == 0) {
+            m.sitting = false;
+        }
+    }
+    // Panda.tick's handleRoll: the roll lasts 32 ticks. The first tick throws it forward (0.2 a tick, or 0.1 for a baby) and up by 0.27; the rest keep
+    // that speed, and at the 7th, 15th and 23rd it stops to bounce, with 0.27 up when it is on the ground.
+    if (m.pandaRolling) {
+        if (++m.pandaRollCount > 32) {
+            m.pandaRolling = false;
+            m.pandaRollCount = 0;
+        } else if (m.pandaRollCount == 1) {
+            const double angle = static_cast<double>(m.yaw) * kPiRad / 180.0, mult = baby ? 0.1 : 0.2;
+            m.pandaRollX = m.vx - std::sin(angle) * mult;
+            m.pandaRollZ = m.vz + std::cos(angle) * mult;
+            m.vx = m.pandaRollX;
+            m.vy = 0.27;
+            m.vz = m.pandaRollZ;
+        } else if (m.pandaRollCount != 7 && m.pandaRollCount != 15 && m.pandaRollCount != 23) {
+            m.vx = m.pandaRollX;
+            m.vz = m.pandaRollZ;
+        } else {
+            m.vx = 0.0;
+            m.vz = 0.0;
+            if (m.onGround) m.vy = 0.27;
+        }
+        a.stop();
+        return true;
+    }
+    if (!m.pandaRolling) m.pandaRollCount = 0;
+
+    // PandaAvoidGoal (priority 6): a worried panda walks away from a player it can see within eight blocks, and from a monster within four.
+    if (worried && pandaCanAct(m, a.in)) {
+        if (a.in.playerTargetable && a.distSq <= 64.0 && a.canSeePlayer()) {
+            fleeFrom(a, a.in.player[0], a.in.player[2], 2.0f);
+            return true;
+        }
+        if (Mob* monster = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; })) {
+            fleeFrom(a, monster->x, monster->z, 2.0f);
+            return true;
+        }
+    }
+
+    // PandaAttackGoal (priority 3, with the fight the player started): an aggressive one that was struck keeps to its attacker while it is within
+    // thirty-two blocks, and gives up when it is not, or when the player cannot be hit.
+    if (aggressive && m.target != 0) {
+        if (!a.in.playerTargetable || a.distSq > 32.0 * 32.0) {
+            m.target = 0;
+        } else if (pandaCanAct(m, a.in)) {
+            bool attack = false;
+            if (a.meleeGoal(a.in.player[0], a.in.player[1], a.in.player[2], a.in.playerEyeY, static_cast<double>(a.in.playerWidth),
+                            static_cast<double>(a.in.playerHeight), 0, a.canSeePlayer(), true, 1.2f, attack)) {
+                if (attack) {  // (Panda's ATTACK_DAMAGE 6)
+                    a.resetAttackCooldown();
+                    a.hurtPlayer(6.0f, 0.4f);
+                }
+                return true;
+            }
+        }
+    }
+
+    // PandaSitGoal (priority 7): a grown panda that is holding bamboo and can act sits down to eat it. It gets up (and drops what it holds, with a wait
+    // before it may sit again: 10 to 59 seconds when lazy, 10 to 159 otherwise) one tick in 600 while it is not lazy, or one in 2000 in any case.
+    const bool holds = !m.equipment[kMobHand].isEmpty();
+    if (!m.sitting && holds && !baby && !m.inWater && m.pandaSitCooldown <= m.age && pandaCanAct(m, a.in)) {
+        m.sitting = true;  // (tryToSit: the navigation stops, the panda sits)
+        a.stop();
+        a.lookAhead();
+        return true;
+    }
+    if (m.sitting && holds && !scared) {
+        const bool keep = !m.inWater && (lazy || a.randomInt(600) != 1) ? a.randomInt(2000) != 1 : false;
+        if (keep) {
+            a.stop();
+            a.lookAhead();
+            return true;
+        }
+        const std::string name = m.equipment[kMobHand].type().name;
+        a.drop(name.c_str(), m.equipment[kMobHand].count);
+        m.equipment[kMobHand] = ItemStack();
+        m.pandaSitCooldown = m.age + (lazy ? a.randomInt(50) + 10 : a.randomInt(150) + 10) * 20;
+        m.sitting = false;
+    }
+
+    // Panda.handleEating: a sitting panda with bamboo starts to eat one tick in 80; it eats for 80 ticks at least, and then stops one tick in 20. Past 100
+    // ticks of eating, the bamboo (panda_eats_from_ground: bamboo and cake) is gone.
+    const bool eatsItem = holds;
+    if (m.pandaEat == 0 && m.sitting && !scared && eatsItem && a.randomInt(80) == 1) {
+        m.pandaEat = 1;
+    } else if (!eatsItem || !m.sitting) {
+        m.pandaEat = 0;
+    }
+    if (m.pandaEat > 0) {
+        if (m.pandaEat > 80 && a.randomInt(20) == 1) {
+            if (m.pandaEat > 100) {
+                const std::string name = m.equipment[kMobHand].type().name;
+                if (name == "bamboo" || name == "cake") {
+                    m.equipment[kMobHand] = ItemStack();
+                    m.sitting = false;
+                }
+            }
+            m.pandaEat = 0;
+        } else {
+            ++m.pandaEat;
+        }
+    }
+
+    // PandaLieOnBackGoal (priority 8): a lazy panda that can act lies on its back one tick in 200 (reducedTickDelay(400)), after its 200-tick cooldown.
+    // It stays until a one in 1000 (a one in 2000 halved) or until it is in the water, and a lazy one is not moved by the one in 300.
+    if (m.pandaOnBack) {
+        const bool keep = !m.inWater && (lazy || a.randomInt(300) != 1) ? a.randomInt(1000) != 1 : false;
+        if (keep) {
+            a.stop();
+            a.lookAhead();
+            return true;
+        }
+        m.pandaOnBack = false;
+        m.pandaBackCooldown = m.age + 200;
+    } else if (m.pandaBackCooldown < m.age && lazy && pandaCanAct(m, a.in) && a.randomInt(200) == 1) {
+        m.pandaOnBack = true;
+        m.pandaBackCooldown = 0;
+        a.stop();
+        a.lookAhead();
+        return true;
+    }
+
+    // PandaRollGoal (priority 12): a baby, or a playful panda on the ground that can act, rolls when the block it would step onto is air (one tick in
+    // 30 for a playful one, and one in 250 otherwise), or with no such block it rolls one tick in 250 (a playful one one in 30 first).
+    if ((baby || playful) && m.onGround && pandaCanAct(m, a.in)) {
+        const double angle = static_cast<double>(m.yaw) * kPiRad / 180.0;
+        const double xDir = -std::sin(angle), zDir = std::cos(angle);
+        const int xStep = std::fabs(xDir) > 0.5 ? (xDir > 0.0 ? 1 : -1) : 0;
+        const int zStep = std::fabs(zDir) > 0.5 ? (zDir > 0.0 ? 1 : -1) : 0;
+        bool roll = blockRegistry().isAir(a.level.block(floorCell(m.x) + xStep, floorCell(m.y) - 1, floorCell(m.z) + zStep));
+        if (!roll) roll = (playful && a.randomInt(30) == 1) ? true : a.randomInt(250) == 1;
+        if (roll) {
+            m.pandaRolling = true;  // (roll(true): the roll's ticks are counted from the next)
+            m.pandaRollCount = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -717,6 +894,7 @@ bool tickGoals(MobActs& a) {
     }
     // Endermite.aiStep: two minutes and it is gone.
     if (id == "endermite" && !m.persistent && m.age > 2400) a.mobs.hurt(m.id, 1000.0f, m.x, m.z, 0.0f, false, true);
+    if (id == "panda" && pandaGoals(a)) return true;
     if (id == "panda") pandaSneeze(a);
     return false;
 }

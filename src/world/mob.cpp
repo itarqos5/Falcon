@@ -1393,7 +1393,12 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         return true;
     }
     // What the blow makes it do.
-    if (m->species->kind == MobKind::Passive) {
+    // A panda runs from no blow (its PanicGoal is for the harm the world does, not a hit); an aggressive one (variant 6, the gene as Panda.getVariant
+    // reads it) fights back at the player who struck it (Panda.PandaHurtByTargetGoal), and keeps to it (pandaGoals).
+    if (std::string_view(m->species->id) == "panda") {
+        const int variant = (m->mainGene == 4 || m->mainGene == 5) ? (m->mainGene == m->hiddenGene ? m->mainGene : 0) : m->mainGene;
+        if (byPlayer && variant == 6) m->target = 1;
+    } else if (m->species->kind == MobKind::Passive) {
         m->panic = 100;
         m->path.clear();
     } else if (!m->tamed && !m->playerCreated && (byPlayer || m->species->kind == MobKind::Hostile)) {
@@ -1631,6 +1636,21 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
                 if (item.stack.isEmpty()) item.stack = ItemStack();
                 m.stateTicks = 120;
                 if (host_.sound) host_.sound("entity.piglin.admiring_item", m.x, m.y, m.z, 1.0f, 1.0f, false);
+                break;
+            }
+        }
+        // Panda.pickUpItem (canPickUpAndEat): a panda with nothing in its hand takes the bamboo or the cake within its reach, the whole stack.
+        if (std::string_view(m.species->id) == "panda" && !m.dead() && m.equipment[kMobHand].isEmpty()) {
+            const Aabb box = m.box();
+            const Aabb reach{box.minX - 1.0, box.minY - 0.5, box.minZ - 1.0, box.maxX + 1.0, box.maxY + 0.5, box.maxZ + 1.0};
+            for (ItemEntity& item : items) {
+                if (item.pickupDelay > 0 || item.stack.isEmpty() || !item.box().intersects(reach)) continue;
+                const std::string& name = item.stack.type().name;  // (panda_eats_from_ground: bamboo and cake)
+                if (name != "bamboo" && name != "cake") continue;
+                m.equipment[kMobHand] = item.stack;
+                m.equipmentDropChance[kMobHand] = 2.0f;  // (Panda.pickUpItem: setGuaranteedDrop)
+                item.stack = ItemStack();
+                if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
                 break;
             }
         }
