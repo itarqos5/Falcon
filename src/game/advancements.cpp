@@ -183,6 +183,101 @@ bool useOnBlockOnly(const std::filesystem::path& base, const nlohmann::json& loc
     return !c.blocks.empty() && !c.items.empty();
 }
 
+// A location predicate as a tree: the all_of and any_of of match_block, location_check (an offset from the event's block, with its block and its biome) and
+// match_tool (the item used). Heart Transplanter and Read Power of Chiseled Bookshelf place blocks next to each other in any_of groups; the meadow jukebox
+// asks for the biome of the block clicked. Any other predicate is not known here, and the criterion stays unchecked.
+bool locationTree(const std::filesystem::path& base, const nlohmann::json& location, LocationTerm& t, int depth = 0) {
+    if (!location.is_object() || !location.contains("type") || !location["type"].is_string() || depth > 8) return false;
+    const std::string type = location["type"].get<std::string>();
+    if (type == "minecraft:all_of" || type == "minecraft:any_of") {
+        if (location.size() != 2 || !location.contains("terms") || !location["terms"].is_array() || location["terms"].empty()) return false;
+        t.kind = type == "minecraft:all_of" ? LocationTerm::Kind::All : LocationTerm::Kind::Any;
+        for (const auto& term : location["terms"]) {
+            LocationTerm sub;
+            if (!locationTree(base, term, sub, depth + 1)) return false;
+            t.terms.push_back(std::move(sub));
+        }
+        return true;
+    }
+    if (type == "minecraft:match_block") {  // (the event's own block, in the state named)
+        if (!matchBlockOnly(base, location, t.blocks, t.facts)) return false;
+        t.kind = LocationTerm::Kind::Check;
+        return true;
+    }
+    if (type == "minecraft:location_check") {
+        for (const auto& [key, value] : location.items()) {
+            if (key == "type" || key == "predicate") continue;
+            if (key != "offsetX" && key != "offsetY" && key != "offsetZ") return false;
+            if (!value.is_number_integer()) return false;
+            const int offset = value.get<int>();
+            if (key == "offsetX") t.dx = offset;
+            else if (key == "offsetY") t.dy = offset;
+            else t.dz = offset;
+        }
+        if (!location.contains("predicate") || !location["predicate"].is_object()) return false;
+        for (const auto& [key, value] : location["predicate"].items()) {
+            if (key == "biomes") {
+                if (!plainNames(value, t.biomes)) return false;  // (a #tag of biomes is not known here)
+            } else if (key == "block") {
+                if (!value.is_object() || !value.contains("blocks")) return false;
+                for (const auto& [part, what] : value.items()) {
+                    if (part == "blocks") continue;
+                    if (part != "state" || !stateFacts(what, t.facts)) return false;
+                }
+                collectNames(base, "block", value["blocks"], t.blocks);
+            } else {
+                return false;
+            }
+        }
+        if (t.blocks.empty() && t.biomes.empty()) return false;
+        t.kind = LocationTerm::Kind::Check;
+        return true;
+    }
+    if (type == "minecraft:match_tool") {
+        if (location.size() != 2 || !location.contains("predicate") || !location["predicate"].is_object()) return false;
+        // (minecraft:jukebox_playable is the music discs: the caller says the item is one, as a fact)
+        for (const auto& [key, value] : location["predicate"].items()) {
+            if (key == "items") {
+                collectNames(base, "item", value, t.items);
+            } else if (key == "predicates" && value.is_object() && value.size() == 1 && value.contains("minecraft:jukebox_playable") &&
+                       value["minecraft:jukebox_playable"].is_object() && value["minecraft:jukebox_playable"].empty()) {
+                t.facts.insert("jukebox_playable");
+            } else {
+                return false;
+            }
+        }
+        t.kind = LocationTerm::Kind::Tool;
+        return !t.items.empty() || !t.facts.empty();
+    }
+    return false;
+}
+
+// Whether a location tree holds for the event: the blocks around it come from `around`, the item is the one used, and `facts` are the event's facts.
+bool meetsLocation(const LocationTerm& t, const LocationLookup& around, const std::string& item, const std::set<std::string>& facts) {
+    switch (t.kind) {
+        case LocationTerm::Kind::Check: {
+            const LocationView view = around(t.dx, t.dy, t.dz);
+            if (!t.blocks.empty() && t.blocks.count(view.block) == 0) return false;
+            if (!t.biomes.empty() && t.biomes.count(view.biome) == 0) return false;
+            return std::includes(view.facts.begin(), view.facts.end(), t.facts.begin(), t.facts.end());
+        }
+        case LocationTerm::Kind::Tool:
+            if (!t.items.empty() && t.items.count(item) == 0) return false;
+            return std::includes(facts.begin(), facts.end(), t.facts.begin(), t.facts.end());
+        case LocationTerm::Kind::All:
+            for (const LocationTerm& sub : t.terms) {
+                if (!meetsLocation(sub, around, item, facts)) return false;
+            }
+            return true;
+        case LocationTerm::Kind::Any:
+            for (const LocationTerm& sub : t.terms) {
+                if (meetsLocation(sub, around, item, facts)) return true;
+            }
+            return false;
+    }
+    return false;
+}
+
 // A location trigger's player predicate, when it is only a minecraft:location with biomes, a dimension and a y range (the other keys are not known here).
 bool locationOnly(const std::filesystem::path& base, const nlohmann::json& player, AdvancementDef::Criterion& c) {
     if (!player.is_object() || !player.contains("predicate") || !player["predicate"].is_object()) return false;
@@ -333,7 +428,14 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
         } else if (key == "location") {  // (placed_block: the block placed is the one named; item_used_on_block: the block clicked and the item held)
             // (allay_drop_item_on_block's location is the same all_of of the block and the tool as item_used_on_block's)
             const bool useOnBlock = c.trigger == "minecraft:item_used_on_block" || c.trigger == "minecraft:allay_drop_item_on_block";
-            const bool known = useOnBlock ? useOnBlockOnly(base, value, c) : matchBlockOnly(base, value, c.blocks, c.facts);
+            bool known = useOnBlock ? useOnBlockOnly(base, value, c) : matchBlockOnly(base, value, c.blocks, c.facts);
+            if (!known && (useOnBlock || c.trigger == "minecraft:placed_block")) {
+                LocationTerm tree;
+                if (locationTree(base, value, tree)) {
+                    c.location = tree;
+                    known = true;
+                }
+            }
             if (!known) c.unchecked = true;
         } else if (key == "player" && (c.trigger == "minecraft:location" || c.trigger == "minecraft:fall_from_height" || c.trigger == "minecraft:villager_trade")) {  // LocationTrigger, the player where a fall ends, and the trader's height
             if (!locationOnly(base, value, c) && !steppingOnly(base, value, c)) c.unchecked = true;
@@ -743,7 +845,7 @@ void AdvancementTree::killedByArrow(std::set<std::string>& progress, const std::
 
 void AdvancementTree::happened(std::set<std::string>& progress, const std::string& trigger, const std::string& entity, const std::string& item, const std::string& block,
                                const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance, const std::string& direct,
-                               const std::set<std::string>& facts) const {
+                               const std::set<std::string>& facts, const LocationLookup& around) const {
     const std::string full = "minecraft:" + trigger;
     for (const AdvancementDef& d : defs_) {
         if (progress.count(d.id) != 0) continue;
@@ -753,6 +855,7 @@ void AdvancementTree::happened(std::set<std::string>& progress, const std::strin
             if (c.hasY || !c.parents.empty() || !c.partners.empty()) continue;  // (a height, or the parents of a breeding: bred() and traded() are told those)
             if (!c.entities.empty() && c.entities.count(entity) == 0) continue;
             if (!std::includes(facts.begin(), facts.end(), c.facts.begin(), c.facts.end())) continue;  // (the entity is a baby, or has the variant, that the criterion asks for)
+            if (c.location && (!around || !meetsLocation(*c.location, around, item, facts))) continue;  // (the blocks next to the event, read by the caller)
             if (!c.items.empty() && c.items.count(item) == 0) continue;
             if (!c.blocks.empty() && c.blocks.count(block) == 0) continue;
             if (!c.potions.empty() && c.potions.count(potion) == 0) continue;

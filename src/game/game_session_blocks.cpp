@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/worldgen/overworld_generator.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/block_placement.hpp"
@@ -82,6 +83,29 @@ std::set<std::string> blockStateFacts(const BlockRegistry& registry, Block block
     std::set<std::string> facts;
     for (const BlockProperty& property : registry.type(block).properties) facts.insert("state:" + property.name + "=" + std::string(registry.get(block, property.name)));
     return facts;
+}
+
+// The advancement criteria that look at the blocks next to the event (AdvancementTree::LocationLookup): the block, its state and its biome, read from the
+// world at the offset from (x, y, z). Falcon's biome is the generator's, as the F3 screen shows it.
+LocationLookup GameSession::locationAround(int x, int y, int z) {
+    return [this, x, y, z](int dx, int dy, int dz) {
+        const int bx = x + dx, by = y + dy, bz = z + dz;
+        const Block block = renderer_.level().block(bx, by, bz);
+        LocationView view;
+        view.block = registry_->type(block).name;
+        view.facts = blockStateFacts(*registry_, block);
+        if (const worldgen::OverworldGenerator* generator = activeGenerator()) view.biome = std::string(generator->biomeNameAt(bx, by, bz));
+        return view;
+    };
+}
+
+// advancementEvent for the criteria that look at the blocks around the event (placed_block, item_used_on_block). Same as advancementEvent otherwise.
+void GameSession::advancementEventAt(const char* trigger, const std::string& item, const std::string& block, const std::set<std::string>& facts, const LocationLookup& around) {
+    if (!advancementTree_ || remote_) return;
+    advancementTree_->happened(advancements_, trigger, {}, item, block, [this](const AdvancementDef& d) {
+        advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
+        grantAdvancement(d.id);
+    }, {}, {}, {}, -1, -1.0, {}, facts, around);
 }
 
 // Blocks.java's noTerrainParticles(): nothing flies off these when they are hit or broken.
@@ -1579,7 +1603,10 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         if (!remote_ && useItemOnBlock(useStack, *target_)) {
-            advancementEvent("item_used_on_block", {}, usedItem, usedBlock, {}, {}, {}, -1, -1.0, usedFacts);
+            // (the music discs are the items with minecraft:jukebox_playable: the meadow jukebox criterion asks for that as a fact)
+            std::set<std::string> useFacts = usedFacts;
+            if (usedItem.starts_with("music_disc_")) useFacts.insert("jukebox_playable");
+            advancementEventAt("item_used_on_block", usedItem, usedBlock, useFacts, locationAround(target_->x, target_->y, target_->z));
             swingArm(useOffHand);
             return;
         }
@@ -1790,7 +1817,7 @@ void GameSession::interact(double dt, bool active) {
             if (!remote_ && redstone_ && registry_->type(placed).name.ends_with("_fence_gate") && redstone_->hasNeighborSignal(place[0], place[1], place[2])) {
                 setBlock(place[0], place[1], place[2], registry_->with(registry_->with(placed, "open", "true"), "powered", "true"));
             }
-            if (!remote_) advancementEvent("placed_block", {}, {}, registry_->type(placed).name, {}, {}, {}, -1, -1.0, blockStateFacts(*registry_, placed));  // (PlaceBlock: the block the player put down)
+            if (!remote_) advancementEventAt("placed_block", {}, registry_->type(placed).name, blockStateFacts(*registry_, placed), locationAround(place[0], place[1], place[2]));  // (PlaceBlock: the block the player put down)
             // BlockItem.useOn: the place is a success that is an item interaction, so Stats.ITEM_USED counts the item that was put down.
             if (!remote_) addStat("used/" + placing.type().name);
             if (!remote_ && mobSim_ && difficulty_ > 0 && registry_->type(placed).name.starts_with("wither_skeleton")) {  // (a skull may complete a wither)

@@ -810,6 +810,10 @@ private:
     void checkRecipeUnlocks();
     // A criterion trigger of the game's happened (see AdvancementTree::happened).
     void advancementEvent(const char* trigger, const std::string& entity = {}, const std::string& item = {}, const std::string& block = {}, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0, const std::set<std::string>& facts = {});
+    // advancementEvent for the criteria that look at the blocks around the event's block (placed_block, item_used_on_block): `around` reads them.
+    void advancementEventAt(const char* trigger, const std::string& item, const std::string& block, const std::set<std::string>& facts, const LocationLookup& around);
+    // The blocks around (x, y, z) as a location predicate reads them: the block, its state and its biome at each offset.
+    [[nodiscard]] LocationLookup locationAround(int x, int y, int z);
     // A beacon's pyramid level as found now: stored, and construct_beacon told when it rises to a level that builds something.
     void beaconLevelFound(const std::array<int, 3>& pos, BlockStorage& storage);
     // ---- the blocks of a world played here that hold items or open a window (game_session_containers.cpp) ----

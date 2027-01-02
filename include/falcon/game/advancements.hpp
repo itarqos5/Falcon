@@ -11,11 +11,31 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace falcon {
+
+// What the world holds at an offset from the block an event is about (placed_block, item_used_on_block): the block's name, its state facts
+// ("state:lit=true") and its biome, without namespaces.
+struct LocationView {
+    std::string block;
+    std::set<std::string> facts;
+    std::string biome;
+};
+using LocationLookup = std::function<LocationView(int dx, int dy, int dz)>;
+
+// A location predicate read into a tree (LocationPredicate's all_of / any_of with the terms below). A check looks at the block `dx, dy, dz` from the
+// event's block: its blocks, its state and its biome. A tool check is the item that was used: its items, and the facts the event has (jukebox_playable).
+struct LocationTerm {
+    enum class Kind { Check, Tool, All, Any };
+    Kind kind = Kind::Check;
+    int dx = 0, dy = 0, dz = 0;
+    std::set<std::string> blocks, facts, biomes, items;
+    std::vector<LocationTerm> terms;  // All and Any
+};
 
 struct AdvancementDef {
     std::string id;           // "story/mine_stone"
@@ -55,6 +75,7 @@ struct AdvancementDef {
         int uniqueTypes = 0;                         // killed_by_arrow: how many different types the victims are (0: not asked)
         std::set<std::string> directs;               // killing_blow: the projectile that made the kill, by its entity type (empty: any)
         bool projectileBlow = false;                 // killing_blow: the blow was a projectile's (the is_projectile tag)
+        std::optional<LocationTerm> location;           // placed_block, item_used_on_block: a location predicate that is a tree (any_of, offsets, biomes)
         bool unchecked = false;                         // it asks for something Falcon cannot tell, so no event meets it
     };
     std::map<std::string, Criterion> criteria;
@@ -97,7 +118,7 @@ public:
     // Something happened in the game ("consume_item" of an "apple"): the criteria of that trigger which it satisfies are met.
     void happened(std::set<std::string>& progress, const std::string& trigger, const std::string& entity, const std::string& item, const std::string& block,
                   const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0, const std::string& direct = {},
-                  const std::set<std::string>& facts = {}) const;
+                  const std::set<std::string>& facts = {}, const LocationLookup& around = {}) const;
     // A pair was bred (BredAnimalsTrigger): the child's species, and the species of each parent. Criteria that name a parent or a partner are met here only.
     void bred(std::set<std::string>& progress, const std::string& child, const std::string& parent, const std::string& partner,
               const std::function<void(const AdvancementDef&)>& onDone) const;
