@@ -77,6 +77,13 @@ int GameSession::hurtMobsOfType(const std::string& species, float amount) {
 
 namespace {
 
+// The state of a block as advancement facts ("state:lit=true"): every property it has, with its value (the criteria's block state predicates).
+std::set<std::string> blockStateFacts(const BlockRegistry& registry, Block block) {
+    std::set<std::string> facts;
+    for (const BlockProperty& property : registry.type(block).properties) facts.insert("state:" + property.name + "=" + std::string(registry.get(block, property.name)));
+    return facts;
+}
+
 // Blocks.java's noTerrainParticles(): nothing flies off these when they are hit or broken.
 bool throwsBits(const BlockRegistry& registry, Block block) {
     const std::string& name = registry.type(block).name;
@@ -1539,13 +1546,15 @@ void GameSession::interact(double dt, bool active) {
         // Tools, bone meal and the small blocks that answer a click (game_session_interact.cpp).
         // (ItemUsedOnLocation: the item and the block are named before the use, which may spend the item)
         const std::string usedItem = useStack.isEmpty() ? std::string() : useStack.type().name;
-        const std::string usedBlock = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
+        const Block usedState = renderer_.level().block(target_->x, target_->y, target_->z);
+        const std::string usedBlock = registry_->type(usedState).name;
+        const std::set<std::string> usedFacts = blockStateFacts(*registry_, usedState);  // (the block before the use, as the criteria's state asks)
         if (useTrialBlock(useStack, *target_)) {
             swingArm(useOffHand);
             return;
         }
         if (!remote_ && useItemOnBlock(useStack, *target_)) {
-            advancementEvent("item_used_on_block", {}, usedItem, usedBlock);
+            advancementEvent("item_used_on_block", {}, usedItem, usedBlock, {}, {}, {}, -1, -1.0, usedFacts);
             swingArm(useOffHand);
             return;
         }
@@ -1748,7 +1757,7 @@ void GameSession::interact(double dt, bool active) {
             }
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
-            if (!remote_) advancementEvent("placed_block", {}, {}, registry_->type(placed).name);  // (PlaceBlock: the block the player put down)
+            if (!remote_) advancementEvent("placed_block", {}, {}, registry_->type(placed).name, {}, {}, {}, -1, -1.0, blockStateFacts(*registry_, placed));  // (PlaceBlock: the block the player put down)
             // BlockItem.useOn: the place is a success that is an item interaction, so Stats.ITEM_USED counts the item that was put down.
             if (!remote_) addStat("used/" + placing.type().name);
             if (!remote_ && mobSim_ && difficulty_ > 0 && registry_->type(placed).name.starts_with("wither_skeleton")) {  // (a skull may complete a wither)
