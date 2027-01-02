@@ -283,9 +283,10 @@ void GameSession::tickPotions() {
                         break;
                     }
                     const Block block = world.block(cx, cy, cz);
-                    // Water is what a bottle and a wind charge fly through: Projectile.getHitResultOnMoveVector clips with ClipContext.Fluid.NONE,
-                    // so the water is not a thing the flight meets (AbstractWindCharge is an AbstractHurtingProjectile).
-                    if (registry_->isAir(block) || ((p.throwable.empty() || p.throwable == "wind_charge") && FluidSimulator::waterAt(block).water)) continue;
+                    // Water is what every thrown thing flies through: ProjectileUtil.getHitResultOnMoveVector (ThrowableProjectile.tick) clips with
+                    // ClipContext.Fluid.NONE, so the water is not a thing the flight meets. That covers a bottle, a snowball, an egg and a pearl
+                    // (ThrowableItemProjectile), and a wind charge (AbstractWindCharge is an AbstractHurtingProjectile).
+                    if (registry_->isAir(block) || FluidSimulator::waterAt(block).water) continue;
                     const VoxelShape shape = collisionShapes().shape(block);
                     if (!shape.empty() && shape.intersects(box, cx, cy, cz)) hit = true;
                 }
