@@ -773,6 +773,12 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         {  // the mobs: what they need of the world
             MobsHost mobHost;
             mobHost.sound = [this](const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile) {
+                // The dragon's death is the global level event 1028 (EnderDragon, ServerLevel.globalLevelEvent): with global_sound_events on it is
+                // heard everywhere at full strength; with the rule off nothing plays (LevelEventHandler.levelEvent has no case for 1028).
+                if (event == "entity.ender_dragon.death") {
+                    if (gameRuleOn("global_sound_events")) playWorldSound(event, SoundSource::Hostile, volume, pitch);
+                    return;
+                }
                 const std::array<double, 3> at = {x, y, z};
                 playWorldSound(event, hostile ? SoundSource::Hostile : SoundSource::Neutral, volume, pitch, &at);
             };
