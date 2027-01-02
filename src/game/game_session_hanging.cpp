@@ -228,8 +228,7 @@ int GameSession::localStandUnderCrosshair(const std::array<double, 3>& eye, cons
 }
 
 // Player.attack on a hanging entity. An ItemFrame gives up what it holds to a blow (ItemFrame.dropItem) and, empty, breaks; a painting
-// and an empty frame break and drop themselves (Painting.hurtServer). A creative player's blow is an instabuild one: it takes the item
-// and the frame in one go.
+// and an empty frame break and drop themselves (Painting.hurtServer). For a player with infinite materials nothing falls out of any of it.
 void GameSession::hitLocalHanging(int id) {
     LocalHanging* hanging = localHanging(id);
     if (hanging == nullptr) return;
@@ -237,18 +236,20 @@ void GameSession::hitLocalHanging(int id) {
     const std::array<double, 3> where = place.middle;
     if (!hanging->frame) {
         playWorldSound("entity.painting.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
-        breakLocalHanging(id, true);
+        breakLocalHanging(id, !creative());
         return;
     }
     if (!hanging->item.isEmpty()) {
         playWorldSound(hanging->glow ? "entity.glow_item_frame.remove_item" : "entity.item_frame.remove_item", SoundSource::Neutral, 1.0f, 1.0f, &where);
-        itemEntities_.spawn(hanging->item, where[0], where[1] - 0.125, where[2], (randomFloat() - 0.5) * 0.2, 0.1, (randomFloat() - 0.5) * 0.2, 10, randomFloat() * 6.2831855f);
+        if (!creative() && gameRuleOn("entity_drops")) {
+            itemEntities_.spawn(hanging->item, where[0], where[1] - 0.125, where[2], (randomFloat() - 0.5) * 0.2, 0.1, (randomFloat() - 0.5) * 0.2, 10, randomFloat() * 6.2831855f);
+        }
         hanging->item = ItemStack();
         hanging->rotation = 0;
-        if (!creative()) return;
+        return;  // (the frame stays on the wall: it takes another blow)
     }
     playWorldSound(hanging->glow ? "entity.glow_item_frame.break" : "entity.item_frame.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
-    breakLocalHanging(id, true);
+    breakLocalHanging(id, !creative());
 }
 
 void GameSession::breakLocalHanging(int id, bool drop) {
