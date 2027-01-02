@@ -919,6 +919,18 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
             }
             break;
         }
+        case 2006: {  // LevelEventHandler 2006 (PARTICLES_DRAGON_FIREBALL_SPLASH), from the block the fireball went off in: 200 breath particles, each at a
+                      // random angle and a random distance out to 4, thrown up 0.01 to 0.51. The distance is the PowerParticleOption's power (the
+                      // DragonBreathParticle.Provider calls Particle.setPower with it): it scales the speed the particle starts with.
+            for (int i = 0; i < 200; ++i) {
+                const float dist = randomFloat() * 4.0f, angle = randomFloat() * 6.2831855f;
+                const double vx = std::cos(angle) * dist, vy = 0.01 + static_cast<double>(randomFloat()) * 0.5, vz = std::sin(angle) * dist;
+                ParticleOptions options;
+                options.power = dist;
+                particles_.spawnWithOptions("dragon_breath", x + vx * 0.1, y + 0.3, z + vz * 0.1, vx, vy, vz, options);
+            }
+            break;
+        }
         case 2004:  // a spawner making its mobs
             for (int i = 0; i < 20; ++i) {
                 const double sx = x + 0.5 + (randomFloat() - 0.5) * 2.0, sy = y + 0.5 + (randomFloat() - 0.5) * 2.0, sz = z + 0.5 + (randomFloat() - 0.5) * 2.0;
