@@ -285,12 +285,12 @@ bool GameSession::washInCauldron(ItemStack& stack, const BlockHit& hit) {
     }
     if (kind != "water_cauldron") return false;
     ItemStack washed = stack.copyWithCount(1);
-    const char* event = nullptr;
+    bool washes = false;
     if (name.ends_with("_shulker_box")) {
         const auto plain = itemRegistry().find("shulker_box");
         if (!plain) return false;
         washed.item = *plain;
-        event = "item.dye.use";
+        washes = true;
     } else if (name.ends_with("_banner")) {
         // The last {pattern, color} of the banner_patterns list goes, and the list with it when that was the only one.
         const std::size_t list = washed.components.find("banner_patterns");
@@ -305,15 +305,15 @@ bool GameSession::washInCauldron(ItemStack& stack, const BlockHit& hit) {
         } else {
             washed.components.erase(last, close - last);
         }
-        event = "item.dye.use";
+        washes = true;
     }
-    if (event == nullptr) return false;
+    if (!washes) return false;
     addStat(name.ends_with("_shulker_box") ? "custom/clean_shulker_box" : name.ends_with("_banner") ? "custom/clean_banner" : "custom/clean_armor");
+    // CauldronInteractions.bannerInteraction and shulkerBoxInteraction play no sound of their own, and LayeredCauldronBlock.lowerFillLevel
+    // plays none either: a washed banner or box is silent.
     const cauldron::Contents before = cauldron::contentsOf(*registry_, at);
     const cauldron::Contents after = before.level > 1 ? cauldron::Contents{cauldron::Fill::Water, before.level - 1} : cauldron::Contents{};
     setBlock(hit.x, hit.y, hit.z, cauldron::stateOf(*registry_, after));
-    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
-    playWorldSound(event, SoundSource::Blocks, 1.0f, 1.0f, &where);
     if (!creative()) {
         if (stack.count <= 1) {
             stack = washed;
