@@ -388,7 +388,8 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     const double onLine = lineX == 0.0 ? z - rz : lineZ == 0.0 ? x - rx : ((x - x0) * lineX + (z - z0) * lineZ) * 2.0;
     x = x0 + lineX * onLine;
     z = z0 + lineZ * onLine;
-    speed *= ridden ? kFrictionRidden : kFriction;
+    // AbstractMinecart.applyNaturalSlowdown: the friction, and 0.95 more of the speed in water.
+    speed *= (ridden ? kFrictionRidden : kFriction) * (inWater ? 0.95 : 1.0);
     if (onPoweredRail && poweredRailLit) {
         if (speed < kStill) {
             // Nothing says which way the rail runs while the cart stands still: it leaves the way it points.
