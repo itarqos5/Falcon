@@ -368,6 +368,13 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 if (player_.bounced && !remote_) {
                     if (redstone_) redstone_->vibrate(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)), vibration::bounce);
                     if (mobSim_) mobSim_->hearVibration(player_.x, player_.y, player_.z, true, survivalBars(), false);
+                    // Entity.move calls bounceOn on the block that made the bounce (the one under the feet, as getBlockPosBelowThatAffectsMyMovement
+                    // has it); ShelfMushroomBlock.bounceOn plays its bounce there, where the block is.
+                    const int bx = static_cast<int>(std::floor(player_.x)), by = static_cast<int>(std::floor(player_.y - 0.500001)), bz = static_cast<int>(std::floor(player_.z));
+                    if (registry_->type(renderer_.level().block(bx, by, bz)).name == "shelf_mushroom") {
+                        const std::array<double, 3> at = {bx + 0.5, by + 0.5, bz + 0.5};
+                        playWorldSound("block.shelf_mushroom.bounce", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                    }
                 }
                 // HoneyBlock.showParticles: `count` bits of the honey block's picture at the feet, with no speed. The game sends the client the event 54 when
                 // an entity lands on honey (HoneyBlock.fallOn: ten bits) and the event 53 now and then as it slides down (maybeDoSlideEffects: five).
