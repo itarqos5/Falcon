@@ -18,6 +18,18 @@ bool usableForCrafting(const ItemStack& stack) {
            stack.components.find("custom_name\"") == std::string::npos;
 }
 
+// The furnace book's tabs after the search tab, in order (AbstractFurnaceScreen.TABS: the furnace's food, blocks and misc; the blast furnace's blocks
+// and misc; the smoker's food).
+std::vector<CookingBookCategory> cookingTabs(RecipeBookKind kind) {
+    switch (kind) {
+        case RecipeBookKind::Furnace: return {CookingBookCategory::Food, CookingBookCategory::Blocks, CookingBookCategory::Misc};
+        case RecipeBookKind::BlastFurnace: return {CookingBookCategory::Blocks, CookingBookCategory::Misc};
+        case RecipeBookKind::Smoker: return {CookingBookCategory::Food};
+        case RecipeBookKind::Crafting: break;
+    }
+    return {};
+}
+
 }  // namespace
 
 void RecipeBook::addToStock(Stock& stock, const ItemStack& stack) {
@@ -30,6 +42,21 @@ RecipeBook::Stock RecipeBook::stockOf(const Inventory& inventory) {
     return stock;
 }
 
+void RecipeBook::setKind(RecipeBookKind kind) {
+    if (kind == kind_) return;
+    kind_ = kind;
+    if (kind != RecipeBookKind::Crafting) {  // (a furnace's input is the one cell)
+        gridWidth_ = 1;
+        gridHeight_ = 1;
+    }
+    loaded_ = nullptr;  // the recipes are read again: the other kind's
+    all_.clear();
+    craftable_.clear();
+    buttons_.clear();
+    tab_ = 0;
+    page_ = 0;
+}
+
 // Every recipe the book can ever list, in the order the game's collections come in: category by category, by recipe id.
 void RecipeBook::load() {
     const RecipeManager* recipes = recipeManager();
@@ -37,6 +64,20 @@ void RecipeBook::load() {
     loaded_ = recipes;
     all_.clear();
     if (recipes == nullptr) return;
+    if (kind_ != RecipeBookKind::Crafting) {
+        // FurnaceRecipeBookComponent lists the cooking recipes of its kind only (FurnaceRecipeDisplay): smelting, blasting or smoking.
+        const CookingKind cooking = kind_ == RecipeBookKind::Furnace     ? CookingKind::Smelting
+                                    : kind_ == RecipeBookKind::BlastFurnace ? CookingKind::Blasting
+                                                                           : CookingKind::Smoking;
+        for (const CookingRecipe& r : recipes->cooking()) {
+            if (r.kind != cooking) continue;
+            all_.push_back({r.id, std::string(), RecipeCategory::Misc, false, 0, 0, {r.ingredient}, r.result, r.category});
+        }
+        std::stable_sort(all_.begin(), all_.end(), [](const Entry& a, const Entry& b) {
+            return a.cookingCategory != b.cookingCategory ? a.cookingCategory < b.cookingCategory : a.id < b.id;
+        });
+        return;
+    }
     for (const ShapedRecipe& r : recipes->shaped()) {
         all_.push_back({r.id, r.group, r.category, true, r.width, r.height, r.cells, r.result});
     }
@@ -117,10 +158,18 @@ void RecipeBook::refresh(const Stock& stock) {
     applyView();
 }
 
+// The tab's own entries: a crafting category, or for a furnace the cooking category its tabs name.
+bool RecipeBook::inTab(const Entry& entry, int tab) const {
+    if (tab == 0) return true;
+    if (kind_ == RecipeBookKind::Crafting) return static_cast<int>(entry.category) == tab - 1;
+    const std::vector<CookingBookCategory> tabs = cookingTabs(kind_);
+    return tab >= 1 && static_cast<std::size_t>(tab) <= tabs.size() && entry.cookingCategory == tabs[static_cast<std::size_t>(tab - 1)];
+}
+
 bool RecipeBook::tabVisible(int tab) const {
     if (tab == 0) return true;
     for (const Entry& entry : all_) {
-        if (static_cast<int>(entry.category) == tab - 1 && fits(entry) && state().known.count(entry.id) != 0) return true;
+        if (inTab(entry, tab) && fits(entry) && state().known.count(entry.id) != 0) return true;
     }
     return false;
 }
@@ -129,7 +178,7 @@ bool RecipeBook::tabVisible(int tab) const {
 // the book has highlighted. The search tab holds every recipe.
 bool RecipeBook::tabHighlighted(int tab) const {
     for (std::size_t i = 0; i < all_.size(); ++i) {
-        if (tab != 0 && static_cast<int>(all_[i].category) != tab - 1) continue;
+        if (!inTab(all_[i], tab)) continue;
         if (state().filterCraftable && (i >= craftable_.size() || craftable_[i] == 0)) continue;
         if (state().highlight.count(all_[i].id) != 0) return true;
     }
@@ -143,7 +192,7 @@ void RecipeBook::applyView() {
     std::map<std::pair<int, std::string>, std::size_t> groups;
     for (int i = 0; i < static_cast<int>(all_.size()); ++i) {
         const Entry& entry = all_[static_cast<std::size_t>(i)];
-        if (tab_ != 0 && static_cast<int>(entry.category) != tab_ - 1) continue;
+        if (!inTab(entry, tab_)) continue;
         if (!fits(entry) || state().known.count(entry.id) == 0) continue;
         if (entry.group.empty()) {
             collections.push_back({i});
@@ -245,7 +294,7 @@ bool RecipeBook::place(int index, ContainerMenu& menu, int gridStart, int invSta
 
     Stock stock;
     for (int i = invStart; i < invEnd; ++i) addToStock(stock, menu.slot(i).getItem());
-    for (int i = gridStart; i < gridStart + gridSize; ++i) addToStock(stock, menu.slot(i).getItem());
+    for (int i = gridStart; i < gridStart + stockSlots(); ++i) addToStock(stock, menu.slot(i).getItem());
     const int most = timesCraftable(entry, stock);
 
     // Is the grid holding this recipe already? Then one more of each goes in.

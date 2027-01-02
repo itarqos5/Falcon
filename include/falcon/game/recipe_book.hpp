@@ -3,6 +3,7 @@
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/recipes.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
@@ -13,6 +14,10 @@ namespace falcon {
 
 class ContainerMenu;
 class Inventory;
+
+// Which recipes a book lists: a crafting grid's (the inventory's and the crafting table's), or a furnace's, blast furnace's or smoker's
+// (FurnaceRecipeBookComponent): one ingredient cooked into one result, in the tabs the game gives each kind (AbstractFurnaceScreen.TABS).
+enum class RecipeBookKind : std::uint8_t { Crafting, Furnace, BlastFurnace, Smoker };
 
 // What the recipe book keeps from one opening to the next (the game's RecipeBookSettings and the player's unlocked recipes). The session
 // holds one; nothing of it is saved.
@@ -41,6 +46,7 @@ public:
         int width = 0, height = 0;            // of a shaped recipe's pattern
         std::vector<Ingredient> ingredients;  // cell by cell of the pattern (shaped), or one after another (shapeless)
         ItemStack result;
+        CookingBookCategory cookingCategory = CookingBookCategory::Misc;  // (a furnace's book: the tab of a cooking recipe)
     };
 
     // One button of the page: the recipes of a group (one, when it has none) that this grid can hold and the player knows.
@@ -51,8 +57,11 @@ public:
 
     // RecipeBookPage: five buttons across the page, four down.
     static constexpr int kColumns = 5, kRows = 4, kPerPage = kColumns * kRows;
-    // The tabs: 0 is the search tab (every recipe), then one for each RecipeCategory.
+    // The tabs: 0 is the search tab (every recipe), then one for each RecipeCategory (a furnace's book: the tabs of its CookingBookCategory, in order).
     static constexpr int kTabs = 5;
+
+    // The furnace's input, fuel and result: all three count towards what can be made (the block entity's fillStackedContents counts every slot).
+    static constexpr int kFurnaceSlots = 3;
 
     // How many of each item a recipe could be made from.
     using Stock = std::map<Item, int>;
@@ -62,12 +71,19 @@ public:
 
     RecipeBook(int gridWidth, int gridHeight) : gridWidth_(gridWidth), gridHeight_(gridHeight) {}
 
+    // The book lists a furnace's recipes (kind is not Crafting) instead of the crafting ones: its grid is then the furnace's one input cell, and
+    // what it can make counts all of the furnace's slots (kFurnaceSlots). Crafting is the default, and the grid given to the constructor stays.
+    void setKind(RecipeBookKind kind);
+    [[nodiscard]] RecipeBookKind kind() const { return kind_; }
+
     void bind(RecipeBookState* state) { bound_ = state; }
     [[nodiscard]] RecipeBookState& state() { return bound_ != nullptr ? *bound_ : own_; }
     [[nodiscard]] const RecipeBookState& state() const { return bound_ != nullptr ? *bound_ : own_; }
     [[nodiscard]] bool open() const { return state().open; }
     [[nodiscard]] int gridWidth() const { return gridWidth_; }
     [[nodiscard]] int gridHeight() const { return gridHeight_; }
+    // How many slots of the screen's menu, from the grid's first, count towards what can be made (the grid's cells; the furnace's three slots).
+    [[nodiscard]] int stockSlots() const { return kind_ == RecipeBookKind::Crafting ? gridWidth_ * gridHeight_ : kFurnaceSlots; }
 
     // Whether the result of a recipe answers a search (the screen knows the items' names). Without one the item's id is searched.
     std::function<bool(const ItemStack& result, const std::string& query)> matcher;
@@ -110,10 +126,12 @@ private:
     void load();
     void applyView();
     [[nodiscard]] bool fits(const Entry& entry) const;
+    [[nodiscard]] bool inTab(const Entry& entry, int tab) const;  // whether the entry is listed under the tab (0 is the search tab: every one)
     [[nodiscard]] static std::vector<Item> chooseItems(const Entry& entry, const Stock& stock, int times);
 
     RecipeBookState* bound_ = nullptr;
     RecipeBookState own_;
+    RecipeBookKind kind_ = RecipeBookKind::Crafting;
     int gridWidth_ = 2, gridHeight_ = 2;  // the crafting grid this book fills
     const RecipeManager* loaded_ = nullptr;
     std::vector<Entry> all_;       // every recipe there is, by category and then by id
