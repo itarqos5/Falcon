@@ -35,6 +35,16 @@ bool endsWith(const std::string& s, const char* suffix) {
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
+// A level-based value (LevelBasedValue): a plain number, or {"type": "minecraft:linear", "base", "per_level_above_first"} read at an
+// enchantment's level. LevelBasedValue.Linear.calculate is base + per_level_above_first * (level - 1); a number is the same at any level.
+float levelBasedValue(const json& value, int level) {
+    if (value.is_number()) return value.get<float>();
+    if (!value.is_object()) return 0.0f;
+    const std::string type = withoutNamespace(value.value("type", std::string()));
+    if (type == "linear") return value.value("base", 0.0f) + value.value("per_level_above_first", 0.0f) * static_cast<float>(level - 1);
+    return value.value("value", 0.0f);
+}
+
 }  // namespace
 
 struct BlockLoot::Context {
@@ -201,6 +211,16 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
         if (items->is_string()) return matches(items->get<std::string>());
         if (items->is_array()) return std::any_of(items->begin(), items->end(), [&](const json& i) { return i.is_string() && matches(i.get<std::string>()); });
         return true;
+    }
+    // LootItemRandomChanceWithEnchantedBonusCondition: the chance at the enchantment's level on the weapon (enchanted_chance, a linear
+    // level-based value), or the plain unenchanted_chance when the weapon has none of it.
+    if (type == "random_chance_with_enchanted_bonus") {
+        const int level = c.enchantedLevel(condition.value("enchantment", std::string()));
+        const auto enchanted = condition.find("enchanted_chance");
+        const auto unenchanted = condition.find("unenchanted_chance");
+        const float chance = level > 0 ? (enchanted != condition.end() ? levelBasedValue(*enchanted, level) : 0.0f)
+                                       : (unenchanted != condition.end() ? levelBasedValue(*unenchanted, 0) : 0.0f);
+        return c.unit() < chance;
     }
     if (type == "enchantment_active_check") return false;
     // LootItemExplosionCondition: with an explosion's radius, a pool survives one time in the radius; without one it always does.
