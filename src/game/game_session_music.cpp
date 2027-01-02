@@ -102,4 +102,28 @@ void GameSession::tickAmbientMood() {
     moodiness_ = 0.0f;
 }
 
+// BubbleColumnAmbientSoundHandler.tick: the moment the player's body (its box, 0.2 short at each end) goes into a bubble column, its inside
+// sound plays once: the whirlpool one where the column drags down, the upwards one where it pushes up. Not on the first tick, and not for a spectator.
+void GameSession::tickBubbleColumnSound() {
+    const double minX = player_.x - 0.3, maxX = player_.x + 0.3, minZ = player_.z - 0.3, maxZ = player_.z + 0.3;
+    const double minY = player_.y + 0.2, maxY = player_.y + Player::kHeight - 0.2;
+    // 1 if a bubble column that drags down is in the box, 0 if one that pushes up, -1 if none (the game's first such state).
+    const int column = [&] {
+        for (int by = static_cast<int>(std::floor(minY)); by < maxY; ++by) {
+            for (int bx = static_cast<int>(std::floor(minX)); bx < maxX; ++bx) {
+                for (int bz = static_cast<int>(std::floor(minZ)); bz < maxZ; ++bz) {
+                    const Block b = renderer_.level().block(bx, by, bz);
+                    if (registry_->type(b).name == "bubble_column") return registry_->get(b, "drag") == "true" ? 1 : 0;
+                }
+            }
+        }
+        return -1;
+    }();
+    if (column >= 0 && !inBubbleColumn_ && !bubbleFirstTick_ && !player_.spectator) {
+        playWorldSound(column == 1 ? "block.bubble_column.whirlpool_inside" : "block.bubble_column.upwards_inside", SoundSource::Players, 1.0f, 1.0f);
+    }
+    inBubbleColumn_ = column >= 0;
+    bubbleFirstTick_ = false;
+}
+
 }  // namespace falcon
