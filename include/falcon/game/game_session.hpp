@@ -577,7 +577,8 @@ public:
     void setPerspective(int perspective) { perspective_ = ((perspective % 3) + 3) % 3; }
     // The game's pick block for a block state: the held slot or a free hotbar slot takes its item (creative) or the stack
     // that holds it is brought to the hotbar (survival).
-    void pickBlock(Block block);
+    // `pos` and `includeData` are the Ctrl pick of a creative player: the container at `pos` goes into the item (see pickBlock in the .cpp).
+    void pickBlock(Block block, const std::array<int, 3>* pos = nullptr, bool includeData = false);
     // Minecraft.pickBlockOrEntity: what a middle click picks. A mob under the crosshair and nearer than the block behind it is
     // picked (its spawn egg), else the block. `includeData` is the Ctrl click: the server copies a block entity's contents into
     // the item (creative). On a server the pick itself is the server's (MultiPlayerGameMode.handlePickItemFromBlock).

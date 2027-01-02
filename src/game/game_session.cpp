@@ -2213,15 +2213,29 @@ void GameSession::onMouseButton(int button) {
 
 // ServerGamePacketListenerImpl.tryPickItem: if the inventory has the block's item, that slot is selected (a hotbar one) or
 // swapped into the hotbar; with infinite materials (creative) a missing item is put into the hotbar instead.
-void GameSession::pickBlock(Block block) {
+void GameSession::pickBlock(Block block, const std::array<int, 3>* pos, bool includeData) {
     const int blockIndex = registry_->state(block).block;
     const Item item = itemRegistry().itemOfBlock(blockIndex);
     if (item == Item::Air) return;
-    const PickAction action = pickActionFor(inventory_, ItemStack(item, 1), creative());
+    ItemStack wanted(item, 1);
+    // ServerGamePacketListenerImpl.addBlockDataToItem (a Ctrl pick, with infinite materials): a block entity that extends
+    // BaseContainerBlockEntity gives the item its CONTAINER component, every slot of it, empty ones too. Only these kinds do: an
+    // ender chest, a jukebox or a lectern keep nothing in the block entity the item would take.
+    if (includeData && pos != nullptr && creative()) {
+        BlockStorage* storage = storages_.find(*pos);  // (item() is not const: the slots are copied out)
+        const bool baseContainer = storage != nullptr && (storage->kind == StorageKind::Chest || storage->kind == StorageKind::Barrel ||
+            storage->kind == StorageKind::Shulker || storage->kind == StorageKind::Hopper || storage->kind == StorageKind::Dispenser ||
+            storage->kind == StorageKind::Furnace || storage->kind == StorageKind::BlastFurnace || storage->kind == StorageKind::Smoker ||
+            storage->kind == StorageKind::BrewingStand || storage->kind == StorageKind::Crafter);
+        if (baseContainer) {
+            for (int slot = 0; slot < storage->items.size(); ++slot) wanted.contents.push_back(storage->items.item(slot));
+        }
+    }
+    const PickAction action = pickActionFor(inventory_, wanted, creative());
     switch (action.kind) {
         case PickAction::Kind::Select: inventory_.setSelected(action.slot); break;
         case PickAction::Kind::Swap: inventory_.pickSlot(action.slot); break;
-        case PickAction::Kind::Add: inventory_.addAndPick(ItemStack(item, 1)); break;
+        case PickAction::Kind::Add: inventory_.addAndPick(wanted); break;
         case PickAction::Kind::None: break;
     }
     const HeldSends held(remote_.get());
@@ -2281,7 +2295,10 @@ void GameSession::pickBlockOrEntity(bool includeData) {
             }
         }
     }
-    if (target_.has_value()) pickBlock(renderer_.level().block(target_->x, target_->y, target_->z));
+    if (target_.has_value()) {
+        const std::array<int, 3> pos{target_->x, target_->y, target_->z};
+        pickBlock(renderer_.level().block(pos[0], pos[1], pos[2]), &pos, includeData);
+    }
 }
 
 void GameSession::onScroll(double dy) {
