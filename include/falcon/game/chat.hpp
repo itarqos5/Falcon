@@ -4,6 +4,8 @@
 #include "falcon/net/last_seen.hpp"
 #include "falcon/text/styled_text.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -54,6 +56,18 @@ public:
     [[nodiscard]] static int width(const GameOptions& o) { return static_cast<int>(o.chatWidth * 280.0 + 40.0); }
     [[nodiscard]] static int heightFocused(const GameOptions& o) { return static_cast<int>(o.chatHeightFocused * 160.0 + 20.0); }
     [[nodiscard]] static int heightUnfocused(const GameOptions& o) { return static_cast<int>(o.chatHeightUnfocused * 160.0 + 20.0); }
+    // ChatComponent.getScale: the pose scale of the whole chat (the Chat Scale option; 0 shrinks it to nothing).
+    [[nodiscard]] static double scaleOf(const GameOptions& o) { return o.chatScale; }
+    // The word-wrap width in the chat's own, scaled units: ChatComponent.extractRenderState's Mth.ceil(getWidth() / scale).
+    [[nodiscard]] static int wrapWidth(const GameOptions& o) {
+        const float scale = static_cast<float>(scaleOf(o));
+        return scale > 0.0f ? static_cast<int>(std::ceil(static_cast<float>(width(o)) / scale)) : width(o);
+    }
+    // The y of the lowest line, in the scaled units: Mth.floor((guiHeight - 40) / scale).
+    [[nodiscard]] static int chatBottom(const GameOptions& o, int guiHeight) {
+        const float scale = static_cast<float>(scaleOf(o));
+        return scale > 0.0f ? static_cast<int>(std::floor(static_cast<float>(guiHeight - kBottomMargin) / scale)) : guiHeight - kBottomMargin;
+    }
 
     static constexpr int kLineHeight = 9;
     static constexpr int kBottomMargin = 40;     // the chat's lowest line sits this far above the bottom
@@ -155,10 +169,8 @@ private:
     };
     // The lines on screen, newest first (`scrollPos_` lines up from the newest is the first one).
     [[nodiscard]] std::vector<Visible> visibleLines(const GameOptions& options, bool focused) const;
-    // Where a line sits: the top of its 9 pixels, `fromBottom` 0 being the newest line of the page.
-    [[nodiscard]] static int lineTop(int fromBottom, int guiHeight) {
-        return guiHeight - kBottomMargin - kLineHeight * (fromBottom + 1);
-    }
+    // Where a line sits: the top of its 9 pixels, `fromBottom` 0 being the newest line of the page (ChatComponent: bottom - index * lineHeight).
+    [[nodiscard]] static int lineTop(int fromBottom, int bottom) { return bottom - kLineHeight * (fromBottom + 1); }
 
     // Adds the message (or counts it as a repeat of the newest one: false then). True when a new message was put in the log.
     bool addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure, const GameOptions& options);

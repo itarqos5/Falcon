@@ -359,7 +359,7 @@ void ChatComponent::addMessageJson(std::string_view json, const TextMeasure& mea
 bool ChatComponent::addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure,
                               const GameOptions& options) {
     if (flagged.empty()) return false;
-    std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, styled, width(options), kMaxWrappedLines), flagged);
+    std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, styled, wrapWidth(options), kMaxWrappedLines), flagged);
 
     // Message order and de-duplication: the same text again inside a minute is the message that is already there with a
     // counter, and it starts its fade over (the newest line is what the player is looking at).
@@ -409,7 +409,7 @@ std::vector<ChatComponent::Line> ChatComponent::wrapLines(const StyledText& styl
     for (const TextSpan& span : styled) {
         if (!span.text.empty()) flagged.push_back(ChatSpan{span, false, {}, {}});
     }
-    std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, styled, width(options), kMaxWrappedLines), flagged);
+    std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, styled, wrapWidth(options), kMaxWrappedLines), flagged);
     std::vector<Line> lines;
     lines.reserve(wrapped.size());
     for (ChatLine& line : wrapped) lines.push_back(Line{std::move(line), 0});
@@ -589,8 +589,8 @@ int lineWidth(const TextMeasure& measure, const ChatLine& line) {
 
 // The piece of text at this point of the log: the drawing and the hit tests place the pieces the same way, so a click lands
 // on the piece the player sees.
-ChatSpan atPoint(const TextMeasure& measure, const ChatLine& line, int left, int top, int mouseX, int mouseY) {
-    if (mouseY < top || mouseY >= top + ChatComponent::kLineHeight) return {};
+ChatSpan atPoint(const TextMeasure& measure, const ChatLine& line, int left, int top, float mouseX, float mouseY) {
+    if (mouseY < static_cast<float>(top) || mouseY >= static_cast<float>(top + ChatComponent::kLineHeight)) return {};
     int x = left;
     for (const ChatSpan& span : line) {
         const int width = spanWidth(measure, span);
@@ -603,19 +603,27 @@ ChatSpan atPoint(const TextMeasure& measure, const ChatLine& line, int left, int
 }  // namespace
 
 ChatClick ChatComponent::clickAt(int mouseX, int mouseY, int guiHeight, const GameOptions& options, const TextMeasure& measure) const {
-    // Only the chat screen (the focused log) has a mouse over it.
+    // Only the chat screen (the focused log) has a mouse over it. The mouse is in GUI units; the lines are in the chat's scaled units.
+    const double scale = scaleOf(options);
+    if (!(scale > 0.0)) return {};
+    const float x = static_cast<float>(mouseX / scale), y = static_cast<float>(mouseY / scale);
     const std::vector<Visible> shown = visibleLines(options, true);
+    const int bottom = chatBottom(options, guiHeight);
     for (std::size_t i = 0; i < shown.size(); ++i) {
-        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), guiHeight), mouseX, mouseY);
+        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), bottom), x, y);
         if (span.click.any()) return span.click;
     }
     return {};
 }
 
 StyledText ChatComponent::hoverAt(int mouseX, int mouseY, int guiHeight, const GameOptions& options, const TextMeasure& measure) const {
+    const double scale = scaleOf(options);
+    if (!(scale > 0.0)) return {};
+    const float x = static_cast<float>(mouseX / scale), y = static_cast<float>(mouseY / scale);
     const std::vector<Visible> shown = visibleLines(options, true);
+    const int bottom = chatBottom(options, guiHeight);
     for (std::size_t i = 0; i < shown.size(); ++i) {
-        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), guiHeight), mouseX, mouseY);
+        const ChatSpan span = atPoint(measure, shown[i].line->spans, kIndent, lineTop(static_cast<int>(i), bottom), x, y);
         if (!span.hover.empty()) return span.hover;
     }
     return {};
@@ -623,8 +631,15 @@ StyledText ChatComponent::hoverAt(int mouseX, int mouseY, int guiHeight, const G
 
 void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const GameOptions& options, bool focused) const {
     (void)guiWidth;
+    const double scale = scaleOf(options);
+    if (!(scale > 0.0)) return;  // a scale of 0 shrinks the chat to nothing
     const std::vector<Visible> shown = visibleLines(options, focused);
     if (shown.empty()) return;
+    // The whole log is drawn in the chat's scaled units (ChatComponent.extractRenderState pushes the scale on the pose).
+    g.pushPose();
+    g.pose().scale(static_cast<float>(scale));
+    const int bottom = chatBottom(options, guiHeight);
+    const int wrap = wrapWidth(options);
     const Font& font = g.font();
     const TextMeasure measure = [&font](std::string_view text, bool bold) { return font.width(text, bold); };
     const double textOpacity = options.chatOpacity * 0.9 + 0.1;
@@ -638,10 +653,10 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
         // under it (the gradient the log fades out with).
         const double fade = focused ? 1.0 : timeFactor(clock_ - line.addedClock);
         if (fade <= 0.01) continue;
-        const int top = lineTop(static_cast<int>(i), guiHeight);
+        const int top = lineTop(static_cast<int>(i), bottom);
         // The bar behind a line runs the whole width of the chat, however short the text (ChatComponent: fill(-4, .., width + 8) with the
         // text 4 in from the edge).
-        g.fill(0, top - 1, width(options) + 12, top + kLineHeight - 1, alphaBits(fade * bgOpacity));
+        g.fill(0, top - 1, wrap + 12, top + kLineHeight - 1, alphaBits(fade * bgOpacity));
 
         float x = static_cast<float>(kIndent);
         std::uint32_t seed = 0;
@@ -679,21 +694,21 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
         const int total = static_cast<int>(lineCount());
         const int totalPx = total * kLineHeight;
         const int pagePx = page * kLineHeight;
-        const int top = guiHeight - kBottomMargin - pagePx;
+        const int top = bottom - pagePx;
         const int barHeight = std::max(4, pagePx * pagePx / totalPx);
         const int range = pagePx - barHeight;
         const int maxScroll = std::max(1, total - page);
         const int barTop = top + range - range * scrollPos_ / maxScroll;
-        const int w = width(options);
-        g.fill(w + kIndent, barTop, w + kIndent + 2, barTop + barHeight, 0x80CCCCCCu);
+        g.fill(wrap + kIndent, barTop, wrap + kIndent + 2, barTop + barHeight, 0x80CCCCCCu);
     }
 
     // Scrolled up: how many lines are newer than the ones on screen ("+N pending line(s)", the game's chat.queue), just
     // under the page, where the newest line would be.
     if (focused && scrollPos_ > 0) {
         const std::string pending = "[+" + std::to_string(scrollPos_) + " pending line(s)]";
-        g.text(pending, static_cast<float>(kIndent), static_cast<float>(guiHeight - kBottomMargin + 1), 0xFFAAAAAAu, true);
+        g.text(pending, static_cast<float>(kIndent), static_cast<float>(bottom + 1), 0xFFAAAAAAu, true);
     }
+    g.popPose();
 }
 
 // ---- the sent-message history -------------------------------------------------------------------------------------------
