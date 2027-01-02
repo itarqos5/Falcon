@@ -174,7 +174,11 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (wornName == "wolf_armor") bodyPicture = "armadillo_scute";
         else if (bodyPicture.empty()) bodyPicture = llamaCarpetMaterial(wornName);
         pose.bodyArmor = bodyPicture;
-        pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
+        // A sheep named jeb_ cycles through the dyes (SheepRenderState.isJebSheep), and its undercoat is drawn whatever its colour (SheepWoolUndercoatLayer).
+        const bool jebSheep = m.customName == "jeb_";
+        const int dye = std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1);
+        pose.woolColor = sheepWoolTint(dye, jebSheep, pose.ageTicks);
+        pose.woolUndercoat = jebSheep || dye != kSheepWoolWhite;
         pose.collarColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.collarColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
         // What it wears: the item's name per armour slot, head first (the renderer draws them as the mob model's own armour layers).
         for (std::size_t piece = 0; piece < 4; ++piece) {

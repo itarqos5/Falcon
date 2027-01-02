@@ -454,6 +454,35 @@ bool drawThroughPack(IrisPipeline* pack, const std::vector<Vertex>& list, const 
 
 }  // namespace
 
+std::uint32_t sheepWoolTint(int dye, bool jeb, double ageTicks) {
+    // ColorLerper.getModifiedColor (brightness 0.75 for Type.SHEEP): each channel of the dye's diffuse colour times 0.75, floored; DyeColor.WHITE is
+    // the fixed -1644826, which is 0xE6E6E6.
+    const auto modified = [](int index) -> std::uint32_t {
+        if (index == kSheepWoolWhite) return 0xE6E6E6u;
+        const std::uint32_t src = kAnimalDyes[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
+        std::uint32_t out = 0;
+        for (const int shift : {16, 8, 0}) {
+            const int channel = static_cast<int>((src >> shift) & 0xFFu);
+            out |= static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::floor(static_cast<float>(channel) * 0.75f)), 0, 255)) << shift;
+        }
+        return out;
+    };
+    if (!jeb) return modified(dye);
+    // ColorLerper.getLerpedColor: the colour of this 25-tick slot, and the next one, blended by how far through the slot the age is (Mth.lerpInt
+    // per channel, in DyeColor order, wrapping after the last dye).
+    const int tickCount = static_cast<int>(std::floor(ageTicks));
+    const float fraction = static_cast<float>(ageTicks - std::floor(ageTicks));
+    const int slot = tickCount / 25;
+    const std::uint32_t from = modified(slot % 16), to = modified((slot + 1) % 16);
+    const float step = (static_cast<float>(tickCount % 25) + fraction) / 25.0f;
+    std::uint32_t out = 0;
+    for (const int shift : {16, 8, 0}) {
+        const int a = static_cast<int>((from >> shift) & 0xFFu), b = static_cast<int>((to >> shift) & 0xFFu);
+        out |= static_cast<std::uint32_t>(std::clamp(a + static_cast<int>(std::floor(step * static_cast<float>(b - a))), 0, 255)) << shift;
+    }
+    return out;
+}
+
 bool MobRenderer::supports(const std::string& type) { return specOf(type) != nullptr; }
 
 bool MobRenderer::sizeOf(const std::string& type, float& width, float& height) {
@@ -1566,7 +1595,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         draw(list, *loaded.saddleTexture, 1.0f, 1.0f, 1.0f);
     }
     // SheepWoolUndercoatLayer: the fur is drawn whether or not the sheep is shorn, and only in a dye: an undyed sheep (DyeColor.WHITE) has none.
-    if (loaded.undercoat && loaded.undercoatTexture && pose.woolColor != 0xF9FFFEu) {
+    if (loaded.undercoat && loaded.undercoatTexture && pose.woolUndercoat) {
         EntityPart undercoat = *loaded.undercoat;
         copyPose(undercoat, model);
         std::vector<Vertex> list;
@@ -1579,7 +1608,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         copyPose(fleece, model);
         std::vector<Vertex> list;
         collect(fleece, Xf{}, entity, all, list);
-        // The fleece is the sheep's dye (DyeColor's diffuse colour; whiteness of an undyed one is 0xF9FFFE).
+        // The fleece is tinted with the sheep's colour (SheepWoolLayer: SheepRenderState.getWoolColor, the dye at three quarters, see sheepWoolTint).
         const float red = static_cast<float>((pose.woolColor >> 16) & 0xFFu) / 255.0f;
         const float green = static_cast<float>((pose.woolColor >> 8) & 0xFFu) / 255.0f;
         const float blue = static_cast<float>(pose.woolColor & 0xFFu) / 255.0f;

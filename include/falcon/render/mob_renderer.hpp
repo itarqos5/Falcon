@@ -85,7 +85,8 @@ struct MobPose {
     std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
     bool sheared = false;               // a shorn sheep has no fleece to draw
     bool upsideDown = false;            // a mob named Dinnerbone or Grumm is drawn upside down (LivingEntityRenderer.isEntityUpsideDown)
-    std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
+    std::uint32_t woolColor = 0xE6E6E6;  // the tint of a sheep's fleece (sheepWoolTint: an undyed one is 0xE6E6E6, the game's white)
+    bool woolUndercoat = false;          // the fur under the fleece is drawn: a dyed sheep, or a jeb_ one (SheepWoolUndercoatLayer)
     std::uint32_t collarColor = 0xB02E26;  // a tamed wolf's or cat's collar (red until it is dyed)
     // A boat: how far each paddle has rowed (radians, AbstractBoat.getRowingTime), left then right; 0 for a paddle at rest.
     std::array<float, 2> paddleRowing{};
@@ -118,6 +119,10 @@ struct MobHands {
     std::array<double, 16> mouth{};    // where a fox's item is held (FoxHeldItemLayer), valid when mouthValid
     bool mouthValid = false;
 };
+
+// The tint of a sheep's fleece (SheepRenderState.getWoolColor): ColorLerper.Type.SHEEP's colour for its dye (the diffuse colour at three quarters,
+// white as 0xE6E6E6). A jeb_ sheep runs through the sixteen dyes, 25 ticks each, blending into the next, at its age in ticks (ColorLerper.getLerpedColor).
+std::uint32_t sheepWoolTint(int dye, bool jeb, double ageTicks);
 
 // The mobs of a server, drawn from the game's own models (entity-models.json) and pictures (textures/entity): the mob types in the table of mob_renderer.cpp (about fifty of
 // them, the ones people meet), each with the model and picture the game gives it, and the way its parts move: a biped swings arms and legs (a zombie holds its arms out), a
