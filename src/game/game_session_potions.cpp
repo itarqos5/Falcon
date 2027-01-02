@@ -21,6 +21,22 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kPotionHalf = 0.125;  // the bottle's own box (ThrownPotion is a quarter of a block across)
+
+// AbstractThrownPotion.onHit: how far a body's box is from the bottle's box where it broke. The body's box is grown by ProjectileUtil.computeMargin
+// (up to 0.3 once the bottle has flown a while), and the distance is AABB.distanceToSqr(AABB) taken as a root: per axis, the gap between the two
+// boxes, squared and added up. Touching boxes give 0.
+double splashGap(double x, double y, double z, int age, const Aabb& body) {
+    const double margin = std::clamp(static_cast<double>(age - 2) / 20.0, 0.0, 0.3);
+    const double at[3] = {x, y, z};
+    double sq = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double lo = body.min(axis) - margin, hi = body.max(axis) + margin;
+        const double gap = std::max({lo - (at[axis] + kPotionHalf), at[axis] - kPotionHalf - hi, 0.0});
+        sq += gap * gap;
+    }
+    return std::sqrt(sq);
+}
+
 // getDefaultGravity: ThrowableProjectile 0.03 (snowball, egg, pearl), AbstractThrownPotion 0.05, ThrownExperienceBottle 0.07; a wind charge flies level.
 double gravityOf(const std::string& throwable) {
     if (throwable.empty()) return 0.05;
@@ -332,13 +348,13 @@ bool GameSession::enterGatewayWithPearl(LocalPotion& pearl, const Aabb& box) {
 }
 
 // The creatures within four blocks of a splash, each by how close it stood.
-void GameSession::splashMobs(const PotionContents& contents, double x, double y, double z) {
+void GameSession::splashMobs(const PotionContents& contents, double x, double y, double z, int age) {
     if (mobSim_ == nullptr || contents.effects.empty()) return;
     std::vector<std::pair<int, double>> near;  // (the ids first: a potion of harming takes some out of the list)
     for (const Mob& m : mobSim_->mobs()) {
-        const double dx = m.x - x, dy = m.y + static_cast<double>(m.height) / 2.0 - y, dz = m.z - z;
-        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!m.dead() && distance < kSplashRadius) near.emplace_back(m.id, distance);
+        if (m.dead()) continue;
+        const double distance = splashGap(x, y, z, age, m.box());
+        if (distance < kSplashRadius) near.emplace_back(m.id, distance);
     }
     for (const auto& [id, distance] : near) {
         for (const MobEffectSpec& spec : contents.effects) mobSim_->addEffect(id, spec.id, splashDuration(spec.duration, distance), spec.amplifier, splashScale(distance));
@@ -525,13 +541,12 @@ void GameSession::splashPotion(const LocalPotion& potion) {
         clouds_.push_back({potion.contents, potion.x, potion.y, potion.z, 3.0f, 0, dimension_, {}});
         return;
     }
-    splashMobs(potion.contents, potion.x, potion.y, potion.z);
+    splashMobs(potion.contents, potion.x, potion.y, potion.z, potion.age);
     if (dead_) return;
-    const double dx = player_.x - potion.x, dy = player_.y + 0.9 - potion.y, dz = player_.z - potion.z;
-    if (std::abs(dx) >= kSplashRadius || std::abs(dz) >= kSplashRadius || std::abs(dy) >= kSplashRadius + 1.0) return;
-    const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const double distance = splashGap(potion.x, potion.y, potion.z, potion.age, player_.boundingBox());
     if (distance >= kSplashRadius) return;  // (too far: ThrownPotion.splash gives it nothing at all)
-    applyPotionEffects(potion.contents, distance);
+    // A body whose box touches the bottle's is still in the splash, at full strength; 0 would read as a sip in applyPotionEffects.
+    applyPotionEffects(potion.contents, std::max(distance, 1.0e-6));
     falcon::log::line("a thrown potion of %s broke at %.2f %.2f %.2f, %.1f blocks from the player\n", potion.contents.type.c_str(), potion.x, potion.y, potion.z,
                       distance);  // (a test aid)
 }

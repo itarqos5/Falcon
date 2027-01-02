@@ -1461,7 +1461,7 @@ private:
     void trialBurst(const std::array<int, 3>& pos, const char* first, const char* second, int count, double spread);
     void tossUpward(const std::array<int, 3>& pos, ItemStack stack);
     void tickPotions();  // one game tick of every bottle in the air: its flight, and what it breaks on
-    void splashMobs(const PotionContents& contents, double x, double y, double z);
+    void splashMobs(const PotionContents& contents, double x, double y, double z, int age);
     void splashPotion(const LocalPotion& potion);
     void douseWithWater(double x, double y, double z);  // a thrown bottle of water  // ThrownPotion.splash: what it gives whoever stood within four blocks
     // ThrowableItemProjectile.onHit for the four things that are not bottles: the snowball and the egg (three points against a blaze or
