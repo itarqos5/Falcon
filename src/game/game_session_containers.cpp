@@ -585,8 +585,12 @@ void GameSession::closeOpenMenuForWorldChange() {
 // The right click on a block that opens a window: true if it was one (the click is used up, nothing is put down).
 bool GameSession::useBlockContainer(int x, int y, int z) {
     if (remote_) return false;
+    // A spectator's click (ServerPlayerGameMode.useItemOn) opens the block's MenuProvider only: no stat, no piglins, and a container whose loot is not
+    // rolled yet does not open for it (RandomizableContainerBlockEntity.canOpen: a spectator may not roll the table).
+    const bool spectator = info_.gameType == 3;
     // RandomizableContainerBlockEntity.unpackLootTable with the player: a structure's chest rolls its table as the player opens it (the trigger's moment).
     if (const BlockStorage* pending = storages_.find({x, y, z}); pending != nullptr && !pending->lootRolled && !pending->lootTable.empty()) {
+        if (spectator) return true;
         advancementEvent("player_generates_container_loot", {}, {}, {}, {}, {}, pending->lootTable);
     }
     const Block block = renderer_.level().block(x, y, z);
@@ -669,11 +673,12 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
     };
     const auto chestBlocked = [&](int bx, int by, int bz) { return blockedAbove(bx, by, bz) || catSittingOn(bx, by, bz); };
     // PiglinAi.angerNearbyPiglins after a chest, ender chest, barrel or shulker box opens: the piglins near the player that see it turn on it.
-    const auto angerPiglins = [this] {
-        if (mobSim_) mobSim_->angerPiglins(renderer_.level(), player_.x, player_.y, player_.z, player_.eyeY(), survivalBars());
+    const auto angerPiglins = [this, spectator] {
+        if (mobSim_ && !spectator) mobSim_->angerPiglins(renderer_.level(), player_.x, player_.y, player_.z, player_.eyeY(), survivalBars());
     };
     switch (kind) {
         case StorageKind::EnderChest:
+            if (spectator) return false;  // (EnderChestBlock has no MenuProvider of its own: a spectator cannot open it)
             if (blockedAbove(x, y, z)) return true;
             addStat("custom/open_enderchest");
             openLocalMenu(RemoteMenuKind::Chest, 3, &enderChest_, false, text("container.enderchest"), kind, &pos);
@@ -717,7 +722,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             return true;
         case StorageKind::Shulker:
             // ShulkerBoxBlock.useWithoutItem: a closed box whose lid has no room to come up does not open (the click still counts).
-            if (chestLids_.count(pos) == 0 && !shulkerLidClear(pos)) return true;
+            if (!spectator && chestLids_.count(pos) == 0 && !shulkerLidClear(pos)) return true;  // (a spectator's MenuProvider opens it whatever the lid)
             addStat("custom/open_shulker_box");
             {
                 BlockStorage& box = containerStorage(pos, kind);
