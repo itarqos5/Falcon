@@ -906,6 +906,36 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 } else particles_.spawnNamed(name, x, y, z, vx, vy, vz);
             };
             mobHost.blockBreak = [this](Block broken, int x, int y, int z) { spawnBlockBreakParticles(broken, x, y, z); };
+            mobHost.blockParticle = [this](Block state, double x, double y, double z, double vx, double vy, double vz) {
+                // TerrainParticle.createTerrainParticle: no bit for air, for a block whose shape is invisible (a barrier, a light, a moving piston)
+                // or for one that throws none (fire, a structure void), as spawnBlockBreakParticles also leaves them out.
+                const std::string& name = registry_->type(state).name;
+                if (registry_->isAir(state) || name == "barrier" || name == "light" || name == "moving_piston" || name == "fire" || name == "soul_fire" ||
+                    name == "structure_void") {
+                    return;
+                }
+                const int bx = static_cast<int>(std::floor(x)), by = static_cast<int>(std::floor(y)), bz = static_cast<int>(std::floor(z));
+                const StateRender& render = models_.render(state);
+                std::uint32_t tint = 0xFFFFFF;  // (the block's own tint at the cell, as BlockColors.getTintSource gives it; grass is left untinted here too)
+                if (name != "grass_block") {
+                    int biome = -1;
+                    if (const Chunk* chunk = renderer_.level().chunk({chunkOf(bx), chunkOf(bz)}); chunk != nullptr && chunk->biomes) biome = chunk->biomes->at(bx & 15, by, bz & 15);
+                    tint = models_.tintColorForBiome(render, biome, bx, bz);
+                }
+                particles_.spawnTerrainBit(x, y, z, vx, vy, vz, static_cast<int>(render.particleLayer), tint);
+            };
+            mobHost.enderTeleportBits = [this](int fromX, int fromY, int fromZ, int toX, int toY, int toZ, double width, double height) {
+                // LevelEventHandler case 2018: 128 portal bits, each at a random point along the way from the old block to the new one (lerp by
+                // nextDouble), jittered across the enderman's box, with a small random speed.
+                for (int particle = 0; particle < 128; ++particle) {
+                    const double along = static_cast<double>(randomFloat());
+                    const float vx = (randomFloat() - 0.5f) * 0.2f, vy = (randomFloat() - 0.5f) * 0.2f, vz = (randomFloat() - 0.5f) * 0.2f;
+                    const double x = toX + (fromX - toX) * along + (static_cast<double>(randomFloat()) - 0.5) * width * 2.0;
+                    const double y = toY + (fromY - toY) * along + static_cast<double>(randomFloat()) * height;
+                    const double z = toZ + (fromZ - toZ) * along + (static_cast<double>(randomFloat()) - 0.5) * width * 2.0;
+                    particles_.spawnNamed("portal", x, y, z, vx, vy, vz);
+                }
+            };
             mobHost.dragonFlame = [this](bool on, double x, double y, double z) { dragonFlame(on, x, y, z); };
             mobHost.pushPlayer = [this](double vx, double vy, double vz) {
                 player_.vx += vx;

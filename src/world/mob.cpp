@@ -1315,6 +1315,19 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->health = 0.0f;
         m->deathTime = 100;
         if (host_.sound) host_.sound("entity.cushion.break", m->x, m->y, m->z, 1.0f, 1.0f, false);
+        if (host_.blockParticle) {
+            // Cushion.showBreakingParticles: ten bits of its dye's wool, from a gaussian spread of a quarter of its box (the speed a gaussian of 0.05).
+            if (const auto wool = blockRegistry().find(std::string(kAnimalDyes[static_cast<std::size_t>(std::clamp(m->variant, 0, 15))].name) + "_wool")) {
+                const auto gaussian = [this]() {  // RandomSource.nextGaussian, as a Box-Muller pair of draws
+                    const double u = std::max(1.0e-12, static_cast<double>(random())), v = static_cast<double>(random());
+                    return std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * kPi * v);
+                };
+                for (int i = 0; i < 10; ++i) {
+                    host_.blockParticle(*wool, m->x + gaussian() * m->width / 4.0, m->y + 0.6666666666666666 + gaussian() * m->height / 4.0, m->z + gaussian() * m->width / 4.0,
+                                        gaussian() * 0.05, gaussian() * 0.05, gaussian() * 0.05);
+                }
+            }
+        }
         if (host_.dropItem && (!byPlayer || playerSurvives_)) {
             if (const auto item = itemRegistry().find(std::string(kAnimalDyes[static_cast<std::size_t>(std::clamp(m->variant, 0, 15))].name) + "_cushion")) {
                 host_.dropItem(ItemStack(*item, 1), m->x, m->y + 0.25, m->z);
@@ -3694,6 +3707,10 @@ struct MobBrain final : MobActs {
         m.path.clear();
         m.vx = m.vz = 0.0;
         m.vy = 0.0;
+        // EnderMan.teleport: levelEvent 2018 from the block it left to the block it stands in now, drawn over its box (0.6 wide, 2.9 tall).
+        if (std::string_view(sp().id) == "enderman" && mobs.host_.enderTeleportBits) {
+            mobs.host_.enderTeleportBits(fl(ox), fl(oy), fl(oz), fl(m.x), fl(m.y), fl(m.z), 0.6, 2.9);
+        }
         if (mobs.host_.sound) {
             mobs.host_.sound("entity.enderman.teleport", ox, oy, oz, 1.0f, 1.0f, true);
             mobs.host_.sound("entity.enderman.teleport", m.x, m.y, m.z, 1.0f, 1.0f, true);

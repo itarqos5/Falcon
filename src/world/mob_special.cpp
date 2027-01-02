@@ -866,6 +866,17 @@ bool snifferDiggableGround(std::string_view ground) {
     return ground == "grass_block" || ground == "dirt" || ground == "podzol" || ground == "coarse_dirt" || ground == "moss_block" || ground == "mud";
 }
 
+// Entity.getBlockStateOn (the cell 0.500001 under the feet) and Entity.getInBlockState (the cell the eyes are in): where the particle emitters of the
+// warden, the sniffer and the breeze take the block they throw bits of.
+Block blockUnder(const MobActs& a) {
+    const Mob& m = a.m;
+    return a.level.block(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y - 0.500001)), static_cast<int>(std::floor(m.z)));
+}
+Block blockIn(const MobActs& a) {
+    const Mob& m = a.m;
+    return a.level.block(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.eyeY())), static_cast<int>(std::floor(m.z)));
+}
+
 // Sniffer.canDig: it may sniff, is not a baby, and the block under its head is one it digs, where it has not dug before. The head is 2.25 blocks
 // ahead of it (Sniffer.getHeadPosition), and the block below that (getHeadBlock().below()) is the one.
 bool snifferCanDig(const MobActs& a) {
@@ -936,6 +947,15 @@ bool sniffer(MobActs& a) {
         return false;
     }
     ++s.stateAge;
+    // Sniffer.emitDiggingParticles (DIGGING, from 1.7 to 6 seconds into the dig, on the client's tick): 30 bits of the block under its head, thrown
+    // from the middle of its cell, 0.65 below the top of it (the head block is where getHeadPosition, 2.25 ahead, puts the sniffer's y + 0.2).
+    if (s.state == SnifferMind::State::Digging && s.stateAge * 50 > 1700 && s.stateAge * 50 < 6000 && a.mobs.host().blockParticle) {
+        const double yaw = static_cast<double>(m.yaw / kDegrees);
+        const int hx = static_cast<int>(std::floor(m.x - std::sin(yaw) * 2.25)), hy = static_cast<int>(std::floor(m.y + 0.2));
+        const int hz = static_cast<int>(std::floor(m.z + std::cos(yaw) * 2.25));
+        const Block below = a.level.block(hx, hy - 1, hz);
+        for (int i = 0; i < 30; ++i) a.mobs.host().blockParticle(below, hx + 0.5, hy + 0.5 - 0.65, hz + 0.5, 0.0, 0.0, 0.0);
+    }
     switch (s.state) {
         case SnifferMind::State::Digging:
             // Digging.canStillUse: the dig is on, the place can still be dug and it is not in love. Its own clock runs out after its length.
@@ -1237,6 +1257,25 @@ void startBreezeSlide(MobActs& a, Mob& m, BreezeMind& b) {
 void breeze(MobActs& a) {
     Mob& m = a.m;
     BreezeMind& b = m.breeze;
+    // Breeze.tick's particles, by the pose it is in: standing, shooting and inhaling reset the leap's trail and put one bit of the ground under its
+    // middle (emitGroundParticles(1)), sliding puts twenty, and a leap puts three bits at its next spot for the first five ticks of the jump.
+    // The ground is the block it is in if that is not air, else the one it stands on (emitGroundParticles and emitJumpTrailParticles).
+    if (a.mobs.host().blockParticle) {
+        const BlockRegistry& registry = blockRegistry();
+        const Block inside = blockIn(a);
+        const Block ground = registry.isAir(inside) ? blockUnder(a) : inside;
+        const MobsHost& host = a.mobs.host();
+        if (b.pose == BreezeMind::Pose::Standing || b.pose == BreezeMind::Pose::Shooting || b.pose == BreezeMind::Pose::Inhaling) {
+            b.jumpTrailTicks = 0;
+            if (m.vehicle == 0) host.blockParticle(ground, m.x, m.y, m.z, 0.0, 0.0, 0.0);
+        } else if (b.pose == BreezeMind::Pose::Sliding) {
+            if (m.vehicle == 0) {
+                for (int i = 0; i < 20; ++i) host.blockParticle(ground, m.x, m.y, m.z, 0.0, 0.0, 0.0);
+            }
+        } else if (b.pose == BreezeMind::Pose::LongJumping && ++b.jumpTrailTicks <= 5) {
+            for (int i = 0; i < 3; ++i) host.blockParticle(ground, m.x + m.vx, m.y + m.vy + 0.1, m.z + m.vz, 0.0, 0.0, 0.0);
+        }
+    }
     // Breeze.tick: the idle runs from the first tick on
     if (m.animStart[kAnimBreezeIdle] == kAnimNotStarted) m.animStart[kAnimBreezeIdle] = m.age;
     if (b.shootCooldown > 0) --b.shootCooldown;
@@ -1830,6 +1869,16 @@ void wardenBrain(MobActs& a) {
     m.target = w.attacking ? 1 : 0;
 
     if (w.pose != WardenMind::Pose::Standing) ++w.poseAge;
+    // Warden.clientDiggingParticles (EMERGING and DIGGING, for the first 4.5 seconds of the pose, each tick): 30 bits of the block under it, thrown
+    // from within 0.7 blocks either way of its middle.
+    if ((w.pose == WardenMind::Pose::Emerging || w.pose == WardenMind::Pose::Digging) && w.poseAge * 50 < 4500 && a.mobs.host().blockParticle) {
+        const Block under = blockUnder(a);
+        for (int i = 0; i < 30; ++i) {
+            const double x = m.x + (-0.7 + 1.4 * static_cast<double>(a.random()));
+            const double z = m.z + (-0.7 + 1.4 * static_cast<double>(a.random()));
+            a.mobs.host().blockParticle(under, x, m.y, z, 0.0, 0.0, 0.0);
+        }
+    }
     switch (w.pose) {
         case WardenMind::Pose::Emerging:
             if (w.poseAge >= w.poseLength) setWardenPose(m, WardenMind::Pose::Standing, 0);

@@ -223,6 +223,7 @@ struct BreezeMind {
     std::array<double, 3> jumpTarget{};  // BREEZE_JUMP_TARGET: where the leap it is preparing lands (the top of the block it aims at)
     std::array<double, 3> slideTarget{}; // WALK_TARGET of its slide: the block it slides to (Slide.start)
     int slideLimit = 0;                  // how many ticks the slide may take (MoveToTargetSink: 20 to 40)
+    int jumpTrailTicks = 0;              // Breeze.jumpTrailStartedTick: the ticks of this leap that have left a trail (3 bits each, 5 ticks at most)
 };
 
 // A sniffer's brain (Sniffer and SnifferAi): its state (Sniffer.State) and how long it has been in it, the digging clock (the seed's tick, the
@@ -623,6 +624,12 @@ struct MobsHost {
     std::function<void(const char* name, double x, double y, double z, double vx, double vy, double vz)> particle;
     // The bits of a block breaking out at (x, y, z) (levelEvent 2001, as a turtle digging its nest makes them from the sand under it).
     std::function<void(Block broken, int x, int y, int z)> blockBreak;
+    // A BLOCK particle (ParticleTypes.BLOCK with a BlockParticleOption): one bit of the block's picture at (x, y, z) with the speed given
+    // (TerrainParticle.Provider). Air and the blocks that throw no bits (a barrier, fire, a moving piston) are left out by the session.
+    std::function<void(Block state, double x, double y, double z, double vx, double vy, double vz)> blockParticle;
+    // An enderman's teleport (levelEvent 2018): 128 portal bits drawn across its box from the block it left (from) to the block it stands in now (to),
+    // which is `width` wide and `height` tall (LevelEventHandler case 2018).
+    std::function<void(int fromX, int fromY, int fromZ, int toX, int toY, int toZ, double width, double height)> enderTeleportBits;
     // A mob was killed by the player at (x, y, z) (the game's ENTITY_DIE with a living source): the sculk catalysts in reach bloom.
     std::function<void(double x, double y, double z)> entityDied;
     std::function<void(int ticks)> burnPlayer;
