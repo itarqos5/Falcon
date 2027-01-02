@@ -4287,6 +4287,12 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 if (m.conversion > 0 && --m.conversion == 0) {
                     if (host_.sound) host_.sound("entity.zombie_villager.converted", m.x, m.y + 0.5, m.z, 2.0f, 1.0f, false);
                     convert(m, "villager");
+                    // ZombieVillager.finishConversion: the villager is grateful to the player who began the cure (ZOMBIE_VILLAGER_CURED): a MAJOR_POSITIVE
+                    // gossip of 20 and a MINOR_POSITIVE of 25 about the player. Its discount follows from them when a trade opens.
+                    if (m.trader) {
+                        addVillagerGossip(m.trader->gossip, in.gameTime, kPlayerGossipTarget, GossipType::MajorPositive, 20);
+                        addVillagerGossip(m.trader->gossip, in.gameTime, kPlayerGossipTarget, GossipType::MinorPositive, 25);
+                    }
                     if (host_.villagerCured) host_.villagerCured();
                 }
             } else if (into == nullptr) {
