@@ -3232,6 +3232,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 if (m.conversion > 0 && --m.conversion == 0) {
                     if (host_.sound) host_.sound("entity.zombie_villager.converted", m.x, m.y + 0.5, m.z, 2.0f, 1.0f, false);
                     convert(m, "villager");
+                    if (host_.villagerCured) host_.villagerCured();
                 }
             } else if (into == nullptr) {
                 m.conversion = 0;

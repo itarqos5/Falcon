@@ -484,6 +484,8 @@ struct MobsHost {
     std::function<void(double damage, bool spectral)> playerArrowHurt;
     // The player's shield stopped a projectile that would have hurt the player (the trigger entity_hurt_player with a projectile).
     std::function<void()> projectileBlockedByShield;
+    // A zombie villager finished its cure (ZombieVillager.finishConversion: CURED_ZOMBIE_VILLAGER for the player who started it).
+    std::function<void()> villagerCured;
 };
 
 // What a tick knows about the world and the player.
