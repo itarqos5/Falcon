@@ -835,6 +835,15 @@ void Mobs::bodyDied(double x, double y, double z, double height, const std::vect
             }
             for (const auto& c : chosen) {
                 if (host_.setBlock) host_.setBlock(c[0], c[1], c[2], *cobweb);
+                // LevelEventHandler 3018 (ANIMATION_SPAWN_COBWEB): ten poof puffs, each at a random point of the cell and drifting a gaussian 0.02 a tick.
+                if (!host_.particle) continue;
+                const auto gaussian = [this]() {  // RandomSource.nextGaussian, as a Box-Muller pair of draws
+                    const double u = std::max(1.0e-12, static_cast<double>(random())), v = static_cast<double>(random());
+                    return std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * kPi * v);
+                };
+                for (int i = 0; i < 10; ++i) {
+                    host_.particle("poof", c[0] + random(), c[1] + random(), c[2] + random(), gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
+                }
             }
         });
     }
