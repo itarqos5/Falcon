@@ -326,24 +326,6 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         lines.push_back({language.get("block.minecraft.spawner.desc1"), kTooltipGray});
         lines.push_back({" " + language.get("block.minecraft.spawner.desc2"), kTooltipBlue});
     }
-    // DyedItemColor.addToTooltip
-    // (advanced: the colour in hex, "Color: #RRGGBB"; otherwise "Dyed" in grey italics)
-    if (const int rgb = dye::dyedColor(stack.components); rgb >= 0) {
-        if (advanced) {
-            char hex[16];
-            std::snprintf(hex, sizeof hex, "#%06X", static_cast<unsigned>(rgb) & 0xFFFFFFu);
-            lines.push_back({formatPlaceholders(language.get("item.color"), hex), kTooltipGray});
-        } else {
-            TooltipLine dyed{language.get("item.dyed"), kTooltipGray};
-            TextSpan span;
-            span.text = dyed.text;
-            span.rgb = 0xAAAAAAu;
-            span.hasColor = true;
-            span.italic = true;
-            dyed.styled = {span};
-            lines.push_back(std::move(dyed));
-        }
-    }
     // InstrumentComponent.addToTooltip: the call a goat horn blows (ponder unless its components say another).
     if (name == "goat_horn") {
         std::string call = "ponder";
@@ -376,6 +358,27 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
     if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
     if (name == "disc_fragment_5") lines.push_back({language.get("item.minecraft.disc_fragment_5.desc"), kTooltipGray});
+}
+
+void appendDyedTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool advanced) {
+    // DyedItemColor.addToTooltip
+    // (advanced: the colour in hex, "Color: #RRGGBB"; otherwise "Dyed" in grey italics)
+    if (const int rgb = dye::dyedColor(stack.components); rgb >= 0) {
+        if (advanced) {
+            char hex[16];
+            std::snprintf(hex, sizeof hex, "#%06X", static_cast<unsigned>(rgb) & 0xFFFFFFu);
+            lines.push_back({formatPlaceholders(language.get("item.color"), hex), kTooltipGray});
+        } else {
+            TooltipLine dyed{language.get("item.dyed"), kTooltipGray};
+            TextSpan span;
+            span.text = dyed.text;
+            span.rgb = 0xAAAAAAu;
+            span.hasColor = true;
+            span.italic = true;
+            dyed.styled = {span};
+            lines.push_back(std::move(dyed));
+        }
+    }
 }
 
 namespace {

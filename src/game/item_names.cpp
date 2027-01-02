@@ -96,6 +96,7 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
             lines.push_back({enchantmentDisplayName(e.id, e.level, language, def != nullptr ? def->maxLevel : 0), curse ? 0xFFFF5555u : kTooltipGray});
         }
     }
+    appendDyedTooltip(lines, stack, language, advanced);
 
     if (type.hasAttackModifiers) {
         lines.push_back({"", kTooltipGray});
