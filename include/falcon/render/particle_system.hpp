@@ -50,7 +50,7 @@ struct Particle {
     // and goes out).
     enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise, Grow, Ramp, LateFade };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
-    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur };
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur, Straight };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
     enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 
@@ -72,6 +72,9 @@ struct Particle {
     float size = 0.1f;                      // half the width of its picture, in blocks (SingleQuadParticle.getQuadSize)
     Curve sizeCurve = Curve::Constant;      // how that size changes from the tick it appears to the one it goes out
     std::array<float, 3> color{1.0f, 1.0f, 1.0f};  // multiplied into the picture (TerrainParticle dims its block's picture to 0.6 grey)
+    // FlyStraightTowardsParticle: with tintLerp, the colour goes from tintStart at its spawn to tintEnd at its last tick, by how far through its life it is.
+    bool tintLerp = false;
+    std::array<float, 3> tintStart{1.0f, 1.0f, 1.0f}, tintEnd{1.0f, 1.0f, 1.0f};
     // TerrainParticle's random quarter of the block picture: uo and vo of the game, each in [0, 3): the picture is cut into a 1/4-wide window at that place (and
     // the U direction is reversed). Negative: not a terrain particle; a block picture is then cut into the 4 x 4 quarter cells its layer holds.
     float texU = -1.0f, texV = 0.0f;

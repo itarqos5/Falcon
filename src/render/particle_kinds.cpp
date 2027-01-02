@@ -135,6 +135,45 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "trial_spawner_detection" || name == "trial_spawner_detection_ominous") {  // TrialSpawnerDetectionProvider: a 1.5-scale puff that rises (gravity -0.1), slows in the air, grows to full size over its first 1/32 of life, lit
+        scattered(1.0);
+        p.vx = xs;  // (the game zeroes the scatter on x and z, and keeps 0.9 of it up, then adds the given velocity)
+        p.vy = p.vy * 0.9 + ys;
+        p.vz = zs;
+        p.size *= 0.75f * 1.5f;
+        p.lifetime = static_cast<double>(std::max(1, static_cast<int>(8.0f / (0.5f + r() * 0.5f) * 1.5f)));
+        p.gameGravity = -0.1f;
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.sizeCurve = Curve::Snap;
+        p.blockLit = true;
+        p.block = 15;
+        randomFrame();  // (its sprite follows its age in the game; the frame count of that sprite set is not in the data here)
+        return true;
+    }
+    if (name == "ominous_spawning") {  // FlyStraightTowardsParticle.OminousSpawnProvider: the velocity is the offset it starts from, and it flies in a straight line back to its spawn point (no arc), 25 to 29 ticks, 3 to 5 times the size, lit, from a blue (0xFF45AEFE) to white
+        p.ox = p.x;
+        p.oy = p.y;
+        p.oz = p.z;
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.x = p.px = p.x + xs;
+        p.y = p.py = p.y + ys;
+        p.z = p.pz = p.z + zs;
+        p.size = 0.1f * (r() * 0.5f + 0.2f) * (3.0f + r() * 2.0f);  // quadSize, then scale(randomBetween(3, 5))
+        p.lifetime = static_cast<double>(static_cast<int>(r() * 5.0f) + 25);
+        p.color = {69.0f / 255.0f, 174.0f / 255.0f, 254.0f / 255.0f};
+        p.tintLerp = true;
+        p.tintStart = p.color;
+        p.tintEnd = {1.0f, 1.0f, 1.0f};
+        p.blockLit = true;
+        p.block = 15;
+        p.motion = Motion::Straight;
+        p.collide = false;
+        randomFrame();
+        return true;
+    }
     if (name == "enchant" || name == "nautilus" || name == "vault_connection") {  // FlyTowardsPositionParticle (EnchantProvider, NautilusProvider, and the vault's link, which is lit and scaled 1.5)
         p.ox = p.x;
         p.oy = p.y;
@@ -800,6 +839,16 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             p.x = p.ox + p.vx * f;
             p.y = p.oy + p.vy * f + (1.0 - t);
             p.z = p.oz + p.vz * f;
+            break;
+        }
+        case Motion::Straight: {  // FlyStraightTowardsParticle.tick: a straight line from where it starts (offset by its velocity) back to its spawn point, and its colour fades on the way
+            const double left = 1.0 - t;
+            p.x = p.ox + p.vx * left;
+            p.y = p.oy + p.vy * left;
+            p.z = p.oz + p.vz * left;
+            if (p.tintLerp) {
+                for (std::size_t i = 0; i < 3; ++i) p.color[i] = p.tintStart[i] + (p.tintEnd[i] - p.tintStart[i]) * static_cast<float>(t);
+            }
             break;
         }
         case Motion::ToTarget: {
