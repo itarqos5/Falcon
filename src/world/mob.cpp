@@ -5177,6 +5177,7 @@ void Mobs::tickShots(const MobTick& in) {
         const bool mobArrow = p.ownerId > 0 && p.kind == Projectile::Kind::Arrow;  // (a skeleton's arrow meets whatever stands in its way)
         if (p.ownerId <= 0 || mobArrow) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
+            bool blast = false;  // a large fireball goes off where it met a creature (LargeFireball.onHit, which runs for an entity hit too)
             for (Mob& m : mobs_) {
                 if (m.dead() || m.id == p.ownerId || !shotMeets(m, point) || std::find(p.pierced.begin(), p.pierced.end(), m.id) != p.pierced.end()) continue;
                 if (m.dragonState && p.kind == Projectile::Kind::Arrow && dragonSits(m.dragonPhase)) {  // (AbstractDragonSittingPhase.onHurt: it burns the arrow and takes nothing)
@@ -5252,8 +5253,11 @@ void Mobs::tickShots(const MobTick& in) {
                     continue;  // (through it, to the next body)
                 }
                 p.age = 100000;  // (gone)
+                blast = p.kind == Projectile::Kind::LargeFireball;
                 break;
             }
+            // (after the list of creatures is done: a blast kills and moves them)
+            if (blast && host_.explode) host_.explode(p.x, p.y, p.z, 1.0f);
             if (p.age > 600) continue;
         }
         // The player: the arrow's point within the box (a little larger than it).
