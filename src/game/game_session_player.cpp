@@ -802,6 +802,7 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
         ItemStack& shield = inventory_.item(usedSlot_);
         const int wear = projectiles::shieldWear(amount);
         stats_["custom/damage_blocked_by_shield"] += static_cast<std::int64_t>(std::lround(amount * 10.0f));
+        addStat("used/" + shield.type().name);  // BlocksAttacks.hurtBlockingItem: Stats.ITEM_USED for the shield on every blow it takes
         for (int i = 0; i < wear && shield.isDamageable(); ++i) {
             if (!wearSkipped(shield)) ++shield.damage;
         }
