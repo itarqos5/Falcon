@@ -2001,6 +2001,10 @@ void GameSession::interact(double dt, bool active) {
                 BlockStorage& box = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Shulker);
                 for (int i = 0; i < box.items.size() && i < static_cast<int>(placing.contents.size()); ++i) box.items.item(i) = placing.contents[static_cast<std::size_t>(i)];
             }
+            // (a banner put down keeps its patterns)
+            if (!remote_ && !placing.components.empty() && registry_->type(placed).name.ends_with("_banner")) {
+                storages_.ensure({place[0], place[1], place[2]}, StorageKind::Banner).banner = placing.components;
+            }
             // (BlockEntity.applyComponentsFromItemStack: a container put down with a name keeps it, and its window is titled by it)
             if (!remote_ && !placing.customName.empty()) {
                 const StorageKind named = storageKindOf(registry_->type(placed).name);

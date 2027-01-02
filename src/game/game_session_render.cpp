@@ -1,3 +1,4 @@
+#include "falcon/render/banner_art.hpp"
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
@@ -656,6 +657,16 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         std::vector<HandRenderer::BellSwing> swinging;  // the bells being rung: their body leans in the block entity pass (BellRenderer)
         for (const BellRing& bell : bells_) {
             if (bell.shaking) swinging.push_back({bell.x, bell.y, bell.z, bell.face, bell.ticks});
+        }
+        if (!hand_.bannerArt) {
+            hand_.bannerArt = [this](int x, int y, int z, const std::string& block) {
+                const BlockStorage* storage = storages_.find({x, y, z});
+                if (storage == nullptr || storage->kind != StorageKind::Banner || storage->banner.empty()) return std::string();
+                // (a wall banner is the same design as the standing one it is the item of)
+                std::string item = block;
+                if (const std::size_t wall = item.find("_wall_banner"); wall != std::string::npos) item.erase(wall, 5);
+                return banner_art::pathFor(item, storage->banner);
+            };
         }
         hand_.renderWorldBlockEntities(renderer_, renderer_.viewProjection(), camPos, partialTick_, openStoragePos_ ? &*openStoragePos_ : nullptr, cam.look.yaw, cam.look.pitch, &swinging);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside

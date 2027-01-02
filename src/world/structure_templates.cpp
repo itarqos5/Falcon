@@ -204,6 +204,7 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
     // (the game's LootTable in the block entity's NBT; template chests with an empty Items list and no table stay empty).
     target.setBlockEntity = [&](int x, int y, int z, const NbtTag& nbt) {
         std::string table = nbt.getString("LootTable");
+        if (table.empty()) table = worldgen::bannerEntry(nbt);
         if (table.empty()) return;
         if (table.rfind("minecraft:", 0) == 0) table.erase(0, 10);
         const std::int64_t seed = nbt.getInt("LootTableSeed", 0);

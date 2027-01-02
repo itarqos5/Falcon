@@ -103,6 +103,10 @@ struct PlacementStats {
 // Mirror.NONE where the game's NONE is also 0): the position's x is negated before the turn, and a block whose facing names
 // the mirrored axis is turned with it (BlockState.mirror). Only the ruined portals use it.
 // `palette` picks one of a template's palettes (a shipwreck carries eight, one per wood); a template with one palette ignores it.
+// A banner block entity's pattern layers as the components its item would carry, behind "banner:" (the way a loot table
+// travels with a structure's block); "" for any other block entity.
+[[nodiscard]] std::string bannerEntry(const NbtTag& blockEntity);
+
 PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProcessors& processors, const BlockRegistry& registry, const BlockTags* tags, int zeroX,
                              int zeroY, int zeroZ, int rotation, const PlacementTarget& target, int mirror = 0, int palette = 0);
 

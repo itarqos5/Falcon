@@ -313,6 +313,16 @@ NbtTag lootTag(const std::string& table) {
 }
 }  // namespace
 
+std::string bannerEntry(const NbtTag& blockEntity) {
+    const NbtTag* patterns = blockEntity.get("patterns");
+    if (patterns == nullptr || patterns->items.empty()) return {};
+    std::string layers;
+    for (const NbtTag& layer : patterns->items) {
+        layers += (layers.empty() ? "" : ",") + std::string("{pattern:\"") + layer.getString("pattern") + "\",color:\"" + layer.getString("color") + "\"}";
+    }
+    return "banner:{minecraft:banner_patterns:[" + layers + "]}";
+}
+
 PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProcessors& processors, const BlockRegistry& registry, const BlockTags* tags, int zeroX,
                              int zeroY, int zeroZ, int rotation, const PlacementTarget& target, int mirror, int palette) {
     PlacementStats stats;

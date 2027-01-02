@@ -13,6 +13,7 @@
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/mesher.hpp"
 
+#include <functional>
 #include <array>
 #include <string>
 #include <unordered_map>
@@ -154,6 +155,8 @@ public:
         int face = 0;
         int ticks = 0;
     };
+    // The picture a placed banner is drawn with when it has patterns (banner_art::pathFor); "" for a plain one.
+    std::function<std::string(int x, int y, int z, const std::string& block)> bannerArt;
     void renderWorldBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::array<double, 3>& cam, double partialTick,
                                   const std::array<int, 3>* openStorage = nullptr, float viewYaw = 0.0f, float viewPitch = 0.0f,
                                   const std::vector<BellSwing>* bells = nullptr);

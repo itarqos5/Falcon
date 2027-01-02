@@ -1,3 +1,4 @@
+#include "falcon/worldgen/structure_place.hpp"
 #include "falcon/game/game_session.hpp"
 #include "falcon/text/styled_text.hpp"
 #include "falcon/world/vanilla_world.hpp"
@@ -117,6 +118,10 @@ void GameSession::adoptSavedBlockEntities(const Chunk& chunk) {
         }
         const StorageKind kind = storageKindOf(name);
         if (kind == StorageKind::None || kind == StorageKind::EnderChest || storages_.find(pos) != nullptr) continue;
+        if (kind == StorageKind::Banner) {
+            if (const std::string layers = worldgen::bannerEntry(entity); !layers.empty()) storages_.ensure(pos, kind).banner = layers.substr(7);
+            continue;
+        }
         const NbtTag* items = entity.get("Items");
         const std::string table = entity.getString("LootTable");
         if (items == nullptr && table.empty()) continue;
@@ -149,6 +154,13 @@ void GameSession::adoptChunkLoot(const Chunk& chunk) {
         }
         const StorageKind kind = storageKindOf(registry_->type(block).name);
         if (kind == StorageKind::None || kind == StorageKind::EnderChest) continue;
+        if (loot.table.rfind("banner:", 0) == 0) {  // a structure's banner: its layers travel like a loot table does
+            if (kind == StorageKind::Banner) {
+                std::string& banner = storages_.ensure({loot.x, loot.y, loot.z}, kind).banner;
+                if (banner.empty()) banner = loot.table.substr(7);
+            }
+            continue;
+        }
         const std::array<int, 3> pos{loot.x, loot.y, loot.z};
         BlockStorage& storage = storages_.ensure(pos, kind);
         if (storage.lootRolled || !storage.lootTable.empty()) continue;  // (already seeded, or something is in it)
@@ -274,6 +286,12 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
     }
     // BrushableBlock: a suspicious block broken or fallen keeps its secret; only brushing gives it up.
     if (kind == StorageKind::Brushable) return;
+    // The banner's loot table, copy_components: the banner that drops keeps its patterns and its name.
+    if (kind == StorageKind::Banner) {
+        const Item own = itemRegistry().itemOfBlock(registry_->state(old).block);
+        if (own != Item::Air && (!storage->banner.empty() || !storage->customName.empty())) brokenShulkers_.push_back({{x, y, z}, own, {}, {}, storage->customName, storage->banner});
+        return;
+    }
     // A shulker box does not spill: what it holds goes with the box (packBrokenShulkers, once the box's own drop is in the world).
     if (kind == StorageKind::Shulker) {
         std::vector<ItemStack> held;
@@ -323,6 +341,7 @@ void GameSession::packBrokenShulkers() {
             if (dropped != nullptr) dropped->stack.components = withComponent({}, "pot_decorations", broken.sherds);
             continue;
         }
+        if (dropped != nullptr && !broken.components.empty()) dropped->stack.components = broken.components;
         // (only a box that holds something is dropped where nothing dropped one; a name alone is put on whatever did drop)
         if (dropped == nullptr && broken.contents.empty()) continue;
         if (dropped == nullptr) dropped = &itemEntities_.spawn(ItemStack(broken.box, 1), x + 0.5, y + 0.5, z + 0.5, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
@@ -783,6 +802,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Campfire:           // (and a campfire's food: GameSession::useCampfire)
         case StorageKind::EndGateway:         // (a gateway is entered, not opened)
         case StorageKind::Brushable:          // (its item is dug out with a brush: GameSession::tickBrush)
+        case StorageKind::Banner:             // (a banner only holds its patterns)
         case StorageKind::Shelf:              // (its places are filled and emptied by hand: GameSession::useShelfBlock)
             break;
         case StorageKind::None: break;

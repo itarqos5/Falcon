@@ -637,6 +637,7 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
                 if (config.size() > 7 && config.compare(config.size() - 7, 7, "/normal") == 0) config.resize(config.size() - 7);
                 table = "spawner_config:" + config;
             }
+            if (table.empty()) table = bannerEntry(nbt);
             if (table.empty()) return;
             if (drape) y = spec_.firstFreeHeight(x, z) - 1 + (y - piece.y);
             for (auto it = out.blocks.rbegin(); it != out.blocks.rend(); ++it) {

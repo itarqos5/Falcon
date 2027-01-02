@@ -1960,9 +1960,11 @@ void HandRenderer::renderWorldBlockEntities(WorldRenderer& world, const Matrix4f
                             pose.rotation[0] = static_cast<float>((-0.0125 + 0.01 * std::cos(2.0 * kPi * phase)) * kPi);
                         }
                     };
-                    addModel(wall ? "wall_banner#main" : "standing_banner#main", "entity/banner/banner_base", bannerTransform, 0xFFFFFFu, kUvDirect, 0, noPoseMod);
-                    addModel(wall ? "wall_banner#flag" : "standing_banner#flag", "entity/banner/banner_base", bannerTransform,
-                            kDyeRgb[std::min<int>(m.variant, 15)], kUvDirect, 0, flagPose);
+                    const std::string art = bannerArt ? bannerArt(x, y, z, registry.type(entry.state).name) : std::string();
+                    const std::string sheet = art.empty() ? std::string("entity/banner/banner_base") : art;
+                    addModel(wall ? "wall_banner#main" : "standing_banner#main", sheet, bannerTransform, 0xFFFFFFu, kUvDirect, 0, noPoseMod);
+                    addModel(wall ? "wall_banner#flag" : "standing_banner#flag", sheet, bannerTransform,
+                            art.empty() ? kDyeRgb[std::min<int>(m.variant, 15)] : 0xFFFFFFu, kUvDirect, 0, flagPose);
                     break;
                 }
                 case kSpecialSkull: {
