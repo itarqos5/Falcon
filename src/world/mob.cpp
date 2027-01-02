@@ -5193,7 +5193,8 @@ void Mobs::tickShots(const MobTick& in) {
                 if (p.crit) amount += static_cast<float>(randomInt(static_cast<int>(amount) / 2 + 2));
                 const bool fireball = p.kind == Projectile::Kind::SmallFireball;
                 const bool dragonFire = p.kind == Projectile::Kind::DragonFireball;  // (its blow is the fireball's own damage, and it sets nothing alight)
-                if (fireball || dragonFire) amount = p.damage;
+                // (LargeFireball.onHitEntity: a flat six, too, whatever speed it has gathered on the way)
+                if (fireball || dragonFire || p.kind == Projectile::Kind::LargeFireball) amount = p.damage;
                 // LivingEntity.hurt's own 0.4 knockback, then AbstractArrow.doKnockback's punch once the hit counted: a push along the arrow's horizontal
                 // motion of level * 0.6 * (1 - knockback resistance), and a lift of 0.1. It goes straight into the velocity (Entity.push), not through LivingEntity.knockback.
                 m.killedByFireball = p.kind == Projectile::Kind::LargeFireball && p.ownerId < 0;
