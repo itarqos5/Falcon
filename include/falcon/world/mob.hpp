@@ -142,7 +142,8 @@ struct MobArmor {
 // CombatRules.getDamageAfterAbsorb: what a blow of `amount` does through this armour. Armour takes up to four fifths of a hit (more of a small
 // one, through the 20 % floor) and no more than twenty points ever count; toughness makes armour tell against a big blow. Without armour the blow
 // is unchanged, and it is what the player's own armour does to a player, so a mob and a player take a blow alike.
-[[nodiscard]] float mobDamageThroughArmor(float amount, const MobArmor& armor);
+// `armorBreach` is the weapon's armor_effectiveness add (Breach: -0.15 a level from the first, counted onto the armour fraction before it is cut).
+[[nodiscard]] float mobDamageThroughArmor(float amount, const MobArmor& armor, float armorBreach = 0.0f);
 
 // What a mob of a species comes with at spawn, by item name: the four armour slots (nullptr for an empty one), the hand, and whether it may pick
 // loot up (Mob.populateDefaultEquipmentSlots overridden per mob, and DifficultyInstance.getSpecialMultiplier: 0.75 on Easy, 1.0 on Normal, 1.5 on
@@ -565,7 +566,7 @@ public:
     // The player hits a mob (or an explosion or a fall does): damage after armor, the knockback's strength, and where it came from. True when it counted.
     // `bypassArmor` is what the game's damage type tags say (`#minecraft:bypasses_armor`: fire, lava, falling, the void): those blows go through
     // a kit untouched, as they go through the player's armour.
-    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false, int looting = 0);
+    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false, int looting = 0, float armorBreach = 0.0f);
     // A blast's damage: the one kind besides the player's blows that the dragon takes, and one that does not set an end crystal off again.
     void hurtByExplosion(int id, float amount, int dragonPart = kDragonBody);
     // Starts a dragon phase (EnderDragonPhaseManager.setPhase).

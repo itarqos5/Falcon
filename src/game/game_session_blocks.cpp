@@ -242,7 +242,9 @@ void GameSession::attackMob(int id) {
     if (mobSim_ != nullptr) {
         if (const Mob* victim = mobSim_->find(id); victim != nullptr) healthBefore = victim->health;
     }
-    const bool hurtLanded = mobSim_ != nullptr && mobSim_->hurt(id, result.damage, player_.x, player_.z, 0.4f, true, false, killerLooting());
+    // CombatRules.getDamageAfterAbsorb: the held weapon's armor_effectiveness (Breach on a mace) is counted onto the armour fraction.
+    const float armorBreach = registry != nullptr ? enchantmentEffectValue(held, "minecraft:armor_effectiveness", *registry) : 0.0f;
+    const bool hurtLanded = mobSim_ != nullptr && mobSim_->hurt(id, result.damage, player_.x, player_.z, 0.4f, true, false, killerLooting(), armorBreach);
     if (!hurtLanded) {  // Player.attack's else branch: PLAYER_ATTACK_NODAMAGE on the server-side channel (at the player)
         playWorldSound("entity.player.attack.nodamage", SoundSource::Players, 1.0f, 1.0f);
         return;

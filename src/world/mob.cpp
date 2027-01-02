@@ -747,12 +747,14 @@ MobArmor mobArmorOf(const std::array<ItemStack, kMobSlotCount>& items) {
     return armor;
 }
 
-// CombatRules.getDamageAfterAbsorb, the same arithmetic GameSession::hurt does with the player's own kit.
-float mobDamageThroughArmor(float amount, const MobArmor& armor) {
+// CombatRules.getDamageAfterAbsorb, the same arithmetic GameSession::hurt does with the player's own kit. The weapon's armor_effectiveness
+// (Breach, -0.15 a level) adds to the armour fraction and is clamped to 0..1 (modifiedArmorFraction).
+float mobDamageThroughArmor(float amount, const MobArmor& armor, float armorBreach) {
     if (amount <= 0.0f || armor.points <= 0.0f) return amount;
     const float f = 2.0f + armor.toughness / 4.0f;
     const float g = std::clamp(armor.points - amount / f, armor.points * 0.2f, 20.0f);
-    return amount * (1.0f - g / 25.0f);
+    const float fraction = std::clamp(g / 25.0f + armorBreach, 0.0f, 1.0f);
+    return amount * (1.0f - fraction);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1169,7 +1171,7 @@ void Mobs::hurtByExplosion(int id, float amount, int dragonPart) {
     explosionDamage_ = before;
 }
 
-bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting) {
+bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, int looting, float armorBreach) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
     if (host_.hurting) {
@@ -1239,7 +1241,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         if (host_.sound) host_.sound(std::string("entity.sulfur_cube.") + kind.name + ".hit", m->x, m->y + 0.5, m->z, 1.0f, 1.0f, false);
         return true;
     }
-    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
+    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn, armorBreach);
     if (std::string_view(m->species->id) == "armadillo" && m->action > 0.5f) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (rolled up: Armadillo.hurtServer)
     if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
