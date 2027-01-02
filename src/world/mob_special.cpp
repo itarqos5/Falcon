@@ -1420,8 +1420,10 @@ void phantom(MobActs& a) {
 // dies within the minute.
 void bee(MobActs& a) {
     Mob& m = a.m;
-    if (m.stateTicks > 0) {  // stung
-        if (--m.stateTicks == 0) a.mobs.hurt(m.id, 1000.0f, m.x, m.z, 0.0f, false, true);
+    if (m.stateTicks > 0) {  // stung: stateTicks is Bee.timeSinceSting + 1
+        // Bee.aiStep: every 5 ticks after a sting the bee may die, with odds 1 in (1200 - timeSinceSting), so most die well before the 1200th tick.
+        const int since = m.stateTicks++;
+        if (since % 5 == 0 && a.randomInt(std::clamp(1200 - since, 1, 1200)) == 0) a.mobs.hurt(m.id, 1000.0f, m.x, m.z, 0.0f, false, true);
         m.angry = 0;
     }
     if (m.angry > 0) --m.angry;
@@ -1437,7 +1439,7 @@ void bee(MobActs& a) {
             a.hurtPlayer(m.species->attack, 0.2f);
             if (!blocked && a.in.difficulty >= 2) a.effectPlayer("poison", a.in.difficulty >= 3 ? 360 : 200, 0);
             a.sound("entity.bee.sting", 1.0f, 1.0f);
-            m.stateTicks = 1000 + a.randomInt(200);
+            m.stateTicks = 1;  // Bee.setHasStung: timeSinceSting starts at 0
             m.angry = 0;
         }
     } else if (--m.flyTimer <= 0) {
