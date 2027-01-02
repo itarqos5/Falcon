@@ -204,6 +204,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
             else if (name == "lever" || nameEnds(name, "_button")) rule = Rule::Attached;
             else if (name == "lantern" || nameEnds(name, "_lantern")) rule = name == "sea_lantern" || name == "jack_o_lantern" ? Rule::None : Rule::Hanging;
             else if (name == "ladder" || nameEnds(name, "_wall_banner") || (nameEnds(name, "_wall_sign") && !nameEnds(name, "_wall_hanging_sign"))) rule = Rule::Behind;
+            else if (nameEnds(name, "_wall_hanging_sign")) rule = Rule::HangingWall;
             else if (name == "hanging_roots" || name == "spore_blossom" || name == "weeping_vines" || name == "weeping_vines_plant" || name == "cave_vines" ||
                      name == "cave_vines_plant")
                 rule = Rule::Ceiling;
@@ -374,6 +375,23 @@ bool BlockSupport::canSurvive(Block block, int x, int y, int z, const Reader& at
                 return inTag(hangingMangroveTag_, aboveBlock);
             }
             return inTag(tag, belowBlock);
+        }
+        case Rule::HangingWall: {
+            // WallHangingSignBlock.canPlace: a wall on the side clockwise or counter-clockwise of its facing (canAttachTo): a sturdy face there, or
+            // a wall hanging sign on the same axis. Clockwise of north is east, and so on round (Direction.getClockWise).
+            const std::string_view facing = registry_->get(block, "facing");
+            const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0;
+            const int dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+            const bool alongX = dx != 0;
+            const auto attachesTo = [&](int sx, int sz) {
+                const Block beside = at(x + sx, y, z + sz);
+                if (nameEnds(registry_->type(static_cast<int>(registry_->state(beside).block)).name, "_wall_hanging_sign")) {
+                    const std::string_view besideFacing = registry_->get(beside, "facing");
+                    return (besideFacing == "east" || besideFacing == "west") == alongX;
+                }
+                return isSupport(beside);
+            };
+            return attachesTo(-dz, dx) || attachesTo(dz, -dx);
         }
         case Rule::Floor:
         case Rule::Ceiling:

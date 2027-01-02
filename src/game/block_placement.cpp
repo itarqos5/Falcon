@@ -183,7 +183,26 @@ Block blockStateForPlacement(const PlacementContext& context) {
     // CeilingHangingSignBlock.getStateForPlacement: under a full block the sign hangs free, turned to the player's quarter (RotationSegment of
     // the opposite of Direction.fromYRot); under anything else, or when sneaking, it hangs from its middle (attached) and turns as the player
     // does. A hanging sign above turned along the same axis holds it attached.
+    // HangingSignItem (a StandingAndWallBlockItem over the ceiling and the wall): the directions the look runs along are tried in turn. Up is the
+    // ceiling sign; a horizontal one is the wall hanging sign facing away from it, where the first horizontal direction that is not along the face
+    // clicked can hold it (WallHangingSignBlock.getStateForPlacement). Down is never tried.
     if (endsWith(name, "_hanging_sign") && !endsWith(name, "_wall_hanging_sign") && hasProperty(type, "attached")) {
+        const auto stays = [&](Block candidate) { return !context.stays || context.stays(candidate); };
+        const std::array<int, 6> directions = nearestLookingDirections(context.yaw, context.pitch, clicked, context.replacingClicked);
+        const auto axisOf = [](int face) { return face == kEast || face == kWest ? 0 : face == kUp || face == kDown ? 1 : 2; };
+        // oak_hanging_sign -> oak_wall_hanging_sign
+        const auto wallBlock = registry.findBlock(name.substr(0, name.size() - 13) + "_wall_hanging_sign");
+        Block hung = Block::Air;
+        bool hangs = false;
+        for (const int direction : directions) {
+            if (!wallBlock || direction == kUp || direction == kDown || axisOf(direction) == axisOf(clicked)) continue;
+            const Block candidate = registry.with(registry.defaultState(static_cast<int>(*wallBlock)), "facing", kFaceName[opposite(direction)]);
+            if (stays(candidate)) {
+                hung = candidate;
+                hangs = true;
+                break;
+            }
+        }
         const bool playerNorthSouth = player == kNorth || player == kSouth;
         bool attached = !registry.state(context.above).has(kStateFullCollision) || context.sneaking;
         const std::string& aboveName = registry.type(static_cast<int>(registry.state(context.above).block)).name;
@@ -206,7 +225,16 @@ Block blockStateForPlacement(const PlacementContext& context) {
             const int quarter = back == kSouth ? 0 : back == kWest ? 1 : back == kNorth ? 2 : 3;
             set("rotation", std::to_string(quarter * 4).c_str());
         }
-        return state;
+        const Block ceilingState = state;
+        for (const int direction : directions) {
+            if (direction == kDown) continue;
+            if (direction == kUp) {
+                if (stays(ceilingState)) return ceilingState;
+            } else if (hangs) {
+                return hung;
+            }
+        }
+        return Block::Air;
     }
     // StandingSignBlock, BannerBlock, SkullBlock: one of sixteen turns. A sign or a banner faces the player, a head looks their way
     // (RotationSegment.convertToSegment).
