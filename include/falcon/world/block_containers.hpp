@@ -127,6 +127,7 @@ struct VaultData {
     std::int64_t resumeAt = 0;
     std::int64_t failSoundAt = 0;
     bool rewarded = false;
+    ItemStack display;  // VaultSharedData.displayItem: the item that turns above the cage (cycled while active, the next one to go out once unlocked)
 };
 
 // What a campfire keeps (CampfireBlockEntity): how long each of its four places has been cooking, and how long it needs.

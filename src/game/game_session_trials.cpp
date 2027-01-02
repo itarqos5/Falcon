@@ -444,6 +444,13 @@ Block GameSession::tickVault(VaultData& vault, const std::array<int, 3>& pos, Bl
     const std::array<double, 3> at{pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
     const auto sound = [&](const char* event, float volume, float pitch) { playWorldSound(event, SoundSource::Blocks, volume, pitch, &at); };
     const char* flame = ominous ? "soul_fire_flame" : "small_flame";
+    // VaultBlockEntity.Server.tick (shouldCycleDisplayItem): while it is active, every 20 ticks the item it shows is one of a fresh roll of the reward
+    // table (getRandomDisplayItemFromLootTable: a random one of the results, or none when there are none).
+    if (gameTime_ % 20 == 0 && state == "active") {
+        std::vector<ItemStack> shown = loot_->roll(ominous ? "chests/trial_chambers/reward_ominous" : "chests/trial_chambers/reward", rng_);
+        shown.erase(std::remove_if(shown.begin(), shown.end(), [](const ItemStack& s) { return s.isEmpty(); }), shown.end());
+        vault.display = shown.empty() ? ItemStack() : shown[static_cast<std::size_t>(randomInt(static_cast<int>(shown.size())))];
+    }
     const bool open = state != "inactive";
     // VaultBlockEntity.Client: smoke in the cage, flames and a hum once it is awake, and the link to the player.
     if (randomFloat() <= 0.5f) {
@@ -543,6 +550,7 @@ bool GameSession::useTrialBlock(ItemStack& stack, const BlockHit& hit) {
     spend();
     vault.total = static_cast<int>(rolled.size());
     vault.eject = std::move(rolled);
+    vault.display = vault.eject.back();  // (Server.unlock: sharedData.setDisplayItem(serverData.getNextItemToEject()), the one that comes out first)
     vault.rewarded = true;
     vault.resumeAt = gameTime_ + 14;
     playWorldSound("block.vault.insert_item", SoundSource::Blocks, 1.0f, 1.0f, &at);

@@ -608,6 +608,26 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderCampfireFood(camPos);
         renderBrushedItems(camPos);  // the item of each brushed block, coming out of the face it was brushed from
         renderShelfItems(camPos);  // the items on the shelves of this world, on the front of each
+        // VaultRenderer: the item a vault shows turns above its cage (translate 0.5, 0.4, 0.5 and a turn about Y), drawn as one copy of the item on the
+        // ground. VaultBlockEntity.Client.tick turns it ten degrees a tick, and the frame's partial tick is read between two of them (rotLerp).
+        if (!remote_ && storages_.size() != 0) {
+            const Matrix4f viewProj = renderer_.viewProjection();
+            for (const auto& [pos, storage] : storages_.all()) {
+                if (storage->kind != StorageKind::Vault || storage->vault.display.isEmpty()) continue;
+                if (!renderer_.isChunkVisible(chunkOf(pos[0]), chunkOf(pos[2]))) continue;
+                const double dx = pos[0] + 0.5 - camPos[0], dy = pos[1] + 0.5 - camPos[1], dz = pos[2] + 0.5 - camPos[2];
+                if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;  // (BlockEntityRenderer.getViewDistance)
+                const double spin = std::fmod((static_cast<double>(gameTime_) + partialTick_) * 10.0, 360.0);
+                const double radians = spin * 3.14159265358979323846 / 180.0;
+                const double c = std::cos(radians), s = std::sin(radians);
+                const double px = pos[0] + 0.5 - camPos[0], py = pos[1] + 0.4 - camPos[1], pz = pos[2] + 0.5 - camPos[2];
+                // The place, column-major: the turn about Y (as HandRenderer's rotY) and then the move to the item's place.
+                const std::array<double, 16> place{c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, px, py, pz, 1.0};
+                int sky = 15, blockLight = 0;
+                renderer_.lightAtWithCarried(pos[0], pos[1], pos[2], sky, blockLight);
+                hand_.renderItemAt(renderer_, viewProj, storage->vault.display, place, sky, blockLight);
+            }
+        }
         renderSpawnerMobs(camPos);  // (the mob of each spawner, turning in its block)
         renderWorldBorder(camPos);
         renderLeads(camPos);
