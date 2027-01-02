@@ -395,7 +395,7 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     }
     // NewMinecartBehavior.getMaxSpeed: a plain cart's top speed is halved in water; MinecartFurnace.getMaxSpeed halves it again on dry rail
     // and takes three quarters of it in water.
-    const double base = inWater ? kMaxSpeed * 0.5 : kMaxSpeed;
+    const double base = inWater ? maxSpeed * 0.5 : maxSpeed;
     speed = std::min(speed, furnace ? base * (inWater ? 0.75 : 0.5) : base);
 
     // It rides the rail: no fall, and the block under it carries it up the ramp of a slope.

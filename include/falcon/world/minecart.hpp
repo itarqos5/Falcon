@@ -86,6 +86,8 @@ public:
     bool furnace = false;
     // The cart is in water (the session says so): the top speed is halved (NewMinecartBehavior.getMaxSpeed), and a furnace's push is slowed to a tenth.
     bool inWater = false;
+    // The top speed per tick: the game rule max_minecart_speed (blocks a second) over 20; the session sets it from the rule.
+    double maxSpeed = kMaxSpeed;
     double pushX = 0.0, pushZ = 0.0;
 
     // VehicleEntity's damage: a blow adds ten times its damage; at more than 40 the cart breaks into its item. It heals a point a tick;

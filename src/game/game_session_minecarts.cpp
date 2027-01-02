@@ -430,6 +430,8 @@ void GameSession::tickLocalMinecarts() {
         cart.body.furnace = cart.type == "furnace_minecart";
         cart.body.inWater = registry_->state(renderer_.level().block(static_cast<int>(std::floor(cart.body.x)), static_cast<int>(std::floor(cart.body.y + 0.5)),
                                                                    static_cast<int>(std::floor(cart.body.z)))).has(kStateWater);
+        // NewMinecartBehavior.getMaxSpeed: the rule is blocks a second, the body moves in ticks.
+        cart.body.maxSpeed = std::atoi(gameRuleValue("max_minecart_speed").c_str()) / 20.0;
         cart.body.tick(level, power, cart.id == ridingMinecartId_);
         // MinecartFurnace.tick: the fuel burns a tick at a time, and with none left the push is gone.
         if (cart.body.furnace) {
