@@ -353,9 +353,10 @@ void frog(MobActs& a) {
 void guardian(MobActs& a) {
     Mob& m = a.m;
     const bool elder = std::string_view(m.species->id) == "elder_guardian";
-    if (elder && m.age % 1200 == 0 && a.in.playerTargetable && a.distSq < 50.0 * 50.0) {
+    if (elder && (m.age + m.id) % 1200 == 0 && a.in.playerTargetable && a.distSq < 50.0 * 50.0) {
         a.effectPlayer("mining_fatigue", 6000, 2);
-        a.sound("entity.elder_guardian.curse", 1.0f, 1.0f);
+        // ClientPacketListener GUARDIAN_ELDER_EFFECT: the curse's sound is played at the player who is cursed (HOSTILE, 1.0, 1.0), not at the guardian.
+        if (a.mobs.host().sound) a.mobs.host().sound("entity.elder_guardian.curse", a.in.player[0], a.in.player[1], a.in.player[2], 1.0f, 1.0f, true);
     }
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.distSq > 9.0 && a.canSeePlayer();
     m.target = hunting ? 1 : 0;
