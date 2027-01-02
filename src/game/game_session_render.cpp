@@ -193,8 +193,9 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         for (const Mob::Effect& effect : m.effects) {  // Entity.isCurrentlyGlowing: the glowing effect (a potion, or a spectral arrow's hit) draws the outline
             if (effect.id == "glowing") pose.glowing = true;
         }
-        // A zombie villager being cured shivers (ZombieVillager.isConverting: Mob.conversion counts its cure down).
-        pose.shaking = std::string_view(m.species->id) == "zombie_villager" && m.conversion > 0;
+        // A zombie villager being cured shivers (ZombieVillager.isConverting: Mob.conversion counts its cure down). A strider that is not over lava
+        // shivers from the cold too (StriderRenderer.isShaking: isSuffocating, which is the cold picture's condition).
+        pose.shaking = (std::string_view(m.species->id) == "zombie_villager" && m.conversion > 0) || (std::string_view(m.species->id) == "strider" && m.mount.cold);
         pose.dancing = m.dancing && std::string_view(m.species->id) == "allay";  // Allay.isDancing: a jukebox it hears is playing
         pose.healthFraction = m.health / std::max(1.0f, m.healthValue());
         pose.casting = pose.aggressive && std::string_view(m.species->id) == "evoker" && (m.stateTicks > 240 || m.shootCooldown > 60);  // (the summon, or fangs just cast)
