@@ -163,6 +163,16 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (held.isEmpty()) held = ItemStack();
         return true;
     }
+    // Mob.checkAndHandleImportantInteractions: a spawn egg of this animal, held at it, makes a baby of its kind beside it, and the egg is used up
+    // (SpawnEggItem.spawnOffspringFromSpawnEgg, offspring.setBaby(true)). Only the animals that breed have a baby this way here: a creeper's
+    // egg does nothing, and the other AgeableMobs (zombies, piglins) are not done.
+    if (!held.isEmpty() && animalFoods_ != nullptr && animalFoods_->breeds(mob->species->id) && held.type().spawnEntityOrDerived() == mob->species->id) {
+        const std::string species = mob->species->id;
+        const double bx = mob->x, by = mob->y, bz = mob->z;
+        if (Mob* baby = mobSim_->spawn(species, bx, by, bz)) mobSim_->setAge(baby->id, kAnimalBabyAge);
+        useUpOne(held);
+        return true;
+    }
     // Armadillo.mobInteract: a brush takes a scute off a grown one, and wears by sixteen.
     if (std::string_view(mob->species->id) == "armadillo" && !mob->baby() && !held.isEmpty() && held.type().name == "brush") {
         // Armadillo.brushOffScute: the gift table gameplay/armadillo_shed gives the scute.
