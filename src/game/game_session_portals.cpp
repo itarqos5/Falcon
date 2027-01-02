@@ -69,7 +69,8 @@ bool GameSession::findPortalFrame(int x, int y, int z, int axis, PortalFrame& ou
 
 // FireBlock.onPlace -> PortalShape.findEmptyPortalShape(...).createPortalBlocks: fire inside an empty frame fills it with portal.
 bool GameSession::tryLightPortal(int x, int y, int z) {
-    if (remote_ || dimension_ == 2 || !gameRuleOn("allow_entering_nether_using_portals")) return false;
+    // (BaseFireBlock.onPlace lights a frame whatever the game rules say; the rule only keeps players from going into the Nether)
+    if (remote_ || dimension_ == 2) return false;
     const auto portal = registry_->find("nether_portal");
     if (!portal) return false;
     for (int axis = 0; axis < 2; ++axis) {
@@ -142,7 +143,8 @@ bool GameSession::playerInsideBlock(const char* name) const {
 // Four seconds in a portal (at once in creative) and the player is taken through; the purple fades in meanwhile and out again once they step out.
 void GameSession::tickPortal() {
     if (remote_ || !ready_ || dead_) return;
-    const bool inNether = playerInsideBlock("nether_portal");
+    // ServerLevel.isAllowedToEnterPortal: with allow_entering_nether_using_portals off a nether portal does nothing to someone going to the Nether.
+    const bool inNether = playerInsideBlock("nether_portal") && (dimension_ == 1 || gameRuleOn("allow_entering_nether_using_portals"));
     const bool inEnd = playerInsideBlock("end_portal");
     if (dimension_ == 2) {  // an End gateway carries the player at once (EndGatewayBlock: getPortalTransitionTime 0)
         const Aabb box = player_.boundingBox();
