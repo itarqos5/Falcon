@@ -308,9 +308,12 @@ float BoatBody::rowingTime(int paddle, float partialTick) const {
     return from + (position - from) * t;
 }
 
-std::array<double, 3> BoatBody::seat(bool raft, int index, int riders, bool chest) const {
+std::array<double, 3> BoatBody::seat(bool raft, int index, int riders, bool chest, bool animal) const {
     float along = chest ? 0.15f : 0.0f;  // (AbstractChestBoat.getSinglePassengerXOffset: forward of the chest)
-    if (riders > 1) along = index == 0 ? 0.2f : -0.6f;
+    if (riders > 1) {
+        along = index == 0 ? 0.2f : -0.6f;
+        if (animal) along += 0.2f;  // (AbstractBoat.getPassengerAttachmentPoint: an Animal with another rider sits a fifth further along)
+    }
     const float rideHeight = raft ? kHeightF * 0.8888889f : kHeightF / 3.0f;
     const double angle = static_cast<double>(-yaw * kDegToRad);
     const double s = static_cast<double>(mthSin(angle)), c = static_cast<double>(mthCos(angle));

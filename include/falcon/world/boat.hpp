@@ -58,7 +58,8 @@ public:
 
     // Where a rider sits (AbstractBoat.getPassengerAttachmentPoint and Entity.positionRider): above the boat's floor by a third of its height (0.889 of it for a raft), the first of
     // two a little forward and the second back, turned with the boat; less the player's own attachment of 0.6. `index` is the rider's place, `riders` how many there are.
-    [[nodiscard]] std::array<double, 3> seat(bool raft, int index, int riders, bool chest = false) const;
+    // An Animal with another rider sits a fifth further along (AbstractBoat.getPassengerAttachmentPoint: offset += 0.2), so two animals sit at 0.4 and -0.4.
+    [[nodiscard]] std::array<double, 3> seat(bool raft, int index, int riders, bool chest = false, bool animal = false) const;
 
     // How far a paddle has rowed (radians), between the last two ticks as AbstractBoat.getRowingTime gives it: 0 while the paddle is still. `paddle` is 0 for the left, 1 for the
     // right. The renderer turns the paddles by this.

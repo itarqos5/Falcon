@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <string_view>
 
 // GameSession: boats put down in a world of this computer. BoatItem.use puts one on the water, ice or ground the player looks
 // at; a right click on one boards it; the first rider (the player) steers it with AbstractBoat's own motion (src/world/boat.cpp),
@@ -20,6 +22,17 @@ bool isBoatItem(const std::string& name) {
 }
 
 bool isRaft(const std::string& name) { return name.size() >= 5 && name.compare(name.size() - 5, 5, "_raft") == 0; }
+
+// The species whose class extends Animal in the game (directly, or through TamableAnimal, AbstractHorse, AbstractCow, AbstractChestedHorse
+// or AbstractNautilus). AbstractBoat.getPassengerAttachmentPoint and calculatePassengerBodyYRot seat and turn these differently.
+bool isAnimalSpecies(std::string_view id) {
+    static const std::set<std::string_view> animals = {
+        "armadillo", "axolotl", "bee", "camel", "camel_husk", "cat", "chicken", "cow", "mooshroom", "donkey", "horse", "llama", "mule",
+        "skeleton_horse", "trader_llama", "zombie_horse", "fox", "frog", "goat", "happy_ghast", "hoglin", "nautilus", "zombie_nautilus",
+        "ocelot", "panda", "parrot", "pig", "polar_bear", "rabbit", "sheep", "sniffer", "strider", "turtle", "wolf",
+    };
+    return animals.count(id) != 0;
+}
 
 float wrapYaw(float degrees) {
     float d = std::fmod(degrees, 360.0f);
@@ -435,7 +448,8 @@ void GameSession::seatBoatMobs() {
         std::erase_if(boat.mobs, [&](int id) {
             Mob* m = mobSim_->find(id);
             if (m == nullptr || m->dead()) return true;
-            const std::array<double, 3> seat = boat.body.seat(isRaft(boat.type), index++, aboard, boat.chest != nullptr);
+            const bool animal = isAnimalSpecies(m->species->id);
+            const std::array<double, 3> seat = boat.body.seat(isRaft(boat.type), index++, aboard, boat.chest != nullptr, animal);
             m->x = seat[0];
             m->y = seat[1] + 0.6;  // (the seat allows for the player's own attachment, which a creature has not)
             m->z = seat[2];
@@ -445,7 +459,10 @@ void GameSession::seatBoatMobs() {
             m->vx = m->vy = m->vz = 0.0;
             m->fallDistance = 0.0;
             m->yawo = boat.yawo;
-            m->yaw = boat.body.yaw;
+            // AbstractBoat.calculatePassengerBodyYRot: an Animal in a full boat faces a quarter turn off the boat's way, to the left or the
+            // right by its id's parity (the game's getId() % 2).
+            const bool full = aboard >= boatSeats(boat);
+            m->yaw = boat.body.yaw + (animal && full ? (m->id % 2 == 0 ? 90.0f : 270.0f) : 0.0f);
             return false;
         });
     }
