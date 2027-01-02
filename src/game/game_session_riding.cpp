@@ -433,7 +433,8 @@ bool GameSession::showsJumpBar() const {
 void GameSession::drawJumpBar(GuiGraphics& g, int guiWidth, int guiHeight) {
     const int left = (guiWidth - 182) / 2, top = guiHeight - 24 - 5;
     g.blitSprite("hud/jump_bar_background", left, top, 182, 5);
-    if (const int filled = static_cast<int>(jumpRidingScale_ * 183.0f); filled > 0) {
+    // JumpableVehicleBar: the fill is Mth.lerpDiscrete(scale, 0, 182), which is floor(scale * 181) pixels.
+    if (const int filled = static_cast<int>(std::floor(jumpRidingScale_ * 181.0f)); filled > 0) {
         g.pushScissor(left, top, left + std::min(filled, 182), top + 5);
         g.blitSprite("hud/jump_bar_progress", left, top, 182, 5);
         g.popScissor();
