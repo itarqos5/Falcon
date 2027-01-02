@@ -84,6 +84,7 @@ Ambient ambientOf(const std::string& n) {
 
 void GameSession::tickAmbientParticles() {
     tickAmbientMood();  // the cave mood (BiomeAmbientSoundsHandler.tick): a sound, but it runs with the ambience, once a tick
+    tickBiomeLoops();   // the biome's loop, which fades in and out as the player moves between biomes
     tickBubbleColumnSound();
     tickElytraWind();
     tickMinecartSounds();

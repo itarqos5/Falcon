@@ -78,6 +78,8 @@ struct BiomeInfo {
     // The biome's additions (AmbientAdditionsSettings): a sound each tick with a chance of `additionsTickChance`. Empty when it has none.
     std::string additionsSound;  // "ambient.nether_wastes.additions"
     double additionsTickChance = 0.0;
+    // The biome's loop (AmbientSounds.loop): a sound that repeats while the player is in the biome, faded in and out. Empty when it has none.
+    std::string loopSound;  // "ambient.nether_wastes.loop"
 };
 
 class BiomeRegistry {

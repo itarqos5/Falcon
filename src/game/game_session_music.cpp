@@ -333,4 +333,37 @@ void GameSession::tickBeeSounds() {
     }
 }
 
+// BiomeAmbientSoundsHandler.tick, the loop part. The loop of the biome at the feet repeats while the player stays in it. When the biome's loop
+// changes, every loop fades out, and the new one fades in (one that was already there fades back in from where it is). A loop's count moves by one
+// a tick, so a fade takes 40 ticks; once a fading-out loop's count is below zero it is stopped (LoopSoundInstance.tick).
+void GameSession::tickBiomeLoops() {
+    for (auto it = biomeLoops_.begin(); it != biomeLoops_.end();) {
+        BiomeLoop& loop = it->second;
+        if (loop.fade < 0) {
+            services_.sounds.fadeOutLoop(loop.voice, 0.0f);
+            it = biomeLoops_.erase(it);
+            continue;
+        }
+        loop.fade += loop.direction;
+        services_.sounds.setLoop(loop.voice, std::clamp(static_cast<float>(loop.fade) / 40.0f, 0.0f, 1.0f), 1.0f);
+        ++it;
+    }
+
+    const int fx = static_cast<int>(std::floor(player_.x)), fy = static_cast<int>(std::floor(player_.y)), fz = static_cast<int>(std::floor(player_.z));
+    const worldgen::BiomeInfo* biome = biomeInfoAt(fx, fy, fz);
+    const std::string loopSound = biome != nullptr ? biome->loopSound : std::string();
+    if (loopSound == biomeLoopSound_) return;
+    biomeLoopSound_ = loopSound;
+    for (auto& entry : biomeLoops_) {  // LoopSoundInstance.fadeOut
+        entry.second.fade = std::min(entry.second.fade, 40);
+        entry.second.direction = -1;
+    }
+    if (loopSound.empty()) return;
+    const auto [it, created] = biomeLoops_.try_emplace(loopSound);
+    BiomeLoop& loop = it->second;
+    if (created) loop.voice = services_.sounds.startLoop(loopSound, SoundSource::Ambient, 1.0f, 1.0f, 0.0f);
+    loop.fade = std::max(0, loop.fade);  // LoopSoundInstance.fadeIn
+    loop.direction = 1;
+}
+
 }  // namespace falcon

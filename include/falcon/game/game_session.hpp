@@ -612,6 +612,8 @@ private:
     void stopMinecartSounds();
     // The bees' buzz (game_session_music.cpp).
     void tickBeeSounds();
+    // The biome's loop the player is in, faded in and out (game_session_music.cpp).
+    void tickBiomeLoops();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1857,6 +1859,15 @@ private:
         bool angry = false;
     };
     std::map<int, BeeBuzz> beeBuzz_;
+    // BiomeAmbientSoundsHandler's loops: the biome loop the player is in repeats, faded in, and the ones of other biomes fade out (LoopSoundInstance:
+    // its count goes by its direction a tick, out of 40). Keyed by sound name (not saved).
+    struct BiomeLoop {
+        std::uint64_t voice = 0;
+        int fade = 0;
+        int direction = 0;
+    };
+    std::map<std::string, BiomeLoop> biomeLoops_;
+    std::string biomeLoopSound_;  // the loop of the biome the player was in last tick ("" for none)
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;
