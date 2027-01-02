@@ -791,6 +791,8 @@ add_library(falcon_core
     src/game/chat.cpp
     src/game/chat_screen.cpp
     src/game/gamemode_switcher_screen.cpp
+    src/game/spectator_gui.cpp
+    src/game/game_session_spectator.cpp
     src/game/block_placement.cpp
     src/game/mining.cpp
     src/game/command_tree.cpp

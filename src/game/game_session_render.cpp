@@ -925,7 +925,8 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
                 }
             }
         }
-        if (info_.gameType != 3) drawHotbar(g, guiWidth, guiHeight);  // (a spectator has no hotbar: no inventory)
+        if (info_.gameType != 3) drawHotbar(g, guiWidth, guiHeight);
+        else drawSpectatorHotbar(g, guiWidth, guiHeight);  // (a spectator's hotbar is its menu, drawn only while it is open: SpectatorGui.extractHotbar)
         drawActionBar(g, guiWidth, guiHeight);  // the server's or a mod's line just over the hotbar
         if (survivalBars()) drawSurvivalBars(g, guiWidth, guiHeight);
         else if (showsJumpBar()) drawJumpBar(g, guiWidth, guiHeight);

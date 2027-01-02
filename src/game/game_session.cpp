@@ -2065,6 +2065,10 @@ void GameSession::actionPress(const KeyId& id, int mods) {
             if (!creative() || (!saving && !loading)) {
                 inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
                 syncHeldSlot();
+        if (info_.gameType == 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {  // a spectator's number key opens or chooses in its menu
+            spectatorHotbarSlot(slot);
+            continue;
+        }
                 continue;
             }
             // CreativeModeInventoryScreen.handleHotbarLoadOrSave
@@ -2089,6 +2093,7 @@ void GameSession::actionPress(const KeyId& id, int mods) {
         // LocalPlayer.drop: what is in the hand leaves it here at once (the server's answer is what puts it back if it refuses),
         // and the packet goes out whether the hand held anything or not.
         const ItemStack thrown = inventory_.removeFromSelected((mods & GLFW_MOD_CONTROL) != 0);
+    if (info_.gameType == 3 && keyIs("key.spectatorHotbar", id)) spectatorHotbarAction();  // the middle button: opens the menu, or chooses in it
         remote_->sendAction((mods & GLFW_MOD_CONTROL) != 0 ? net::kActionDropAll : net::kActionDropItem);
         if (!thrown.isEmpty()) swingArm();
     } else if (keyIs("key.drop", id) && ready_ && info_.gameType != 3 && !dead_) {
@@ -2277,7 +2282,7 @@ void GameSession::onScroll(double dy) {
         return;
     }
     // MouseHandler.onScroll: a spectator's wheel changes its flying speed (0 to 0.2, 0.005 a notch) and not the hotbar, which it does not have.
-    if (info_.gameType == 3) {
+    if (info_.gameType == 3 && !spectatorGui_.isMenuActive()) {
         if (dy != 0.0) player_.abilitiesFlyingSpeed = std::clamp(player_.abilitiesFlyingSpeed + static_cast<float>(dy) * 0.005f, 0.0f, 0.2f);
         return;
     }
@@ -2294,6 +2299,10 @@ void GameSession::onScroll(double dy) {
     syncHeldSlot();
 }
 
+    if (info_.gameType == 3) {  // SpectatorGui.onMouseScrolled: the wheel moves the menu's selection (the hotbar is not there)
+        spectatorScroll(whole > 0 ? 1 : -1);
+        return;
+    }
 void GameSession::addChatMessage(const std::string& text) {
     // FALCON_CHAT_LOG=1: every line the chat is given, in the log. A scripted run is captured rather than read, and a command's answer is
     // in the chat and nowhere else (the same aid FALCON_SOUND_LOG gives the sounds).

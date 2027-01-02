@@ -17,6 +17,7 @@
 #include "falcon/game/horse_screen.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/game/recipe_book.hpp"
+#include "falcon/game/spectator_gui.hpp"
 #include "falcon/game/screen_services.hpp"
 #include "falcon/game/hotbar_hud.hpp"
 #include "falcon/game/mining.hpp"
@@ -229,6 +230,12 @@ public:
     void onKeyReleased(int glfwKey);
     void onMouseButton(int glfwButton);
     void onScroll(double dy);
+    // The spectator's hotbar menu (spectator_gui.hpp): the number keys, the middle button and the wheel drive it, and its hotbar is drawn
+    // in place of the item hotbar (game_session_spectator.cpp).
+    void spectatorHotbarSlot(int slot);
+    void spectatorHotbarAction();
+    void spectatorScroll(int step);
+    void drawSpectatorHotbar(GuiGraphics& g, int guiWidth, int guiHeight);
     // Whether a key press is the one bound to a key mapping name ("key.inventory"). A mouse button is a key here too: the game lets any action be bound to one.
     [[nodiscard]] bool keyIs(const char* action, int glfwKey) const;
     [[nodiscard]] bool keyIs(const char* action, const KeyId& key) const;
@@ -1011,6 +1018,7 @@ private:
 
     void die();
     void drawHotbar(GuiGraphics& graphics, int guiWidth, int guiHeight);
+    SpectatorGui spectatorGui_;  // the spectator's hotbar menu (not saved)
     // Hud.extractPlayerHealth and the experience bar: the hearts above the left of the hotbar, the food above the right, the experience strip between.
     void drawSurvivalBars(GuiGraphics& graphics, int guiWidth, int guiHeight);
     // Hud.extractEffects: the effect icons in the top right corner (one column for the beneficial ones, one 26 lower for the rest).
