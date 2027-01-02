@@ -875,11 +875,13 @@ bool tickGoals(MobActs& a) {
         const bool offered = id != "fox" && a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
         // Fox.registerGoals' AvoidEntityGoal on Player: not from a player it trusts (Fox.trusts).
         const bool trusted = id == "fox" && m.trustsPlayer;
+        // Fox.AVOID_PLAYERS: a sneaking player (Entity.isDiscrete) does not scare it.
+        const bool sneaking = id == "fox" && a.in.playerSneaking;
         // The walk and sprint speeds of each AvoidEntityGoal: Rabbit 2.2 and 2.2 (its player, wolf and monster goals alike), Fox 1.6 and 1.4,
         // Ocelot 0.8 and 1.33.
         const float walk = id == "rabbit" ? 2.2f : id == "fox" ? 1.6f : 0.8f;
         const float sprint = id == "rabbit" ? 2.2f : id == "fox" ? 1.4f : 1.33f;
-        if (!m.tamed && !offered && !trusted && a.in.playerTargetable && a.distSq < wary * wary) {
+        if (!m.tamed && !offered && !trusted && !sneaking && a.in.playerTargetable && a.distSq < wary * wary) {
             fleeFrom(a, a.in.player[0], a.in.player[2], walk, sprint);
             return true;
         }
