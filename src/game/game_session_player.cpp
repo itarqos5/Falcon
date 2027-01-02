@@ -325,6 +325,15 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                             if (!wearSkipped(feet)) ++feet.damage;
                             if (feet.damage >= feet.maxDamage()) feet = ItemStack();
                         }
+                        // soul_speed.json's tick (periodic_tick 5, walking on #soul_speed_blocks on the ground): one soul particle rises from
+                        // inside the body's box, drifting back against the walk (movement_scale -0.2), and a third of the time the escape sound.
+                        if (soulSpeed > 0 && onSoul && player_.onGround && !player_.flying && (player_.vx * player_.vx + player_.vz * player_.vz) > 1.0e-10 &&
+                            static_cast<long long>(playerAgeTicks_) % 5 == 0) {
+                            const double spread = 0.3;  // (the player's box is 0.6 wide)
+                            particles_.spawnNamed("soul", player_.x + (randomFloat() * 2.0 - 1.0) * spread, player_.y + 0.1,
+                                                  player_.z + (randomFloat() * 2.0 - 1.0) * spread, player_.vx * -0.2, 0.1, player_.vz * -0.2);
+                            if (randomFloat() < 0.35f) playWorldSound("particle.soul_escape", SoundSource::Players, 0.6f, 0.6f + 0.4f * randomFloat());
+                        }
                         // Frost walker (minecraft:location_changed's replace_disk): the surface water around the feet turns to frosted ice,
                         // in a disc of the data's radius, where the cell above the water is air. It acts as the player moves, not standing.
                         if (player_.onGround && !player_.spectator && (player_.x != player_.xo || player_.z != player_.zo)) {
