@@ -14,7 +14,8 @@ namespace falcon {
 namespace {
 
 // 1: sections and biomes. 2: the same, then the containers a structure left with a loot table to roll (Chunk::pendingLoot).
-constexpr unsigned char kFormat = 2;
+// 3: the same, then the mobs the structures put there (Chunk::pendingMobs).
+constexpr unsigned char kFormat = 3;
 
 void put16(std::vector<unsigned char>& out, unsigned v) {
     out.push_back(static_cast<unsigned char>(v & 0xFF));
@@ -96,6 +97,26 @@ std::vector<unsigned char> ChunkCache::compress(const Chunk& chunk) {
         raw.insert(raw.end(), loot.table.begin(), loot.table.end());
     }
 
+    put32(raw, static_cast<unsigned>(chunk.pendingMobs.size()));
+    const auto text = [&raw](const std::string& s) {
+        put16(raw, static_cast<unsigned>(s.size()));
+        raw.insert(raw.end(), s.begin(), s.end());
+    };
+    for (const PendingMob& mob : chunk.pendingMobs) {
+        put64(raw, std::bit_cast<std::uint64_t>(mob.x));
+        put64(raw, std::bit_cast<std::uint64_t>(mob.y));
+        put64(raw, std::bit_cast<std::uint64_t>(mob.z));
+        put32(raw, static_cast<unsigned>(mob.age));
+        raw.push_back(mob.persistent ? 1 : 0);
+        text(mob.id);
+        text(mob.profession);
+        text(mob.mainHand);
+        text(mob.color);
+        for (const std::string& worn : mob.armor) text(worn);
+        for (const float angle : mob.pose) put32(raw, std::bit_cast<std::uint32_t>(angle));
+        put32(raw, std::bit_cast<std::uint32_t>(mob.yaw));
+    }
+
     int length = 0;
     unsigned char* deflated = stbi_zlib_compress(raw.data(), static_cast<int>(raw.size()), &length, 6);
     if (deflated == nullptr) return raw;  // (cannot happen in practice) kept as it is, marked by its first byte being the format
@@ -122,7 +143,7 @@ std::shared_ptr<Chunk> ChunkCache::decompress(const std::vector<unsigned char>& 
     }
     Reader r{raw.data(), raw.data() + raw.size()};
     const unsigned format = r.u8();
-    if (format != 1 && format != 2) return nullptr;
+    if (format < 1 || format > kFormat) return nullptr;
     auto chunk = std::make_shared<Chunk>();
     for (SectionPtr& slot : chunk->sections) {
         const unsigned kind = r.u8();
@@ -171,6 +192,32 @@ std::shared_ptr<Chunk> ChunkCache::decompress(const std::vector<unsigned char>& 
             if (!r.bad) chunk->pendingLoot.push_back(std::move(loot));
         }
     }
+    if (format >= 3) {
+        const unsigned mobs = r.u32();
+        if (mobs > 4096) return nullptr;
+        const auto text = [&r](std::string& s) {
+            const unsigned n = r.u16();
+            if (n > 512) { r.bad = true; return; }
+            s.resize(n);
+            r.bytes(reinterpret_cast<unsigned char*>(s.data()), n);
+        };
+        for (unsigned i = 0; i < mobs && !r.bad; ++i) {
+            PendingMob mob;
+            mob.x = std::bit_cast<double>(r.u64());
+            mob.y = std::bit_cast<double>(r.u64());
+            mob.z = std::bit_cast<double>(r.u64());
+            mob.age = static_cast<int>(r.u32());
+            mob.persistent = r.u8() != 0;
+            text(mob.id);
+            text(mob.profession);
+            text(mob.mainHand);
+            text(mob.color);
+            for (std::string& worn : mob.armor) text(worn);
+            for (float& angle : mob.pose) angle = std::bit_cast<float>(static_cast<std::uint32_t>(r.u32()));
+            mob.yaw = std::bit_cast<float>(static_cast<std::uint32_t>(r.u32()));
+            if (!r.bad) chunk->pendingMobs.push_back(std::move(mob));
+        }
+    }
     return r.bad ? nullptr : chunk;
 }
 
@@ -215,6 +262,7 @@ std::shared_ptr<Chunk> ChunkCache::take(ChunkPos pos) {
         chunk->sections = e.held->sections;
         chunk->biomes = e.held->biomes;
         chunk->pendingLoot = e.held->pendingLoot;
+        chunk->pendingMobs = e.held->pendingMobs;
         return chunk;  // (no light: it is made again)
     }
     return decompress(e.packed);

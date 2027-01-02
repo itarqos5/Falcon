@@ -211,6 +211,25 @@ void testVillageJigsaw(const GameData& gd, const falcon::BlockRegistry& registry
     }
 }
 
+// A village comes with its people: the templates' own entities (villagers, the golem, the animals), each inside the village.
+void testVillageMobs(const GameData& gd, const falcon::BlockRegistry& registry) {
+    const auto spec = falcon::worldgen::readJigsawSpec(gd.root.string(), "minecraft:village_plains");
+    CHECK(spec.has_value());
+    if (!spec) return;
+    std::map<std::string, int> found;
+    for (int village = 0; village < 8; ++village) {
+        const auto placed = falcon::worldgen::assembleJigsawAt(*spec, gd.root.string(), registry, nullptr, 12345, village * 40, 8);
+        CHECK(placed != nullptr && placed->started);
+        if (!placed) continue;
+        for (const falcon::PendingMob& mob : placed->entities) {
+            ++found[mob.id];
+            CHECK(std::abs(mob.x - village * 640.0) < 200.0 && std::abs(mob.z - 128.0) < 200.0);
+        }
+    }
+    CHECK(found["villager"] + found["zombie_villager"] > 0);
+    for (const auto& [id, count] : found) std::printf("  village mobs: %d %s\n", count, id.c_str());
+}
+
 void testFluidPredicates(const GameData& gd, const falcon::BlockRegistry& registry, const OverworldGenerator& gen) {
     using namespace falcon::features;
     using nlohmann::json;
@@ -1030,6 +1049,7 @@ int main() {
                     testLodTrees(gd, *registry);
                     testStructureTemplates(gd);
                     testVillageJigsaw(gd, *registry);
+                    testVillageMobs(gd, *registry);
                     performanceReport(gd, *registry);
                 }
             }

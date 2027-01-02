@@ -607,6 +607,10 @@ bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
             at.lootAtWorld(block.x, block.y, block.z, loot.lootTable, loot.lootSeed, loot.hasLootSeed);
         }
     }
+    for (const PendingMob& mob : layout->entities) {
+        const int x = static_cast<int>(std::floor(mob.x)), z = static_cast<int>(std::floor(mob.z));
+        if ((x >> 4) == at.chunkX && (z >> 4) == at.chunkZ) at.mobs.push_back(mob);
+    }
     if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) {
         falcon::log::line("[structure] %s layout: %zu pieces, %zu blocks, %zu junctions (start chunk %d %d)\n", name.c_str(), layout->pieces.size(),
                           layout->blocks.size(), layout->junctions.size(), at.ox >> 4, at.oz >> 4);
@@ -977,6 +981,7 @@ void Structures::decorateImpl(Chunk& chunk, int chunkX, int chunkZ, bool lod, co
                     if (at.edits.empty()) return false;  // (a building that found the site unfitting writes nothing)
                     at.apply();
                     if (!lod) chunk.pendingLoot.insert(chunk.pendingLoot.end(), at.loot.begin(), at.loot.end());
+                    if (!lod) chunk.pendingMobs.insert(chunk.pendingMobs.end(), at.mobs.begin(), at.mobs.end());
                     if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] %s at %d %d %d\n", kind.name.c_str(), ox, oy, oz);
                     return true;
                 };

@@ -103,6 +103,23 @@ bool GameSession::placeArmorStand(ItemStack& stack) {
     return true;
 }
 
+// An armour stand a structure's template holds (a taiga armorer's, with its helmet or chestplate on).
+void GameSession::addStructureStand(const PendingMob& pending) {
+    if (pending.id != "armor_stand") return;
+    LocalStand stand;
+    stand.id = nextStandId_++;
+    stand.x = pending.x;
+    stand.y = pending.y;
+    stand.z = pending.z;
+    stand.yaw = pending.yaw;
+    for (std::size_t part = 0; part < 2; ++part) stand.pose[part] = {pending.pose[part * 3], pending.pose[part * 3 + 1], pending.pose[part * 3 + 2]};
+    for (std::size_t slot = 0; slot < pending.armor.size(); ++slot) {
+        if (pending.armor[slot].empty()) continue;
+        if (const auto item = itemRegistry().find(pending.armor[slot])) stand.slots[slot] = ItemStack(*item, 1);
+    }
+    localStands_.push_back(stand);
+}
+
 // LivingEntity.travel for a stand: gravity 0.08 a tick with a drag of 0.98, until its feet meet a block.
 void GameSession::tickStands() {
     for (LocalStand& stand : localStands_) {

@@ -588,6 +588,14 @@ void test_chunk_cache() {
     chunk->pendingLoot.push_back(PendingLoot{10, 64, -3, "chests/ruined_portal", 123456789, true});
     chunk->pendingLoot.push_back(PendingLoot{-3021, 40, 77, "chests/igloo_chest", 0, false});
 
+    PendingMob golem;  // and the mobs a structure put there (format 3)
+    golem.x = 12.5, golem.y = 64.0, golem.z = -7.25;
+    golem.id = "iron_golem";
+    golem.armor[1] = "iron_chestplate";
+    golem.yaw = 90.0f;
+    golem.age = -24000;
+    chunk->pendingMobs.push_back(golem);
+
     const std::vector<unsigned char> packed = ChunkCache::compress(*chunk);
     CHECK(!packed.empty());
     const auto back = ChunkCache::decompress(packed);
@@ -605,6 +613,11 @@ void test_chunk_cache() {
         return true;
     };
     CHECK(sameLoot(*chunk, *back));
+    CHECK(back->pendingMobs.size() == 1);
+    if (back->pendingMobs.size() == 1) {
+        const PendingMob& mob = back->pendingMobs[0];
+        CHECK(mob.x == 12.5 && mob.y == 64.0 && mob.z == -7.25 && mob.id == "iron_golem" && mob.armor[1] == "iron_chestplate" && mob.yaw == 90.0f && mob.age == -24000);
+    }
     CHECK(packed.size() < chunk->memoryBytes());  // smaller than the chunk as it sits in memory
     CHECK(ChunkCache::decompress({1, 2, 3}) == nullptr && ChunkCache::decompress({}) == nullptr);  // garbage is refused, not trusted
 

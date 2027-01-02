@@ -1,6 +1,7 @@
 #pragma once
 
 #include "falcon/world/block_registry.hpp"
+#include "falcon/world/pending_mob.hpp"
 
 #include <array>
 #include <cstddef>
@@ -114,6 +115,7 @@ struct Chunk {
     std::shared_ptr<const BiomeGrid> biomes;  // null for chunks that have no biome data (Superflat)
     std::shared_ptr<const ChunkLight> light;  // null until the light engine has done this chunk
     std::vector<PendingLoot> pendingLoot;     // containers the structures in this chunk placed with a loot table to roll
+    std::vector<PendingMob> pendingMobs;      // mobs the structures put in this chunk, made when it is first played
     std::shared_ptr<const std::vector<NbtTag>> savedBlockEntities;  // what a world saved by Minecraft keeps in this chunk (vanilla_world.hpp)
     [[nodiscard]] Block at(int x, int y, int z) const;  // x, z in 0..15, y a world height
     [[nodiscard]] SectionPtr snapshotSection(std::size_t index) const;

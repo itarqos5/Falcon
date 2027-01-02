@@ -1631,6 +1631,7 @@ private:
     void renderLocalHangings(const std::array<double, 3>& camPos);
     // ArmorStandItem.useOn: a stand on the face the player looks at. False (nothing used up) when the face is the bottom or there is no room.
     bool placeArmorStand(ItemStack& stack);
+    void addStructureStand(const PendingMob& pending);  // one a structure's template holds
     // The stand a ray meets first, within reach (the distance is written to `distance`), or -1.
     [[nodiscard]] int localStandUnderCrosshair(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
     // A right click on a stand (ArmorStand.interactAt): with an item, it goes in the slot the item belongs to (or swaps with what is worn there);

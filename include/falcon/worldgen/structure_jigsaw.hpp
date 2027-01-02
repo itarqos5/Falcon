@@ -20,6 +20,7 @@
 // is the older one and is kept as it is: a village uses terrain matching, which that port does not do.
 
 #include "falcon/world/block_registry.hpp"
+#include "falcon/world/pending_mob.hpp"
 #include "falcon/worldgen/beardifier.hpp"
 #include "falcon/worldgen/structure_template.hpp"
 
@@ -110,6 +111,7 @@ struct PlacedJunction {
 struct JigsawPlacement {
     std::vector<PlacedStructureBlock> blocks;
     std::vector<PlacedLoot> loot;
+    std::vector<PendingMob> entities;  // the templates' mobs, in world coordinates
     std::vector<PlacedPiece> pieces;
     std::vector<PlacedJunction> junctions;
     bool started = false;

@@ -29,6 +29,12 @@ struct StructureTemplate {
         std::int32_t tag = -1;
     };
 
+    // The file's `entities`: where each stands from the template's own corner, and its tag (an index into `tags`).
+    struct Entity {
+        double x = 0.0, y = 0.0, z = 0.0;
+        std::int32_t tag = -1;
+    };
+
     std::array<int, 3> size{};       // x, y, z in blocks, as the file says
     std::vector<std::string> palette;  // the block state of each entry, exactly as written
     // A template may carry several palettes (a shipwreck's eight woods) and the game picks one per placement from the random
@@ -37,6 +43,7 @@ struct StructureTemplate {
     std::vector<std::vector<std::string>> allPalettes;
     std::vector<Block> blocks;
     std::vector<NbtTag> tags;
+    std::vector<Entity> entities;
 
     [[nodiscard]] bool empty() const { return blocks.empty() || size[0] <= 0 || size[1] <= 0 || size[2] <= 0; }
     // The palette entry of the block at a template position, or -1 when there is none (air is simply absent from the list).

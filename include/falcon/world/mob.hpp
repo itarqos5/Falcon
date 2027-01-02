@@ -713,6 +713,8 @@ struct MobsHost {
     std::function<void(double vx, double vy, double vz)> pushPlayer;
     std::function<void(int x, int y, int z)> lightFire;  // a fire where one can stand, at that cell (a small fireball that hit a block)
     std::function<int(int x, int z)> surfaceY;                                  // the highest block of a column that is not air
+    // What a structure's template holds that is not a mob (an armour stand), as its chunk is first played.
+    std::function<void(const PendingMob&)> structureEntity;
     std::function<void(int x, int y, int z, int& sky, int& block)> light;      // the light stored at a cell (the sky light as it is by day)
     // A block put down by a mob itself (a shorn sheep eats the grass it stands on); false when the world refused it.
     std::function<bool(int x, int y, int z, Block)> setBlock;
@@ -1014,6 +1016,7 @@ public:
     void makeCaptain(Mob& m);  // Raid.setLeader: the ominous banner on its head, which it always drops
 private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, out of the player's sight
     void populateChunks(const MobTick& in);
+    void makeStructureMob(const PendingMob& pending);
     // ShoulderRidingEntity / Player.handleShoulderEntities (mob_spawn.cpp): a parrot that can settle on the player's shoulder does so (left, then right), the
     // ambient sounds of the parrots there, and the dismount when the player falls, swims, flies, sleeps or stands in powder snow.
     void shoulderTick(const MobTick& in);

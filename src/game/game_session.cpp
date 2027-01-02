@@ -875,6 +875,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         }
         {  // the mobs: what they need of the world
             MobsHost mobHost;
+            mobHost.structureEntity = [this](const PendingMob& pending) { addStructureStand(pending); };
             mobHost.sound = [this](const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile) {
                 // The dragon's death is the global level event 1028 (EnderDragon, ServerLevel.globalLevelEvent): with global_sound_events on it is
                 // heard everywhere at full strength; with the rule off nothing plays (LevelEventHandler.levelEvent has no case for 1028).

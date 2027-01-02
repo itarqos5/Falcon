@@ -149,6 +149,7 @@ private:
         // draws the same building (a chunk only keeps the edits that fall inside it).
         std::uint64_t rng = 1;
         bool anyBiome = false;  // /place structure: it stands wherever it was asked for
+        std::vector<PendingMob> mobs{};  // Chunk::pendingMobs, those standing in this chunk
 
         [[nodiscard]] int groundAt(int lx, int lz) const { return self.generator_.surfaceHeightAt(ox + lx, oz + lz); }
         // Whether a part of the building that covers this local box reaches into the chunk being drawn. A big building (a

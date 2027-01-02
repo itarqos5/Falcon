@@ -65,6 +65,21 @@ std::optional<StructureTemplate> StructureTemplate::read(const std::vector<unsig
         if (out.palette.empty() && !out.allPalettes.empty()) out.palette = out.allPalettes.front();
     }
 
+    if (const NbtTag* entities = root->get("entities")) {
+        for (const NbtTag& item : entities->items) {
+            const NbtTag* pos = item.get("pos");
+            const NbtTag* nbt = item.get("nbt");
+            if (pos == nullptr || pos->items.size() != 3 || nbt == nullptr) continue;
+            Entity entity;
+            entity.x = pos->items[0].real;
+            entity.y = pos->items[1].real;
+            entity.z = pos->items[2].real;
+            entity.tag = static_cast<std::int32_t>(out.tags.size());
+            out.tags.push_back(*nbt);
+            out.entities.push_back(entity);
+        }
+    }
+
     const NbtTag* blocks = root->get("blocks");
     if (blocks == nullptr) return out;  // (a piece with nothing in it)
     out.blocks.reserve(blocks->items.size());

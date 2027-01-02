@@ -935,9 +935,30 @@ void Mobs::naturalSpawning(const MobTick& in) {
     if (randomInt(400) == 0) (void)attempt(SpawnCategory::Creature);
 }
 
+// One mob of a structure's template. The game runs finalizeSpawn over it (EntitySpawnReason.STRUCTURE), which rolls its looks again, so only what
+// that leaves alone is taken from the file: its place, age, persistence, a nitwit's job, a piglin's weapon and a cushion's dye.
+void Mobs::makeStructureMob(const PendingMob& pending) {
+    Mob* mob = spawn(pending.id, pending.x, pending.y, pending.z, pending.persistent);
+    if (mob == nullptr) {
+        if (host_.structureEntity) host_.structureEntity(pending);
+        return;
+    }
+    if (mob->trader && pending.profession == "nitwit") mob->trader->profession = pending.profession;
+    if (!pending.mainHand.empty()) {
+        if (const auto item = itemRegistry().find(pending.mainHand)) mob->equipment[kMobHand] = ItemStack(*item, 1);
+    }
+    if (pending.id == "cushion") {
+        for (std::size_t dye = 0; dye < kAnimalDyes.size(); ++dye) {
+            if (kAnimalDyes[dye].name == pending.color) mob->variant = static_cast<int>(dye);
+        }
+    }
+    // (Piglin.finalizeSpawn rolls no baby for a structure's piglin)
+    if (pending.age < 0 || pending.id == "piglin") setAge(mob->id, pending.age);
+}
+
 // The animals a chunk starts with (NaturalSpawner.spawnMobsForChunkGeneration): a chunk the player comes near for the first time has one chance in ten of a herd on its ground.
 void Mobs::populateChunks(const MobTick& in) {
-    if (tickCount_ % 10 != 0 || !in.spawnMobs) return;
+    if (tickCount_ % 10 != 0) return;
     const Level& level = *in.level;
     const int pcx = chunkOf(fl(in.player[0])), pcz = chunkOf(fl(in.player[2]));
     const int r = in.renderDistance > 0 ? std::min(in.renderDistance, 6) : 6;
@@ -953,6 +974,11 @@ void Mobs::populateChunks(const MobTick& in) {
             }
             if (!ready) continue;
             populated_.emplace(cx, cz);
+            // The structures' own mobs come with the chunk whether or not mobs spawn (StructureTemplate.placeEntities).
+            if (const auto chunk = level.chunk({cx, cz})) {
+                for (const PendingMob& pending : chunk->pendingMobs) makeStructureMob(pending);
+            }
+            if (!in.spawnMobs) continue;
             // SwampHutPiece.postProcess: a swamp hut's black cat (and its witch) is made when the chunk its cat's column lies in is generated, once per hut.
             // The cat stands on the hut's floor: the first air block with ground under it that has a roof over it within three blocks.
             // (huts stand only in swamps: the search runs only where a corner or the middle of the chunk is one, which keeps the first load quick)
