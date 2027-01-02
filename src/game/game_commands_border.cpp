@@ -61,7 +61,7 @@ void GameSession::tickBorder() {
 // WorldBorderRenderer: a wall of the forcefield picture where the edge is within the render distance, stronger the nearer it is (blue while it
 // stands, red while it closes in, green while it grows), in tiles two blocks square that drift down it.
 void GameSession::renderWorldBorder(const std::array<double, 3>& camPos) {
-    if (remote_ || !mobs_) return;
+    if (!mobs_) return;
     const double half = border_.sizeAt(gameTime_) * 0.5;
     const double minX = border_.x - half, maxX = border_.x + half, minZ = border_.z - half, maxZ = border_.z + half;
     const double reach = static_cast<double>(renderDistance()) * 16.0;

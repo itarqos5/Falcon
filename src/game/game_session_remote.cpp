@@ -770,6 +770,20 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (ticks > 0) cooldowns_[item] = {ticks, ticks};
         else cooldowns_.erase(item);
     };
+    // WorldBorder on a server: the server says where and how big it is, and the wall is drawn from it (tickBorder is the server's work, not the
+    // client's: it is not run here, so no damage and no push-back is done twice).
+    h.borderCenter = [this](double x, double z) {
+        border_.x = x;
+        border_.z = z;
+    };
+    h.borderSize = [this](double from, double to, long long ticks) {
+        border_.from = from;
+        border_.to = to;
+        border_.startTick = gameTime_;
+        border_.endTick = gameTime_ + std::max(0LL, ticks);
+    };
+    h.borderWarningBlocks = [this](int blocks) { border_.warningBlocks = blocks; };
+    h.borderWarningTime = [this](int ticks) { border_.warningTime = ticks; };
     h.heldSlot = [this](int slot) {
         inventory_.setSelected(slot);
         lastHeldSent_ = inventory_.selected;

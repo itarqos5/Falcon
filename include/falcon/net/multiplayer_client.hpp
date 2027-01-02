@@ -307,6 +307,12 @@ struct RemoteHandler {
     std::function<void(const TradeOffers&)> merchantOffers;  // a villager's window: what it offers
     std::function<void(int slot)> heldSlot;                          // the server picks the hotbar slot in the hand
     std::function<void(const std::string& group, int ticks)> cooldown;  // an item's cooldown by its group (item_cooldown: 0 ends it); the group is the item's id
+    // The world border (initialize_border, set_border_center, set_border_size, set_border_lerp_size, the warnings): a size goes from one width to
+    // another over `ticks` game ticks (0 at once); the warnings are in the game's own units, which are the ticks the command keeps too.
+    std::function<void(double x, double z)> borderCenter;
+    std::function<void(double from, double to, long long ticks)> borderSize;
+    std::function<void(int blocks)> borderWarningBlocks;
+    std::function<void(int ticks)> borderWarningTime;
     // The big text in the middle of the screen (ClientboundSetTitleTextPacket, SetSubtitleTextPacket, SetTitlesAnimationPacket, ClearTitlesPacket).
     std::function<void(const StyledText& title, bool subtitle)> title;
     std::function<void(int fadeIn, int stay, int fadeOut)> titleTimes;  // in ticks

@@ -2282,6 +2282,47 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.cooldown) h.cooldown(group, ticks);
             break;
         }
+        case 44: {  // initialize_border (ClientboundInitializeBorderPacket): the centre, the size now and the one it goes to, the time it takes (ticks),
+                    // the absolute largest size (not kept: Falcon's border has the game's own), then the warnings (blocks, then time)
+            const double x = r.f64(), z = r.f64(), oldSize = r.f64(), newSize = r.f64();
+            const long long lerp = r.varlong();
+            (void)r.varint();
+            const int warningBlocks = r.varint();
+            const int warningTime = r.varint();
+            if (r.ok) {
+                if (h.borderCenter) h.borderCenter(x, z);
+                if (h.borderSize) h.borderSize(oldSize, newSize, oldSize != newSize ? lerp : 0);
+                if (h.borderWarningBlocks) h.borderWarningBlocks(warningBlocks);
+                if (h.borderWarningTime) h.borderWarningTime(warningTime);
+            }
+            break;
+        }
+        case 90: {  // set_border_center: the centre of the border
+            const double x = r.f64(), z = r.f64();
+            if (r.ok && h.borderCenter) h.borderCenter(x, z);
+            break;
+        }
+        case 91: {  // set_border_lerp_size: from the size it is to the new one, over the time in ticks
+            const double oldSize = r.f64(), newSize = r.f64();
+            const long long lerp = r.varlong();
+            if (r.ok && h.borderSize) h.borderSize(oldSize, newSize, lerp);
+            break;
+        }
+        case 92: {  // set_border_size: the size now, at once
+            const double size = r.f64();
+            if (r.ok && h.borderSize) h.borderSize(size, size, 0);
+            break;
+        }
+        case 93: {  // set_border_warning_delay
+            const int ticks = r.varint();
+            if (r.ok && h.borderWarningTime) h.borderWarningTime(ticks);
+            break;
+        }
+        case 94: {  // set_border_warning_distance
+            const int blocks = r.varint();
+            if (r.ok && h.borderWarningBlocks) h.borderWarningBlocks(blocks);
+            break;
+        }
         case 95: {  // set_camera (ClientboundSetCameraPacket): the entity the view is on, a spectator's; our own id brings it back to the player
             const int id = r.varint();
             if (r.ok) cameraEntity_ = id;
