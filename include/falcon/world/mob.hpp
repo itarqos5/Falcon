@@ -267,6 +267,7 @@ struct Mob {
     float interestedAngle = 0.0f, interestedAngleO = 0.0f;  // Wolf.interestedAngle: eased towards 1 while interested, which tilts the head (getHeadRollAngle)
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     WardenMind warden;  // a warden's brain (only a warden uses it)
+    int croakTicks = 0;  // a frog's Croak behaviour: the ticks it has croaked (60 at most; its pose is CROAKING meanwhile)
     struct Effect {
         std::string id;
         int duration = 0, amplifier = 0;

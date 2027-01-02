@@ -320,6 +320,21 @@ void frog(MobActs& a) {
         swimAround(a, 0.1);
         return;
     }
+    // Croak (FrogAi's idle RunOne, a choice among its strolls and looks): on land and standing still, the frog croaks for up to 60 ticks
+    // (Croak.CROAK_TICKS) and does not move meanwhile. Falcon picks it one tick in a hundred, where the game's RunOne picks it by weight.
+    if (m.animStart[kAnimFrogCroak] != kAnimNotStarted) {
+        a.stop();
+        if (++m.croakTicks >= 60) {
+            m.croakTicks = 0;
+            m.animStart[kAnimFrogCroak] = kAnimNotStarted;  // Croak.stop: the pose is STANDING again
+        }
+        return;
+    }
+    if (m.onGround && std::hypot(m.vx, m.vz) < 0.01 && a.randomInt(100) == 0) {
+        m.animStart[kAnimFrogCroak] = m.age;  // Croak.start: the pose CROAKING (not in a liquid, which the water branch above has taken)
+        a.stop();
+        return;
+    }
     a.wander();
     if (m.onGround && a.randomInt(200) == 0) {  // LongJumpToRandomPos
         const double yaw = static_cast<double>(m.yaw / kDegrees);
