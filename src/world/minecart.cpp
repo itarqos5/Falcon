@@ -20,8 +20,6 @@ constexpr double kFriction = 0.96;         // a cart on a rail loses 4% of the s
 constexpr double kFrictionRidden = 0.997;  // with a player in it it keeps almost all of it
 constexpr double kPoweredPush = 0.06;      // what a lit powered rail adds to the speed along it, a tick
 constexpr double kLaunched = 0.02;         // ... and the speed it starts a cart that stands still at
-// Gravity along a rail that climbs a block over a block: Entity's 0.04 a tick, times the sine of the slope.
-constexpr double kSlopeAcceleration = 0.028284271247461902;
 // The rail climbs a block over a block of ground, so the cart tips with it.
 constexpr float kSlopeTilt = 45.0f;
 constexpr double kStill = 1.0e-4;  // (a cart that goes slower than this is standing still)
@@ -241,6 +239,23 @@ struct RailExits {
 constexpr RailExits kExits[10] = {{0, 0, -1, 0, 0, 1},  {-1, 0, 0, 1, 0, 0},  {-1, -1, 0, 1, 0, 0}, {-1, 0, 0, 1, -1, 0}, {0, 0, -1, 0, -1, 1},
                                   {0, -1, -1, 0, 0, 1}, {0, 0, 1, 1, 0, 0},   {0, 0, 1, -1, 0, 0},  {0, 0, -1, -1, 0, 0}, {0, 0, -1, 1, 0, 0}};
 
+// The height of the rail's top under the point (px, pz), the rail being the block (cx, cy, cz) of this shape: a flat rail is a sixteenth of a
+// block up; a slope climbs a block over its block, so it is that sixteenth plus how far along the ramp the point has come (the same heights as
+// OldMinecartBehavior.getPos).
+double railHeightOn(RailShape shape, int cx, int cy, int cz, double px, double pz) {
+    const double height = static_cast<double>(cy) + MinecartBody::kRailTop;
+    if (!railShapeAscends(shape)) return height;
+    double along = 0.0;
+    switch (shape) {
+        case RailShape::AscendingEast: along = px - static_cast<double>(cx); break;  // low at the west end, high at the east
+        case RailShape::AscendingWest: along = 1.0 - (px - static_cast<double>(cx)); break;
+        case RailShape::AscendingSouth: along = pz - static_cast<double>(cz); break;
+        case RailShape::AscendingNorth: along = 1.0 - (pz - static_cast<double>(cz)); break;
+        default: break;
+    }
+    return height + std::clamp(along, 0.0, 1.0);
+}
+
 }  // namespace
 
 void connectRail(const BlockRegistry& registry, int x, int y, int z, const std::function<Block(int, int, int)>& at, const std::function<void(int, int, int, Block)>& set, bool powered,
@@ -360,13 +375,17 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     // (The "powered" state carries the power along a line of them: world/redstone.cpp.)
     if (onPoweredRail) poweredRailLit = registry.get(railBlock, "powered") == "true" || (powered && (powered(rx, ry, rz) > 0 || powered(rx, ry + 1, rz) > 0));
 
+    // OldMinecartBehavior.getPos: the height of the rail under a point, read from the rail in the block the point is in (or one up or down from
+    // the cart's own rail level), none if there is no rail there.
+    const auto heightUnder = [&](double px, double pz) -> std::optional<double> {
+        const int cx = mthFloor(px), cz = mthFloor(pz);
+        for (const int dy : {0, 1, -1}) {
+            if (const std::optional<RailShape> s = railShapeOf(registry, level.block(cx, ry + dy, cz))) return railHeightOn(*s, cx, ry + dy, cz, px, pz);
+        }
+        return std::nullopt;
+    };
+
     const RailExits& exits = kExits[static_cast<int>(railShape)];
-    if (railShapeAscends(railShape)) {  // (the pull is to the low end)
-        if (railShape == RailShape::AscendingEast) vx -= kSlopeAcceleration;
-        if (railShape == RailShape::AscendingWest) vx += kSlopeAcceleration;
-        if (railShape == RailShape::AscendingNorth) vz += kSlopeAcceleration;
-        if (railShape == RailShape::AscendingSouth) vz -= kSlopeAcceleration;
-    }
     // The speed is turned to run along the rail, whichever way it was going of the two.
     double dirX = exits.bx - exits.ax, dirZ = exits.bz - exits.az;
     const double length = std::hypot(dirX, dirZ);
@@ -382,14 +401,14 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
         // A powered rail with no power holds a cart on its slope (it does not roll back down) and brakes one on flat ground.
         speed = railShapeAscends(railShape) ? 0.0 : speed < 0.03 ? 0.0 : speed * 0.5;
     }
+    // The height under the cart before it moves (OldMinecartBehavior.moveAlongTrack's oldPos), read where it is, before it is put on the line.
+    const std::optional<double> startHeight = heightUnder(x, z);
     // And the cart is put on the line between the rail's two ends.
     const double x0 = rx + 0.5 + exits.ax * 0.5, z0 = rz + 0.5 + exits.az * 0.5;
     const double lineX = (exits.bx - exits.ax) * 0.5, lineZ = (exits.bz - exits.az) * 0.5;
     const double onLine = lineX == 0.0 ? z - rz : lineZ == 0.0 ? x - rx : ((x - x0) * lineX + (z - z0) * lineZ) * 2.0;
     x = x0 + lineX * onLine;
     z = z0 + lineZ * onLine;
-    // AbstractMinecart.applyNaturalSlowdown: the friction, and 0.95 more of the speed in water.
-    speed *= (ridden ? kFrictionRidden : kFriction) * (inWater ? 0.95 : 1.0);
     if (onPoweredRail && poweredRailLit) {
         if (speed < kStill) {
             // Nothing says which way the rail runs while the cart stands still: it leaves the way it points.
@@ -411,17 +430,24 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     const double cap = furnace ? base * (inWater ? 0.75 : 0.5) : base;
     const double moved = std::min(speed * (ridden ? 0.75 : 1.0), cap);
 
-    // It rides the rail: no fall, and the block under it carries it up the ramp of a slope.
+    // It rides the rail: no fall, and the block under it carries it along the rail.
     vy = 0.0;
     vx = moved * dirX;
     vz = moved * dirZ;
     move(level);
-    // A wall that stopped the cart has taken its speed along that axis (move zeroes it); otherwise the speed it keeps goes on.
-    if (vx != 0.0) vx = speed * dirX;
-    if (vz != 0.0) vz = speed * dirZ;
+    // A wall that stopped the cart has taken its speed along that axis (move zeroes it).
+    const bool keepX = vx != 0.0, keepZ = vz != 0.0;
+    // AbstractMinecart.applyNaturalSlowdown: the friction, and 0.95 more of the speed in water.
+    speed *= (ridden ? kFrictionRidden : kFriction) * (inWater ? 0.95 : 1.0);
+    // OldMinecartBehavior.moveAlongTrack: the rail's height change over the move adds to the speed, 5% of the drop (a cart going down a slope
+    // gains, one going up loses); a speed turned negative sends the cart back the way it came.
+    if (const std::optional<double> endHeight = heightUnder(x, z); startHeight && endHeight) speed += (*startHeight - *endHeight) * 0.05;
+    // The speed it keeps goes on to the next tick, unless a wall took it.
+    if (keepX) vx = speed * dirX;
+    if (keepZ) vz = speed * dirZ;
     onGround = true;  // (the rail holds it up, whether or not the move was stopped by a wall)
     // Past an end of this rail, it goes on the way that end faces and is put on the line of the rail it has entered.
-    if (const int nx = mthFloor(x), nz = mthFloor(z); (nx != rx || nz != rz) && speed > 0.0 && !horizontalCollision) {
+    if (const int nx = mthFloor(x), nz = mthFloor(z); (nx != rx || nz != rz) && speed != 0.0 && !horizontalCollision) {
         const double step = std::hypot(vx, vz);
         const double moveX = static_cast<double>(nx - rx), moveZ = static_cast<double>(nz - rz);
         std::optional<RailShape> nextShape;
@@ -458,20 +484,8 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
         }
     }
 
-    // How high the rail stands under the cart: a flat rail a sixteenth up, a slope by how far along the ramp it has come.
-    double railY = static_cast<double>(ry) + kRailTop;
-    if (railShapeAscends(railShape)) {
-        double along = 0.0;
-        switch (railShape) {
-            case RailShape::AscendingEast: along = x - static_cast<double>(rx); break;  // low at the west end, high at the east
-            case RailShape::AscendingWest: along = 1.0 - (x - static_cast<double>(rx)); break;
-            case RailShape::AscendingSouth: along = z - static_cast<double>(rz); break;
-            case RailShape::AscendingNorth: along = 1.0 - (z - static_cast<double>(rz)); break;
-            default: break;
-        }
-        railY += std::clamp(along, 0.0, 1.0);
-    }
-    y = railY;
+    // How high the rail stands under the cart, in the block it is in now (a flat rail a sixteenth up, a slope by how far along the ramp it is).
+    y = heightUnder(x, z).value_or(static_cast<double>(ry) + kRailTop);
 
     // The way the cart points follows the way it goes (AbstractMinecart's atan2(dx, dz) measured on the model's own axis: the cart's
     // length is along x, so 0 degrees is east and 90 south, which is what AbstractMinecartRenderer turns it by).
