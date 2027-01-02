@@ -1503,7 +1503,8 @@ void bee(MobActs& a) {
 // stateTicks: until the next one; flyTarget: the way it is going.
 bool goat(MobActs& a) {
     Mob& m = a.m;
-    if (m.baby()) return false;
+    // A baby rams too: GoatAi's ram activity (PrepareRamNearestTarget and RamTarget) has no age test, and Goat.java gives a baby its own head limit
+    // for a ram (52.5 degrees against 30). It hits for 1 and knocks back by 1.0 (see the blow below).
     if (m.variant == 0) {
         // RamTarget.finishRam: the next ram is 600 to 6000 ticks away (TIME_BETWEEN_RAMS), or 100 to 300 for a screaming goat (TIME_BETWEEN_RAMS_SCREAMER).
         if (m.stateTicks == 0) m.stateTicks = m.screaming ? 100 + a.randomInt(201) : 600 + a.randomInt(5401);
