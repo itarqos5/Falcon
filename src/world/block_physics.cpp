@@ -338,6 +338,8 @@ void BlockPhysics::tickFalling(FallingBlock& e) {
     const int bx = blockFloor(e.x), by = blockFloor(e.y + 1.0E-6), bz = blockFloor(e.z);
     const bool powder = behaviours_->isConcretePowder(registry_.state(e.block).block);
     const bool inWater = registry_.state(block(bx, by, bz)).has(kStateWater);
+    // FrogspawnBlock.entityInside: a FallingBlockEntity that is in the cell breaks the eggs (destroyBlock, no drops).
+    if (registry_.type(block(bx, by, bz)).name == "frogspawn" && host_.setBlock) host_.setBlock(bx, by, bz, Block::Air);
     if (!e.onGround && !(powder && inWater)) {
         if ((e.time > 100 && (by <= kMinY || by > kMaxY)) || e.time > 600) {  // lost: it drops as an item
             const Item item = itemRegistry().itemOfBlock(registry_.state(e.block).block);
