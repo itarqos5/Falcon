@@ -125,7 +125,16 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         const int age = number(b, "age");
         // CactusBlock.randomTick: at age 8 the cactus may flower (a flower that can stand above it, with a 1 in 4 chance when it is three
         // high and 1 in 10 when it is not); a cactus three high that is ripe stays as it is.
-        if (name == "cactus" && age == 8 && nextFloat() < (height >= 3 ? 0.25f : 0.1f)) {
+        // CactusBlock.canSurvive of the cell above: no solid block or lava beside it, and no liquid over it. A flower needs that cell too.
+        const auto cactusFits = [&](int cx, int cy, int cz) {
+            static constexpr int kSide[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (const auto& s : kSide) {
+                const StateInfo& beside = registry_.state(block(cx + s[0], cy, cz + s[1]));
+                if (beside.has(kStateOpaqueCube) || beside.has(kStateFullCollision) || beside.has(kStateLava)) return false;
+            }
+            return !registry_.state(block(cx, cy + 1, cz)).has(kStateLiquid);
+        };
+        if (name == "cactus" && age == 8 && cactusFits(x, y + 1, z) && nextFloat() < (height >= 3 ? 0.25f : 0.1f)) {
             if (const auto flower = registry_.find("cactus_flower")) put(x, y + 1, z, *flower);
         }
         if (name == "cactus" && age == 15 && height >= 3) return;
