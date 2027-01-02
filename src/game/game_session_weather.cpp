@@ -75,15 +75,48 @@ void GameSession::tickWeather() {
     if ((strikeDue || forced) && weather_.raining && weather_.thundering) {
         const auto target = weather::lightningTarget(player_.x, player_.z, weather::kStrikeRadius, rng_, [this](int x, int z) { return weatherTopAt(x, z); }, kMinY, kMaxY);
         if (target) {
-            // ServerLevel.tickThunder: a strike is a trap at the difficulty's chance (0.01 times its effective difficulty), with spawn_mobs on and no
-            // lightning rod below it. A trap sets a skeleton horse where it lands and the bolt is for show. Falcon has no regional difficulty, so the
-            // world's difficulty (0 to 3) stands in for the effective one.
-            const bool rodBelow = registry_->type(renderer_.level().block(target->x, target->y - 1, target->z)).name.ends_with("lightning_rod");
-            const bool trap = mobSim_ && gameRuleOn("spawn_mobs") && !rodBelow && randomFloat() < static_cast<float>(difficulty_) * 0.01f;
+            // ServerLevel.findLightningTargetAround: a rod that is the highest thing in its column draws the bolt to itself first; with none, a
+            // living thing under the open sky within three blocks of the column is picked at random; with none, the column.
             std::array<int, 3> at = {target->x, target->y, target->z};
-            if (redstone_ && !trap) {  // a rod that is the highest thing in its column draws the bolt to itself
-                if (const auto rod = redstone_->lightningRodNear(at[0], at[2], [this](int x, int y, int z) { return weatherTopAt(x, z) == y; })) at = *rod;
+            bool rod = false;
+            if (redstone_) {
+                if (const auto found = redstone_->lightningRodNear(at[0], at[2], [this](int x, int y, int z) { return weatherTopAt(x, z) == y; })) {
+                    at = *found;
+                    rod = true;
+                }
             }
+            if (!rod) {
+                // (the search box is the column inflated by three, from the column's feet up to the top of the world)
+                const double minX = at[0] - 3.0, maxX = at[0] + 4.0, minY = at[1] - 3.0, maxY = kMaxY + 5.0, minZ = at[2] - 3.0, maxZ = at[2] + 4.0;
+                const auto openSky = [this](int x, int y, int z) {
+                    int sky = 15, block = 0;
+                    renderer_.lightAt(x, y, z, sky, block);
+                    return sky >= 15;
+                };
+                std::vector<std::array<int, 3>> living;
+                const Aabb box = player_.boundingBox();
+                if (!dead_ && box.maxX > minX && box.minX < maxX && box.maxY > minY && box.minY < maxY && box.maxZ > minZ && box.minZ < maxZ) {
+                    const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
+                    if (openSky(px, py, pz)) living.push_back({px, py, pz});
+                }
+                if (mobSim_) {
+                    for (const Mob& mob : mobSim_->mobs()) {
+                        const double half = mob.width / 2.0;
+                        if (mob.dead() || mob.x + half <= minX || mob.x - half >= maxX || mob.y + mob.height <= minY || mob.y >= maxY || mob.z + half <= minZ ||
+                            mob.z - half >= maxZ) {
+                            continue;
+                        }
+                        const int mx = static_cast<int>(std::floor(mob.x)), my = static_cast<int>(std::floor(mob.y)), mz = static_cast<int>(std::floor(mob.z));
+                        if (openSky(mx, my, mz)) living.push_back({mx, my, mz});
+                    }
+                }
+                if (!living.empty()) at = living[static_cast<std::size_t>(randomInt(static_cast<int>(living.size())))];
+            }
+            // ServerLevel.tickThunder: a strike is a trap at the difficulty's chance (0.01 times its effective difficulty), with spawn_mobs on and no
+            // lightning rod below it (a rod's bolt is never a trap). A trap sets a skeleton horse where it lands and the bolt is for show. Falcon has
+            // no regional difficulty, so the world's difficulty (0 to 3) stands in for the effective one.
+            const bool rodBelow = registry_->type(renderer_.level().block(at[0], at[1] - 1, at[2])).name.ends_with("lightning_rod");
+            const bool trap = mobSim_ && gameRuleOn("spawn_mobs") && randomFloat() < static_cast<float>(difficulty_) * 0.01f && !rodBelow;
             if (trap) mobSim_->spawnTrapHorse(at[0], at[1], at[2]);
             strikeLightning(at[0], at[1], at[2], false, trap);
         }
