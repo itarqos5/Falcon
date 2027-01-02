@@ -4,6 +4,7 @@
 #include "falcon/world/item_stack.hpp"
 
 #include <array>
+#include <cstdint>
 #include <deque>
 #include <string>
 #include <utility>
@@ -12,6 +13,9 @@
 namespace falcon {
 
 class ItemIcons;
+
+// The picture of a tutorial card (TutorialToast.Icons): a 20 by 20 sprite at the card's left.
+enum class TutorialIcon { MovementKeys, Mouse, Tree, RecipeBook, WoodenPlanks };
 
 // The advancement toast (AdvancementToast, run by ToastManager): a card 160 by 32 pixels that slides in from the right edge of the screen when an
 // advancement is made. It shows the frame's name ("Advancement Made!", "Goal Reached!" or "Challenge Complete!") and the advancement's title, with its
@@ -30,6 +34,14 @@ public:
     // RecipeToast.addOrUpdate: a recipe unlocked. A card that is up (or waiting) takes it; otherwise a card is made. `title` and `hint` are the
     // translated "New Recipe(s) Unlocked!" and "Check your recipe book"; `station` is the item the recipe is made at and `result` what it makes.
     void addRecipe(std::string title, std::string hint, ItemStack station, ItemStack result);
+    // TutorialToast's constructor: a card with the title (purple) and the description (black) under it, and the picture. A progressable card has a bar
+    // along its foot that shows the progress (0..1) set by setTutorialProgress, easing towards it over 100 ms. The card stays until hideTutorial.
+    // Returns the card's id for those two calls.
+    std::uint32_t addTutorial(TutorialIcon icon, std::string title, std::string description, bool progressable);
+    // TutorialToast.hide: the card slides out (a card still waiting for a slot is dropped).
+    void hideTutorial(std::uint32_t id);
+    // TutorialToast.updateProgress.
+    void setTutorialProgress(std::uint32_t id, float progress);
     void clear();
     [[nodiscard]] bool empty() const { return visible_.empty() && queued_.empty(); }
 
@@ -62,15 +74,27 @@ private:
         bool changed = false;  // RecipeToast.addItem: the list grew since the last update
         double lastChanged = 0.0;
         int displayedIndex = 0;  // RecipeToast.displayedRecipeIndex: the recipe shown now
+        // A tutorial card (TutorialToast): `typeName` is its title and `title` its description. It has no timer: it stays until hideRequested.
+        bool tutorial = false;
+        std::uint32_t id = 0;
+        TutorialIcon tutorialIcon = TutorialIcon::Tree;
+        bool progressable = false;
+        bool hideRequested = false;
+        float progress = 0.0f;
+        float smoothedProgress = 0.0f;  // the bar's own position, easing towards `progress`
+        double lastSmoothing = 0.0;
     };
 
     // ToastInstance.update: true when the card has slid out and can go.
     bool tick(Card& card, double now, double displayTime);
     [[nodiscard]] int findFreeSlots(int count) const;
+    // TutorialToast.extractRenderState: the background, the picture, the two kinds of line and the progress bar.
+    void drawTutorial(GuiGraphics& g, const Card& card) const;
 
     std::deque<Card> visible_;
     std::deque<Card> queued_;
     std::array<bool, 5> occupied_{};
+    std::uint32_t nextTutorialId_ = 1;
 };
 
 }  // namespace falcon

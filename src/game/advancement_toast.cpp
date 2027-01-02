@@ -26,8 +26,30 @@ constexpr std::uint32_t kTaskColour = 0xFFFFFF00u;
 // RecipeToast.extractRenderState: the title is -11534256 (dark purple) and the hint -16777216 (black), both without a shadow.
 constexpr std::uint32_t kRecipeTitleColour = 0xFF500050u;
 constexpr std::uint32_t kRecipeHintColour = 0xFF000000u;
+// TutorialToast: the title is -11534256 (the same purple as the recipe's), the description is -16777216 (black); the bar is white under a dark green
+// (caught up) or dark red (still behind) fill: -1, -16755456 and -11206656 in the game.
+constexpr std::uint32_t kTutorialTitleColour = 0xFF500050u;
+constexpr std::uint32_t kTutorialTextColour = 0xFF000000u;
+constexpr std::uint32_t kTutorialTrackColour = 0xFFFFFFFFu;
+constexpr std::uint32_t kTutorialDoneColour = 0xFF005500u;
+constexpr std::uint32_t kTutorialBehindColour = 0xFF550000u;
+constexpr int kTutorialTextWidth = 126;  // TutorialToast.TEXT_WIDTH
+constexpr int kTutorialLineSpacing = 11;  // TutorialToast.LINE_SPACING
+constexpr double kTutorialSmoothMillis = 100.0;
 
 double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
+
+// TutorialToast.Icons: the sprite each picture is drawn from.
+const char* tutorialSprite(TutorialIcon icon) {
+    switch (icon) {
+        case TutorialIcon::MovementKeys: return "toast/movement_keys";
+        case TutorialIcon::Mouse: return "toast/mouse";
+        case TutorialIcon::Tree: return "toast/tree";
+        case TutorialIcon::RecipeBook: return "toast/recipe_book";
+        case TutorialIcon::WoodenPlanks: return "toast/wooden_planks";
+    }
+    return "toast/tree";
+}
 
 }  // namespace
 
@@ -66,6 +88,42 @@ void AdvancementToastQueue::addRecipe(std::string title, std::string hint, ItemS
     }
     card->recipes.emplace_back(std::move(station), std::move(result));
     card->changed = true;
+}
+
+// TutorialToast's constructor and ToastManager.addToast: the card waits in the queue for a slot, like the others.
+std::uint32_t AdvancementToastQueue::addTutorial(TutorialIcon icon, std::string title, std::string description, bool progressable) {
+    Card card;
+    card.tutorial = true;
+    card.id = nextTutorialId_++;
+    card.tutorialIcon = icon;
+    card.typeName = std::move(title);
+    card.title = std::move(description);
+    card.progressable = progressable;
+    queued_.push_back(std::move(card));
+    return queued_.back().id;
+}
+
+// TutorialToast.hide: a card that is not up yet is simply dropped; one that is up slides out.
+void AdvancementToastQueue::hideTutorial(std::uint32_t id) {
+    for (auto it = queued_.begin(); it != queued_.end(); ++it) {
+        if (it->tutorial && it->id == id) {
+            queued_.erase(it);
+            return;
+        }
+    }
+    for (Card& card : visible_) {
+        if (card.tutorial && card.id == id) card.hideRequested = true;
+    }
+}
+
+// TutorialToast.updateProgress: the bar's target; the card eases its bar towards it in update().
+void AdvancementToastQueue::setTutorialProgress(std::uint32_t id, float progress) {
+    for (Card& card : visible_) {
+        if (card.tutorial && card.id == id) card.progress = progress;
+    }
+    for (Card& card : queued_) {
+        if (card.tutorial && card.id == id) card.progress = progress;
+    }
 }
 
 void AdvancementToastQueue::clear() {
@@ -108,7 +166,10 @@ bool AdvancementToastQueue::tick(Card& card, double now, double displayTime) {
     card.visiblePortion = card.shown ? p * p : 1.0 - p * p;
 
     bool wantShown = card.fullyVisibleFor < kShowMillis * displayTime;  // AdvancementToast.update: shown while fullyVisibleFor is under 5000 ms times the multiplier
-    if (card.recipe && !card.recipes.empty()) {
+    if (card.tutorial) {
+        // TutorialToast.update: no timer of its own (its time to display is 0), so it is shown until hide() is called.
+        wantShown = !card.hideRequested;
+    } else if (card.recipe && !card.recipes.empty()) {
         // RecipeToast.update: shown for five seconds from the last change, and the recipe shown moves on with time (the list's share of the five seconds).
         if (card.changed) {
             card.lastChanged = now;
@@ -124,6 +185,12 @@ bool AdvancementToastQueue::tick(Card& card, double now, double displayTime) {
         // The slide picks up from where the card is now (the game keeps the int of the part still to go).
         card.animationStart = now - std::floor((1.0 - card.visiblePortion) * kSlideMillis);
         card.shown = wantShown;
+    }
+    if (card.tutorial && card.progressable) {
+        // TutorialToast.update: the bar moves Mth.clampedLerp(time since the last frame / 100 ms, shown, progress), so it eases towards the progress.
+        const float t = static_cast<float>(clamp01((now - card.lastSmoothing) / kTutorialSmoothMillis));
+        card.smoothedProgress += (card.progress - card.smoothedProgress) * t;
+        card.lastSmoothing = now;
     }
     return !card.shown && now - card.animationStart > kSlideMillis;
 }
@@ -176,6 +243,11 @@ void AdvancementToastQueue::draw(GuiGraphics& g, ItemIcons& icons, int guiWidth)
         const float x = static_cast<float>(guiWidth) - static_cast<float>(kWidth) * static_cast<float>(card.visiblePortion);
         g.pushPose();
         g.pose().translate(x, static_cast<float>(card.firstSlot * kSlotHeight));
+        if (card.tutorial) {
+            drawTutorial(g, card);
+            g.popPose();
+            continue;
+        }
         if (card.recipe) {
             // RecipeToast.extractRenderState: the title in purple and the hint in black, the station picture at 0.6 times in the corner, and the
             // recipe's result beside it (the picture of the recipe shown now).
@@ -217,6 +289,33 @@ void AdvancementToastQueue::draw(GuiGraphics& g, ItemIcons& icons, int guiWidth)
         }
         drawItem(g, icons, card.icon, kIconX, kIconY);
         g.popPose();
+    }
+}
+
+// TutorialToast.extractRenderState: the background is 7 pixels of padding, the lines (at least two, 11 pixels each) and 3 more; the picture sits at
+// (6, 6). The lines are centred on the content. The progress bar is 1 pixel tall, 4 pixels above the foot, and starts 3 pixels in.
+void AdvancementToastQueue::drawTutorial(GuiGraphics& g, const Card& card) const {
+    std::vector<std::pair<std::string, std::uint32_t>> lines;
+    for (const std::string& line : wrapText(g.font(), card.typeName, kTutorialTextWidth)) lines.emplace_back(line, kTutorialTitleColour);
+    for (const std::string& line : wrapText(g.font(), card.title, kTutorialTextWidth)) lines.emplace_back(line, kTutorialTextColour);
+
+    const int lineCount = static_cast<int>(lines.size());
+    const int contentHeight = std::max(lineCount, 2) * kTutorialLineSpacing;
+    const int height = 7 + contentHeight + 3;
+    g.blitSprite("toast/tutorial", 0, 0, kWidth, height);
+    g.blitSprite(tutorialSprite(card.tutorialIcon), 6, 6, 20, 20);
+
+    int y = 7 + (contentHeight - lineCount * kTutorialLineSpacing) / 2;
+    for (const auto& [text, colour] : lines) {
+        g.text(text, static_cast<float>(kTextX), static_cast<float>(y), colour, false);
+        y += kTutorialLineSpacing;
+    }
+
+    if (card.progressable) {
+        const int barY = height - 4;
+        g.fill(3, barY, 157, barY + 1, kTutorialTrackColour);
+        const std::uint32_t colour = card.progress >= card.smoothedProgress ? kTutorialDoneColour : kTutorialBehindColour;
+        g.fill(3, barY, static_cast<int>(3.0f + 154.0f * card.smoothedProgress), barY + 1, colour);
     }
 }
 
