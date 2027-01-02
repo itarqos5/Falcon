@@ -4763,12 +4763,28 @@ void Mobs::tickShots(const MobTick& in) {
             host_.projectileHitBlock(hitX, hitY, hitZ, face, p.x, p.y, p.z, p.kind == Projectile::Kind::Arrow, p.flame, p);
         }
         if (p.kind == Projectile::Kind::WindCharge) {
-            // BreezeWindCharge: a point of damage and a hard shove; it bursts on whatever it meets.
+            // AbstractWindCharge.onHitEntity: a creature it meets, other than the one that sent it, takes one point from the wind charge (the
+            // windCharge source, with a knockback of 0.4), and the charge bursts there. A deflected one is the player's blow, and the kill it makes is
+            // the player's, with the breeze_wind_charge as its direct entity (the blowback advancement).
+            const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
+            bool metCreature = false;
+            for (Mob& m : mobs_) {
+                if (m.dead() || m.id == p.ownerId || !shotMeets(m, point)) continue;
+                const bool landed = hurt(m.id, 1.0f, p.x - p.vx, p.z - p.vz, 0.4f, /*byPlayer=*/p.ownerId < 0);
+                if (landed && m.dead() && p.ownerId < 0 && host_.playerProjectileKill) {
+                    const double reach = std::hypot(m.x - in.player[0], m.z - in.player[2]);  // (the player's position at the kill)
+                    host_.playerProjectileKill(std::string(m.species->id), "breeze_wind_charge", reach);
+                }
+                metCreature = true;
+                break;
+            }
+            // BreezeWindCharge: a point of damage and a hard shove; it bursts on whatever it meets. The player's own charge, once turned back, never
+            // meets the player who turned it (Projectile.canHitEntity: not the owner).
             const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
-            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.5 &&
+            const bool met = p.ownerId != projectiles::kPlayerOwner && in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.5 &&
                              p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
             if (met && host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 1.2f);
-            if (met || hitBlock) {
+            if (met || hitBlock || metCreature) {
                 if (host_.particle) host_.particle("gust_emitter_small", p.x, p.y, p.z, 1.0, 0.0, 0.0);
                 if (host_.sound) host_.sound("entity.breeze.wind_burst", p.x, p.y, p.z, 1.0f, 1.0f, true);
                 p.age = 100000;
