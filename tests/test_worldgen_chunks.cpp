@@ -527,6 +527,10 @@ void testStructurePendingLoot(const GameData& gd, const falcon::BlockRegistry& r
             }
         }
     }
+    int jungleX = 0, jungleZ = 0;
+    if (decorator.structures()->nearestStructure("jungle_pyramid", 0, 0, &jungleX, &jungleZ)) {
+        CHECK(tables.count("chests/jungle_temple") == 1 && tables.count("chests/jungle_temple_dispenser") == 1);  // both chests' and the traps' loot
+    }
     std::printf("  pending loot: %ld chunks, %ld containers, %zu distinct tables, %ld missing tables\n", chunksWithLoot, entries, tables.size(), missing);
     CHECK(chunksWithLoot > 0);
     CHECK(entries > 0);

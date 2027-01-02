@@ -243,7 +243,7 @@ private:
         std::vector<bool> preferred;  // the preferred_biomes tag, as a mark per biome id
     };
 
-    // ---- the buildings (structure_buildings.cpp) ----
+    // ---- the buildings (structure_temples.cpp) ----
     void pyramid(Placer& at) const;
     // The village from the game's own structure templates (worldgen/structure_jigsaw.hpp); false when the data set has no
     // templates, and the hand-made village below is drawn instead.

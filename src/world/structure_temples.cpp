@@ -264,6 +264,196 @@ void Structures::pyramid(Placer& at) const {
     }
 }
 
+// The game's JungleTemplePiece: a scattered feature of 12 by 10 by 15, its walls cobblestone and mossy cobblestone
+// mixed block by block (MossStoneSelector), with the two arrow traps, the lever-and-piston puzzle and both chests.
+void Structures::junglePyramid(Placer& at) const {
+    constexpr int kWidth = 12, kDepth = 15;
+    const int chunkX = at.ox >> 4, chunkZ = at.oz >> 4;
+    const int west = chunkX * 16, north = chunkZ * 16;
+    // SinglePieceStructure.findGenerationPoint: the four corners of the footprint stand no lower than the sea.
+    const int lowestCorner = std::min({topOccupiedAt(west, north), topOccupiedAt(west + kWidth, north), topOccupiedAt(west, north + kDepth),
+                                       topOccupiedAt(west + kWidth, north + kDepth)});
+    if (lowestCorner - 1 < generator_.seaLevel() && !at.anyBiome) return;
+    GamePiece p{at, registry_};
+    p.stand(west, 64, north, startFacing(seed_, chunkX, chunkZ), kWidth, 10, kDepth);
+    p.sitOnAverageGround(0);
+
+    const Block cobblestone = p.named("cobblestone");
+    const Block cobblestone_stairs_facing_north = p.named("cobblestone_stairs[facing=north]");
+    const Block cobblestone_stairs_facing_south = p.named("cobblestone_stairs[facing=south]");
+    const Block cobblestone_stairs_facing_east = p.named("cobblestone_stairs[facing=east]");
+    const Block cobblestone_stairs_facing_west = p.named("cobblestone_stairs[facing=west]");
+    const Block tripwire_hook_facing_east_attached_true = p.named("tripwire_hook[facing=east,attached=true]");
+    const Block tripwire_hook_facing_west_attached_true = p.named("tripwire_hook[facing=west,attached=true]");
+    const Block tripwire_east_true_west_true_attached_true = p.named("tripwire[east=true,west=true,attached=true]");
+    const Block redstone_wire_north_side_south_side = p.named("redstone_wire[north=side,south=side]");
+    const Block redstone_wire_north_side_west_side = p.named("redstone_wire[north=side,west=side]");
+    const Block redstone_wire_east_side_west_side = p.named("redstone_wire[east=side,west=side]");
+    const Block mossy_cobblestone = p.named("mossy_cobblestone");
+    const Block vine_south_true = p.named("vine[south=true]");
+    const Block tripwire_hook_facing_north_attached_true = p.named("tripwire_hook[facing=north,attached=true]");
+    const Block tripwire_hook_facing_south_attached_true = p.named("tripwire_hook[facing=south,attached=true]");
+    const Block tripwire_north_true_south_true_attached_true = p.named("tripwire[north=true,south=true,attached=true]");
+    const Block redstone_wire_west_side_south_side = p.named("redstone_wire[west=side,south=side]");
+    const Block redstone_wire_north_side_south_up = p.named("redstone_wire[north=side,south=up]");
+    const Block vine_east_true = p.named("vine[east=true]");
+    const Block chiseled_stone_bricks = p.named("chiseled_stone_bricks");
+    const Block lever_facing_north_face_wall = p.named("lever[facing=north,face=wall]");
+    const Block redstone_wire_north_side_south_side_east_side_west_side = p.named("redstone_wire[north=side,south=side,east=side,west=side]");
+    const Block sticky_piston_facing_up = p.named("sticky_piston[facing=up]");
+    const Block sticky_piston_facing_west = p.named("sticky_piston[facing=west]");
+    const Block repeater_facing_north = p.named("repeater[facing=north]");
+    // StructurePiece.generateBox with the moss selector: four blocks in ten are plain cobblestone.
+    const auto stones = [&](int x0, int y0, int z0, int x1, int y1, int z1) {
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                for (int z = z0; z <= z1; ++z) p.place(at.nextFloat() < 0.4f ? cobblestone : mossy_cobblestone, x, y, z);
+            }
+        }
+    };
+    // StructurePiece.createDispenser.
+    const auto dispenser = [&](int x, int y, int z, const char* facing) {
+        p.place(p.named(std::string("dispenser[facing=") + facing + "]"), x, y, z);
+        at.lootAtWorld(p.worldX(x, z), p.worldY(y), p.worldZ(x, z), "chests/jungle_temple_dispenser");
+    };
+
+    stones(0, -4, 0, 11, 0, 14);
+    stones(2, 1, 2, 9, 2, 2);
+    stones(2, 1, 12, 9, 2, 12);
+    stones(2, 1, 3, 2, 2, 11);
+    stones(9, 1, 3, 9, 2, 11);
+    stones(1, 3, 1, 10, 6, 1);
+    stones(1, 3, 13, 10, 6, 13);
+    stones(1, 3, 2, 1, 6, 12);
+    stones(10, 3, 2, 10, 6, 12);
+    stones(2, 3, 2, 9, 3, 12);
+    stones(2, 6, 2, 9, 6, 12);
+    stones(3, 7, 3, 8, 7, 11);
+    stones(4, 8, 4, 7, 8, 10);
+    p.box(3, 1, 3, 8, 2, 11, Block::Air);
+    p.box(4, 3, 6, 7, 3, 9, Block::Air);
+    p.box(2, 4, 2, 9, 5, 12, Block::Air);
+    p.box(4, 6, 5, 7, 6, 9, Block::Air);
+    p.box(5, 7, 6, 6, 7, 8, Block::Air);
+    p.box(5, 1, 2, 6, 2, 2, Block::Air);
+    p.box(5, 2, 12, 6, 2, 12, Block::Air);
+    p.box(5, 5, 1, 6, 5, 1, Block::Air);
+    p.box(5, 5, 13, 6, 5, 13, Block::Air);
+    p.place(Block::Air, 1, 5, 5);
+    p.place(Block::Air, 10, 5, 5);
+    p.place(Block::Air, 1, 5, 9);
+    p.place(Block::Air, 10, 5, 9);
+    for (const int z : {0, 14}) {
+        for (const int x : {2, 4, 7, 9}) stones(x, 4, z, x, 5, z);
+    }
+    stones(5, 6, 0, 6, 6, 0);
+    for (const int x : {0, 11}) {
+        for (int z = 2; z <= 12; z += 2) stones(x, 4, z, x, 5, z);
+        stones(x, 6, 5, x, 6, 5);
+        stones(x, 6, 9, x, 6, 9);
+    }
+    stones(2, 7, 2, 2, 9, 2);
+    stones(9, 7, 2, 9, 9, 2);
+    stones(2, 7, 12, 2, 9, 12);
+    stones(9, 7, 12, 9, 9, 12);
+    stones(4, 9, 4, 4, 9, 4);
+    stones(7, 9, 4, 7, 9, 4);
+    stones(4, 9, 10, 4, 9, 10);
+    stones(7, 9, 10, 7, 9, 10);
+    stones(5, 9, 7, 6, 9, 7);
+    p.place(cobblestone_stairs_facing_north, 5, 9, 6);
+    p.place(cobblestone_stairs_facing_north, 6, 9, 6);
+    p.place(cobblestone_stairs_facing_south, 5, 9, 8);
+    p.place(cobblestone_stairs_facing_south, 6, 9, 8);
+    p.place(cobblestone_stairs_facing_north, 4, 0, 0);
+    p.place(cobblestone_stairs_facing_north, 5, 0, 0);
+    p.place(cobblestone_stairs_facing_north, 6, 0, 0);
+    p.place(cobblestone_stairs_facing_north, 7, 0, 0);
+    p.place(cobblestone_stairs_facing_north, 4, 1, 8);
+    p.place(cobblestone_stairs_facing_north, 4, 2, 9);
+    p.place(cobblestone_stairs_facing_north, 4, 3, 10);
+    p.place(cobblestone_stairs_facing_north, 7, 1, 8);
+    p.place(cobblestone_stairs_facing_north, 7, 2, 9);
+    p.place(cobblestone_stairs_facing_north, 7, 3, 10);
+    stones(4, 1, 9, 4, 1, 9);
+    stones(7, 1, 9, 7, 1, 9);
+    stones(4, 1, 10, 7, 2, 10);
+    stones(5, 4, 5, 6, 4, 5);
+    p.place(cobblestone_stairs_facing_east, 4, 4, 5);
+    p.place(cobblestone_stairs_facing_west, 7, 4, 5);
+    for (int i = 0; i < 4; ++i) {
+        p.place(cobblestone_stairs_facing_south, 5, -i, 6 + i);
+        p.place(cobblestone_stairs_facing_south, 6, -i, 6 + i);
+        p.box(5, -i, 7 + i, 6, -i, 9 + i, Block::Air);
+    }
+    p.box(1, -3, 12, 10, -1, 13, Block::Air);
+    p.box(1, -3, 1, 3, -1, 13, Block::Air);
+    p.box(1, -3, 1, 9, -1, 5, Block::Air);
+    for (int z = 1; z <= 13; z += 2) stones(1, -3, z, 1, -2, z);
+    for (int z = 2; z <= 12; z += 2) stones(1, -1, z, 3, -1, z);
+    stones(2, -2, 1, 5, -2, 1);
+    stones(7, -2, 1, 9, -2, 1);
+    stones(6, -3, 1, 6, -3, 1);
+    stones(6, -1, 1, 6, -1, 1);
+    p.place(tripwire_hook_facing_east_attached_true, 1, -3, 8);
+    p.place(tripwire_hook_facing_west_attached_true, 4, -3, 8);
+    p.place(tripwire_east_true_west_true_attached_true, 2, -3, 8);
+    p.place(tripwire_east_true_west_true_attached_true, 3, -3, 8);
+    p.place(redstone_wire_north_side_south_side, 5, -3, 7);
+    p.place(redstone_wire_north_side_south_side, 5, -3, 6);
+    p.place(redstone_wire_north_side_south_side, 5, -3, 5);
+    p.place(redstone_wire_north_side_south_side, 5, -3, 4);
+    p.place(redstone_wire_north_side_south_side, 5, -3, 3);
+    p.place(redstone_wire_north_side_south_side, 5, -3, 2);
+    p.place(redstone_wire_north_side_west_side, 5, -3, 1);
+    p.place(redstone_wire_east_side_west_side, 4, -3, 1);
+    p.place(mossy_cobblestone, 3, -3, 1);
+    dispenser(3, -2, 1, "north");
+    p.place(vine_south_true, 3, -2, 2);
+    p.place(tripwire_hook_facing_north_attached_true, 7, -3, 1);
+    p.place(tripwire_hook_facing_south_attached_true, 7, -3, 5);
+    p.place(tripwire_north_true_south_true_attached_true, 7, -3, 2);
+    p.place(tripwire_north_true_south_true_attached_true, 7, -3, 3);
+    p.place(tripwire_north_true_south_true_attached_true, 7, -3, 4);
+    p.place(redstone_wire_east_side_west_side, 8, -3, 6);
+    p.place(redstone_wire_west_side_south_side, 9, -3, 6);
+    p.place(redstone_wire_north_side_south_up, 9, -3, 5);
+    p.place(mossy_cobblestone, 9, -3, 4);
+    p.place(redstone_wire_north_side_south_side, 9, -2, 4);
+    dispenser(9, -2, 3, "west");
+    p.place(vine_east_true, 8, -1, 3);
+    p.place(vine_east_true, 8, -2, 3);
+    p.chest(8, -3, 3, "chests/jungle_temple");
+    p.place(mossy_cobblestone, 9, -3, 2);
+    p.place(mossy_cobblestone, 8, -3, 1);
+    p.place(mossy_cobblestone, 4, -3, 5);
+    p.place(mossy_cobblestone, 5, -2, 5);
+    p.place(mossy_cobblestone, 5, -1, 5);
+    p.place(mossy_cobblestone, 6, -3, 5);
+    p.place(mossy_cobblestone, 7, -2, 5);
+    p.place(mossy_cobblestone, 7, -1, 5);
+    p.place(mossy_cobblestone, 8, -3, 5);
+    stones(9, -1, 1, 9, -1, 5);
+    p.box(8, -3, 8, 10, -1, 10, Block::Air);
+    p.place(chiseled_stone_bricks, 8, -2, 11);
+    p.place(chiseled_stone_bricks, 9, -2, 11);
+    p.place(chiseled_stone_bricks, 10, -2, 11);
+    p.place(lever_facing_north_face_wall, 8, -2, 12);
+    p.place(lever_facing_north_face_wall, 9, -2, 12);
+    p.place(lever_facing_north_face_wall, 10, -2, 12);
+    stones(8, -3, 8, 8, -3, 10);
+    stones(10, -3, 8, 10, -3, 10);
+    p.place(mossy_cobblestone, 10, -2, 9);
+    p.place(redstone_wire_north_side_south_side, 8, -2, 9);
+    p.place(redstone_wire_north_side_south_side, 8, -2, 10);
+    p.place(redstone_wire_north_side_south_side_east_side_west_side, 10, -1, 9);
+    p.place(sticky_piston_facing_up, 9, -2, 8);
+    p.place(sticky_piston_facing_west, 10, -2, 8);
+    p.place(sticky_piston_facing_west, 10, -1, 8);
+    p.place(repeater_facing_north, 10, -2, 10);
+    p.chest(9, -3, 10, "chests/jungle_temple");
+}
+
 void Structures::buriedTreasure(Placer& at) const {
     GamePiece p{at, registry_};
     const int x = (at.ox >> 4) * 16 + 9, z = (at.oz >> 4) * 16 + 9;
