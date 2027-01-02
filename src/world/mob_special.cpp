@@ -846,6 +846,7 @@ void setSnifferState(Mob& m, SnifferMind::State state) {
 // Sniffer.resetSniffing: the dig and its place are given up, and it is idle again (AnimalPanic and a dig that did not run its course).
 void resetSniffing(Mob& m) {
     m.sniffer.digging = false;
+    m.sniffer.hasTarget = false;
     setSnifferState(m, SnifferMind::State::Idling);
 }
 
@@ -860,6 +861,11 @@ bool snifferCanSniff(const MobActs& a) {
     return m.panic <= 0 && !m.inWater && m.love <= 0 && m.onGround && m.vehicle == 0 && !m.leashed;
 }
 
+// #minecraft:sniffer_diggable_block (the blocks a sniffer may dig up).
+bool snifferDiggableGround(std::string_view ground) {
+    return ground == "grass_block" || ground == "dirt" || ground == "podzol" || ground == "coarse_dirt" || ground == "moss_block" || ground == "mud";
+}
+
 // Sniffer.canDig: it may sniff, is not a baby, and the block under its head is one it digs, where it has not dug before. The head is 2.25 blocks
 // ahead of it (Sniffer.getHeadPosition), and the block below that (getHeadBlock().below()) is the one.
 bool snifferCanDig(const MobActs& a) {
@@ -869,7 +875,7 @@ bool snifferCanDig(const MobActs& a) {
     const double headX = m.x - std::sin(yaw) * 2.25, headZ = m.z + std::cos(yaw) * 2.25;
     const int x = static_cast<int>(std::floor(headX)), y = static_cast<int>(std::floor(m.y + 0.2)) - 1, z = static_cast<int>(std::floor(headZ));
     const std::string_view ground = blockRegistry().type(a.level.block(x, y, z)).name;
-    if (ground != "grass_block" && ground != "dirt" && ground != "podzol" && ground != "coarse_dirt" && ground != "moss_block" && ground != "mud") return false;
+    if (!snifferDiggableGround(ground)) return false;
     for (const std::array<int, 3>& explored : m.sniffer.explored) {
         if (explored[0] == x && explored[1] == y && explored[2] == z) return false;
     }
@@ -883,10 +889,32 @@ void storeSnifferExplored(Mob& m) {
     explored.insert(explored.begin(), std::array<int, 3>{static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y - 0.2)), static_cast<int>(std::floor(m.z))});
 }
 
+// Sniffer.calculateDigPosition: five tries, LandRandomPos.getPos at 10, 12, 14, 16 and 18 blocks, each a random place in that square (a place
+// on the ground, with air above it), and the first whose block below is one it digs and that it has not dug before. The walk to it is the
+// Searching state. (Falcon takes the first ground it finds in that column, not the game's weighted pick, and does not test the path.)
+std::optional<std::array<int, 3>> snifferDigSpot(MobActs& a) {
+    const Mob& m = a.m;
+    const int baseX = static_cast<int>(std::floor(m.x)), baseY = static_cast<int>(std::floor(m.y)), baseZ = static_cast<int>(std::floor(m.z));
+    for (int idx = 0; idx < 5; ++idx) {
+        const int range = 10 + 2 * idx;
+        const int x = baseX + a.randomInt(2 * range + 1) - range;
+        const int z = baseZ + a.randomInt(2 * range + 1) - range;
+        for (int y = baseY + 3; y >= baseY - 3; --y) {  // the first air with ground under it, from three up
+            if (!blockRegistry().isAir(a.level.block(x, y, z))) continue;
+            if (!snifferDiggableGround(blockRegistry().type(a.level.block(x, y - 1, z)).name)) break;
+            bool explored = false;  // (storeSnifferExplored keeps the ground block under the feet)
+            for (const std::array<int, 3>& place : m.sniffer.explored) explored = explored || (place[0] == x && place[1] == y - 1 && place[2] == z);
+            if (!explored) return std::array<int, 3>{x, y, z};
+            break;
+        }
+    }
+    return std::nullopt;
+}
+
 // Sniffer and SnifferAi (the DIG activity): it noses the ground now and then and digs for a seed. The dig lasts 160 to 180 ticks, the seed comes up
 // 120 ticks in (Sniffer.onDiggingStart, dropSeed), and a dig that runs its course sends it up for 40 ticks (FinishedDigging: RISING), stores the place,
 // and makes it happy. The cooldown of 9600 ticks starts then (Digging.stop). A dig that the conditions stop is given up at once. The search for the
-// place (SnifferAi.Searching, a walk to a spot it has smelled) is not here yet: for now it digs where it stands. The scent and sniff of SnifferAi's
+// place is the Searching state (SnifferAi.Searching): a walk to the spot the sniff found (snifferDigSpot), then the dig there. The scent and sniff of SnifferAi's
 // idle moves are here, and so is the happiness after a dig.
 bool sniffer(MobActs& a) {
     Mob& m = a.m;
@@ -952,9 +980,47 @@ bool sniffer(MobActs& a) {
             a.stop();
             a.lookAhead();
             return true;
+        case SnifferMind::State::Searching: {
+            // Searching (600 ticks): it walks to the place it smelled (WALK_TARGET at 1.25) and ends there, or when the time is up, or when it can no
+            // longer sniff. Then it digs if it may dig where it stands (Searching.stop: SNIFFER_DIGGING), and otherwise it is idle.
+            if (!snifferCanSniff(a)) {
+                s.hasTarget = false;
+                setSnifferState(m, SnifferMind::State::Idling);
+                return false;
+            }
+            const bool arrived = s.hasTarget && static_cast<int>(std::floor(m.x)) == s.target[0] && static_cast<int>(std::floor(m.z)) == s.target[2];
+            if (arrived || s.stateAge >= 600 || !s.hasTarget) {
+                s.hasTarget = false;
+                if (snifferCanDig(a)) {  // the dig: the same start as a place it stands on (Digging.start)
+                    s.digging = true;
+                    s.stateLength = 160 + a.randomInt(21);  // Digging(160, 180)
+                    s.seedAt = m.age + 120;                 // Sniffer.onDiggingStart: DIGGING_DROP_SEED_OFFSET_TICKS
+                    setSnifferState(m, SnifferMind::State::Digging);
+                    a.stop();
+                    a.lookAhead();
+                    return true;
+                }
+                setSnifferState(m, SnifferMind::State::Idling);
+                return false;
+            }
+            if (m.age % 20 == 0) a.sound("entity.sniffer.searching", 1.0f, 1.0f);  // (Sniffer.playSearchingSound: every 20 ticks)
+            a.walkTo(s.target[0] + 0.5, s.target[1], s.target[2] + 0.5, 1.25f);
+            return true;
+        }
         case SnifferMind::State::Sniffing:
             // Sniffing(40, 80): it keeps its head up while it can sniff (canStillUse: canSniff), and ends when the time is up.
             if (s.stateAge >= s.stateLength || !snifferCanSniff(a)) {
+                // Sniffing.stop: when the time ran out, the place to dig is found and it walks there (SNIFFER_SNIFFING_TARGET, WALK_TARGET).
+                if (s.stateAge >= s.stateLength && snifferCanSniff(a)) {
+                    if (const std::optional<std::array<int, 3>> spot = snifferDigSpot(a)) {
+                        s.target = *spot;
+                        s.hasTarget = true;
+                        s.stateAge = 0;
+                        setSnifferState(m, SnifferMind::State::Searching);
+                        a.walkTo(s.target[0] + 0.5, s.target[1], s.target[2] + 0.5, 1.25f);
+                        return true;
+                    }
+                }
                 setSnifferState(m, SnifferMind::State::Idling);
                 return false;
             }
@@ -968,16 +1034,6 @@ bool sniffer(MobActs& a) {
                 setSnifferState(m, SnifferMind::State::FeelingHappy);
                 a.sound("entity.sniffer.happy", 1.0f, 1.0f);
                 a.stop();
-                return true;
-            }
-            // The DIG activity starts once it may sniff and its cooldown has run out. Until the sniff is ported, it picks its place here, at random.
-            if (s.cooldown <= 0 && snifferCanDig(a) && a.randomInt(2400) == 0) {
-                s.digging = true;
-                s.stateLength = 160 + a.randomInt(21);  // Digging(160, 180)
-                s.seedAt = m.age + 120;                 // Sniffer.onDiggingStart: DIGGING_DROP_SEED_OFFSET_TICKS
-                setSnifferState(m, SnifferMind::State::Digging);
-                a.stop();
-                a.lookAhead();
                 return true;
             }
             // SnifferAi's RunOne gives Scenting and Sniffing a weight of 1 each out of 8 (the walk, look, stroll and pause are the generic brain's).

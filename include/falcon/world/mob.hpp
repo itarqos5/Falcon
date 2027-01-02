@@ -237,6 +237,8 @@ struct SnifferMind {
     bool digging = false;     // SNIFFER_DIGGING: it has a place to dig, and the dig is on (or about to be)
     bool happy = false;       // SNIFFER_HAPPY: it has just dug up a seed and feels happy about it (FeelingHappy)
     std::vector<std::array<int, 3>> explored;  // SNIFFER_EXPLORED_POSITIONS: the blocks it has dug (20 kept, newest first)
+    bool hasTarget = false;                    // SNIFFER_SNIFFING_TARGET: a place it smelled and walks to (Searching)
+    std::array<int, 3> target{};               // that place's standing block
 };
 
 struct Mob {
