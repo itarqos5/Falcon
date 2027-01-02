@@ -67,6 +67,8 @@ public:
     // Over the slots: the ghost recipe, the list of variants, and the whole page on a screen too narrow to have it beside the window.
     void drawOverSlots(GuiGraphics& graphics, ItemIcons& icons, int leftPos, int topPos, int mouseX, int mouseY, bool advanced);
     void drawButton(GuiGraphics& graphics, int x, int y, int mouseX, int mouseY) const;
+    // RecipeButton.animationTime / RecipeBookTabButton.animationTime: 15 ticks from when a new recipe is shown, counted down in real time.
+    static constexpr float kPulseTicks = 15.0f;
 
     // ---- the mouse and the keys ----
     // False when the point is not the book's, so the screen can go on with it.
@@ -81,6 +83,7 @@ private:
     void drawBook(GuiGraphics& graphics, ItemIcons& icons, int mouseX, int mouseY, bool advanced);
     void drawOverlay(GuiGraphics& graphics, ItemIcons& icons, int mouseX, int mouseY);
     void drawGhost(GuiGraphics& graphics, ItemIcons& icons, int leftPos, int topPos, int mouseX, int mouseY, bool advanced);
+    void showNewRecipes();  // RecipeButton.init: the page's new recipes stop being new, and their buttons pulse
     [[nodiscard]] int tabAt(double x, double y) const;     // the tab under the point, or -1
     [[nodiscard]] int buttonAt(double x, double y) const;  // the page's button under the point (of all pages), or -1
     [[nodiscard]] int overlayAt(double x, double y) const;  // the variant under the point, or -1
@@ -100,6 +103,10 @@ private:
     int overlayX_ = 0, overlayY_ = 0;
     int ghost_ = -1;       // the recipe shown as a ghost
     int lastPlaced_ = -1;  // (a recipe that cannot be made does nothing when chosen twice)
+    float pulse_[RecipeBook::kPerPage] = {};  // ticks left of each button's pulse (by its place on the page)
+    float tabPulse_[RecipeBook::kTabs] = {};  // ticks left of each tab's pulse
+    double pulseMillis_ = 0.0;                // when the pulses were last counted down
+    unsigned knownSeen_ = 0;                  // the book's knownRevision the page was last filled for
     bool swallowChar_ = false;
 };
 

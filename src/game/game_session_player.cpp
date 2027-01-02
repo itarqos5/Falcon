@@ -1358,6 +1358,11 @@ void GameSession::checkRecipeUnlocks() {
     const std::set<std::string> before = recipeUnlocks_.state().known;
     recipeUnlocks_.state().known = known;
     recipeUnlocks_.refresh(stock);
+    // The recipe book the player opens lists the same recipes (the book's RecipeBookState.known, which the crafting screens bind); a change
+    // bumps its revision, so an open book is filled again.
+    RecipeBookState& book = recipeBookState();
+    book.known = known;
+    if (before != known || !recipeToastsReady_) ++book.knownRevision;
     const bool announce = recipeToastsReady_ && !creative() && info_.gameType != 3;
     recipeToastsReady_ = true;
     if (!announce) return;
@@ -1378,6 +1383,7 @@ void GameSession::checkRecipeUnlocks() {
         const auto station = itemRegistry().find(smithing ? "smithing_table" : "crafting_table");
         advancementToasts_.addRecipe(services_.language.get("recipe.toast.title"), services_.language.get("recipe.toast.description"),
                                      station ? ItemStack(*station, 1) : ItemStack(), entry.result);
+        book.highlight.insert(entry.id);  // (ClientRecipeBook.addHighlight: the book marks it new until its page is shown)
     }
 }
 

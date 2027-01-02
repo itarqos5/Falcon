@@ -125,6 +125,17 @@ bool RecipeBook::tabVisible(int tab) const {
     return false;
 }
 
+// RecipeBookTabButton.startAnimation: the collections of the tab, as the filter lets them through (the craftable ones when it is on), holding a recipe
+// the book has highlighted. The search tab holds every recipe.
+bool RecipeBook::tabHighlighted(int tab) const {
+    for (std::size_t i = 0; i < all_.size(); ++i) {
+        if (tab != 0 && static_cast<int>(all_[i].category) != tab - 1) continue;
+        if (state().filterCraftable && (i >= craftable_.size() || craftable_[i] == 0)) continue;
+        if (state().highlight.count(all_[i].id) != 0) return true;
+    }
+    return false;
+}
+
 void RecipeBook::applyView() {
     if (!tabVisible(tab_)) tab_ = 0;
     // The collections: a group's recipes of one category share a button, where the first of them stands.

@@ -76,11 +76,37 @@ void RecipeBookPanel::update() {
     RecipeBook::Stock stock;
     for (int i = invStart_; i < invEnd_; ++i) RecipeBook::addToStock(stock, menu_->slot(i).getItem());
     for (int i = gridStart_; i < gridStart_ + book_.gridWidth() * book_.gridHeight(); ++i) RecipeBook::addToStock(stock, menu_->slot(i).getItem());
-    if (!stale_ && stock == stock_) return;
+    if (!stale_ && stock == stock_ && knownSeen_ == book_.state().knownRevision) return;
     stale_ = false;
     stock_ = std::move(stock);
+    knownSeen_ = book_.state().knownRevision;
     book_.refresh(stock_);
+    // RecipeBookComponent.updateCollections: a tab that holds a new recipe starts its pulse.
+    for (int tab = 0; tab < RecipeBook::kTabs; ++tab) {
+        if (book_.tabHighlighted(tab)) tabPulse_[tab] = kPulseTicks;
+    }
 }
+
+// RecipeButton.init (RecipeBookPage.updateButtonsForPage): each button on the page that holds a new recipe it shows (one the filter lets through)
+// stops it being new, and the button pulses once.
+void RecipeBookPanel::showNewRecipes() {
+    const std::vector<RecipeBook::Button>& buttons = book_.buttons();
+    const int first = book_.page() * RecipeBook::kPerPage;
+    for (int i = 0; i < RecipeBook::kPerPage && first + i < static_cast<int>(buttons.size()); ++i) {
+        bool fresh = false;
+        for (const int recipe : buttons[static_cast<std::size_t>(first + i)].recipes) {
+            if (!book_.highlighted(recipe)) continue;
+            if (book_.state().filterCraftable && !book_.craftable(recipe)) continue;
+            book_.unhighlight(recipe);  // (RecipeBookPage.recipeShown: the player's own highlight is taken off)
+            fresh = true;
+        }
+        if (fresh) pulse_[i] = kPulseTicks;
+    }
+}
+
+// RecipeButton and RecipeBookTabButton draw at 1 + 0.1 * sin(animationTime / 15 * pi): a button grows as a whole about its corner (8, 12), a tab
+// grows downwards only (its width stays).
+static float pulseScale(float ticks) { return 1.0f + 0.1f * std::sin(ticks / 15.0f * 3.1415927f); }
 
 void RecipeBookPanel::setVisible(bool visible) {
     book_.state().open = visible;
@@ -158,12 +184,22 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
     search_->y = py + kSearchY;
     search_->render(g, mouseX, mouseY);
 
+    // The page's new recipes are shown now (RecipeButton.init), so they stop being new as the buttons are drawn.
+    showNewRecipes();
+
     // The tabs (RecipeBookTabButton): 35 x 27, the open one two pixels further out.
     int top = py + kTabTop;
     for (int tab = 0; tab < RecipeBook::kTabs; ++tab) {
         if (!book_.tabVisible(tab)) continue;
         const bool selected = tab == book_.tab();
         const int left = px + kTabLeft, shift = selected ? -2 : 0;
+        const bool pulsing = tabPulse_[tab] > 0.0f;
+        if (pulsing) {  // RecipeBookTabButton.extractContents: stretched down from its middle
+            g.pushPose();
+            g.pose().translate(static_cast<float>(left + 8), static_cast<float>(top + 12));
+            g.pose().scale(1.0f, pulseScale(tabPulse_[tab]));
+            g.pose().translate(static_cast<float>(-(left + 8)), static_cast<float>(-(top + 12)));
+        }
         g.blitSprite(selected ? "recipe_book/tab_selected" : "recipe_book/tab", left + shift, top, kTabWidth, kTabHeight);
         const TabIcons& t = kTabIcons[tab];
         if (t.second != nullptr) {
@@ -172,6 +208,7 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
         } else {
             drawItem(g, icons, named(t.first), left + 9 + shift, top + 5);
         }
+        if (pulsing) g.popPose();
         top += kTabHeight;
     }
 
@@ -187,6 +224,13 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
         const RecipeBook::Button& button = buttons[static_cast<std::size_t>(first + i)];
         const int x = px + kGridX + (i % RecipeBook::kColumns) * kCell, y = py + kGridY + (i / RecipeBook::kColumns) * kCell;
         const bool many = button.recipes.size() > 1, can = button.craftable > 0;
+        const bool pulsing = pulse_[i] > 0.0f;
+        if (pulsing) {  // RecipeButton.extractWidgetRenderState: the whole button, its item too, grows about (8, 12)
+            g.pushPose();
+            g.pose().translate(static_cast<float>(x + 8), static_cast<float>(y + 12));
+            g.pose().scale(pulseScale(pulse_[i]));
+            g.pose().translate(static_cast<float>(-(x + 8)), static_cast<float>(-(y + 12)));
+        }
         g.blitSprite(can ? (many ? "recipe_book/slot_many_craftable" : "recipe_book/slot_craftable")
                          : (many ? "recipe_book/slot_many_uncraftable" : "recipe_book/slot_uncraftable"),
                      x, y, kCell, kCell);
@@ -200,6 +244,7 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
             --inset;
         }
         drawItem(g, icons, shown, x + inset, y + inset);
+        if (pulsing) g.popPose();
     }
 
     // The page's number and the arrows that there is a page for (RecipeBookPage).
@@ -285,6 +330,11 @@ void RecipeBookPanel::drawPage(GuiGraphics& g, ItemIcons& icons, int width, int 
     width_ = width;
     height_ = height;
     millis_ = g.timeMillis();
+    // The pulses count down in ticks of 50 ms (a frame that waited longer counts at most 15 ticks, so a pulse ends and does not jump).
+    const auto elapsed = static_cast<float>(std::clamp((millis_ - pulseMillis_) / 50.0, 0.0, 15.0));
+    pulseMillis_ = millis_;
+    for (float& t : pulse_) t = std::max(0.0f, t - elapsed);
+    for (float& t : tabPulse_) t = std::max(0.0f, t - elapsed);
     update();
     if (visible() && !narrow(width)) drawBook(g, icons, mouseX, mouseY, advanced);
 }

@@ -20,6 +20,10 @@ struct RecipeBookState {
     bool open = false;
     bool filterCraftable = false;
     std::set<std::string> known;  // ids of the recipes unlocked so far
+    // The recipes unlocked since the book last showed them (ClientRecipeBook.highlight): their button pulses once when its page is shown, and
+    // the recipe stops being new then (RecipeButton.init calls RecipeBookPage.recipeShown).
+    std::set<std::string> highlight;
+    unsigned knownRevision = 0;  // counts the changes to known, so that an open book is filled again
 };
 
 // The recipe book of a crafting screen (the game's RecipeBookComponent without its picture): the recipes this grid can hold, grouped into
@@ -77,6 +81,11 @@ public:
     [[nodiscard]] int size() const { return static_cast<int>(all_.size()); }  // every recipe there is (recipe(0) .. recipe(size() - 1))
     [[nodiscard]] bool craftable(int index) const { return craftable_[static_cast<std::size_t>(index)] != 0; }
     [[nodiscard]] bool tabVisible(int tab) const;
+    // ClientRecipeBook.willHighlight: the recipe is new (not yet shown). tabHighlighted: a tab has one among the recipes its filter lets through
+    // (RecipeBookTabButton.startAnimation), so the tab pulses.
+    [[nodiscard]] bool highlighted(int index) const { return state().highlight.count(all_[static_cast<std::size_t>(index)].id) != 0; }
+    void unhighlight(int index) { state().highlight.erase(all_[static_cast<std::size_t>(index)].id); }  // ClientRecipeBook.removeHighlight
+    [[nodiscard]] bool tabHighlighted(int tab) const;
     [[nodiscard]] int tab() const { return tab_; }
     void selectTab(int tab);
     [[nodiscard]] const std::string& search() const { return search_; }
