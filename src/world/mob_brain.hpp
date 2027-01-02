@@ -51,6 +51,8 @@ struct MobActs {
     [[nodiscard]] virtual bool shielded() const = 0;  // the player's shield is up towards this mob (ask before hurtPlayer)
     virtual void sound(const char* event, float volume, float pitch) = 0;
     virtual void drop(const char* item, int count) = 0;
+    // An allay sets what it holds on the top of the note block it likes (AllayAi.throwItem), which is at (bx, by, bz).
+    virtual void depositOnBlock(const char* item, int count, int bx, int by, int bz, bool likedNear) = 0;
     virtual void particle(const char* name, double x, double y, double z) = 0;
     virtual bool teleportRandom() = 0;
     virtual bool setBlock(int x, int y, int z, Block b) = 0;

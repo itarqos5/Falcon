@@ -243,6 +243,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (kept.isEmpty() && !held.isEmpty()) {
             kept = held.copyWithCount(1);
             mob->equipmentDropChance[kMobHand] = 1.0f;
+            mob->likedPlayer = true;  // (LIKED_PLAYER: the items it brings go back to this player)
             if (!creative()) {
                 held.shrink(1);
                 if (held.isEmpty()) held = ItemStack();

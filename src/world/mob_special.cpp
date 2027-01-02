@@ -640,14 +640,33 @@ void allay(MobActs& a) {
     Mob& m = a.m;
     if (m.shootCooldown > 0) --m.shootCooldown;
     if (m.allayDuplicateCooldown > 0) --m.allayDuplicateCooldown;  // (Allay.updateDuplicationCooldown, each server tick)
+    if (m.likedNoteblockCooldown > 0) --m.likedNoteblockCooldown;  // (CountDownCooldownTicks for LIKED_NOTEBLOCK_COOLDOWN_TICKS)
     if (m.age % 10 == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
     const bool holds = !m.equipment[kMobHand].isEmpty();
+    // AllayAi.getItemDepositPosition: what it holds goes to the note block it likes while that is still a note block and the liking has not run out;
+    // otherwise to the player it likes. A liking that no longer holds is forgotten.
+    const bool noteBlock = holds && m.likedNoteblock && m.likedNoteblockCooldown > 0 &&
+                           blockRegistry().type(a.level.block((*m.likedNoteblock)[0], (*m.likedNoteblock)[1], (*m.likedNoteblock)[2])).name == "note_block";
+    if (holds && m.likedNoteblock && !noteBlock) m.likedNoteblock.reset();
     double tx = m.x, ty = m.y, tz = m.z;
     if (holds && m.flyTimer > 0) {
         --m.flyTimer;
         tx = m.flyTargetX;
         ty = m.flyTargetY;
         tz = m.flyTargetZ;
+    } else if (noteBlock) {
+        // The top of the note block (the deposit's BlockPosTracker is the block above the one liked); it gives within three blocks of it.
+        const std::array<int, 3> nb = *m.likedNoteblock;
+        tx = nb[0] + 0.5;
+        ty = nb[1] + 1.0;
+        tz = nb[2] + 0.5;
+        const double dx = tx - m.x, dy = ty - m.y, dz = tz - m.z;
+        if (dx * dx + dy * dy + dz * dz < 9.0 && m.stateTicks > 0) {
+            a.depositOnBlock(m.equipment[kMobHand].type().name.c_str(), m.stateTicks, nb[0], nb[1], nb[2], m.likedPlayer && a.distSq < 64.0 * 64.0);
+            a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
+            m.stateTicks = 0;
+            m.shootCooldown = 60;  // (ITEM_PICKUP_COOLDOWN_DURATION, as for a throw to the player)
+        }
     } else if (holds && a.distSq < 64.0 * 64.0) {
         tx = a.in.player[0];
         ty = a.in.player[1] + 1.2;

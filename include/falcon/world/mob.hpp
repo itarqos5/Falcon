@@ -366,6 +366,11 @@ struct Mob {
     std::array<int, 3> jukebox{};
     // An allay's duplication cooldown (Allay.duplicationCooldown): ticks until it can be duplicated again, 0 when it can. Not saved.
     int allayDuplicateCooldown = 0;
+    // AllayAi's memories: the note block it likes (LIKED_NOTEBLOCK_POSITION) and how long that liking lasts (LIKED_NOTEBLOCK_COOLDOWN_TICKS, 600 from
+    // each note it hears), and whether the player who gave it an item is its liked player (LIKED_PLAYER). Not saved.
+    std::optional<std::array<int, 3>> likedNoteblock;
+    int likedNoteblockCooldown = 0;
+    bool likedPlayer = false;
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
@@ -518,6 +523,8 @@ struct MobsHost {
     std::function<void()> projectileBlockedByShield;
     // A zombie villager finished its cure (ZombieVillager.finishConversion: CURED_ZOMBIE_VILLAGER for the player who started it).
     std::function<void()> villagerCured;
+    // An allay sets an item on a note block it likes, and its liked player is near: the trigger allay_drop_item_on_block (the block is a note block).
+    std::function<void(const std::string& item)> allayDropOnBlock;
     // An allay gives its item to its player: the stack, and where it lands (the item remembers the allay as its thrower).
     std::function<void(ItemStack stack, double x, double y, double z)> allayThrow;
     // A mob picked up an item the player threw (ServerPlayer.onItemPickup's entity side): its species and the item's name.
@@ -641,6 +648,8 @@ public:
     // Allay.mobInteract with an amethyst shard (the duplicates_allays tag): a dancing allay that is off cooldown is copied beside itself, and both wait
     // 6000 ticks. True when the copy was made; the caller then uses the shard up.
     bool duplicateAllay(int id);
+    // A note block played at this block: an allay within sixteen blocks hears it and likes that block (AllayAi.hearNoteblock), as it does not like another.
+    void noteBlockPlayed(int x, int y, int z);
     // AbstractHorse.fedFood: what a horse, a donkey, a mule or a llama gets from this item. False when it takes nothing and the item is not used.
     bool feedMount(int id, std::string_view item);
     // RunAroundLikeCrazyGoal: an untamed animal with the player on it. Now and then it either gives in (the likelier the higher its temper) or

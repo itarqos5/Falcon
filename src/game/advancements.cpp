@@ -229,7 +229,9 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
         } else if (key == "item" && value.is_object() && value.size() == 1 && value.contains("items")) {
             collectNames(base, "item", value["items"], c.items);
         } else if (key == "location") {  // (placed_block: the block placed is the one named; item_used_on_block: the block clicked and the item held)
-            const bool known = c.trigger == "minecraft:item_used_on_block" ? useOnBlockOnly(base, value, c) : matchBlockOnly(base, value, c.blocks);
+            // (allay_drop_item_on_block's location is the same all_of of the block and the tool as item_used_on_block's)
+            const bool useOnBlock = c.trigger == "minecraft:item_used_on_block" || c.trigger == "minecraft:allay_drop_item_on_block";
+            const bool known = useOnBlock ? useOnBlockOnly(base, value, c) : matchBlockOnly(base, value, c.blocks);
             if (!known) c.unchecked = true;
         } else if (key == "player" && (c.trigger == "minecraft:location" || c.trigger == "minecraft:fall_from_height")) {  // LocationTrigger, and the player where a fall ends
             if (!locationOnly(base, value, c)) c.unchecked = true;

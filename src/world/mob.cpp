@@ -1670,6 +1670,20 @@ bool Mobs::duplicateAllay(int id) {
     return true;
 }
 
+// Allay.VibrationUser.canReceiveVibration and AllayAi.hearNoteblock: an allay within sixteen blocks hears a note block play when it likes no other
+// one. A liked note block is kept for 600 ticks from the last note it heard.
+void Mobs::noteBlockPlayed(int x, int y, int z) {
+    const double bx = x + 0.5, by = y + 0.5, bz = z + 0.5;
+    for (Mob& m : mobs_) {
+        if (m.dead() || m.species == nullptr || std::string_view(m.species->id) != "allay") continue;
+        const double dx = bx - m.x, dy = by - m.eyeY(), dz = bz - m.z;
+        if (dx * dx + dy * dy + dz * dz > 16.0 * 16.0) continue;
+        if (!m.likedNoteblock) m.likedNoteblock = std::array<int, 3>{x, y, z};
+        else if (*m.likedNoteblock != std::array<int, 3>{x, y, z}) continue;
+        m.likedNoteblockCooldown = 600;
+    }
+}
+
 // Animal.mobInteract with a food: a grown animal that is not already in love and not in its cooldown falls in love (600 ticks of hearts), and a baby
 // grows a tenth of the way it had left. Anything else takes the food for nothing, which the caller answers by not using one up.
 Mobs::Fed Mobs::feed(int id) {
@@ -1860,6 +1874,13 @@ struct MobBrain final : MobActs {
         // An allay's item is thrown to its player, so the item remembers the allay (AllayAi.throwItem: BehaviorUtils.throwItem sets the thrower).
         if (std::string_view(m.species->id) == "allay" && mobs.host_.allayThrow) mobs.host_.allayThrow(ItemStack(*found, count), m.x, m.y + 0.3, m.z);
         else if (mobs.host_.dropItem) mobs.host_.dropItem(ItemStack(*found, count), m.x, m.y + 0.3, m.z);
+    }
+    void depositOnBlock(const char* item, int count, int bx, int by, int bz, bool likedNear) override {
+        const auto found = itemRegistry().find(item);
+        if (!found || count <= 0) return;
+        // AllayAi.throwItem: the items go to the top of the note block, and the player the allay likes is told what went on which block.
+        if (mobs.host_.allayThrow) mobs.host_.allayThrow(ItemStack(*found, count), bx + 0.5, by + 1.0, bz + 0.5);
+        if (likedNear && mobs.host_.allayDropOnBlock) mobs.host_.allayDropOnBlock(item);
     }
     void sound(const char* event, float volume, float pitch) override {
         if (mobs.host_.sound) mobs.host_.sound(event, m.x, m.y + 0.5, m.z, volume, pitch, m.species->kind != MobKind::Passive);
