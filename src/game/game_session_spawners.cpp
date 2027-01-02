@@ -188,27 +188,38 @@ void GameSession::tickSpawners() {
             bool spawnedAny = false;
             for (int attempt = 0; attempt < sp.spawnCount; ++attempt) {
                 const double sx = cx + (static_cast<double>(randomFloat()) - randomFloat()) * sp.spawnRange;
-                const double sy = static_cast<double>(pos[1]) + (static_cast<double>(randomFloat()) - randomFloat()) * 2.0;
+                const double sy = pos[1] + static_cast<int>(randomFloat() * 3.0f) - 1;  // (pos.getY() + random.nextInt(3) - 1: on a block, not between)
                 const double sz = cz + (static_cast<double>(randomFloat()) - randomFloat()) * sp.spawnRange;
                 const int bx = static_cast<int>(std::floor(sx)), by = static_cast<int>(std::floor(sy)), bz = static_cast<int>(std::floor(sz));
                 if (by <= kMinY || by >= kMaxY - 2) continue;
                 const Block feet = level.block(bx, by, bz), head = level.block(bx, by + 1, bz);
                 if (!(registry_->isAir(feet) || registry_->state(feet).has(kStateReplaceable)) || !registry_->isAir(head)) continue;
                 if (std::abs(sx - player_.x) < 0.8 && std::abs(sz - player_.z) < 0.8 && std::abs(sy - player_.y) < 1.8) continue;
+                // SpawnPlacements.checkSpawnRules: a monster wants the dark (Monster.isDarkEnoughToSpawn) and none come on peaceful. Blazes,
+                // silverfish and endermites take any light (checkAnyLightMonsterSpawnRules and their own rules).
+                if (const MobSpecies* species = mobSpecies(sp.mob); species != nullptr && species->kind == MobKind::Hostile) {
+                    if (difficulty_ == 0) continue;
+                    if (sp.mob != "blaze" && sp.mob != "silverfish" && sp.mob != "endermite") {
+                        int skyLight = 0, blockLight = 0;
+                        renderer_.lightAt(bx, by, bz, skyLight, blockLight);
+                        if (skyLight > static_cast<int>(randomFloat() * 32.0f) || (dimension_ != 1 && blockLight > 0)) continue;
+                        if (rawBrightnessAt(bx, by, bz) > (dimension_ == 1 ? 7 : static_cast<int>(randomFloat() * 8.0f))) continue;
+                    }
+                }
                 Mob* mob = mobSim_->spawn(sp.mob, sx, sy, sz, false);
                 if (mob == nullptr) break;
                 mob->yaw = mob->yawo = static_cast<float>(randomFloat() * 360.0 - 180.0);
                 spawnedAny = true;
+                levelEventParticles(2004, pos[0], pos[1], pos[2], 0);  // the cage's burst of smoke and flame
+                // Mob.spawnAnim: twenty puffs about the body.
+                for (int i = 0; i < 20; ++i) {
+                    const double w = mob->width, h = mob->height;
+                    particles_.spawnNamed("poof", sx + (randomFloat() * 2.0 - 1.0) * w, sy + randomFloat() * h, sz + (randomFloat() * 2.0 - 1.0) * w,
+                                          (randomFloat() - 0.5) * 0.04, (randomFloat() - 0.5) * 0.04, (randomFloat() - 0.5) * 0.04);
+                }
                 if (logSpawners) falcon::log::line("spawner spawned %s at %.1f %.1f %.1f\n", sp.mob.c_str(), sx, sy, sz);
             }
-            if (spawnedAny) {
-                const std::array<double, 3> where = {cx, cy, cz};
-                playWorldSound("entity." + sp.mob + ".ambient", SoundSource::Hostile, 1.0f, 0.8f + randomFloat() * 0.4f, &where);
-                for (int i = 0; i < 8; ++i) {
-                    const double ox = (randomFloat() - 0.5) * 1.2, oy = (randomFloat() - 0.5) * 1.2, oz = (randomFloat() - 0.5) * 1.2;
-                    particles_.spawnNamed("smoke", cx + ox, cy + oy, cz + oz, ox * 0.1, oy * 0.1, oz * 0.1, true);
-                }
-            }
+            if (!spawnedAny) continue;  // (BaseSpawner: with nothing spawned the delay stays at 0 and it tries again next tick)
         }
         sp.delay = 200 + static_cast<int>(randomFloat() * 601.0f);  // BaseSpawner: minSpawnDelay 200, maxSpawnDelay 800
     }
