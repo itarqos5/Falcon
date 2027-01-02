@@ -558,6 +558,19 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.motion = Motion::Ink;
         return true;
     }
+    if (name == "snowflake") {  // SnowflakeParticle: a pale flake, falling at 0.225 a tick squared, in a 0.1 to 0.2 size
+        p.vx = xs + static_cast<double>(signedR() * 0.05f);
+        p.vy = ys + static_cast<double>(signedR() * 0.05f);
+        p.vz = zs + static_cast<double>(signedR() * 0.05f);
+        p.color = {0.923f, 0.964f, 0.999f};
+        p.size = 0.1f * (r() * r() * 1.0f + 1.0f);
+        p.lifetime = lifeOf(16.0) + 2.0;
+        p.gameGravity = 0.225f;
+        p.drag = 1.0f;
+        p.lifeFrames = true;
+        p.motion = Motion::Snow;
+        return true;
+    }
     return false;
 }
 
@@ -712,6 +725,17 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             }
             break;
         }
+        case Motion::Snow:  // SnowflakeParticle.tick: the fall, then its speed eases 5% across and 10% down each tick
+            p.vy -= gravity;
+            moveParticle(p, level);
+            if (p.onGround) {
+                p.vx *= static_cast<double>(p.restDrag);
+                p.vz *= static_cast<double>(p.restDrag);
+            }
+            p.vx *= 0.95;
+            p.vy *= 0.9;
+            p.vz *= 0.95;
+            break;
         case Motion::Gust: break;         // (GustParticle.tick only ages and steps the sprite: no move, no gravity, no collision)
         case Motion::GustEmitter: break;  // (handled in ParticleSystem::tick)
         case Motion::Physics: return;
