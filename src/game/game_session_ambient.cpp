@@ -6,6 +6,7 @@
 #include "falcon/world/potions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -176,12 +177,29 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
                                    z + 0.5 + (r() - 0.5) * 0.2 - 0.27 * sz, 0.0, 0.0, 0.0, redstoneDust);
             break;
         }
-        case kRedstoneWire: {  // RedStoneWireBlock.animateTick, along the middle of the dust
-            const std::string_view power = registry_->get(block, "power");
-            if (power == "0" || randomFloat() >= 0.2f) break;
-            const float level = static_cast<float>(std::atoi(std::string(power).c_str())) / 15.0f;
-            particles_.spawnTinted("dust", x + 0.2 + r() * 0.6, y + 0.0625, z + 0.2 + r() * 0.6, 0.0, 0.0, 0.0,
-                                   {level * 0.6f + 0.4f, std::max(0.0f, level * level * 0.7f - 0.5f), std::max(0.0f, level * level * 0.6f - 0.7f)});
+        case kRedstoneWire: {  // RedStoneWireBlock.animateTick: lit dust sheds specks along each side it joins (RedStoneWireBlock.COLORS by power)
+            const int power = std::atoi(std::string(registry_->get(block, "power")).c_str());
+            if (power == 0) break;
+            const float level = static_cast<float>(power) / 15.0f;
+            const std::array<float, 3> colour = {level * 0.6f + 0.4f, std::clamp(level * level * 0.7f - 0.5f, 0.0f, 1.0f), std::clamp(level * level * 0.6f - 0.7f, 0.0f, 1.0f)};
+            // spawnParticlesAlongLine: a speck on the line from `from` to `to` along `along`, out from the face `side` (a fifth of the span of the time, no more).
+            const auto alongLine = [&](int sx, int sy, int sz, int ax, int ay, int az, float from, float to) {
+                const float span = to - from;
+                if (randomFloat() >= 0.2f * span) return;
+                const float position = from + span * randomFloat();
+                particles_.spawnTinted("dust", x + 0.5 + 0.4375 * sx + position * ax, y + 0.5 + 0.4375 * sy + position * ay, z + 0.5 + 0.4375 * sz + position * az, 0.0, 0.0, 0.0, colour);
+            };
+            struct Side {
+                const char* name;
+                int dx, dz;
+            };
+            static constexpr Side kSides[4] = {{"north", 0, -1}, {"east", 1, 0}, {"south", 0, 1}, {"west", -1, 0}};
+            for (const Side& side : kSides) {
+                const std::string_view connection = registry_->get(block, side.name);
+                // (an up connection draws its wall line, then the same floor line as a side one; a plain dust draws a shorter one)
+                if (connection == "up") alongLine(side.dx, 0, side.dz, 0, 1, 0, -0.5f, 0.5f);
+                alongLine(0, -1, 0, side.dx, 0, side.dz, 0.0f, connection == "up" || connection == "side" ? 0.5f : 0.3f);
+            }
             break;
         }
         case kFurnace:
