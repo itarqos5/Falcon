@@ -406,14 +406,26 @@ void GameSession::tickPotionClouds() {
         const std::array<float, 3> rgb = {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f,
                                           static_cast<float>(colour & 0xFFu) / 255.0f};
         const int count = waiting ? 2 : static_cast<int>(std::ceil(3.14159265f * cloud.radius * cloud.radius));
-        for (int i = 0; i < count; ++i) {
-            const float angle = randomFloat() * 6.2831855f, out = std::sqrt(randomFloat()) * (waiting ? 0.2f : cloud.radius);
-            if (cloud.dragonBreath) {
-                particles_.spawnNamed("dragon_breath", cloud.x + std::cos(angle) * out, cloud.y, cloud.z + std::sin(angle) * out, 0.0, 0.01, 0.0);
-                continue;
+        // AreaEffectCloud.clientTick: while it waits, half of the ticks put nothing out, and what comes out stands still (a potion's in white, half the
+        // time, and a dragon's as breath); once it is out, the particles drift (0.5 - nextDouble) * 0.15 a tick across and 0.01 up.
+        if (!waiting || randomFloat() < 0.5f) {
+            for (int i = 0; i < count; ++i) {
+                const float angle = randomFloat() * 6.2831855f, out = std::sqrt(randomFloat()) * (waiting ? 0.2f : cloud.radius);
+                const double px = cloud.x + std::cos(angle) * out, pz = cloud.z + std::sin(angle) * out;
+                const double vx = waiting ? 0.0 : (0.5 - static_cast<double>(randomFloat())) * 0.15;
+                const double vy = waiting ? 0.0 : 0.01;
+                const double vz = waiting ? 0.0 : (0.5 - static_cast<double>(randomFloat())) * 0.15;
+                if (cloud.dragonBreath) {
+                    particles_.spawnNamed("dragon_breath", px, cloud.y, pz, vx, vy, vz);
+                    continue;
+                }
+                // ENTITY_EFFECT while waiting is white half the time (AreaEffectCloud.DEFAULT_PARTICLE, colour -1).
+                if (waiting && randomFloat() < 0.5f) {
+                    particles_.spawnTinted("entity_effect", px, cloud.y, pz, vx, vy, vz, {1.0f, 1.0f, 1.0f});
+                } else {
+                    particles_.spawnTinted("entity_effect", px, cloud.y, pz, vx, vy, vz, rgb);
+                }
             }
-            particles_.spawnTinted("entity_effect", cloud.x + std::cos(angle) * out, cloud.y, cloud.z + std::sin(angle) * out, (0.5 - randomFloat()) * 0.15, 0.01,
-                                   (0.5 - randomFloat()) * 0.15, rgb);
         }
         if (waiting || cloud.age % 5 != 0) continue;
         const auto inside = [&](double x, double y, double z) {
