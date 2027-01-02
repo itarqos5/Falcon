@@ -752,6 +752,102 @@ bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ,
     return true;
 }
 
+namespace {
+// The first of `pieces` that holds (x, y, z) (false when none does), and the union of all of them.
+bool pieceHolding(const std::vector<std::array<int, 6>>& pieces, int x, int y, int z, std::array<int, 6>& holder, std::array<int, 6>& whole) {
+    if (pieces.empty()) return false;
+    whole = pieces.front();
+    bool found = false;
+    for (const std::array<int, 6>& piece : pieces) {
+        for (int axis = 0; axis < 3; ++axis) {
+            whole[axis] = std::min(whole[axis], piece[axis]);
+            whole[axis + 3] = std::max(whole[axis + 3], piece[axis + 3]);
+        }
+        if (!found && x >= piece[0] && x <= piece[3] && y >= piece[1] && y <= piece[4] && z >= piece[2] && z <= piece[5]) {
+            holder = piece;
+            found = true;
+        }
+    }
+    return found;
+}
+}  // namespace
+
+std::vector<Structures::StructureHit> Structures::structuresAt(int x, int y, int z) const {
+    std::vector<StructureHit> hits;
+    const int chunkX = floorDiv(x, 16), chunkZ = floorDiv(z, 16);
+    for (const Group& group : groups_) {
+        int margin = 0;
+        bool boxed = false;
+        for (const Kind& kind : group.kinds) {
+            margin = std::max(margin, kind.radius / 16 + 1);
+            if ((kind.anchor == Anchor::Jigsaw && kind.hasJigsaw) || kind.anchor == Anchor::Nether) boxed = true;
+        }
+        if (!boxed) continue;
+        const int spacing = std::max(1, group.placement.spacing);
+        for (int cellX = floorDiv(chunkX - margin, spacing); cellX <= floorDiv(chunkX + margin, spacing); ++cellX) {
+            for (int cellZ = floorDiv(chunkZ - margin, spacing); cellZ <= floorDiv(chunkZ + margin, spacing); ++cellZ) {
+                const std::array<int, 2> place = worldgen::potentialStructureChunk(group.placement, seed_, cellX, cellZ);
+                const int sx = place[0], sz = place[1];
+                if (std::abs(sx - chunkX) > margin || std::abs(sz - chunkZ) > margin) continue;
+                if (!worldgen::structureRolls(group.placement, seed_, sx, sz)) continue;
+                // The order decorateImpl tries the set's kinds in: one weighted draw each, without replacement (no draw for a set of one).
+                // The draws do not depend on which kind fits, so the whole order is known up front.
+                std::vector<const Kind*> order;
+                if (group.kinds.size() == 1) {
+                    order.push_back(&group.kinds.front());
+                } else {
+                    std::vector<const Kind*> candidates;
+                    for (const Kind& candidate : group.kinds) candidates.push_back(&candidate);
+                    worldgen::JavaRandom pick;
+                    pick.setLargeFeatureSeed(seed_, sx, sz);
+                    while (!candidates.empty()) {
+                        int total = 0;
+                        for (const Kind* candidate : candidates) total += std::max(1, candidate->weight);
+                        int roll = pick.nextInt(total);
+                        std::size_t pos = 0;
+                        for (; pos < candidates.size(); ++pos) {
+                            roll -= std::max(1, candidates[pos]->weight);
+                            if (roll < 0) break;
+                        }
+                        if (pos >= candidates.size()) pos = candidates.size() - 1;
+                        order.push_back(candidates[pos]);
+                        candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pos));
+                    }
+                }
+                const auto settle = [&](const Kind& kind, const std::vector<std::array<int, 6>>& boxes) {
+                    std::array<int, 6> piece{}, whole{};
+                    if (pieceHolding(boxes, x, y, z, piece, whole)) hits.push_back(StructureHit{kind.name, sx * 16 + 8, sz * 16 + 8, piece, whole});
+                };
+                // The first kind in that order that fits this place decides it (decorateImpl's tryKind); a kind this query cannot box
+                // decides it too, with no answer, since whether it fits is not known here.
+                for (const Kind* candidate : order) {
+                    if (candidate->anchor == Anchor::Jigsaw && candidate->hasJigsaw) {
+                        const auto layout = worldgen::assembleJigsawAt(candidate->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
+                        if (!layout || !layout->started || layout->blocks.empty()) continue;
+                        // (dataJigsaw asks the biome at the layout's generation point)
+                        const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
+                        if (id >= candidate->allowed.size() || !candidate->allowed[id]) continue;
+                        std::vector<std::array<int, 6>> boxes;
+                        boxes.reserve(layout->pieces.size());
+                        for (const worldgen::PlacedPiece& piece : layout->pieces) boxes.push_back({piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1});
+                        settle(*candidate, boxes);
+                        break;
+                    }
+                    if (candidate->anchor == Anchor::Nether) {
+                        if (!fortressAt(sx, sz)) continue;
+                        std::vector<std::array<int, 6>> boxes;
+                        fortressBoxes(sx, sz, boxes);
+                        settle(*candidate, boxes);
+                        break;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return hits;
+}
+
 bool Structures::swampHutNear(int blockX, int blockZ, std::array<int, 8>& out) const {
     int startX = 0, startZ = 0;
     if (!nearestStructure("swamp_hut", blockX, blockZ, &startX, &startZ)) return false;

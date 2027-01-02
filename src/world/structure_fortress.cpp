@@ -741,6 +741,12 @@ bool Structures::fortressAt(int chunkX, int chunkZ) const {
     return false;
 }
 
+void Structures::fortressBoxes(int chunkX, int chunkZ, std::vector<std::array<int, 6>>& out) const {
+    // (the same layout fortressChunk draws from, so a box here is the piece that is drawn)
+    const auto layout = layoutOf(seed_, chunkX, chunkZ);
+    for (const Piece& piece : *layout) out.push_back({piece.box.x0, piece.box.y0, piece.box.z0, piece.box.x1, piece.box.y1, piece.box.z1});
+}
+
 void Structures::fortressChunk(Chunk& chunk, int chunkX, int chunkZ, bool lod, const Forced* forced) const {
     const Group* group = nullptr;
     const Kind* fortress = nullptr;

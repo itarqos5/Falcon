@@ -88,6 +88,21 @@ public:
     // same spread dice and biome gates as decoration.
     [[nodiscard]] bool nearestStructure(std::string_view name, int blockX, int blockZ, int* outX, int* outZ) const;
 
+    // One structure whose pieces hold a block position (StructureManager.getStructureAt / getStructureWithPieceAt). `pieceBox` is the
+    // first piece that holds the position and `structureBox` the union of all of the structure's pieces, both inclusive world boxes
+    // as x0 y0 z0 x1 y1 z1.
+    struct StructureHit {
+        std::string structure;
+        int startX = 0, startZ = 0;  // the start's generation point column, as nearestStructure gives it
+        std::array<int, 6> pieceBox{};
+        std::array<int, 6> structureBox{};
+    };
+    // Every jigsaw structure (and the nether fortress) of this dimension whose pieces hold (x, y, z), each one worked out from its seed
+    // the way decorateImpl places it: the same grid cell, frequency roll and weighted pick, and the same biome gate at the start. A
+    // place that the pick gives to a structure this list cannot box (a portal, a fossil, a mineshaft, a stronghold, the rooms drawn in
+    // code) ends that place with no answer, so such a structure can be missed where it shares a set with one that has boxes.
+    [[nodiscard]] std::vector<StructureHit> structuresAt(int x, int y, int z) const;
+
     // The swamp hut nearest to the point: out = {start X, start Z, box minX, minZ, maxX, maxZ, cat X, cat Z}. The box is what its pieces cover at the
     // ground (SwampHutPiece: seven by nine, turned by the start's facing); the cat is the column SwampHutPiece puts its cat and witch in, getWorldPos(2, 2, 5).
     [[nodiscard]] bool swampHutNear(int blockX, int blockZ, std::array<int, 8>& out) const;
@@ -270,6 +285,8 @@ private:
     // The nether fortress (structure_fortress.cpp, a port of NetherFortressPieces): whether the start in this chunk has the biome
     // it needs, and the blocks of every fortress that reaches into a chunk.
     [[nodiscard]] bool fortressAt(int chunkX, int chunkZ) const;
+    // The box of every piece of the fortress started in this chunk, x0 y0 z0 x1 y1 z1 each, appended to `out`.
+    void fortressBoxes(int chunkX, int chunkZ, std::vector<std::array<int, 6>>& out) const;
     void fortressChunk(Chunk& chunk, int chunkX, int chunkZ, bool lod, const Forced* forced = nullptr) const;
     // The end city: the game's own templates (structure/end_city/*.nbt) stacked into a tower, the bridges out of it, and the ship at
     // the end of one of them. The pieces are the game's; the assembly is this client's reading of EndCityPieces.
