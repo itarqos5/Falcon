@@ -4544,14 +4544,16 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         const double input = static_cast<double>(speed) * 0.98;
         // Which way the push goes: straight ahead, or (LivingEntity.travelRidden) as the rider's keys say, sideways and back as well.
         const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
-        const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
+        // Camel.refuseToMove (CamelAi's sitting): a camel that sits, or is getting up, does not walk, dash or jump for its rider.
+        const bool refuses = (std::string_view(sp.id) == "camel" || std::string_view(sp.id) == "camel_husk") && (m.stateTicks > 0 || m.animStart[kAnimCamelStandUp] != kAnimNotStarted);
+        const double ahead = reins ? (refuses ? 0.0 : static_cast<double>(m.mount.ahead)) : input, aside = reins && !refuses ? static_cast<double>(m.mount.sideways) : 0.0;
         const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
         if (std::string_view(sp.id) == "camel" || std::string_view(sp.id) == "camel_husk") {
             // Camel.executeRidersJump: a dash along the rider's look at 22.2 blocks a second times the jump's scale and the camel's speed, with a lift of
             // 1.4285 times the scale and the jump power (0.42); then 55 ticks of cooldown (mount.boostTime), and no jump until it is done. Camel.tick ends the
             // dash on the ground with under 50 ticks left, and plays the dash-ready sound when the cooldown is over.
             if (m.mount.boostTime > 0 && --m.mount.boostTime == 0 && host_.sound) host_.sound("entity.camel.dash_ready", m.x, m.y, m.z, 1.0f, 1.0f, false);
-            if (reins && m.mount.jumpPending > 0.0f && m.onGround && m.mount.boostTime == 0) {
+            if (reins && !refuses && m.mount.jumpPending > 0.0f && m.onGround && m.mount.boostTime == 0) {
                 const double scale = static_cast<double>(m.mount.jumpPending);
                 const float jumpFactor = registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor;
                 const double push = 22.2222 * scale * static_cast<double>(sp.speed);
