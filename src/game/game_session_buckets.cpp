@@ -264,7 +264,7 @@ bool GameSession::useCauldron(const std::array<double, 3>& eye, const std::array
             const cauldron::Contents after = before.level > 1 ? cauldron::Contents{cauldron::Fill::Water, before.level - 1} : cauldron::Contents{};
             const std::array<double, 3> at = {hit[0] + 0.5, hit[1] + 0.5, hit[2] + 0.5};
             setBlock(hit[0], hit[1], hit[2], cauldron::stateOf(*registry_, after));
-            playWorldSound("item.bucket.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            // (no sound: CauldronInteractions.dyedItemIteration and shulkerBoxInteraction play none)
             if (held.count <= 1) {
                 held = clean;
             } else {
