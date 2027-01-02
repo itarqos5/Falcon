@@ -1782,6 +1782,10 @@ void GameSession::interact(double dt, bool active) {
             }
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
+            // FenceGateBlock.getStateForPlacement: a gate put down where a signal reaches it is open and powered from the start (and makes no sound).
+            if (!remote_ && redstone_ && registry_->type(placed).name.ends_with("_fence_gate") && redstone_->hasNeighborSignal(place[0], place[1], place[2])) {
+                setBlock(place[0], place[1], place[2], registry_->with(registry_->with(placed, "open", "true"), "powered", "true"));
+            }
             if (!remote_) advancementEvent("placed_block", {}, {}, registry_->type(placed).name, {}, {}, {}, -1, -1.0, blockStateFacts(*registry_, placed));  // (PlaceBlock: the block the player put down)
             // BlockItem.useOn: the place is a success that is an item interaction, so Stats.ITEM_USED counts the item that was put down.
             if (!remote_) addStat("used/" + placing.type().name);
