@@ -597,7 +597,13 @@ bool GameSession::useFireStarter(const std::string& item, const BlockHit& hit) {
 }
 
 void GameSession::swingArm(bool offhand) {
-    hand_.swing(offhand);
+    // LivingEntity.getModifiedSwingDuration: a dig speed (haste, or a conduit's power, whichever is the higher) takes 1 + its level off the
+    // swing; without one, mining fatigue adds (1 + its level) * 2.
+    const int haste = effectAmplifier("haste"), conduit = effectAmplifier("conduit_power");
+    const int digSpeed = haste > conduit ? haste : conduit;
+    const int fatigue = effectAmplifier("mining_fatigue");
+    const int durationChange = digSpeed >= 0 ? -(1 + digSpeed) : fatigue >= 0 ? (1 + fatigue) * 2 : 0;
+    hand_.swing(offhand, durationChange);
     if (remote_) remote_->sendSwing();
 }
 

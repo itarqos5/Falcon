@@ -101,7 +101,8 @@ public:
     // Once per game tick, with both hands and the view angles.
     void tick(const ItemStack& held, const ItemStack& offhand, float yaw, float pitch);
     // An attack, a block broken or placed: starts the swing of that hand (a swing already past its middle restarts).
-    void swing(bool offhand = false);
+    // durationChange: the ticks the effects add to or take off the swing (LivingEntity.getModifiedSwingDuration: haste takes 1 + its level off, mining fatigue adds (1 + level) * 2).
+    void swing(bool offhand = false, int durationChange = 0);
     // LivingEntity.swinging: a swing of either hand is under way (the game gives a loaded crossbow its held-up pose only when the
     // player is not swinging).
     [[nodiscard]] bool swinging() const { return swinging_; }

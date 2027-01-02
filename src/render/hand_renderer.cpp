@@ -334,15 +334,16 @@ static int spearSwingTicks(std::string_view name) {
     return 0;
 }
 
-void HandRenderer::swing(bool offhand) {
+void HandRenderer::swing(bool offhand, int durationChange) {
     if (!swinging_ || swingTime_ >= swingTicks_ / 2 || swingTime_ < 0) {  // (a swing past its middle starts over)
         swingTime_ = -1;
         swinging_ = true;
         swingOffHand_ = offhand;
-        // LivingEntity.swing takes the held item's ATTACK_ANIMATION: a spear's is a longer STAB, everything else the six-tick WHACK.
+        // LivingEntity.swing takes the held item's ATTACK_ANIMATION: a spear's is a longer STAB, everything else the six-tick WHACK. Then the
+        // effects change it (getModifiedSwingDuration), never to less than one tick.
         const ItemStack& item = offhand ? heldOffhand_ : held_;
         const int spearTicks = item.isEmpty() ? 0 : spearSwingTicks(item.type().name);
-        swingTicks_ = spearTicks > 0 ? spearTicks : 6;
+        swingTicks_ = std::max(1, (spearTicks > 0 ? spearTicks : 6) + durationChange);
         swingStab_ = spearTicks > 0;
     }
 }
