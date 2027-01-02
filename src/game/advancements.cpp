@@ -416,6 +416,8 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             if (!playerStateOnly(base, value, c)) c.unchecked = true;
         } else if (key == "player" && piglinBarter && value.dump().find("piglin_safe_armor") != std::string::npos) {
             // (not in gold armour: the callers send nothing about a piglin while some is worn)
+        } else if (key == "source" && c.trigger == "minecraft:effects_changed") {  // EffectsChangedTrigger: the entity that gave the effect (the axolotl's Regeneration)
+            if (!entityTypeOnly(base, value, c.entities)) c.unchecked = true;
         } else if (key == "bystander" && c.trigger == "minecraft:lightning_strike") {
             if (!entityTypeOnly(base, value, c.entities)) c.unchecked = true;
         } else if (key == "lightning" && c.trigger == "minecraft:lightning_strike") {  // set nothing on fire (the event's value); the 30 blocks are the caller's
@@ -852,6 +854,7 @@ void AdvancementTree::happened(std::set<std::string>& progress, const std::strin
         bool changed = false;
         for (const auto& [name, c] : d.criteria) {
             if (c.trigger != full || c.unchecked) continue;
+            if (c.hasEffects) continue;  // (effects_changed with effects: met() looks at the effects the player has, not at the event)
             if (c.hasY || !c.parents.empty() || !c.partners.empty()) continue;  // (a height, or the parents of a breeding: bred() and traded() are told those)
             if (!c.entities.empty() && c.entities.count(entity) == 0) continue;
             if (!std::includes(facts.begin(), facts.end(), c.facts.begin(), c.facts.end())) continue;  // (the entity is a baby, or has the variant, that the criterion asks for)

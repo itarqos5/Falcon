@@ -101,6 +101,8 @@ void GameSession::axolotlSupport(int preyId) {
         }
         if (!running || previous <= 2399) addEffect("regeneration", std::min(2400, 100 + previous), 0);
         removeEffect("mining_fatigue");
+        // ServerPlayer.onEffectAdded: EffectsChangedTrigger with the axolotl as the source of the effect (Kill an Axolotl Target).
+        advancementEvent("effects_changed", "axolotl");
     }
 }
 
