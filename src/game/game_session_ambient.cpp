@@ -20,7 +20,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kEndPortal, kPotentSulfur, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor, kLightningRod,
-    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast,
+    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast, kEndGateway,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -41,6 +41,7 @@ Ambient ambientOf(const std::string& n) {
     if (n.ends_with("candle")) return kCandle;
     if (n == "nether_portal") return kPortal;
     if (n == "end_portal") return kEndPortal;
+    if (n == "end_gateway") return kEndGateway;
     if (n == "potent_sulfur") return kPotentSulfur;
     if (n == "fire" || n == "soul_fire") return kFire;
     if (n == "end_rod") return kEndRod;
@@ -247,6 +248,23 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
                 } else {
                     px = x + 0.5 + 0.25 * side;
                     vx = r() * 2.0 * side;
+                }
+                put("portal", px, py, pz, vx, vy, vz);
+            }
+            break;
+        }
+        case kEndGateway: {  // EndGatewayBlock.animateTick: as many portal motes as it has open faces, each shot out of a side
+            static constexpr int kSides[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            for (const auto& side : kSides) {
+                if (registry_->state(renderer_.level().block(x + side[0], y + side[1], z + side[2])).has(kStateFullCollision)) continue;
+                double px = x + r(), py = y + r(), pz = z + r(), vx = (r() - 0.5) * 0.5, vy = (r() - 0.5) * 0.5, vz = (r() - 0.5) * 0.5;
+                const int flip = randomInt(2) * 2 - 1;
+                if (randomInt(2) == 0) {
+                    pz = z + 0.5 + 0.25 * flip;
+                    vz = r() * 2.0 * flip;
+                } else {
+                    px = x + 0.5 + 0.25 * flip;
+                    vx = r() * 2.0 * flip;
                 }
                 put("portal", px, py, pz, vx, vy, vz);
             }

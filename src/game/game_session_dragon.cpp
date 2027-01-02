@@ -332,7 +332,6 @@ void GameSession::placeEndGatewayAt(int x, int y, int z) {
         }
     }
     portalEdit_ = false;
-    endGatewayPositions_.push_back({x, y, z});
     storages_.ensure({x, y, z}, StorageKind::EndGateway);
     const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
     playWorldSound("block.end_gateway.spawn", SoundSource::Blocks, 1.0f, 1.0f, &at);
@@ -586,15 +585,6 @@ void GameSession::tickDragonFight() {
             particles_.spawnNamed("portal", static_cast<double>(dx) + randomFloat(), static_cast<double>(exitPortalY_) + randomFloat() * 0.5, static_cast<double>(dz) + randomFloat(),
                                   (static_cast<double>(randomFloat()) - 0.5) * 0.6, (static_cast<double>(randomFloat()) - 0.5) * 0.4, (static_cast<double>(randomFloat()) - 0.5) * 0.6, true);
             break;
-        }
-    }
-    for (const std::array<int, 3>& gateway : endGatewayPositions_) {
-        const double gx = gateway[0] + 0.5 - player_.x, gy = gateway[1] + 0.5 - player_.y, gz = gateway[2] + 0.5 - player_.z;
-        if (gx * gx + gy * gy + gz * gz > 64.0 * 64.0) continue;
-        // EndGatewayBlock.animateTick: the portal swirls of a gateway, drawn in towards its middle.
-        for (int i = 0; i < 2; ++i) {
-            const double ox = static_cast<double>(randomFloat()) - 0.5, oy = static_cast<double>(randomFloat()) - 0.5, oz = static_cast<double>(randomFloat()) - 0.5;
-            particles_.spawnNamed("portal", gateway[0] + 0.5 + ox * 1.4, gateway[1] + 0.5 + oy * 1.4, gateway[2] + 0.5 + oz * 1.4, -ox * 0.25, -oy * 0.25, -oz * 0.25, true);
         }
     }
     if (dragonDead_ || !dragonStarted_) return;

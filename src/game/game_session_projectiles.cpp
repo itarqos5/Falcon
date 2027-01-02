@@ -348,10 +348,12 @@ void GameSession::teleportToPearl(const LocalPotion& pearl) {
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     if (physics_) physics_->reset();
-    liftOutOfBlocks();  // (a pearl that broke in a wall: the body is put outside it, as Entity.teleportTo's own search does)
+    if (!pearl.throughGateway) liftOutOfBlocks();  // (a pearl that broke in a wall: the body is put outside it, as Entity.teleportTo's own search does. A gateway's
+    // far end is already on open ground, and its chunks are not there to search.)
     playWorldSound("entity.player.teleport", SoundSource::Players, 1.0f, 1.0f);
     hurt(projectiles::kPearlDamage, false, true, DamageKind::Generic, "fall");  // (DamageTypes.ENDER_PEARL's message id; it bypasses armor)
     log::line("ender pearl: the player is at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
+    if (pearl.throughGateway) holdForLoading();  // (the far end of a gateway is a thousand blocks away: its chunks are not there yet)
 }
 
 // LivingEntity.isBlocking: the use state is a shield, and no axe has just taken it out. On a server the shield is the server's; the client

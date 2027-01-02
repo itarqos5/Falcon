@@ -1199,6 +1199,7 @@ private:
     // takes one and a nether wart). False when the look meets no water.
     bool fillBottle(ItemStack& stack, bool offhand);
     struct LocalPotion {
+        bool throughGateway = false;  // (an ender pearl that went into an End gateway)
         PotionContents contents;  // what the bottle holds
         Item item = Item::Air;    // "splash_potion" or "lingering_potion": what it is drawn as
         // What was thrown, for a throwable that is not a bottle (ThrowableItemProjectile): "snowball", "egg", "ender_pearl" or
@@ -1222,6 +1223,7 @@ private:
     // the ender dragon and nothing else), the ender pearl (it takes the thrower after it) and the wind charge (a burst that pushes
     // whatever stands near it away).
     void breakThrowable(const LocalPotion& throwable);
+    bool enterGatewayWithPearl(LocalPotion& pearl, const Aabb& box);
     void renderPotions(const std::array<double, 3>& camPos);
 
     // ---- the player's own ranged weapons and the shield (game_session_projectiles.cpp) ----
@@ -1703,7 +1705,6 @@ private:
     bool exitPortalBuilt_ = false;                  // the podium of this visit is in the world (made once, then the edits hold it)
     bool dragonEggPlaced_ = false;                  // the egg of the first kill was put on the podium
     std::vector<int> dragonGatewayOrder_;           // the gateway ring indices not used yet (EnderDragonFight.gateways, shuffled)
-    std::vector<std::array<int, 3>> endGatewayPositions_;  // the gateways placed in this visit (for their particles)
     std::unique_ptr<Mobs> mobSim_;  // the mobs that live in this world (singleplayer)
     int sinceAttack_ = 100;         // ticks since the player last swung at a mob (the attack cooldown)
     StepClock stepClock_;

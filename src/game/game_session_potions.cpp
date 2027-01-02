@@ -241,6 +241,12 @@ void GameSession::tickPotions() {
                 }
             }
         }
+        // EndGatewayBlock.entityInside: a pearl goes through a gateway that is not cooling down - the way one is used, since a body does not fit between
+        // its bedrock. The pearl comes out over the ground at the far end and breaks there, taking its thrower with it.
+        if (!hit && dimension_ == 2 && p.throwable == "ender_pearl" && enterGatewayWithPearl(p, box)) {
+            hit = true;
+            break;
+        }
         if (!hit && mobSim_) {
             for (const Mob& m : mobSim_->mobs()) {
                 if (!m.dead() && box.intersects(m.box())) {
@@ -267,6 +273,28 @@ void GameSession::tickPotions() {
         }
         ++it;
     }
+}
+
+bool GameSession::enterGatewayWithPearl(LocalPotion& pearl, const Aabb& box) {
+    if (remote_) return false;
+    for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX)); ++x) {
+        for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY)); ++y) {
+            for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ)); ++z) {
+                const Block block = renderer_.level().block(x, y, z);
+                if (registry_->isAir(block) || registry_->type(block).name != "end_gateway") continue;
+                BlockStorage& gateway = storages_.ensure({x, y, z}, StorageKind::EndGateway);
+                std::array<double, 3> destination{};
+                if (gateway.gatewayCooldown > 0 || !endGatewayDestination(x, y, z, destination)) continue;
+                gateway.gatewayCooldown = 40;
+                pearl.x = destination[0];
+                pearl.y = destination[1];
+                pearl.z = destination[2];
+                pearl.throughGateway = true;
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The creatures within four blocks of a splash, each by how close it stood.

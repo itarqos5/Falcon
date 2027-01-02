@@ -1022,7 +1022,6 @@ void GameSession::loadSave() {
     exitPortalBuilt_ = false;
     dragonEggPlaced_ = dragonPreviouslyKilled_;  // (the egg is the first kill's only)
     dragonGatewayOrder_.clear();
-    endGatewayPositions_.clear();
     if ((saved.dimension == 1 || saved.dimension == 2) && saved.hasPlayer) travelTo(saved.dimension, saved.player.x, saved.player.y, saved.player.z, false);  // (back in the Nether or the End)
 }
 
