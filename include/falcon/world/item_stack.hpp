@@ -78,6 +78,8 @@ struct ItemStack {
     // The food component: what eating the stack gives (nutrition, saturation, and whether it can be eaten when full). Empty: the item's own.
     std::optional<FoodInfo> foodComponent;
     [[nodiscard]] std::optional<FoodInfo> foodInfo() const { return foodComponent ? foodComponent : type().food; }
+    // The use_remainder component: the item left in the hand when this one is used up (empty: the item's own, see ItemType::useRemainder).
+    std::optional<Item> useRemainderComponent;
     // The glider component (a unit): worn on the chest, the stack glides like an elytra. An elytra is a glider by its item too.
     bool glider = false;
     [[nodiscard]] bool isGlider() const { return glider || (!isEmpty() && type().name == "elytra"); }
@@ -139,6 +141,7 @@ struct ItemStack {
     if (a.maxStackComponent != b.maxStackComponent || a.maxDamageComponent != b.maxDamageComponent || a.rarityComponent != b.rarityComponent ||
         a.enchantabilityComponent != b.enchantabilityComponent || a.glider != b.glider)
         return false;
+    if (a.useRemainderComponent != b.useRemainderComponent) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))

@@ -477,7 +477,7 @@ ComponentKind componentKindOf(const std::string& rawName) {
         {"item_model", ComponentKind::Identifier}, {"lore", ComponentKind::Lore}, {"rarity", ComponentKind::ItemRarity}, {"enchantments", ComponentKind::Enchantments},
         {"attribute_modifiers", ComponentKind::AttributeModifiers}, {"custom_model_data", ComponentKind::CustomModelData}, {"tooltip_display", ComponentKind::TooltipDisplay},
         {"repair_cost", ComponentKind::VarInt}, {"enchantment_glint_override", ComponentKind::Bool}, {"food", ComponentKind::Food}, {"consumable", ComponentKind::Consumable},
-        {"use_remainder", ComponentKind::ItemTemplate}, {"use_cooldown", ComponentKind::UseCooldown}, {"damage_resistant", ComponentKind::HolderSet}, {"tool", ComponentKind::Tool},
+        {"use_remainder", ComponentKind::UseRemainder}, {"use_cooldown", ComponentKind::UseCooldown}, {"damage_resistant", ComponentKind::HolderSet}, {"tool", ComponentKind::Tool},
         {"weapon", ComponentKind::Weapon}, {"attack_range", ComponentKind::AttackRange}, {"enchantable", ComponentKind::Enchantable}, {"equippable", ComponentKind::Equippable},
         {"repairable", ComponentKind::HolderSet}, {"glider", ComponentKind::Glider}, {"tooltip_style", ComponentKind::Identifier}, {"death_protection", ComponentKind::ConsumeEffects},
         {"piercing_weapon", ComponentKind::PiercingWeapon}, {"attack_animation", ComponentKind::SwingAnimation}, {"interact_animation", ComponentKind::SwingAnimation},
@@ -573,9 +573,10 @@ bool skipConsumeEffect(Reader& r) {
 }
 
 // ItemStackTemplate: the item (by number), the count and the changes to its components.
-bool readItemTemplate(Reader& r, const ComponentIds& ids, int depth) {
+bool readItemTemplate(Reader& r, const ComponentIds& ids, int depth, int* itemOut = nullptr) {
     if (depth > 6) return false;
-    r.varint();
+    const int item = r.varint();  // (the item by its number; the caller may want it)
+    if (itemOut != nullptr) *itemOut = item;
     r.varint();
     const int added = r.varint(), removed = r.varint();
     if (!r.ok || added < 0 || removed < 0 || added > 128 || removed > 128) return false;
@@ -697,6 +698,12 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             }
             return r.ok;
         case ComponentKind::ItemTemplate: return readItemTemplate(r, ids, depth);
+        case ComponentKind::UseRemainder: {
+            int item = -1;
+            if (!readItemTemplate(r, ids, depth, &item)) return false;
+            if (stack != nullptr && r.ok && item >= 0) stack->useRemainderComponent = static_cast<Item>(item);
+            return r.ok;
+        }
         case ComponentKind::ChargedProjectiles:
             if (!readCount(r, 256, n)) return false;
             for (int i = 0; i < n; ++i) {

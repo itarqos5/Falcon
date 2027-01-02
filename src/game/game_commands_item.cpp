@@ -65,6 +65,8 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             info.saturation = static_cast<float>(value->getDouble("saturation", 0.0));
             info.canAlwaysEat = value->getBool("can_always_eat", false);
             stack.foodComponent = info;
+        } else if (name == "use_remainder" && value->type == NbtTag::Type::Compound) {  // an ItemStackTemplate: its item's id
+            if (const auto left = itemRegistry().find(stripNamespace(value->getString("id")))) stack.useRemainderComponent = *left;
         } else if (name == "glider") {  // a unit: written as {} and present or not
             stack.glider = true;
         } else if (name == "enchantable" && value->isInteger()) {  // the game's codec: at least 1

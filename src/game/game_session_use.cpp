@@ -353,7 +353,9 @@ void GameSession::completeUsingItem() {
     }
     if (!creative()) {
         held.shrink(1);
-        const auto remainder = type.useRemainder.empty() ? std::nullopt : itemRegistry().find(type.useRemainder);
+        // (the stack's use_remainder component, else its item's own)
+        std::optional<Item> remainder = before.useRemainderComponent;
+        if (!remainder && !type.useRemainder.empty()) remainder = itemRegistry().find(type.useRemainder);
         if (held.isEmpty()) {
             held = remainder && *remainder != Item::Air ? ItemStack(*remainder, 1) : ItemStack();
         } else if (remainder && *remainder != Item::Air) {

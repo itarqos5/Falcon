@@ -484,6 +484,7 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (stack.rarityComponent) t.put("rarity", integer(static_cast<int>(*stack.rarityComponent)));
     if (stack.enchantabilityComponent > 0) t.put("enchantable", integer(stack.enchantabilityComponent));
     if (stack.glider) t.put("glider", NbtTag::ofBool(true));
+    if (stack.useRemainderComponent) t.put("useRemainder", NbtTag::ofString(itemRegistry().item(*stack.useRemainderComponent).name));
     if (stack.foodComponent) {
         NbtTag food = NbtTag::compound();
         food.put("nutrition", integer(stack.foodComponent->nutrition)).put("saturation", flt(stack.foodComponent->saturation));
@@ -533,6 +534,9 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     stack.maxDamageComponent = static_cast<int>(tag.getInt("maxDamage", 0));
     stack.enchantabilityComponent = static_cast<int>(tag.getInt("enchantable", 0));
     stack.glider = tag.getBool("glider", false);
+    if (const std::string left = tag.getString("useRemainder"); !left.empty()) {
+        if (const auto item = itemRegistry().find(left)) stack.useRemainderComponent = *item;
+    }
     if (const NbtTag* food = tag.get("food"); food != nullptr && food->type == NbtTag::Type::Compound) {
         FoodInfo info;
         info.nutrition = static_cast<int>(food->getInt("nutrition", 0));
