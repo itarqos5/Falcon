@@ -93,6 +93,7 @@ struct Particle {
     bool fullBright = false;           // drawn at its own brightness, whatever light is there (flame, lava, a spark)
     bool blockLit = false;             // LightCoordsUtil.withBlock(.., 15): the block light is full whatever the world has there, the sky light is the world's
     bool collide = false;              // hasPhysics: lands on the blocks round it instead of falling through them (Particle.move)
+    bool sporeLimited = false;         // ParticleLimit.SPORE_BLOSSOM: counted against the 1000 air spores alive at once (ParticleEngine.add)
     bool onGround = false;             // landed this tick (Particle.move: the fall was stopped going down); slows the flat axes by restDrag
     bool stoppedByCollision = false;   // Particle.move: a fall into a floor stopped short: it stays where it is from then on
     bool speedUpWhenYMotionIsBlocked = false;  // Particle.tick: speed up across the ground when the fall was stopped (BaseAshSmokeParticle)
@@ -201,6 +202,8 @@ public:
     // The engine's hard cap (ParticleEngine's own limit): past it the oldest particle is dropped, so a runaway burst - a mod that asks for a hundred thousand of
     // them every tick - costs a bounded amount of memory and time instead of taking the client down with it.
     static constexpr std::size_t kMaxParticles = 16384;
+    // ParticleLimit.SPORE_BLOSSOM (1000): a spore blossom's air spore made while that many are alive is not made at all (ParticleEngine.add).
+    static constexpr std::size_t kSporeLimit = 1000;
 
     ParticleSystem() = default;
     ~ParticleSystem();

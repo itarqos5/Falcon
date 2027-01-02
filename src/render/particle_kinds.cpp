@@ -408,6 +408,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.drag = 1.0f;
         p.collide = false;
         p.color = {0.32f, 0.5f, 0.22f};
+        p.sporeLimited = true;
         randomFrame();
         return true;
     }

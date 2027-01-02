@@ -238,6 +238,11 @@ void ParticleSystem::push(Particle particle) {
         particle.frame = particle.frame % particle.frameCount;
     }
     if (light_ != nullptr && !particle.fullBright) refreshLight(particle);
+    if (particle.sporeLimited) {  // ParticleEngine.add: with the spore limit reached the new one is dropped, not the oldest
+        std::size_t live = 0;
+        for (const Particle& other : particles_) live += other.sporeLimited ? 1 : 0;
+        if (live >= kSporeLimit) return;
+    }
     // The cap: room for one more means the oldest goes (ParticleEngine's own limit, which drops them the same way).
     dropOldest(kMaxParticles - 1);
     particles_.push_back(particle);
