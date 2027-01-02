@@ -390,8 +390,53 @@ void GameSession::portalArrivalSpot(double& x, double& y, double& z) {
     z = frame.z + 0.5 + (frame.width - 1) * 0.5 * dz;
 }
 
+// Mobs that stand in a portal go through as the items do: into the other dimension's saved list, as their save writes them, with the cooldown
+// and the arrival flag. A mob that rides or is ridden, or is on a lead, stays (what it is tied to would have to go too, and that is not made),
+// and so does the Ender Dragon, whose fight belongs to the End. Every mob's cooldown counts down, whether it moves or not.
+void GameSession::tickMobPortals() {
+    if (remote_ || !ready_ || dead_ || !mobSim_) return;
+    std::vector<int> through, targets;
+    for (Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.heartBound || m.species == nullptr) continue;
+        const bool tied = m.vehicle != 0 || m.leashed || m.tied || std::string_view(m.species->id) == "ender_dragon";
+        const bool ridden = std::any_of(mobSim_->mobs().begin(), mobSim_->mobs().end(), [&m](const Mob& o) { return o.vehicle == m.id; });
+        if (tied || ridden) continue;
+        int target = -1;
+        if (stepEntityPortal(m.box(), m.portalCooldown, target)) {
+            through.push_back(m.id);
+            targets.push_back(target);
+        }
+    }
+    for (std::size_t k = 0; k < through.size(); ++k) {
+        Mob* m = mobSim_->find(through[k]);
+        if (m == nullptr) continue;
+        const int target = targets[k];
+        m->portalArrival = portalDestinationOf(target, m->x, m->y, m->z);
+        m->vx = m->vy = m->vz = 0.0;
+        NbtTag tag = mobSim_->mobTag(*m);  // (the mob as the save writes it, with its cooldown and its flag)
+        const int id = m->id;
+        mobSim_->remove([id](const Mob& o) { return o.id == id; });
+        DimensionState& dim = dims_[static_cast<std::size_t>(target)];
+        if (dim.mobs.type != NbtTag::Type::Compound) dim.mobs = NbtTag::compound();
+        std::vector<NbtTag> list;
+        if (const NbtTag* existing = dim.mobs.get("mobs"); existing != nullptr && existing->type == NbtTag::Type::List) list = existing->items;
+        list.push_back(std::move(tag));
+        dim.mobs.put("mobs", NbtTag::ofList(std::move(list)));
+    }
+}
+
 // Once a dimension is entered and its chunks are there: everything that came through a portal into it is put at the matching portal.
 void GameSession::placePortalTravellers() {
+    if (mobSim_) {
+        for (Mob& m : mobSim_->mobs()) {
+            if (!m.portalArrival) continue;
+            portalArrivalSpot(m.x, m.y, m.z);
+            m.xo = m.x;
+            m.yo = m.y;
+            m.zo = m.z;
+            m.portalArrival = false;
+        }
+    }
     for (ItemEntity& e : itemEntities_.items()) {
         if (!e.portalArrival) continue;
         portalArrivalSpot(e.x, e.y, e.z);

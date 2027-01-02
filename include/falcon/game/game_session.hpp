@@ -1603,6 +1603,7 @@ private:
     bool stepEntityPortal(const Aabb& box, int& cooldown, int& target);  // whether a thing that is not a player goes through now (see the definition)
     bool portalDestinationOf(int target, double& x, double& y, double& z) const;  // where a thing goes in `target`; true: the matching portal on arrival
     void tickVehiclePortals();  // the boats and carts that stand in a portal go to the other dimension (the items' rule)
+    void tickMobPortals();      // the mobs that stand in a portal go to the other dimension, saved with their cooldown (tickEntityPortals' rule)
     void portalArrivalSpot(double& x, double& y, double& z);
     void placePortalTravellers();  // the things that came through a portal are put at the matching portal, once their dimension is entered
     void tickDragonFight();
