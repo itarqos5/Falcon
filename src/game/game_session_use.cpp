@@ -113,6 +113,8 @@ ItemModelProperties GameSession::heldItemProperties(bool offhand) const {
     properties.charged = stack.charged;
     properties.broken = stack.isDamageable() && stack.damage >= stack.maxDamage() - 1;
     properties.damaged = stack.isDamaged();
+    // FishingRodCast.get: a bobber out and this is the rod in the holding hand (FishingHookRenderer.getHoldingArm).
+    if (fishing_ && stack.type().name == "fishing_rod" && offhand == (inventory_.item(inventory_.selected).type().name != "fishing_rod")) properties.fishingCast = true;
     if (usingItem_ && usedOffhand_ == offhand && useTicksLeft_ > 0) {
         const float elapsed = static_cast<float>(useDuration_ - useTicksLeft_) + static_cast<float>(partialTick_);
         properties.usingItem = true;

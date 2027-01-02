@@ -752,6 +752,7 @@ static ItemModelProperties heldProperties(const ItemStack& stack, const HandFram
             properties.compassAngle = static_cast<float>(std::fmod(seconds * 0.6, 1.0));
         }
     }
+    if (frame.fishingOut && stack.type().name == "fishing_rod" && offhand == frame.fishingOffhand) properties.fishingCast = true;
     if (frame.useDuration > 0 && offhand == frame.useOffhand) {
         // The use has run for its duration less what is left, counted as the game does (the item hanging on the same number the
         // hand's animation reads: Item.getUseDuration less getUseItemRemainingTicks).

@@ -104,13 +104,16 @@ void resolveNode(const json& node, const BlockModels* colors, ResolvedItemModel&
     } else if (type == "condition") {
         // A condition takes on_true or on_false by what one property says of the stack and the player holding it
         // (ConditionalItemModel: minecraft:using_item, has_component, broken, damaged ...). Everything Falcon cannot answer
-        // takes the off branch: a fishing rod is never cast, a bundle never holds a selected item, a stack carries no
+        // takes the off branch: a bundle never holds a selected item, a stack carries no
         // custom_model_data, and there are no captions here to key an item's model off.
         const std::string property = stripNamespace(node.value("property", std::string()));
         const std::string component = stripNamespace(node.value("component", std::string()));
         bool on = false;
         if (property == "has_component") {
             on = component == "lodestone_tracker" && properties.lodestone;
+        } else if (property == "fishing_rod/cast") {
+            // FishingRodCast.get: the rod whose bobber is out (the cast model).
+            on = properties.fishingCast;
         } else if (property == "using_item") {
             on = properties.usingItem;
         } else if (property == "broken") {
@@ -1096,6 +1099,7 @@ std::string ItemModelProperties::keySuffix() const {
     if (usingItem) out += "|y" + std::to_string(static_cast<long long>(std::floor(useRemaining)) % 10);
     if (crossbowPull > 0.0f) out += "|p" + std::to_string(static_cast<long long>(std::llround(crossbowPull * 20.0f)));
     if (charged) out += "|C";
+    if (fishingCast) out += "|F";
     if (broken) out += "|B";
     if (damaged) out += "|D";
     if (!trimMaterial.empty()) out += "|T" + trimMaterial;  // (a trimmed armour is another model: its own key)

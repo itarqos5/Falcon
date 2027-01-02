@@ -74,6 +74,9 @@ struct ItemModelProperties {
     // Charge.get: the crossbow holds something, and it is an arrow ("arrow"; Falcon's crossbow loads nothing else — a
     // rocket-fired crossbow from a server would be "rocket", which its charged_projectiles is not read for).
     bool charged = false;
+    // FishingRodCast.get: the owner has a bobber out and this stack is the rod in the hand that holds it (the holding hand is the
+    // one with the rod in it, the main hand first: FishingHookRenderer.getHoldingArm). The rod's cast model is drawn then.
+    bool fishingCast = false;
     bool broken = false;   // Broken.get: ItemStack.nextDamageWillBreak — an elytra one point of wear from tearing
     bool damaged = false;  // Damaged.get: ItemStack.isDamaged
     // ArmorTrim.getTrim: the material of the stack's trim ("quartz", the namespace dropped), "" for a stack with no trim. The armour's

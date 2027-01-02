@@ -54,6 +54,9 @@ struct HandFrame {
     int useDuration = 0;
     float useRemaining = 0.0f;
     bool useOffhand = false;  // the item being used is in the off hand (the off hand shows the eating motion)
+    // A bobber is out (FishingRodCast): the rod in the holding hand takes its cast model. fishingOffhand: that hand is the off hand.
+    bool fishingOut = false;
+    bool fishingOffhand = false;
     bool preserveDepth = false;
     // A compass points at the world spawn, or at the lodestone it is bound to: where the player stands and looks, and where the
     // spawn is. `dimension` is 0 the Overworld, 1 the Nether, 2 the End (a lodestone in another dimension has no target).

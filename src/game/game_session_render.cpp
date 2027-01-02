@@ -458,6 +458,11 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                 frame.useRemaining = static_cast<float>(useTicksLeft_) - static_cast<float>(partialTick_) + 1.0f;
                 frame.useOffhand = usedOffhand_;
             }
+            // FishingHookRenderer.getHoldingArm: the rod in the main hand is the holding one, else the off hand's.
+            if (fishing_) {
+                frame.fishingOut = true;
+                frame.fishingOffhand = inventory_.selectedItem().type().name != "fishing_rod";
+            }
             // The hand is at the camera, so fog never reaches it: it fades into the same colour and span as the world anyway, as the
             // game's own shader fog does, rather than into black.
             frame.fogRange = cameraFogRange;
