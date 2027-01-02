@@ -1167,6 +1167,11 @@ void GameSession::craftFrom(int x, int y, int z) {
         return;
     }
     itemEntities_.spawn(craft.result, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
+    // CrafterBlock.dispenseFrom: players within 17 blocks of a thrown result are told of the recipe (Crafters Crafting Crafters asks for the
+    // "crafter" recipe, whose id is its result's name).
+    if (std::abs(player_.x - (x + 0.5)) <= 17.0 && std::abs(player_.y - (y + 0.5)) <= 17.0 && std::abs(player_.z - (z + 0.5)) <= 17.0) {
+        advancementEvent("crafter_recipe_crafted", {}, {}, {}, {}, craft.result.type().name);
+    }
     falcon::log::line("crafter at %d %d %d: made %s, thrown to %d %d %d\n", x, y, z, craft.result.type().name.c_str(), cell[0], cell[1], cell[2]);
 }
 
