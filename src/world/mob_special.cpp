@@ -2043,9 +2043,129 @@ void creaking(MobActs& a) {
     }
 }
 
+// ---- Schooling fish ----------------------------------------------------------------------------------------------------------------------------------
+// AbstractSchoolingFish (cod, salmon and tropical fish; the pufferfish is a plain AbstractFish): a fish that finds others of its kind within eight
+// blocks makes them follow it, and a fish that follows another goes where it goes (FollowFlockLeaderGoal, priority 5; the random swim does not
+// run for a follower, AbstractSchoolingFish.canRandomSwim). Falcon's water fish swim all the time, so the school goal takes the fish whenever its
+// canUse holds; while it runs the random swim waits.
+bool isSchoolingFish(std::string_view id) { return id == "cod" || id == "salmon" || id == "tropical_fish"; }
+
+// AbstractSchoolingFish.getMaxSchoolSize: a salmon's school is five; the other two use AbstractFish.getMaxSpawnClusterSize, which is eight.
+int maxSchoolSize(std::string_view id) { return id == "salmon" ? 5 : 8; }
+
+// AABB.intersects of the fish's box inflated by `grow` blocks, against another fish's box (getEntitiesOfClass with inflate(8, 8, 8)).
+bool inSchoolBox(const Mob& self, const Mob& other, double grow) {
+    const double sw = self.width / 2.0 + grow, ow = other.width / 2.0;
+    return other.x - ow < self.x + sw && other.x + ow > self.x - sw && other.y < self.y + self.height + grow && other.y + other.height > self.y - grow &&
+           other.z - ow < self.z + sw && other.z + ow > self.z - sw;
+}
+
+// AbstractSchoolingFish.isFollower: it has a leader, and the leader is alive. Null for a fish that leads or has none.
+Mob* schoolLeaderOf(MobActs& a, const Mob& m) {
+    if (m.schoolLeader == 0) return nullptr;
+    Mob* leader = a.mobs.find(m.schoolLeader);
+    return leader != nullptr && !leader->dead() ? leader : nullptr;
+}
+
+// AbstractSchoolingFish.canBeFollowed: it has followers, and its school is not full yet.
+bool canBeFollowed(const Mob& m) { return m.schoolSize > 1 && m.schoolSize < maxSchoolSize(m.species->id); }
+
+// FollowFlockLeaderGoal.nextStartTick: Goal.reducedTickDelay (200 + nextInt(200) % 20, halved up) ticks before the next look for a school.
+int schoolDelay(MobActs& a) {
+    const int ticks = 200 + a.randomInt(200) % 20;
+    return (ticks + 1) / 2;
+}
+
+// AbstractSchoolingFish.tick: a school that has no other fish within eight blocks (looked at one tick in 200) is a school of one again.
+void schoolCheck(MobActs& a) {
+    Mob& m = a.m;
+    if (m.schoolSize <= 1 || a.randomInt(200) != 1) return;
+    const std::string_view id = m.species->id;
+    int neighbours = 0;
+    for (const Mob& other : a.mobs.mobs()) {
+        if (!other.dead() && std::string_view(other.species->id) == id && inSchoolBox(m, other, 8.0)) ++neighbours;
+    }
+    if (neighbours <= 1) m.schoolSize = 1;
+}
+
+// AbstractSchoolingFish.startFollowing / stopFollowing: the fish joins a leader's school, or leaves it (the leader's count goes down).
+void schoolStop(MobActs& a, Mob& m) {
+    if (m.schoolLeader != 0) {
+        if (Mob* leader = a.mobs.find(m.schoolLeader)) --leader->schoolSize;
+    }
+    m.schoolLeader = 0;
+    m.schoolRunning = false;
+}
+
+// FollowFlockLeaderGoal.canUse: a fish with followers leads; a fish with a leader follows; otherwise, when its wait is over, it gathers the fish of
+// its kind within eight blocks that are free to join (the first with room leads, or the fish itself when none has). True when it is a follower now.
+bool schoolCanUse(MobActs& a) {
+    Mob& m = a.m;
+    if (m.schoolSize > 1) return false;
+    if (schoolLeaderOf(a, m) != nullptr) return true;
+    if (m.schoolNextStart < 0) m.schoolNextStart = schoolDelay(a);  // (the game rolls it when the fish spawns)
+    if (m.schoolNextStart > 0) {
+        --m.schoolNextStart;
+        return false;
+    }
+    m.schoolNextStart = schoolDelay(a);
+    const std::string_view id = m.species->id;
+    // The predicate: canBeFollowed() || !isFollower(); the fish itself is in the box, and is not a follower yet.
+    std::vector<Mob*> near;
+    for (Mob& other : a.mobs.mobs()) {
+        if (other.dead() || std::string_view(other.species->id) != id || !inSchoolBox(m, other, 8.0)) continue;
+        if (canBeFollowed(other) || schoolLeaderOf(a, other) == nullptr) near.push_back(&other);
+    }
+    Mob* leader = &m;  // DataFixUtils.orElse: the first fish with room, else this one
+    for (Mob* fish : near) {
+        if (canBeFollowed(*fish)) {
+            leader = fish;
+            break;
+        }
+    }
+    // addFollowers: the non-followers, limited to the room the school has (counted before the leader is taken out), each one starts following.
+    const int room = maxSchoolSize(id) - leader->schoolSize;
+    int taken = 0;
+    for (Mob* fish : near) {
+        if (schoolLeaderOf(a, *fish) != nullptr) continue;
+        if (taken >= room) break;
+        ++taken;
+        if (fish == leader) continue;
+        fish->schoolLeader = leader->id;
+        ++leader->schoolSize;
+    }
+    return schoolLeaderOf(a, m) != nullptr;
+}
+
+// FollowFlockLeaderGoal for one tick: it stops when it can no longer follow (no leader, or the leader is more than 11 blocks off), and starts when
+// canUse holds; a running goal swims to its leader. A panicking fish (PanicGoal, priority 0, holds the movement) leaves its school first. True while
+// the fish follows, so the random swim waits.
+bool schoolGoal(MobActs& a) {
+    Mob& m = a.m;
+    if (m.panic > 0) {
+        if (m.schoolRunning) schoolStop(a, m);
+        return false;
+    }
+    if (m.schoolRunning) {  // canContinueToUse: a follower within 121 (eleven blocks) of its leader
+        const Mob* leader = schoolLeaderOf(a, m);
+        const bool inRange = leader != nullptr && (leader->x - m.x) * (leader->x - m.x) + (leader->y - m.y) * (leader->y - m.y) + (leader->z - m.z) * (leader->z - m.z) <= 121.0;
+        if (!inRange) schoolStop(a, m);
+    }
+    if (!m.schoolRunning && schoolCanUse(a)) {
+        m.schoolRunning = true;
+        m.schoolRecalc = 0;  // start(): the first path is made this tick
+    }
+    if (!m.schoolRunning) return false;
+    // tick(): the path to the leader is made every five ticks (adjustedTickDelay(10)); the steering below follows the leader each tick.
+    if (--m.schoolRecalc <= 0) m.schoolRecalc = 5;
+    if (Mob* leader = schoolLeaderOf(a, m)) swimTo(a, leader->x, leader->y, leader->z, swimSpeed(m.species->id));  // PathNavigation.moveTo(leader, 1.0)
+    return true;
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
+    if (isSchoolingFish(id)) schoolCheck(a);  // (AbstractSchoolingFish.tick runs out of the water too)
     if (id == "axolotl") return axolotl(a);
     if (id == "frog") return frog(a);
     if (id == "guardian" || id == "elder_guardian") return guardian(a);
@@ -2078,6 +2198,7 @@ void swimmer(MobActs& a) {
         }
     }
     if (m.hurtTime == 9 && (id == "squid" || id == "glow_squid")) a.mobs.emitAround(m, id == "squid" ? "squid_ink" : "glow_squid_ink", 20);
+    if (isSchoolingFish(id) && schoolGoal(a)) return;  // (a follower does not random swim: AbstractSchoolingFish.canRandomSwim)
     swimAround(a, swimSpeed(id));
 }
 

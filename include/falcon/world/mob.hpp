@@ -489,6 +489,10 @@ struct Mob {
     // A nautilus's charge (ChargeAttack): whether it is charging, where the charge began and the unit direction it goes in. Not saved.
     bool nautilusCharging = false;
     std::array<double, 3> nautilusChargeStart{}, nautilusChargeDir{};
+    // A schooling fish (AbstractSchoolingFish: cod, salmon, tropical fish): the fish it follows (its id, 0 for none), its school's size with itself
+    // counted, the ticks to its next look for a school (FollowFlockLeaderGoal.nextStartTick, -1 until rolled) and whether that goal runs. Not saved.
+    int schoolLeader = 0, schoolSize = 1, schoolNextStart = -1, schoolRecalc = 0;
+    bool schoolRunning = false;
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     int freezeTime = 0;     // Entity.getTicksFrozen: the cold of powder snow, 140 is frozen (then it is hurt every 40 ticks and its body shakes)
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
