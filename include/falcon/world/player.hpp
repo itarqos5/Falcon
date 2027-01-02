@@ -20,6 +20,9 @@ struct PlayerInput {
     bool jump = false;
     bool shift = false;
     bool sprint = false;
+    // LocalPlayer.isAutoJumpEnabled (the Auto Jump option) and the amplifier of Jump Boost, -1 without it: updateAutoJump reads both.
+    bool autoJump = false;
+    int jumpBoost = -1;
 };
 
 enum class PlayerPose : std::uint8_t { Standing, Crouching, Swimming, FallFlying, Sleeping };
@@ -285,6 +288,10 @@ private:
     [[nodiscard]] bool shouldStopSwimSprinting() const;
     void applyInput();
     void jumpFromGround();
+    // LocalPlayer.updateAutoJump (after each move) and canAutoJump: a ledge of up to a block, or a low wall, straight ahead
+    // starts a jump for the next tick (autoJumpTime_).
+    void updateAutoJump(float xa, float za);
+    [[nodiscard]] bool canAutoJump();
     [[nodiscard]] float blockJumpFactor();
 public:
     [[nodiscard]] bool onClimbable();
@@ -331,6 +338,7 @@ private:
     bool jumping_ = false;
     int noJumpDelay_ = 0;
     int jumpTriggerTime_ = 0;
+    int autoJumpTime_ = 0;  // LocalPlayer.autoJumpTime: a tick of the jump key is still owed to an auto jump
     int sprintTriggerTime_ = 0;
 
     bool verticalCollisionBelow_ = false;

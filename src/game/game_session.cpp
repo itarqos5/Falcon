@@ -1609,6 +1609,8 @@ PlayerInput GameSession::sampleInput() const {
     input.jump = isDown("key.jump");
     input.shift = services_.options.toggleCrouch ? sneakLatched_ : isDown("key.sneak");
     input.sprint = services_.options.toggleSprint ? sprintLatched_ : isDown("key.sprint");
+    input.autoJump = services_.options.autoJump;
+    input.jumpBoost = effectAmplifier("jump_boost");
     return input;
 }
 

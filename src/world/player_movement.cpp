@@ -423,6 +423,11 @@ void Player::aiStep(const PlayerInput& input) {
     // The crouch flag (what slows the walk) follows the shift key of the tick before.
     crouching_ = !flying && !isSwimming() && canFitIn(PlayerPose::Crouching) && (wasShift || !canFitIn(PlayerPose::Standing));
     keys_ = input;
+    // LocalPlayer.aiStep: while an auto jump is owed, the jump key counts as held for this tick (ClientInput.makeJump).
+    if (autoJumpTime_ > 0) {
+        --autoJumpTime_;
+        keys_.jump = true;
+    }
     computeMoveVector();
 
     // Sprint: a double tap of forward within the window, or the sprint key; it stops when forward does.

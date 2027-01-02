@@ -317,10 +317,113 @@ void Player::moveSelf(Vec3 delta) {
         vx *= static_cast<double>(f);
         vz *= static_cast<double>(f);
     }
+    // LocalPlayer.move: the auto jump looks at the walk that was just made.
+    updateAutoJump(static_cast<float>(x - x0), static_cast<float>(z - z0));
     // The distance walked, for the view bob.
     const float dxf = static_cast<float>(x - x0);
     const float dzf = static_cast<float>(z - z0);
     walkDist_ += std::sqrt(dxf * dxf + dzf * dzf) * 0.6f;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Auto jump: LocalPlayer.canAutoJump and updateAutoJump (26.3), which run after every move of the local player. Walking into a step of up to
+// a block, or over a low wall, jumps by itself (the Auto Jump option). Ported from the bytecode: the two cells above the feet must be open,
+// then the first collision box that the walk's two lines cross gives the height, looked for in the cells above it.
+bool Player::canAutoJump() {
+    // (Entity.isPassenger: the body is never a passenger; isStayingOnGroundSurface is the sneak key; isMoving: the move vector is not zero.)
+    return keys_.autoJump && autoJumpTime_ <= 0 && onGround && !keys_.shift && moveX_ * moveX_ + moveY_ * moveY_ > 0.0f && blockJumpFactor() >= 1.0f;
+}
+
+void Player::updateAutoJump(float xa, float za) {
+    if (!canAutoJump()) return;
+    const Vec3 start{x, y, z};
+    const Vec3 next{x + static_cast<double>(xa), y, z + static_cast<double>(za)};
+    const float speed = movementSpeed();  // LivingEntity.getSpeed: the movement attribute, set by Player.aiStep
+    Vec3 step{static_cast<double>(xa), 0.0, static_cast<double>(za)};
+    float lenSq = static_cast<float>(step.lengthSqr());
+    if (lenSq <= 0.001f) {  // the move was too short to say where it goes: the keys do
+        const float mx = speed * moveX_, my = speed * moveY_;
+        const float sinYaw = mthSin(static_cast<double>(yaw * kDegToRad)), cosYaw = mthCos(static_cast<double>(yaw * kDegToRad));
+        step = {static_cast<double>(mx * cosYaw - my * sinYaw), step.y, static_cast<double>(my * cosYaw + mx * sinYaw)};
+        lenSq = static_cast<float>(step.lengthSqr());
+        if (lenSq <= 0.001f) return;
+    }
+    const float invLen = 1.0f / std::sqrt(lenSq);  // Mth.invSqrt
+    const double inv = static_cast<double>(invLen);
+    const Vec3 dir{step.x * inv, step.y * inv, step.z * inv};
+    const auto look = lookVector();  // Entity.getForward: the look vector, pitch included
+    const float dot = static_cast<float>(look[0] * dir.x + look[2] * dir.z);
+    if (dot < -0.15f) return;  // not ahead of the player
+
+    // The two cells the body would stand in after the step: open at the feet and above them.
+    const auto open = [this](int bx, int by, int bz) { return walkShape(blockAt(bx, by, bz)).empty(); };
+    const BlockPos feet{mthFloor(x), mthFloor(boundingBox().maxY), mthFloor(z)};
+    if (!open(feet.x, feet.y, feet.z)) return;
+    BlockPos head{feet.x, feet.y + 1, feet.z};
+    if (!open(head.x, head.y, head.z)) return;
+
+    // The height a jump may clear: 1.2 blocks, 0.75 more for each level of Jump Boost.
+    float limit = 1.2f;
+    if (keys_.jumpBoost >= 0) limit += static_cast<float>(keys_.jumpBoost + 1) * 0.75f;
+    const float probe = std::max(speed * 7.0f, 1.0f / invLen);
+    Vec3 from = start;
+    Vec3 to = {next.x + dir.x * static_cast<double>(probe), next.y + dir.y * static_cast<double>(probe), next.z + dir.z * static_cast<double>(probe)};
+
+    // The probe: the body's width (both ways along the walk's sides), from its feet half a block up to its head.
+    const float width = dimensionsOf(pose_).width, height = dimensionsOf(pose_).height;
+    const Vec3 headTop{to.x, to.y + static_cast<double>(height), to.z};
+    Aabb probeBox{std::min(from.x, headTop.x), std::min(from.y, headTop.y), std::min(from.z, headTop.z), std::max(from.x, headTop.x),
+                  std::max(from.y, headTop.y), std::max(from.z, headTop.z)};
+    probeBox.minX -= width;  // AABB.inflate(width, 0, width)
+    probeBox.maxX += width;
+    probeBox.minZ -= width;
+    probeBox.maxZ += width;
+    from.y += 0.51;
+    to.y += 0.51;
+    const Vec3 side{-dir.z, 0.0, dir.x};  // Vec3.cross with up
+    const double halfWidth = static_cast<double>(width * 0.5f);
+    const Vec3 offset{side.x * halfWidth, 0.0, side.z * halfWidth};
+    const auto onSegment = [](const Aabb& b, const Vec3& p, const Vec3& q) {  // AABB.intersects(Vec3, Vec3)
+        return b.minX < std::max(p.x, q.x) && b.maxX > std::min(p.x, q.x) && b.minY < std::max(p.y, q.y) && b.maxY > std::min(p.y, q.y) &&
+               b.minZ < std::max(p.z, q.z) && b.maxZ > std::min(p.z, q.z);
+    };
+    const Vec3 a1{from.x - offset.x, from.y, from.z - offset.z}, a2{to.x - offset.x, to.y, to.z - offset.z};
+    const Vec3 b1{from.x + offset.x, from.y, from.z + offset.z}, b2{to.x + offset.x, to.y, to.z + offset.z};
+
+    // The first box the two lines cross is the ledge; its top, or a taller block above it, is the height.
+    std::vector<Collider> shapes;
+    collectColliders(probeBox, shapes);
+    bool found = false;
+    float top = 0.0f;
+    for (const Collider& c : shapes) {
+        if (found) break;
+        std::vector<Aabb> boxes;
+        c.shape.boxes(boxes);
+        for (Aabb box : boxes) {
+            box = box.moved(c.x, c.y, c.z);
+            if (!onSegment(box, a1, a2) && !onSegment(box, b1, b2)) continue;
+            found = true;
+            top = static_cast<float>(box.maxY);
+            const BlockPos cell{mthFloor((box.minX + box.maxX) * 0.5), mthFloor((box.minY + box.maxY) * 0.5), mthFloor((box.minZ + box.maxZ) * 0.5)};
+            for (int k = 1; static_cast<float>(k) < limit; ++k) {
+                const BlockPos above{cell.x, cell.y + k, cell.z};
+                const VoxelShape shape = walkShape(blockAt(above.x, above.y, above.z));
+                if (!shape.empty()) {
+                    top = static_cast<float>(shape.bounds().maxY) + static_cast<float>(above.y);
+                    if (static_cast<double>(top) - y > static_cast<double>(limit)) return;  // too tall to climb
+                }
+                if (k > 1) {  // the body needs the cells above the block too
+                    ++head.y;
+                    if (!open(head.x, head.y, head.z)) return;
+                }
+            }
+            break;
+        }
+    }
+    if (!found) return;
+    const float rise = static_cast<float>(static_cast<double>(top) - y);
+    if (rise <= 0.5f || rise > limit) return;  // a step of half a block or less is walked, anything taller is not climbed
+    autoJumpTime_ = 1;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
