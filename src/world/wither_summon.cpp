@@ -61,6 +61,16 @@ bool witherBaseAt(const Level& level, int x, int y, int z) {
     return false;
 }
 
+// BlockTags.COPPER (copper.json): the weathering stage of a copper block, waxed or not; -1 for any other block.
+static int copperStageOf(std::string_view name) {
+    if (name.starts_with("waxed_")) name.remove_prefix(6);
+    if (name == "copper_block") return 0;
+    if (name == "exposed_copper") return 1;
+    if (name == "weathered_copper") return 2;
+    if (name == "oxidized_copper") return 3;
+    return -1;
+}
+
 bool findGolemPattern(const Level& level, int x, int y, int z, GolemPattern& out) {
     const BlockRegistry& registry = blockRegistry();
     const auto is = [&](int bx, int by, int bz, std::string_view name) { return std::string_view(registry.type(level.block(bx, by, bz)).name) == name; };
@@ -72,6 +82,14 @@ bool findGolemPattern(const Level& level, int x, int y, int z, GolemPattern& out
         out.species = "snow_golem";
         out.cells = {{{x, y, z}, {x, y - 1, z}, {x, y - 2, z}}};
         out.count = 3;
+        return true;
+    }
+    // CarvedPumpkinBlock.getOrCreateCopperGolemFull: a pumpkin over a copper block (the copper tag, waxed or not). Its copper becomes a copper chest.
+    if (const int stage = copperStageOf(registry.type(level.block(x, y - 1, z)).name); stage >= 0) {
+        out.species = "copper_golem";
+        out.cells = {{{x, y, z}, {x, y - 1, z}}};
+        out.count = 2;
+        out.copperStage = stage;
         return true;
     }
     if (!is(x, y - 1, z, "iron_block") || !is(x, y - 2, z, "iron_block")) return false;

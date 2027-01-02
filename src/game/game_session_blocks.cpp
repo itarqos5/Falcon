@@ -1707,12 +1707,26 @@ void GameSession::interact(double dt, bool active) {
             if (const std::string& head = registry_->type(placed).name; !remote_ && mobSim_ && (head == "carved_pumpkin" || head == "jack_o_lantern")) {
                 GolemPattern golem;
                 if (findGolemPattern(renderer_.level(), place[0], place[1], place[2], golem)) {
+                    const std::string facing(registry_->get(placed, "facing"));  // (read before the pumpkin goes: the copper chest faces the same way)
                     for (int i = 0; i < golem.count; ++i) {
                         const std::array<int, 3>& cell = golem.cells[static_cast<std::size_t>(i)];
                         setBlock(cell[0], cell[1], cell[2], Block::Air);
                     }
+                    // CarvedPumpkinBlock.replaceCopperBlockWithChest: the copper block is left as the copper chest of its weathering stage.
+                    if (golem.copperStage >= 0) {
+                        static constexpr const char* kCopperChests[] = {"copper_chest", "exposed_copper_chest", "weathered_copper_chest", "oxidized_copper_chest"};
+                        if (const auto chest = registry_->find(kCopperChests[golem.copperStage])) {
+                            const std::array<int, 3>& copper = golem.cells[1];
+                            setBlock(copper[0], copper[1], copper[2], registry_->with(*chest, "facing", facing));
+                        }
+                    }
                     if (Mob* made = mobSim_->spawn(golem.species, golem.x, golem.y, golem.z, true); made != nullptr) {
                         made->playerCreated = true;
+                        if (golem.copperStage >= 0) {  // CopperGolem.spawn: its weather, and the spawn sound
+                            made->copperStage = golem.copperStage;
+                            const std::array<double, 3> at = {golem.x, golem.y, golem.z};
+                            playWorldSound("entity.copper_golem.spawn", SoundSource::Neutral, 1.0f, 1.0f, &at);
+                        }
                         advancementEvent("summoned_entity", golem.species);
                     }
                 }

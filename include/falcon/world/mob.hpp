@@ -411,6 +411,7 @@ struct Mob {
     // and the crop it makes for to eat (RaidGardenGoal's block, the farmland under a ripe carrot) and the ticks before it looks again. Not saved yet (the
     // game saves MoreCarrotTicks).
     int rabbitJumpDelay = 0, rabbitHopTicks = 0, rabbitHopDuration = 0, rabbitIdleTimeout = -1, moreCarrotTicks = 0, rabbitRaidDelay = 0;
+    int copperStage = 0;  // CopperGolem.getWeatherState: the weathering stage of its copper (0 copper block, 1 exposed, 2 weathered, 3 oxidized)
     int ghastStill = 0;  // HappyGhast.serverStillTimeout: the ticks an adult happy ghast stays still (a player stands on it: 10 each tick they do)
     bool rabbitWasOnGround = false;
     std::optional<std::array<int, 3>> rabbitCrop;

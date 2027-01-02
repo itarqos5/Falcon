@@ -22,6 +22,9 @@ struct GolemPattern {
     const char* species = nullptr;              // "snow_golem" or "iron_golem"
     std::array<std::array<int, 3>, 5> cells{};  // the blocks it is made of
     int count = 0;
+    // A copper golem (CarvedPumpkinBlock.getWeatherStateFromPattern): the weathering stage of its copper, 0 copper block to 3 oxidized, and the copper
+    // cell (cells[1]) becomes a copper chest afterwards. -1 for the other golems.
+    int copperStage = -1;
     double x = 0.0, y = 0.0, z = 0.0;  // where it stands
 };
 
