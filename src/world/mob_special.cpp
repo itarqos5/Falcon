@@ -187,9 +187,26 @@ void dolphin(MobActs& a) {
     }
     swimAround(a, 0.3);
     const int x = static_cast<int>(std::floor(m.x)), y = static_cast<int>(std::floor(m.y)), z = static_cast<int>(std::floor(m.z));
-    if (a.randomInt(300) == 0 && !wet(a.level, x, y + 2, z) && !mobBlocks(a.level.block(x, y + 2, z))) {
-        m.vy = 0.65;
-        a.sound("entity.dolphin.jump", 1.0f, 1.0f);
+    // DolphinJumpGoal.canUse (interval 10, reduced to 5 by Goal.reducedTickDelay, so one tick in five): it leaps when the water runs on for
+    // the steps 0, 1 and 4 to 7 blocks ahead along its facing (Direction from its yaw), with air in the two blocks above each of them.
+    // DolphinJumpGoal.start adds 0.6 forward and 0.7 up to its velocity.
+    if (a.randomInt(5) == 0) {
+        const int quarter = static_cast<int>(std::floor(static_cast<double>(m.yaw) * 4.0 / 360.0 + 0.5)) & 3;  // Direction.fromYRot: 0 south, 1 west, 2 north, 3 east
+        const int stepX = quarter == 1 ? -1 : quarter == 3 ? 1 : 0, stepZ = quarter == 0 ? 1 : quarter == 2 ? -1 : 0;
+        bool clear = true;
+        for (const int step : {0, 1, 4, 5, 6, 7}) {
+            const int cx = x + stepX * step, cz = z + stepZ * step;
+            if (!wet(a.level, cx, y, cz) || blockRegistry().type(a.level.block(cx, y + 1, cz)).name != "air" || blockRegistry().type(a.level.block(cx, y + 2, cz)).name != "air") {
+                clear = false;
+                break;
+            }
+        }
+        if (clear) {
+            m.vx += stepX * 0.6;
+            m.vy += 0.7;
+            m.vz += stepZ * 0.6;
+            a.sound("entity.dolphin.jump", 1.0f, 1.0f);
+        }
     }
 }
 
