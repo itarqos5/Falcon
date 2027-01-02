@@ -182,7 +182,8 @@ void dolphin(MobActs& a) {
     if (targetable && playerInWater(a)) {
         a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
         if (a.distSq > 6.0) swimTo(a, a.in.player[0], a.in.player[1], a.in.player[2], 0.25);
-        if (m.age % 40 == 0) a.effectPlayer("dolphins_grace", 100, 0);
+        // DolphinSwimWithPlayerGoal.tick: a swimmer gets Dolphin's Grace for 100 ticks on a tick in six (nextInt(6) == 0), not every 40 ticks.
+        if (a.randomInt(6) == 0) a.effectPlayer("dolphins_grace", 100, 0);
         return;
     }
     swimAround(a, 0.3);
