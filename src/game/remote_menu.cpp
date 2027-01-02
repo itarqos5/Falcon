@@ -46,6 +46,20 @@ private:
     const RemoteMenu& menu_;
 };
 
+// CartographyTableMenu's two inputs: the first takes only a filled map (a stack with MAP_ID), the second paper, an empty map or a glass pane.
+class CartographyInputSlot final : public Slot {
+public:
+    CartographyInputSlot(Container& owner, int slotNumber, int px, int py, bool mapSlot) : Slot(owner, slotNumber, px, py), mapSlot_(mapSlot) {}
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override {
+        const std::string& name = stack.type().name;
+        if (mapSlot_) return name == "filled_map";
+        return name == "paper" || name == "map" || name == "glass_pane";
+    }
+
+private:
+    bool mapSlot_;
+};
+
 // A shulker box takes anything but another shulker box.
 class ShulkerSlot final : public Slot {
 public:
@@ -467,8 +481,8 @@ RemoteMenu::RemoteMenu(MenuPlayer player, RemoteMenuKind kind, int rows, int con
                 localCartography_ = true;
                 owned_.onChanged = [this] { slotsChanged(); };
             }
-            addSlot(std::make_unique<Slot>(*store_, 0, 15, 15));
-            addSlot(std::make_unique<Slot>(*store_, 1, 15, 52));
+            addSlot(std::make_unique<CartographyInputSlot>(*store_, 0, 15, 15, true));
+            addSlot(std::make_unique<CartographyInputSlot>(*store_, 1, 15, 52, false));
             if (local) {
                 auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 145, 39);
                 result->onTaken = [this] {
