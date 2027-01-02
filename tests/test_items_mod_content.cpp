@@ -326,6 +326,14 @@ void test_mod_items_and_recipes() {
         rig.inventory.item(0) = ItemStack(*ruby, 4);
         RecipeBook book(2, 2);
         book.refresh(rig.inventory);
+        for (int i = 0; i < book.size(); ++i) {  // (the session unlocks a mod's recipes, which have no advancement to do it)
+            for (const Ingredient& ingredient : book.recipe(i).ingredients) {
+                for (const std::uint16_t id : ingredient.items) {
+                    if (static_cast<Item>(id) == *ruby) book.state().known.insert(book.recipe(i).id);
+                }
+            }
+        }
+        book.refresh(rig.inventory);
         int index = -1;
         for (const RecipeBook::Button& button : book.buttons()) {
             for (const int recipe : button.recipes) {

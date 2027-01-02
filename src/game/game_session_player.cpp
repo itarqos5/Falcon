@@ -10,6 +10,7 @@
 #include "falcon/game/creative_tabs.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
+#include "falcon/game/mod_content_apply.hpp"
 #include "falcon/game/menu_background.hpp"
 #include "falcon/platform/memory.hpp"
 #include "falcon/util/text_util.hpp"
@@ -1351,6 +1352,12 @@ void GameSession::checkRecipeUnlocks() {
     std::set<std::string> known = advancementTree_ ? advancementTree_->unlockedRecipes(advancements_) : std::set<std::string>();
     for (const std::string& done : advancements_) {
         if (done.starts_with("recipe:")) known.insert(done.substr(7));
+    }
+    // A mod's recipe has no recipe advancement to unlock it: the book knows it from the start.
+    if (services_.wasmMods != nullptr) {
+        const ExtraRecipes mods = modExtraRecipes(services_.wasmMods.get());
+        for (const ExtraShapedRecipe& recipe : mods.shaped) known.insert(recipe.id);
+        for (const ExtraShapelessRecipe& recipe : mods.shapeless) known.insert(recipe.id);
     }
     const RecipeBook::Stock stock = RecipeBook::stockOf(inventory_);
     if (recipeToastsReady_ && stock == recipeStock_ && known == recipeUnlocks_.state().known) return;
