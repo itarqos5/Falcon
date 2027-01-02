@@ -1,4 +1,5 @@
 #include "falcon/render/item_icons.hpp"
+#include "falcon/render/banner_art.hpp"
 #include "falcon/util/log.hpp"
 #include "falcon/world/components.hpp"
 
@@ -965,7 +966,7 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
                 if (k == "piglin") head("piglin_head", "piglin/piglin");
                 if (k == "dragon") head("dragon_skull", "enderdragon/dragon");
             } else if (part.special == "shield") {
-                pieces.push_back({"shield", "shield/shield_base_nopattern", ""});
+                pieces.push_back({"shield", banner_art::isArtPath(part.specialTexture) ? part.specialTexture.substr(7) : std::string("shield/shield_base_nopattern"), ""});
             } else if (part.special == "conduit") {
                 pieces.push_back({"conduit#shell", "conduit/base", ""});
                 move = {0.5f, 0.5f, 0.5f};
@@ -982,8 +983,11 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
                 scale = 0.9995f;
             } else if (part.special == "banner") {
                 // BannerRenderer: the cloth and pole in white, the flag in the dye's colour, at two thirds of a block.
-                pieces.push_back({"standing_banner#main", "banner/banner_base", ""});
-                pieces.push_back({"standing_banner#flag", "banner/banner_base", "", dyeColor(part.specialDetail), false});
+                // (a patterned one has its colours in the picture itself)
+                const bool art = banner_art::isArtPath(part.specialTexture);
+                const std::string picture = art ? part.specialTexture.substr(7) : std::string("banner/banner_base");
+                pieces.push_back({"standing_banner#main", picture, ""});
+                pieces.push_back({"standing_banner#flag", picture, "", art ? 0xFFFFFFu : dyeColor(part.specialDetail), false});
                 move = {0.5f, 0.0f, 0.5f};
                 scale = 0.6666667f;
             }
@@ -997,7 +1001,9 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
                 auto it = textures_.find(textureName);
                 if (it == textures_.end()) {
                     Image image;
-                    if (const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + textureName + ".png"))) {
+                    if (banner_art::isArtPath(textureName)) {
+                        if (auto made = banner_art::compose(models_.resources(), textureName)) image = std::move(*made);
+                    } else if (const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + textureName + ".png"))) {
                         if (auto decoded = decodePng(*bytes); decoded && !decoded->empty()) image = std::move(*decoded);
                     }
                     it = textures_.emplace(textureName, std::move(image)).first;
@@ -1093,7 +1099,9 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
 // What a picture is kept under: the item model, and the colour of the stack when it has one of its own (so dyed leather of two colours are two pictures).
 std::string ItemIcons::iconKey(const ItemStack& stack) {
     const std::string& model = stack.modelName();
-    return stack.tintColor >= 0 ? model + "#" + std::to_string(stack.tintColor) : model;
+    std::string key = stack.tintColor >= 0 ? model + "#" + std::to_string(stack.tintColor) : model;
+    if (!stack.isEmpty() && !stack.components.empty()) key += banner_art::pathFor(stack.type().name, stack.components);
+    return key;
 }
 
 // The part of a cache key a state adds. The numbers are kept coarse on purpose: they only have to be fine enough that two
@@ -1397,12 +1405,12 @@ Image ItemIcons::renderInWorld(const ItemStack& stack, int size) {
 
 Image ItemIcons::renderWith(const ItemStack& stack, int size, const ItemModelProperties& properties) {
     if (stack.isEmpty()) return blankImage(size);
-    return renderModelWith(stack.modelName(), size, stack.tintColor, properties);
+    return renderModelWith(stack.modelName(), size, stack.tintColor, properties, "gui", banner_art::pathFor(stack.type().name, stack.components));
 }
 
 Image ItemIcons::renderModel(const std::string& itemModel, int size, int stackColor) { return renderModelWith(itemModel, size, stackColor, ItemModelProperties{}); }
 
-Image ItemIcons::renderModelWith(const std::string& itemModel, int size, int stackColor, const ItemModelProperties& properties, const std::string& context) {
+Image ItemIcons::renderModelWith(const std::string& itemModel, int size, int stackColor, const ItemModelProperties& properties, const std::string& context, const std::string& art) {
     Image out = blankImage(size);
     std::lock_guard<std::mutex> lock(renderMutex_);
     const ResolvedItemModel& model = resolved(itemModel, context, properties);
@@ -1434,7 +1442,15 @@ Image ItemIcons::renderModelWith(const std::string& itemModel, int size, int sta
         }
         if (!quads.empty()) return rasterize(models_, quads, display, true, {}, size);
     }
-    for (const IconPart& part : model.parts) drawOver(out, renderPart(part, size, stackColor, context).image);
+    for (const IconPart& part : model.parts) {
+        if (art.empty() || (part.special != "banner" && part.special != "shield")) {
+            drawOver(out, renderPart(part, size, stackColor, context).image);
+            continue;
+        }
+        IconPart patterned = part;  // (the layers of this stack, not of the item)
+        patterned.specialTexture = art;
+        drawOver(out, renderPart(patterned, size, stackColor, context).image);
+    }
     return out;
 }
 

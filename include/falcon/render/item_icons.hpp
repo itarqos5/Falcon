@@ -237,7 +237,7 @@ private:
     // the same model (a crossbow's wind-up either side of a threshold's neighbour) are one picture.
     [[nodiscard]] std::string pictureKey(const ItemStack& stack, const ItemModelProperties& properties);
     [[nodiscard]] Image renderWith(const ItemStack& stack, int size, const ItemModelProperties& properties);
-    [[nodiscard]] Image renderModelWith(const std::string& itemModel, int size, int stackColor, const ItemModelProperties& properties, const std::string& context = "gui");
+    [[nodiscard]] Image renderModelWith(const std::string& itemModel, int size, int stackColor, const ItemModelProperties& properties, const std::string& context = "gui", const std::string& art = {});
     // One picture asked for in the background: the stack and the state it was asked for in.
     struct Queued {
         ItemStack stack;

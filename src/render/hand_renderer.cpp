@@ -1,4 +1,5 @@
 #include "falcon/render/hand_renderer.hpp"
+#include "falcon/render/banner_art.hpp"
 
 #include "falcon/render/async_cull.hpp"
 
@@ -477,8 +478,12 @@ const EntityPart* HandRenderer::entityModel(const std::string& key) {
 const EntitySheet* HandRenderer::entitySheet(const std::string& path) {
     if (const auto it = entitySheets_.find(path); it != entitySheets_.end()) return it->second.width > 0 ? &it->second : nullptr;
     EntitySheet sheet;
-    const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + path + ".png"));
-    const auto image = bytes ? decodePng(*bytes) : std::nullopt;
+    std::optional<Image> image;
+    if (banner_art::isArtPath(path)) {
+        image = banner_art::compose(models_.resources(), path);
+    } else if (const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + path + ".png"))) {
+        image = decodePng(*bytes);
+    }
     if (image && !image->empty()) {
         try {
             const int size = std::max(image->width, image->height);
@@ -557,14 +562,17 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
         if (model.vertices.empty()) model.transform = transform(*info);
         if (!part.special.empty()) {
             std::string texture;
-            if (part.special == "shield") texture = "entity/shield/shield_base_nopattern";
+            const std::string art = banner_art::pathFor(stack.type().name, stack.components);
+            if (part.special == "shield") texture = art.empty() ? std::string("entity/shield/shield_base_nopattern") : art;
             else if (part.special == "trident") texture = "entity/trident/trident";
             else if (part.special == "chest") texture = "entity/chest/" + (part.specialTexture.empty() ? std::string("normal") : part.specialTexture);
             else {
                 // The heads, shulker boxes, banners and the conduit: the models renderWorldBlockEntities draws at the same places, in
                 // the cell of the item instead of the world's. A held model has one texture, so a piece on another sheet is left out.
                 if (resolved.parts.size() != 1) continue;
-                for (const HeldPiece& piece : heldBlockEntityPieces(part)) {
+                IconPart drawn = part;
+                if (part.special == "banner" && !art.empty()) drawn.specialTexture = art;
+                for (const HeldPiece& piece : heldBlockEntityPieces(drawn)) {
                     const EntityPart* root = entityModel(piece.model);
                     const EntitySheet* pieceSheet = entitySheet(piece.sheet);
                     if (root == nullptr || pieceSheet == nullptr) continue;
@@ -1672,8 +1680,10 @@ std::vector<HeldPiece> heldBlockEntityPieces(const IconPart& part) {
         // BannerRenderer: the cloth and pole in white, and the flag in the dye's colour, standing on the item's own place.
         const int dye = dyeIndex(part.specialDetail);
         const M4 transform = translate(0.5, 0.0, 0.5) * scaleBy(0.6666667, -0.6666667, -0.6666667);
-        pieces.push_back(HeldPiece{"standing_banner#main", "entity/banner/banner_base", transform, 0xFFFFFFu, false});
-        pieces.push_back(HeldPiece{"standing_banner#flag", "entity/banner/banner_base", transform, kDyeRgb[std::clamp(dye, 0, 15)], false});
+        const bool art = banner_art::isArtPath(part.specialTexture);
+        const std::string sheet = art ? part.specialTexture : std::string("entity/banner/banner_base");
+        pieces.push_back(HeldPiece{"standing_banner#main", sheet, transform, 0xFFFFFFu, false});
+        pieces.push_back(HeldPiece{"standing_banner#flag", sheet, transform, art ? 0xFFFFFFu : kDyeRgb[std::clamp(dye, 0, 15)], false});
     } else if (part.special == "player_head" || part.special == "head") {
         // SkullBlockRenderer with no animation (no jaw, no ears moving, no powered skull).
         std::string model, sheet;

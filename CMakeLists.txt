@@ -701,6 +701,7 @@ add_library(falcon_core
     src/render/block_icons.cpp
     src/render/hand_renderer.cpp
     src/render/post_effect.cpp
+    src/render/banner_art.cpp
     src/render/item_icons.cpp
     src/render/entity_model.cpp
     src/render/player_preview.cpp

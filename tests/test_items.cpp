@@ -480,6 +480,16 @@ void test_item_icons_real(const std::filesystem::path& assetsRoot, const std::sh
     CHECK(missing == 0 && blank == 0);
     CHECK(flat + block + standIn + emptyModel == static_cast<int>(items.size()) - 1);
     CHECK(icons.kindOf(S("diamond_pickaxe")) == "flat" && icons.kindOf(S("stone")) == "block" && icons.kindOf(S("white_banner")) == "entity" && icons.kindOf(S("oak_stairs")) == "block");
+    // A banner's layers and a shield's banner are in the picture (banner_art), not only in the tooltip.
+    {
+        ItemStack banner = S("white_banner"), shield = S("shield");
+        const Image plainBanner = icons.renderInWorld(banner, 64), plainShield = icons.renderInWorld(shield, 64);
+        banner.components = "{minecraft:banner_patterns:[{pattern:\"minecraft:creeper\",color:\"red\"}]}";
+        shield.components = "{minecraft:base_color:\"lime\",minecraft:banner_patterns:[{pattern:\"minecraft:cross\",color:\"black\"}]}";
+        CHECK(icons.renderInWorld(banner, 64).rgba != plainBanner.rgba);
+        CHECK(icons.renderInWorld(shield, 64).rgba != plainShield.rgba);
+        CHECK(ItemIcons::iconKey(banner) != ItemIcons::iconKey(S("white_banner")));
+    }
     // Pictures made in the background are the same as the ones made at once.
     {
         ResourceManager again(assetsRoot);
