@@ -108,21 +108,11 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     };
     ItemStack& held = storage->items.item(slot);
     const DispensePlan plan = planDispense(held, face, x, y, z, world, dropper);
-    // ShootProjectileDispenseBehavior.playSuccessSound: a fire charge has its own shot (a blaze, loud, and a pitch that
-    // triangles between 0.8 and 1.2); the other shots make the launch sound.
-    if (plan.kind == DispenseKind::Fireball) {
-        playWorldSound("entity.blaze.shoot", SoundSource::Blocks, 2.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f, &at);
-    } else if (plan.kind == DispenseKind::Rocket) {
-        playWorldSound("entity.firework_rocket.shoot", SoundSource::Blocks, 1.0f, 1.2f, &at);  // (firework_rocket.json: pitch 1.2)
-    } else if (plan.stack.type().name == "wind_charge") {
-        // (wind_charge.json: the throw sound at half volume, and a pitch uniform between a third and a half)
-        playWorldSound("entity.wind_charge.throw", SoundSource::Blocks, 0.5f, 0.33333334f + randomFloat() * (0.5f - 0.33333334f), &at);
-    } else {
-        playWorldSound(dispenseSound(plan.kind), SoundSource::Blocks, 1.0f, 1.0f, &at);
-    }
     // DefaultDispenseItemBehavior's spawnItem: the toss an ItemEntity's own constructor gives a stack (a tenth either way,
     // two tenths up). Also the fallback when a behaviour that the plan allowed turns out to do nothing here.
-    const auto throwOut = [this, &plan] {
+    bool thrownOut = false;  // (an OptionalDispenseItemBehavior that did nothing: its fail click, below)
+    const auto throwOut = [this, &plan, &thrownOut] {
+        thrownOut = true;
         itemEntities_.spawn(plan.stack, plan.position[0], plan.position[1], plan.position[2], static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2,
                             static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
     };
@@ -457,6 +447,39 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             }
             held.shrink(1);
             break;
+    }
+    // Each behaviour's own sound, once it has done what it does. The OptionalDispenseItemBehavior family (bone meal, TNT, flint and steel,
+    // shears, brushes, honeycomb, glowstone, glass bottles, chests, skulls, pumpkins, armour, shulker boxes) plays the fail click (level
+    // event 1001) when it did nothing and the dispense sound when it did; the others play their own, as before.
+    // (a dropper has the one default behaviour, so none of this is its)
+    const bool optionalBehaviour =
+        !dropper && (plan.kind == DispenseKind::BoneMeal || plan.kind == DispenseKind::PrimeTnt || plan.kind == DispenseKind::LightFire ||
+                     plan.kind == DispenseKind::Shear || plan.kind == DispenseKind::Brush || plan.kind == DispenseKind::CarvedPumpkin ||
+                     plan.kind == DispenseKind::WitherSkull || plan.kind == DispenseKind::Bottle || plan.kind == DispenseKind::Wax ||
+                     plan.kind == DispenseKind::ChargeAnchor || plan.kind == DispenseKind::Equip || plan.kind == DispenseKind::ChestOnAnimal ||
+                     plan.kind == DispenseKind::PlaceBlock ||
+                     // (the planner sends these to Drop when nothing is there for them: their optional behaviour did nothing)
+                     (plan.kind == DispenseKind::Drop && (plan.stack.type().name == "flint_and_steel" || plan.stack.type().name == "chest" ||
+                                                          plan.stack.type().name.ends_with("shulker_box"))));
+    // ShootProjectileDispenseBehavior.playSuccessSound: a fire charge has its own shot (a blaze, loud, and a pitch that
+    // triangles between 0.8 and 1.2); the other shots make the launch sound.
+    if (optionalBehaviour && thrownOut) {
+        playWorldSound("block.dispenser.fail", SoundSource::Blocks, 1.0f, 1.0f, &at);
+    } else if (plan.kind == DispenseKind::Fireball) {
+        playWorldSound("entity.blaze.shoot", SoundSource::Blocks, 2.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f, &at);
+    } else if (plan.kind == DispenseKind::Rocket) {
+        playWorldSound("entity.firework_rocket.shoot", SoundSource::Blocks, 1.0f, 1.2f, &at);  // (firework_rocket.json: pitch 1.2)
+    } else if (plan.stack.type().name == "wind_charge") {
+        // (wind_charge.json: the throw sound at half volume, and a pitch uniform between a third and a half)
+        playWorldSound("entity.wind_charge.throw", SoundSource::Blocks, 0.5f, 0.33333334f + randomFloat() * (0.5f - 0.33333334f), &at);
+    } else {
+        playWorldSound(dispenseSound(plan.kind), SoundSource::Blocks, 1.0f, 1.0f, &at);
+    }
+    // DefaultDispenseItemBehavior.dispense -> playAnimation: level event 2000, the smoke puffs out of the face the dispenser points along, for
+    // every item it gives out (the dropper too, as it uses the same behaviour).
+    if (plan.kind != DispenseKind::Fail) {
+        static constexpr int kFaceDataNumber[6] = {5, 4, 1, 0, 3, 2};  // (Direction.get3DDataValue for east, west, up, down, south, north)
+        levelEventParticles(2000, x, y, z, kFaceDataNumber[face]);
     }
     if (held.isEmpty()) held = ItemStack();
     // One line a fire, so a scripted run can see what each redstone pulse did (and which slot it came from).
