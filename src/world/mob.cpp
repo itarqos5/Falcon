@@ -1586,6 +1586,25 @@ void Mobs::summonWarden(Mob& m) {
     if (host_.sound) host_.sound("entity.warden.emerge", m.x, m.y + 0.5, m.z, 5.0f, 1.0f, true);
 }
 
+// PiglinAi.angerNearbyPiglins (onlyIfTheySeeThePlayer): the player's box inflated by sixteen blocks picks the piglins; each one that is idle
+// (PiglinAi.isIdle: no target, not admiring a gold ingot) and can see the player gets setAngerTarget: the ANGRY_AT memory for 600 ticks, whatever
+// it wears. Only the class Piglin counts here (the piglin brute is an AbstractPiglin of its own, so it is not).
+void Mobs::angerPiglins(const Level& level, double px, double py, double pz, double eyeY, bool playerTargetable) {
+    if (!playerTargetable) return;
+    constexpr double kReach = 16.0;
+    const double playerTop = eyeY + 0.2;  // (the player's top, a little over the eyes)
+    for (Mob& m : mobs_) {
+        if (m.dead() || std::string_view(m.species->id) != "piglin") continue;
+        if (m.target != 0 || m.angry != 0 || m.stateTicks != 0) continue;
+        const double half = static_cast<double>(m.width) / 2.0;
+        if (!(m.x + half > px - kReach && m.x - half < px + kReach && m.z + half > pz - kReach && m.z - half < pz + kReach)) continue;
+        if (!(m.y < playerTop + kReach && m.y + static_cast<double>(m.height) > py - kReach)) continue;
+        if (!sightLine(level, m.x, m.eyeY(), m.z, px, eyeY, pz)) continue;  // (BehaviorUtils.canSee)
+        m.target = 1;
+        m.angry = 600;
+    }
+}
+
 // VibrationSystem: every warden within sixteen blocks of the sound hears it, its ear being its eye (0.85 of its height, Entity.getEyeHeight). The
 // player is taken at the height of the warden's feet, as Falcon keeps only their place across.
 void Mobs::hearVibration(double x, double y, double z, bool byPlayer, bool playerTargetable, bool byProjectile) {

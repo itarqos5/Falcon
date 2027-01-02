@@ -668,11 +668,16 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         return false;
     };
     const auto chestBlocked = [&](int bx, int by, int bz) { return blockedAbove(bx, by, bz) || catSittingOn(bx, by, bz); };
+    // PiglinAi.angerNearbyPiglins after a chest, ender chest, barrel or shulker box opens: the piglins near the player that see it turn on it.
+    const auto angerPiglins = [this] {
+        if (mobSim_) mobSim_->angerPiglins(renderer_.level(), player_.x, player_.y, player_.z, player_.eyeY(), survivalBars());
+    };
     switch (kind) {
         case StorageKind::EnderChest:
             if (blockedAbove(x, y, z)) return true;
             addStat("custom/open_enderchest");
             openLocalMenu(RemoteMenuKind::Chest, 3, &enderChest_, false, text("container.enderchest"), kind, &pos);
+            angerPiglins();
             return true;
         case StorageKind::Chest: {
             if (chestBlocked(x, y, z)) return true;  // ChestBlock.isChestBlockedAt: a solid block on top, or a cat sitting there, keeps it shut
@@ -690,21 +695,25 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
                     // The right half is the first of the two (DoubleBlockCombiner: the "first" block of a double chest is the right one).
                     openCompound_ = type == "right" ? std::make_unique<CompoundContainer>(self.items, partner.items) : std::make_unique<CompoundContainer>(partner.items, self.items);
                     openLocalMenu(RemoteMenuKind::Chest, 6, openCompound_.get(), false, text("container.chestDouble"), kind, &pos);
+                    angerPiglins();
                     return true;
                 }
             }
             openLocalMenu(RemoteMenuKind::Chest, 3, &self.items, false, text("container.chest"), kind, &pos);
+            angerPiglins();
             return true;
         }
         case StorageKind::Barrel:
             addStat("custom/open_barrel");
             openLocalMenu(RemoteMenuKind::Chest, 3, &containerStorage(pos, kind).items, false, text("container.barrel"), kind, &pos);
+            angerPiglins();
             return true;
         case StorageKind::Shulker:
             // ShulkerBoxBlock.useWithoutItem: a closed box whose lid has no room to come up does not open (the click still counts).
             if (chestLids_.count(pos) == 0 && !shulkerLidClear(pos)) return true;
             addStat("custom/open_shulker_box");
             openLocalMenu(RemoteMenuKind::Shulker, 3, &containerStorage(pos, kind).items, false, text("block.minecraft." + name), kind, &pos);
+            angerPiglins();
             return true;
         case StorageKind::Hopper:
             addStat("custom/inspect_hopper");

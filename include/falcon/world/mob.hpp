@@ -834,6 +834,8 @@ public:
     // A sound in the world (a step, a block broken or placed, an explosion, a projectile landing): the wardens within sixteen blocks of it hear it
     // (VibrationSystem). byPlayer: the player made it (it must be targetable, playerTargetable); byProjectile: a projectile the player shot made it.
     void hearVibration(double x, double y, double z, bool byPlayer, bool playerTargetable, bool byProjectile);
+    // PiglinAi.angerNearbyPiglins: the idle piglins near a player who opens a chest, barrel or shulker box, and that can see the player, hunt it.
+    void angerPiglins(const Level& level, double px, double py, double pz, double eyeY, bool playerTargetable);
     // ServerLevel.tickThunder's trap: a skeleton horse set down where a natural bolt lands. Returns its id (0 if none).
     int spawnTrapHorse(double x, double y, double z);
     // One game tick for every mob and shot, then the coming and going of mobs.
