@@ -80,10 +80,11 @@ void ChatScreen::onClose() {
     if (services_.session != nullptr) {
         ChatComponent& chat = services_.session->chat();
         chat.resetScroll();
-        // ChatScreen.removed: a line that was typed and not sent is kept for the next time the chat opens (and one that was sent,
-        // or is nothing but spaces, leaves none); the Command key brings back only a command, the Chat key any line.
+        // ChatScreen.shouldDiscardDraft and removed: Escape keeps a typed line only with Save Unsent Chats on (Options.saveChatDrafts); a
+        // sent line, or one of spaces, leaves no draft. The Command key brings back only a command, the Chat key any line.
         const std::string text = encodeUtf8(input_);
-        if (sent_) chat.discardDraft();
+        const bool blank = text.find_first_not_of(' ') == std::string::npos;
+        if (sent_ || !services_.options.saveChatDrafts || blank) chat.discardDraft();
         else chat.saveAsDraft(text, !text.empty() && text[0] == '/');
     }
     navigator_.pop();
