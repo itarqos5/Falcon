@@ -136,7 +136,11 @@ void BlockPhysics::precipitationTicks() {
         for (int dx = -kRadius; dx <= kRadius; ++dx) {
             const int chunkX = cx + dx, chunkZ = cz + dz;
             if (!level_.isLoaded(chunkX * 16, chunkZ * 16)) continue;
-            columnPrecipitation(chunkX * 16 + nextInt(16), chunkZ * 16 + nextInt(16));
+            // ServerLevel.tickChunk: each of the chunk's randomTickSpeed rolls has one chance in forty-eight of a column (nextInt(48) == 0), so a
+            // chunk is looked at about once in sixteen ticks, not every tick.
+            for (int roll = 0; roll < randomTickSpeed_; ++roll) {
+                if (nextInt(48) == 0) columnPrecipitation(chunkX * 16 + nextInt(16), chunkZ * 16 + nextInt(16));
+            }
         }
     }
 }
@@ -164,6 +168,8 @@ void BlockPhysics::columnPrecipitation(int x, int z) {
     const weather::Precipitation falls = host_.precipitation(x, y + 1, z);  // (Level.isRainingAt over the top of the column)
     if (falls == weather::Precipitation::None) return;
     if (cauldron::isCauldron(registry_, top)) {
+        // CauldronBlock.shouldHandlePrecipitation: a cauldron takes rain one time in twenty and snow one time in ten, each time the sky is asked.
+        if (nextFloat() >= (falls == weather::Precipitation::Rain ? 0.05f : 0.10f)) return;
         const cauldron::Contents before = cauldron::contentsOf(registry_, top);
         const cauldron::Contents after = cauldron::precipitationStep(before, falls);
         if (after == before) return;
