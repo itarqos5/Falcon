@@ -5631,6 +5631,19 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     }
     // (HappyGhast.addAdditionalSaveData: still_timeout, the ticks it stays still for a player standing on it)
     if (std::string_view(m.species->id) == "happy_ghast" && m.ghastStill != 0) t.put("still_timeout", NbtTag::ofInteger(NbtTag::Type::Int, m.ghastStill));
+    // (Phantom.addAdditionalSaveData: anchor_pos, the point its circle goes round; a phantom is given one when it spawns)
+    if (std::string_view(m.species->id) == "phantom" && m.phantomAnchor != std::array<int, 3>{}) {
+        NbtTag anchor;
+        anchor.type = NbtTag::Type::IntArray;
+        for (const int part : m.phantomAnchor) anchor.numbers.push_back(part);
+        t.put("anchor_pos", std::move(anchor));
+    }
+    // (CopperGolem.addAdditionalSaveData: next_weather_age, the tick of its next stage (-1 not set yet, -2 waxed), and weather_state)
+    if (std::string_view(m.species->id) == "copper_golem") {
+        t.put("next_weather_age", NbtTag::ofInteger(NbtTag::Type::Long, m.copperWeatherTick));
+        static constexpr std::string_view kWeatherStates[] = {"unaffected", "exposed", "weathered", "oxidized"};  // WeatheringCopper.WeatherState
+        t.put("weather_state", NbtTag::ofString(std::string(kWeatherStates[static_cast<std::size_t>(std::clamp(m.copperStage, 0, 3))])));
+    }
     if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
         t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
         t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
@@ -5829,6 +5842,16 @@ void Mobs::fromNbt(const NbtTag& tag) {
             }
             if (std::string_view(m->species->id) == "dolphin") m->moistness = static_cast<int>(t.getInt("Moistness", 2400));
             if (std::string_view(m->species->id) == "happy_ghast") m->ghastStill = static_cast<int>(t.getInt("still_timeout", 0));  // (HappyGhast.readAdditionalSaveData)
+            if (std::string_view(m->species->id) == "phantom") {  // (Phantom.readAdditionalSaveData: anchor_pos)
+                if (const NbtTag* anchor = t.get("anchor_pos"); anchor != nullptr && anchor->numbers.size() == 3) {
+                    m->phantomAnchor = {static_cast<int>(anchor->numbers[0]), static_cast<int>(anchor->numbers[1]), static_cast<int>(anchor->numbers[2])};
+                }
+            }
+            if (std::string_view(m->species->id) == "copper_golem") {  // (CopperGolem.readAdditionalSaveData: next_weather_age and weather_state)
+                m->copperWeatherTick = t.getInt("next_weather_age", -1);
+                const std::string state = t.getString("weather_state", "unaffected");
+                m->copperStage = state == "exposed" ? 1 : state == "weathered" ? 2 : state == "oxidized" ? 3 : 0;
+            }
             if (std::string_view(m->species->id) == "panda") {
                 m->mainGene = static_cast<int>(t.getInt("MainGene"));
                 m->hiddenGene = static_cast<int>(t.getInt("HiddenGene"));
