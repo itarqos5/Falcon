@@ -685,8 +685,15 @@ bool tickGoals(MobActs& a) {
         double closest = 0.0;
         for (const Mob& other : a.mobs.mobs()) {
             const std::string_view s = other.species->id;
-            const double reach = s == "pillager" ? 15.0 : s == "evoker" || s == "illusioner" || s == "ravager" ? 12.0 : s == "vindicator" || s == "zoglin" ? 10.0 :
-                                 s == "zombie" || s == "husk" || s == "drowned" || s == "zombie_villager" || s == "vex" ? 8.0 : 0.0;
+            // (A villager's sensor list, VillagerHostilesSensor. A wandering trader has its own AvoidEntityGoals instead: no ravager, and a vindicator at 8.)
+            const bool trader = id == "wandering_trader";
+            double reach = 0.0;
+            if (s == "pillager") reach = 15.0;
+            else if (s == "evoker" || s == "illusioner") reach = 12.0;
+            else if (s == "ravager") reach = trader ? 0.0 : 12.0;
+            else if (s == "vindicator") reach = trader ? 8.0 : 10.0;
+            else if (s == "zoglin") reach = 10.0;
+            else if (s == "zombie" || s == "husk" || s == "drowned" || s == "zombie_villager" || s == "vex") reach = 8.0;
             if (other.dead() || reach == 0.0) continue;
             const double x = other.x - m.x, y = other.y - m.y, z = other.z - m.z, d2 = x * x + y * y + z * z;
             if (d2 > reach * reach || (threat != nullptr && d2 >= closest)) continue;
