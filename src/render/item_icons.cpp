@@ -180,6 +180,12 @@ void resolveNode(const json& node, const BlockModels* colors, ResolvedItemModel&
             // or the ticks it has left for a model that asks for "remaining".
             value = static_cast<double>(node.value("remaining", false) ? properties.useRemaining : properties.useDuration) * scale;
             known = true;
+        } else if (property == "use_cycle") {
+            // UseCycle.get: the ticks the use has left, over the model's period (a brush's ten-tick stroke); 0 for a stack not being used.
+            // The ticks are read whole, the floor of the remaining ticks the hand carries (which is the game's count, bar a part of a tick).
+            const double period = node.value("period", 1.0);
+            value = properties.usingItem && period > 0.0 ? std::fmod(std::floor(static_cast<double>(properties.useRemaining)), period) * scale : 0.0;
+            known = true;
         } else if (property == "crossbow/pull") {
             // CrossbowPull.get: the wind-up over the charge it takes, 0..1.
             value = static_cast<double>(properties.crossbowPull) * scale;
@@ -1065,6 +1071,8 @@ std::string ItemModelProperties::keySuffix() const {
         out += "k" + std::to_string(frame) + (dimension == 0 ? "o" : "d");
     }
     if (usingItem) out += "|u" + std::to_string(std::min<long long>(std::llround(useDuration), 40));  // the ticks of the use
+    // A use_cycle model (a brush's stroke) changes every tick of the use, within its period of ten: the picture does too.
+    if (usingItem) out += "|y" + std::to_string(static_cast<long long>(std::floor(useRemaining)) % 10);
     if (crossbowPull > 0.0f) out += "|p" + std::to_string(static_cast<long long>(std::llround(crossbowPull * 20.0f)));
     if (charged) out += "|C";
     if (broken) out += "|B";
