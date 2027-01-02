@@ -173,7 +173,7 @@ public:
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
 
 private:
-    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf };
+    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf, kShelf };
 
     // The blocks a piston moves, in the order they are written (PistonStructureResolver): `move` is the structure in the order it is
     // written, `destroy` the blocks the move breaks on its way (a torch, a rail, water in front of the head).
@@ -285,6 +285,8 @@ private:
     void weightedPlateCheck(int x, int y, int z);
     // DaylightDetectorBlock.updateSignalStrength, every twenty ticks (its block entity's own ticker) and when it is toggled.
     void daylightCheck(int x, int y, int z);
+    // A shelf that has just been put down (or moved in by a piston) takes its POWERED state from the signal beside it, with no sound.
+    void shelfPlacedAt(int x, int y, int z);
     [[nodiscard]] int maxWeight(Block b) const { return kindOf(b) == kLightPlate ? 15 : kindOf(b) == kHeavyPlate ? 150 : 0; }
     void snd(const std::string& event, float volume, float pitch, int x, int y, int z) const {
         if (host_.sound) host_.sound(event, volume, pitch, x + 0.5, y + 0.5, z + 0.5);
@@ -296,6 +298,7 @@ private:
     Host host_;
     std::mt19937 rng_;
     std::vector<Kind> kinds_;
+    std::vector<std::array<int, 3>> shelfPlaced_;  // shelves put down since the last pass (see shelfPlacedAt)
     int wireIndex_ = -1;
     long long time_ = 0;
     mutable bool wiresGivePower_ = true;  // (off while a wire works out its own strength, so that dust does not read dust through the signal it gives)

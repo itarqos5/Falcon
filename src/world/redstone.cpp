@@ -275,6 +275,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "comparator") k = kComparator;
         else if (n == "piston" || endsWith(n, "_piston")) k = kPiston;  // ("piston" itself does not end with "_piston": it was never a piston)
         else if (n == "observer") k = kObserver;
+        else if (endsWith(n, "_shelf")) k = kShelf;  // (the wooden shelves: oak_shelf, bamboo_shelf ... ShelfBlock)
         else if (n == "daylight_detector") k = kDaylight;
         else if (n == "target") k = kTarget;
         else if (n == "iron_door") k = kIronDoor;
@@ -1261,7 +1262,15 @@ void Redstone::process() {
     wireSettled_.clear();
     std::size_t head = 0;
     int budget = 40000;
-    while (head < queue_.size() && budget-- > 0) {
+    while (budget-- > 0) {
+        // (a shelf put down is looked at before the queue: its POWERED state is set before anything reads it)
+        if (!shelfPlaced_.empty()) {
+            const std::array<int, 3> at = shelfPlaced_.back();
+            shelfPlaced_.pop_back();
+            shelfPlacedAt(at[0], at[1], at[2]);
+            continue;
+        }
+        if (head >= queue_.size()) break;
         const std::array<int, 3> pos = queue_[head++];
         queued_.erase(pos);
         evaluate(pos[0], pos[1], pos[2]);
@@ -1349,6 +1358,8 @@ void Redstone::blockChanged(int x, int y, int z, const Block* previous) {
         }
         for (const std::array<int, 3>& h : reached) hookState(h[0], h[1], h[2], -1, Block::Air);
     }
+    // A shelf that was not a shelf before (put down, or moved in by a piston) is set from the signal beside it in the next pass.
+    if (previous != nullptr && kindOf(block(x, y, z)) == kShelf && kindOf(*previous) != kShelf) shelfPlaced_.push_back({x, y, z});
     // What is near looks at itself again: the block, its neighbours, and theirs (a powered solid block gives its power to the blocks next to it).
     enqueueAround(x, y, z);
     process();
@@ -1547,6 +1558,15 @@ bool Redstone::solveWireNetwork(int sx, int sy, int sz) {
         applyingWire_ = false;
     }
     return true;
+}
+
+// ShelfBlock.getStateForPlacement: a shelf is put down with POWERED set from the signal beside it. The game's onPlace then runs with no
+// sound, which is why this sets the state silently where the block is changed to a shelf rather than letting evaluate() find it unpowered.
+void Redstone::shelfPlacedAt(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (kindOf(b) != kShelf) return;
+    const bool on = hasNeighborSignal(x, y, z);
+    if (on != isTrue(b, "powered")) host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
 }
 
 void Redstone::evaluate(int x, int y, int z) {
@@ -1807,6 +1827,16 @@ void Redstone::evaluate(int x, int y, int z) {
                 snd(std::string("block.copper_bulb.turn_") + (isTrue(next, "lit") ? "on" : "off"), 1.0f, 1.0f, x, y, z);
             }
             host_.setBlock(x, y, z, registry_.with(next, "powered", on ? "true" : "false"));
+            return;
+        }
+        case kShelf: {
+            // ShelfBlock.neighborChanged: a signal that arrives turns POWERED on with the activate sound and a game event, and a signal that
+            // goes turns it off with the deactivate sound. (The side chain is let go when it powers down: see ShelfBlock.onPlace.)
+            const bool on = hasNeighborSignal(x, y, z);
+            if (on == isTrue(b, "powered")) return;
+            host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            snd(on ? "block.shelf.activate" : "block.shelf.deactivate", 1.0f, 1.0f, x, y, z);
+            vibrate(x, y, z, on ? vibration::blockActivate : vibration::blockDeactivate);
             return;
         }
         case kLightningRod: rods_.insert({x, y, z}); return;
