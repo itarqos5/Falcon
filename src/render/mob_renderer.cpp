@@ -1140,7 +1140,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             const float f = std::min(std::sqrt(std::min((pose.death - 1.0f) / 20.0f * 1.6f, 1.6f)), 1.0f);
             entity = mul(rotZ(static_cast<double>(f) * 90.0 * static_cast<double>(kDegrees)), entity);
         }
-        entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw)) * static_cast<double>(kDegrees)), entity);
+        if (pose.sleeping) {  // LivingEntityRenderer.setupRotations (SLEEPING): turned to the bed's facing, laid on its back (the flip, 90 degrees), turned along it
+            entity = mul(rotY(270.0 * static_cast<double>(kDegrees)), entity);
+            entity = mul(rotZ(90.0 * static_cast<double>(kDegrees)), entity);
+            entity = mul(rotY(static_cast<double>(pose.sleepYaw) * static_cast<double>(kDegrees)), entity);
+            // LivingEntityRenderer.submit: moved toward the foot of the bed by the eye height less 0.1 (1.62 - 0.1, as the player's 1.52)
+            entity = mul(translation({-static_cast<double>(pose.bedStepX) * 1.52, 0.0, -static_cast<double>(pose.bedStepZ) * 1.52}), entity);
+        } else {
+            entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw)) * static_cast<double>(kDegrees)), entity);
+        }
     }
     {  // (the outside transform, if any: the model as its renderer has it is turned and moved by it, then placed in the world)
         Xf outsideXf = translation({pose.outside[3], pose.outside[7], pose.outside[11]});

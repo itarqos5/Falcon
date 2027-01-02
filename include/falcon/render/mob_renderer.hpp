@@ -59,6 +59,11 @@ struct MobPose {
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
     bool charged = false;  // a creeper lightning struck: the blue charge runs over it
     bool shooting = false;  // a ghast charging its fireball (Ghast.isCharging): it wears its shooting picture
+    // A villager lying in its bed (Pose.SLEEPING with a bed to lie on): LivingEntityRenderer.setupRotations lays it on its back, turned by sleepYaw,
+    // and submit moves it back along the bed by bedStepX/Z times the eye height less 0.1.
+    bool sleeping = false;
+    float sleepYaw = 0.0f;
+    int bedStepX = 0, bedStepZ = 0;
     // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
     bool baby = false;
     int variant = 0;  // which of the type's pictures (an axolotl's colour, a frog's climate)

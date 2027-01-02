@@ -204,6 +204,22 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.charged = m.charged;
         // Ghast.isCharging: the fireball's wind-up, which the goal sets while its charge is past 10 ticks (Falcon's shootCooldown counts it).
         pose.shooting = std::string_view(m.species->id) == "ghast" && m.shootCooldown > 10 && !m.dead();
+        // Villager SleepInBed: a villager that has come to its bed (within a block of its middle) lies on it, turned by the way the bed faces
+        // (LivingEntityRenderer.sleepDirectionToRotation, the same mapping as the player's bed).
+        if (std::string_view(m.species->id) == "villager" && m.bed[1] >= 0 && !m.dead()) {
+            const double bedX = m.bed[0] + 0.5 - m.x, bedZ = m.bed[2] + 0.5 - m.z;
+            if (bedX * bedX + bedZ * bedZ < 1.0) {
+                const std::string facing(registry_->get(renderer_.level().block(m.bed[0], m.bed[1], m.bed[2]), "facing"));
+                const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0;
+                const int dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+                if (dx != 0 || dz != 0) {
+                    pose.sleeping = true;
+                    pose.bedStepX = dx;
+                    pose.bedStepZ = dz;
+                    pose.sleepYaw = dz > 0 ? 90.0f : dx < 0 ? 0.0f : dz < 0 ? 270.0f : 180.0f;
+                }
+            }
+        }
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
