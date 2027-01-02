@@ -649,6 +649,7 @@ add_library(falcon_core
     src/world/mob_path.cpp
     src/world/mount.cpp
     src/world/villager_breeding.cpp
+    src/world/villager_gossip.cpp
     src/world/mob_spawn.cpp
     src/world/mob_special.cpp
     src/world/mob_dragon.cpp
