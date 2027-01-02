@@ -588,8 +588,19 @@ void ParticleSystem::moveParticle(Particle& p, const Level* level) {
     if (dz != dz0) p.vz = 0.0;
 }
 
+void ParticleSystem::addTimed(std::function<bool(int)> step) {
+    timed_.push_back(Timed{0, std::move(step)});
+}
+
 void ParticleSystem::tick(const Level* level) {
     quiesce();
+    // The emitters that run over ticks put out what they have this tick. A step must not call addTimed itself: the list could move while the step runs.
+    for (std::size_t i = 0; i < timed_.size(); ++i) {
+        const bool keep = timed_[i].step(timed_[i].age);
+        ++timed_[i].age;
+        if (!keep) timed_[i].age = -1;  // (removed below)
+    }
+    std::erase_if(timed_, [](const Timed& t) { return t.age < 0; });
     for (Particle& p : particles_) {
         p.px = p.x;
         p.py = p.y;

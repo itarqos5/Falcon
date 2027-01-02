@@ -502,19 +502,26 @@ void GameSession::tickRockets() {
         }
     }
     for (const LocalRocket& r : rockets_) {
-        if (r.age > r.life && r.dimension == dimension_) explodeRocket(r.stack, r.x, r.y, r.z);
+        if (r.age > r.life && r.dimension == dimension_) explodeRocket(r.stack, r.x, r.y, r.z, r.vx, r.vy, r.vz);
     }
     std::erase_if(rockets_, [](const LocalRocket& r) { return r.age > r.life; });
 }
 
 // FireworkRocketEntity.explode and FireworkParticles.Starter: each star throws a shell of sparks in its colours with the sound of its
 // size, and what is within five blocks is hurt, five points and two more a star, less with distance.
-void GameSession::explodeRocket(const ItemStack& stack, double x, double y, double z) {
+void GameSession::explodeRocket(const ItemStack& stack, double x, double y, double z, double vx, double vy, double vz) {
     const std::vector<std::string_view> stars = compoundsOf(compoundField(componentValue(stack.components, "fireworks"), "explosions"));
     if (stars.empty()) return;
     const std::array<double, 3> at = {x, y, z};
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     const bool far = std::hypot(eye[0] - x, eye[1] - y, eye[2] - z) >= 16.0;
+    // What each star puts out when the starter reaches it: its shape, its size and its colours (the first of them is the flash).
+    struct FireworkStar {
+        std::string shape;
+        bool large;
+        std::vector<std::array<float, 3>> colours;
+    };
+    std::vector<FireworkStar> plan;
     for (const std::string_view star : stars) {
         const bool large = compoundField(star, "shape").find("large_ball") != std::string_view::npos;
         std::vector<std::array<float, 3>> colours;
@@ -528,37 +535,8 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
             i = comma;
         }
         if (colours.empty()) colours.push_back({1.0f, 1.0f, 1.0f});
-        // FireworkParticles.Starter: the star's first colour is flashed where it bursts (the FLASH particle, a ColorParticleOption).
-        ParticleOptions flash;
-        flash.colour = colours.front();
-        particles_.spawnWithOptions("flash", x, y, z, 0.0, 0.0, 0.0, flash);
-        const int radius = large ? 4 : 2;
-        const double speed = large ? 0.5 : 0.25;
-        for (int i = -radius; i <= radius; ++i) {
-            for (int j = -radius; j <= radius; ++j) {
-                for (int k = -radius; k <= radius; ++k) {
-                    if (std::abs(i) != radius && std::abs(j) != radius && std::abs(k) != radius) continue;  // (the shell only)
-                    const double dx = j + (randomFloat() - randomFloat()) * 0.5, dy = i + (randomFloat() - randomFloat()) * 0.5, dz = k + (randomFloat() - randomFloat()) * 0.5;
-                    const double length = std::max(1.0e-6, std::sqrt(dx * dx + dy * dy + dz * dz) / speed + gaussian() * 0.05);
-                    const auto& colour = colours[static_cast<std::size_t>(randomFloat() * static_cast<float>(colours.size())) % colours.size()];
-                    // FireworkParticles.SparkParticle: a SimpleAnimatedParticle with gravity 0.1 (0.04 * 0.1 a tick squared off vy), three quarters of
-                    // the 0.1 quad, lit by the world (not full bright), 48 to 59 ticks.
-                    ParticleBurst spark;
-                    spark.name = "firework";
-                    spark.x = x;
-                    spark.y = y;
-                    spark.z = z;
-                    spark.vx = dx / length;
-                    spark.vy = dy / length;
-                    spark.vz = dz / length;
-                    spark.lifetime = 2.4f + randomFloat() * 0.6f;
-                    spark.size = 0.075f;
-                    spark.gravity = 0.004f;
-                    spark.colour = colour;
-                    particles_.spawn(spark);
-                }
-            }
-        }
+        // The shape is made on the star's own step of the starter (below), two ticks after the one before it.
+        plan.push_back(FireworkStar{std::string(compoundField(star, "shape")), large, colours});
         std::string sound = large ? "entity.firework_rocket.large_blast" : "entity.firework_rocket.blast";
         if (far) sound += "_far";
         playWorldSound(sound, SoundSource::Ambient, 20.0f, 0.95f + randomFloat() * 0.1f, &at);
@@ -566,6 +544,78 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
             playWorldSound(far ? "entity.firework_rocket.twinkle_far" : "entity.firework_rocket.twinkle", SoundSource::Ambient, 20.0f, 0.9f + randomFloat() * 0.15f, &at);
         }
     }
+    // FireworkParticles.Starter: a star every two ticks, the first on the first tick, and the starter is over at two ticks a star less one. A star flashes
+    // its first colour where it goes off and puts out its shape. Not made yet: the trails, the twinkle and the fade to the second colour.
+    const int lifetime = 2 * static_cast<int>(plan.size()) - 1;
+    particles_.addTimed([this, plan = std::move(plan), lifetime, x, y, z, vx, vy, vz](int age) {
+        if (age % 2 == 0 && age / 2 < static_cast<int>(plan.size())) {
+            const FireworkStar& star = plan[static_cast<std::size_t>(age / 2)];
+            // FireworkParticles.Starter: the FLASH particle, a ColorParticleOption of the star's first colour.
+            ParticleOptions flash;
+            flash.colour = star.colours.front();
+            particles_.spawnWithOptions("flash", x, y, z, 0.0, 0.0, 0.0, flash);
+            // FireworkParticles.SparkParticle: a SimpleAnimatedParticle, three quarters of the 0.1 quad (0.075), gravity 0.1 (0.004 a tick squared off vy),
+            // friction 0.91, full bright (SimpleAnimatedParticle.getLightCoords), 48 to 59 ticks.
+            const auto spawnSpark = [this, x, y, z](const std::array<float, 3>& colour, double sx, double sy, double sz) {
+                ParticleBurst spark;
+                spark.name = "firework";
+                spark.x = x;
+                spark.y = y;
+                spark.z = z;
+                spark.vx = sx;
+                spark.vy = sy;
+                spark.vz = sz;
+                spark.lifetime = 2.4f + randomFloat() * 0.6f;
+                spark.size = 0.075f;
+                spark.gravity = 0.004f;
+                spark.drag = 0.91f;
+                spark.fullBright = true;
+                spark.colour = colour;
+                particles_.spawn(spark);
+            };
+            const auto pickColour = [this, &star]() -> std::array<float, 3> {
+                return star.colours[static_cast<std::size_t>(randomFloat() * static_cast<float>(star.colours.size())) % star.colours.size()];
+            };
+            if (star.shape == "star" || star.shape == "creeper") {
+                // The outline of the shape: its vertices (the game also fills the edges between them). The star's table is its right half, so it is mirrored.
+                static constexpr std::array<std::array<double, 2>, 6> kStar = {{{0.0, 1.0}, {0.3455, 0.309}, {0.9511, 0.309}, {0.3795918367346939, -0.12653061224489795},
+                                                                               {0.6122448979591837, -0.8040816326530612}, {0.0, -0.35918367346938773}}};
+                static constexpr std::array<std::array<double, 2>, 12> kCreeper = {{{0.0, 0.2}, {0.2, 0.2}, {0.2, 0.6}, {0.6, 0.6}, {0.6, 0.2}, {0.2, 0.2},
+                                                                                   {0.2, 0.0}, {0.4, 0.0}, {0.4, -0.6}, {0.2, -0.6}, {0.2, -0.4}, {0.0, -0.4}}};
+                const bool isStar = star.shape == "star";
+                const auto outline = [&](double px, double py) {
+                    spawnSpark(pickColour(), px * 0.5, py * 0.5, 0.0);
+                    if (isStar && px != 0.0) spawnSpark(pickColour(), -px * 0.5, py * 0.5, 0.0);
+                };
+                if (isStar) {
+                    for (const auto& p : kStar) outline(p[0], p[1]);
+                } else {
+                    for (const auto& p : kCreeper) outline(p[0], p[1]);
+                }
+            } else if (star.shape == "burst") {
+                // FireworkParticles.createParticleBurst: 70 sparks that keep most of the rocket's motion, spread sideways by gaussians.
+                for (int n = 0; n < 70; ++n) {
+                    const double spreadX = gaussian() * 0.05 + gaussian() * 0.15, spreadZ = gaussian() * 0.05 + gaussian() * 0.15;
+                    spawnSpark(pickColour(), vx * 0.5 + spreadX, vy * 0.5 + randomFloat() * 0.5, vz * 0.5 + spreadZ);
+                }
+            } else {
+                // The small ball (radius 2, speed 0.25) and the large one (radius 4, speed 0.5): the shell of a cube of sparks, as they were.
+                const int radius = star.large ? 4 : 2;
+                const double speed = star.large ? 0.5 : 0.25;
+                for (int i = -radius; i <= radius; ++i) {
+                    for (int j = -radius; j <= radius; ++j) {
+                        for (int k = -radius; k <= radius; ++k) {
+                            if (std::abs(i) != radius && std::abs(j) != radius && std::abs(k) != radius) continue;  // (the shell only)
+                            const double dx = j + (randomFloat() - randomFloat()) * 0.5, dy = i + (randomFloat() - randomFloat()) * 0.5, dz = k + (randomFloat() - randomFloat()) * 0.5;
+                            const double length = std::max(1.0e-6, std::sqrt(dx * dx + dy * dy + dz * dz) / speed + gaussian() * 0.05);
+                            spawnSpark(pickColour(), dx / length, dy / length, dz / length);
+                        }
+                    }
+                }
+            }
+        }
+        return age < lifetime;
+    });
     const float damage = 5.0f + 2.0f * static_cast<float>(stars.size());
     const auto scaled = [&](double distance) { return damage * static_cast<float>(std::sqrt((5.0 - distance) / 5.0)); };
     if (const double d = std::hypot(player_.x - x, player_.y + 0.9 - y, player_.z - z); d < 5.0) hurt(scaled(d), false, false, DamageKind::Explosion, "fireworks");

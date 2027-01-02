@@ -1413,7 +1413,7 @@ private:
     std::map<int, int> spearHit_;  // mob id -> ticks before a held-out spear can meet it again
     std::array<int, 3> brushAt_{};
     int brushStrokes_ = 0;
-    void explodeRocket(const ItemStack& stack, double x, double y, double z);  // a rocket with stars at the end of its life
+    void explodeRocket(const ItemStack& stack, double x, double y, double z, double vx, double vy, double vz);  // a rocket with stars at the end of its life (its motion sets the burst)
 
     // ---- paintings and item frames hung on blocks of a world of this computer (game_session_hanging.cpp) ----
 public:

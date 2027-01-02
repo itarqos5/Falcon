@@ -214,6 +214,9 @@ public:
     // The same burst with everything it can say (the physics of each particle, its curves, how it is blended and faced): what the emitters below and the mod
     // ABI ask for. One call, whatever the count.
     std::size_t spawn(const ParticleBurst& burst);
+    // An emitter that runs over ticks, not at once (FireworkParticles.Starter: a firework puts its stars out two ticks apart). `step` is called once a tick
+    // with its age (0 on the first tick), before the particles move, and returns false when it is done.
+    void addTimed(std::function<bool(int age)> step);
     // A burst at many places at once: `burst.count` particles at each of `places`, each place with the tint it was given. One call for hundreds of places (a
     // display's worth of them): the loop and the sprite lookup happen once, and no host call is made per particle or per place. Returns how many were given a
     // place, 0 when the name has no sprites in this game's assets.
@@ -317,6 +320,11 @@ private:
     int atlasX_ = 0, atlasY_ = 0, atlasRowHeight_ = 0;
     const ResourceManager* resources_ = nullptr;
     std::vector<Particle> particles_;
+    struct Timed {
+        int age = 0;
+        std::function<bool(int)> step;
+    };
+    std::vector<Timed> timed_;                    // the emitters addTimed made, still running
     std::vector<std::uint32_t> pendingOrder_;     // scratch order used while the list is sorted
     std::vector<std::uint32_t> alphaOrder_;       // the visible alpha particles, back to front
     std::vector<std::uint32_t> additiveOrder_;    // the visible additive ones
