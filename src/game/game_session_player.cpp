@@ -893,7 +893,7 @@ void GameSession::playBlockSound(Block block, const char* kind, SoundMix mix, So
 // otherwise the walked distance runs the clock, and a step is due when it passes the next mark: on a block (not air), with the feet on the ground
 // (or edging along while sneaking), not swimming. In water the step is a swimming sound and a muffled step.
 void GameSession::footsteps(bool sneakKey) {
-    if (player_.flying || player_.spectator || (player_.onGround && sneakKey)) return;
+    if (player_.flying || player_.spectator) return;
     const double dx = player_.x - player_.xo, dz = player_.z - player_.zo;
     stepClock_.add(std::hypot(dx, dz));
     if (!stepClock_.due()) return;
@@ -902,6 +902,13 @@ void GameSession::footsteps(bool sneakKey) {
     if (registry_->isAir(under)) return;  // (the clock keeps running: the first step on the ground that is met sounds at once)
     const BlockType& type = registry_->type(under);
     const bool onFoot = (player_.onGround || (player_.sneaking && player_.y == player_.yo)) && !player_.isSwimming();
+    if (onFoot && sneakKey) {
+        // Entity.isSteppingCarefully: a step taken while sneaking is silent, and its game event is refused by a sculk sensor that would have taken it
+        // (VibrationSystem.isValidVibration), which tells the player (Criteria AVOID_VIBRATION). The step clock still runs, as the walk distance does.
+        stepClock_.played();
+        if (!remote_ && redstone_ && redstone_->vibrationListened(bx, by, bz, vibration::step)) advancementEvent("avoid_vibration");
+        return;
+    }
     if (onFoot) {
         stepClock_.played();
         // A foot on a block is a game event of its own (Entity.walkOnBlock → GameEvent.STEP), which a sculk sensor hears and a warden does.

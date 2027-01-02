@@ -1179,6 +1179,32 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
     }
 }
 
+// vibrate's tests for each sensor, read only: the same listener radius, inactive phase, calibration and occlusion, and no change to the sensors.
+bool Redstone::vibrationListened(int x, int y, int z, int frequency) const {
+    if (frequency <= 0) return false;
+    for (const std::array<int, 3>& p : sensors_) {
+        if (!level_.isLoaded(p[0], p[2])) continue;
+        const Block b = block(p[0], p[1], p[2]);
+        const Kind kind = kindOf(b);
+        if (kind != kSculkSensor && kind != kCalibratedSculkSensor) continue;
+        if (registry_.get(b, "sculk_sensor_phase") != "inactive") continue;
+        if (sensorFlight_.find(p) != sensorFlight_.end()) continue;
+        const double dx = p[0] - x, dy = p[1] - y, dz = p[2] - z;
+        const double away = dx * dx + dy * dy + dz * dz;
+        const int radius = sensorRadius(b);
+        if (away > static_cast<double>(radius * radius)) continue;
+        if (away == 0.0 && (frequency == vibration::blockPlace || frequency == vibration::blockDestroy)) continue;
+        if (kind == kCalibratedSculkSensor) {
+            const int facing = faceOf(b);
+            const int back = facing < 0 ? 0 : signalAt(p[0] - kDx[facing], p[1] - kDy[facing], p[2] - kDz[facing], opp(facing));
+            if (back != 0 && back != frequency) continue;
+        }
+        if (vibrationOccluded(x, y, z, p[0], p[1], p[2])) continue;
+        return true;
+    }
+    return false;
+}
+
 // LightningRodBlock: the nearest rod under open sky within 128 blocks draws the bolt.
 std::optional<std::array<int, 3>> Redstone::lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const {
     std::optional<std::array<int, 3>> best;

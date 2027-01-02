@@ -152,6 +152,9 @@ public:
     // used, a projectile. `frequency` is its game event's frequency (the `vibration` table above): a sensor's redstone output is NOT the frequency
     // but how near the event was, while the frequency is what its comparator reads back.
     void vibrate(int x, int y, int z, int frequency);
+    // Whether vibrate() would give this vibration to a sculk sensor, without giving it: the sensors of the same radius, phase and occlusion tests.
+    // A sneaking step is refused by the sensors that would have taken it (VibrationSystem.isValidVibration, AVOID_VIBRATION).
+    [[nodiscard]] bool vibrationListened(int x, int y, int z, int frequency) const;
     // TripWireBlock.playerWillDestroy: a player broke the block at (x, y, z) holding `shears` in the main hand -- a piece of string cut that way is
     // left disarmed, and the line through it no longer counts as attached (which drops the signal its hooks were giving). Call it before the block goes.
     void playerWillDestroy(int x, int y, int z, bool shears);
