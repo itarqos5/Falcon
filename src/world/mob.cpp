@@ -6,6 +6,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/player.hpp"
+#include "falcon/world/powder_snow.hpp"
 #include "falcon/world/projectile_rules.hpp"
 #include "falcon/world/world_save.hpp"
 
@@ -4096,6 +4097,21 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     if (!m.dead()) {
         // Sheep.aiStep on the client: the head dip runs down from 40 ticks. A shorn sheep's wool grows back only by eating (Sheep.ate, in mob_goals.cpp).
         if (m.eatAnimTick > 0) --m.eatAnimTick;
+        // LivingEntity.baseTick's freezing and PowderSnowBlock.entityInside: a body in powder snow builds the cold a tick up to 140 (frozen), and one out
+        // of it, or one that cannot freeze, thaws two a tick. Frozen, it takes a point of freeze damage every 40 ticks (tickCount % 40, bypassing armour).
+        // The kinds of #minecraft:freeze_immune_entity_types never freeze (Skeleton.canFreeze is false too), and a mob in leather does not (the
+        // #minecraft:freeze_immune_wearables tag).
+        {
+            const std::string_view id = m.species->id;
+            bool leatherWorn = false;
+            for (const MobSlot slot : {kMobHead, kMobChest, kMobLegs, kMobFeet}) {
+                leatherWorn = leatherWorn || (!m.equipment[slot].isEmpty() && m.equipment[slot].type().name.starts_with("leather_"));
+            }
+            const bool immune = id == "skeleton" || id == "stray" || id == "polar_bear" || id == "snow_golem" || id == "wither";
+            const bool inSnow = std::string_view(registry.type(atBody).name) == "powder_snow";
+            m.freezeTime = powdersnow::freezeStep(m.freezeTime, inSnow, !immune && !leatherWorn);
+            if (powdersnow::freezeHurts(m.freezeTime, m.age)) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
+        }
         // Zombie.tick, Skeleton.tick, AbstractPiglin and Hoglin.customServerAiStep: the places that turn one creature into another. A zombie held under
         // water drowns into one (600 ticks and 300 more), a husk loses its sand first, a skeleton in powder snow freezes into a stray, and what lives
         // in the Nether rots outside it.
@@ -5331,6 +5347,7 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
     if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
     if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
+    if (m.freezeTime > 0) t.put("TicksFrozen", NbtTag::ofInteger(NbtTag::Type::Int, m.freezeTime));  // (Entity.addAdditionalSaveData)
     t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
     // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
     // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
@@ -5476,6 +5493,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             if (const auto carried = blockRegistry().find(t.getString("carriedBlockState"))) m->carried = *carried;
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
+            m->freezeTime = static_cast<int>(t.getInt("TicksFrozen"));
             m->variant = static_cast<int>(t.getInt("Variant"));
             if (std::string_view(m->species->id) == "rabbit") {  // (Rabbit.readAdditionalSaveData; a save without RabbitType keeps the Variant read above)
                 const int type = static_cast<int>(t.getInt("RabbitType", -1));

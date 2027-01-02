@@ -454,6 +454,7 @@ struct Mob {
     bool nautilusCharging = false;
     std::array<double, 3> nautilusChargeStart{}, nautilusChargeDir{};
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
+    int freezeTime = 0;     // Entity.getTicksFrozen: the cold of powder snow, 140 is frozen (then it is hurt every 40 ticks and its body shakes)
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first
     // An allay or a parrot beside a jukebox that plays (Allay.setJukeboxPlaying, LivingEntity.setRecordPlayingNearby): the jukebox it dances to.
