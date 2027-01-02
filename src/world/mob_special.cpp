@@ -578,7 +578,7 @@ void allay(MobActs& a) {
             a.drop(m.equipment[kMobHand].type().name.c_str(), m.stateTicks);
             a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
             m.stateTicks = 0;
-            m.shootCooldown = 100;
+            m.shootCooldown = 60;  // (AllayAi: the item-pickup cooldown after a throw is ITEM_PICKUP_COOLDOWN_DURATION, 60 ticks)
         }
     } else {
         tx = m.x + std::sin(static_cast<double>(m.age) * 0.03) * 2.0;
