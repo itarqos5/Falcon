@@ -500,6 +500,22 @@ void vex(MobActs& a) {
     a.turnBody(yawTowards(x, z), 30.0f);
 }
 
+// WitherBoss.performRangedAttack: a skull from one of its heads (0 the middle one, 1 and 2 at its sides: WitherBoss.getHeadX, getHeadY and getHeadZ,
+// the sides 1.3 out from the body and 2.2 up, the middle 3 up) towards a point, at a speed of 0.1 a tick.
+void witherSkull(MobActs& a, Mob& m, int head, double tx, double ty, double tz) {
+    double hx = m.x, hy = m.y + 3.0, hz = m.z;
+    if (head > 0) {
+        const double angle = (static_cast<double>(m.yaw) + 180.0 * static_cast<double>(head - 1)) * 3.14159265358979 / 180.0;
+        hx += std::cos(angle) * 1.3;
+        hy = m.y + 2.2;
+        hz += std::sin(angle) * 1.3;
+    }
+    const double xd = tx - hx, yd = ty - hy, zd = tz - hz;
+    const double length = std::max(1.0e-6, std::sqrt(xd * xd + yd * yd + zd * zd));
+    a.mobs.shoot(Projectile::Kind::WitherSkull, hx, hy, hz, xd / length * 0.1, yd / length * 0.1, zd / length * 0.1, 8.0f, m.id);
+    a.sound("entity.wither.shoot", 3.0f, 1.0f);
+}
+
 // WitherBoss: forms for eleven seconds and goes off, then hangs over the player and throws skulls from its three heads; hurt below half, it comes down.
 void wither(MobActs& a) {
     Mob& m = a.m;
@@ -519,27 +535,61 @@ void wither(MobActs& a) {
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 40.0 * 40.0;
     m.target = hunting ? 1 : 0;
     const bool low = m.health <= m.healthValue() * 0.5f;
+    // WitherBoss.customServerAiStep: the side heads look for a shot on their own clock (nextHeadUpdate: every 10 to 19 ticks), whether or not the
+    // player is hunted. On Normal and Hard a head that has looked fifteen times (idleHeadUpdates) fires at a random point near the wither (10
+    // blocks across, 5 up and down); one with a target fires at it while it is within 30 blocks and seen, and then waits 40 to 59 ticks.
+    for (int i = 0; i < 2; ++i) {
+        if (m.age < m.witherHeadNext[static_cast<std::size_t>(i)]) continue;
+        m.witherHeadNext[static_cast<std::size_t>(i)] = m.age + 10 + a.randomInt(10);
+        if (a.in.difficulty >= 2 && m.witherHeadIdle[static_cast<std::size_t>(i)]++ > 15) {
+            const double xt = m.x - 10.0 + static_cast<double>(a.random()) * 20.0;
+            const double yt = m.y - 5.0 + static_cast<double>(a.random()) * 10.0;
+            const double zt = m.z - 10.0 + static_cast<double>(a.random()) * 20.0;
+            witherSkull(a, m, i + 1, xt, yt, zt);
+            m.witherHeadIdle[static_cast<std::size_t>(i)] = 0;
+        }
+        if (m.witherHeadTarget[static_cast<std::size_t>(i)]) {
+            // (WitherBoss.canAttack, within 30 blocks of the player and seen: a shot at them, else the head lets the target go)
+            if (hunting && a.distSq <= 900.0 && a.canSeePlayer()) {
+                witherSkull(a, m, i + 1, a.in.player[0], a.in.player[1] + static_cast<double>(a.in.playerEyeY - a.in.player[1]) * 0.5, a.in.player[2]);
+                m.witherHeadNext[static_cast<std::size_t>(i)] = m.age + 40 + a.randomInt(20);
+                m.witherHeadIdle[static_cast<std::size_t>(i)] = 0;
+            } else {
+                m.witherHeadTarget[static_cast<std::size_t>(i)] = false;
+            }
+        } else if (hunting && std::abs(a.dx) <= 20.0 && std::abs(a.dy) <= 8.0 && std::abs(a.dz) <= 20.0) {
+            // (the nearest living thing in the box of 20 by 8 by 20: the player is the only one the wither knows)
+            m.witherHeadTarget[static_cast<std::size_t>(i)] = true;
+        }
+    }
     if (!hunting) {
         m.vy += 0.002;
         return;
     }
     a.turnBody(yawTowards(a.dx, a.dz), 20.0f);
     a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
-    const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
-    if (horizontal > 9.0) {
-        m.vx += a.dx / horizontal * 0.03;
-        m.vz += a.dz / horizontal * 0.03;
+    // WitherBoss.aiStep, with the player as its target: the height falls to 0.6 of the tick's, and it climbs to their height (to five above it
+    // unless powered, which is low health) with a push of 0.3 when it is under that; then it steers towards them, pushed 0.3 a tick while more than
+    // three blocks off (0.6 of its own speed is taken off each tick).
+    m.vy *= 0.6;
+    if (m.y < a.in.player[1] || (!low && m.y < a.in.player[1] + 5.0)) {
+        const double climb = std::max(0.0, m.vy);
+        m.vy = climb + 0.3 - climb * 0.6;
     }
-    const double want = a.in.player[1] + (low ? 0.5 : 5.0);
-    m.vy += std::clamp(want - m.y, -1.0, 1.0) * 0.02;
+    const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
+    if (horizontal > 3.0) {
+        m.vx += a.dx / horizontal * 0.3 - m.vx * 0.6;
+        m.vz += a.dz / horizontal * 0.3 - m.vz * 0.6;
+    }
+    // (WitherBoss.aiStep's rule for the sides: the middle head, which RangedAttackGoal fires every 40 ticks from within 20 blocks, while it sees them)
+    // (RangedAttackGoal.tick: its count runs every tick the target lives, and a shot waits for the player to be within 20 blocks and seen)
     if (--m.shootCooldown <= 0) {
-        m.shootCooldown = 20 + a.randomInt(20);
-        const double side = static_cast<double>(a.randomInt(3) - 1) * 1.3, yaw = static_cast<double>(m.yaw / kDegrees);
-        const double x = m.x + std::cos(yaw) * side, y = m.y + 3.0, z = m.z + std::sin(yaw) * side;
-        const double tx = a.in.player[0] - x, ty = a.in.playerEyeY - y, tz = a.in.player[2] - z;
-        const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
-        a.mobs.shoot(Projectile::Kind::WitherSkull, x, y, z, tx / length * 0.1, ty / length * 0.1, tz / length * 0.1, 8.0f, m.id);
-        a.sound("entity.wither.shoot", 3.0f, 1.0f);
+        if (a.distSq <= 400.0 && a.canSeePlayer()) {
+            m.shootCooldown = 40;
+            witherSkull(a, m, 0, a.in.player[0], a.in.player[1] + static_cast<double>(a.in.playerEyeY - a.in.player[1]) * 0.5, a.in.player[2]);
+        } else {
+            m.shootCooldown = 0;
+        }
     }
 }
 

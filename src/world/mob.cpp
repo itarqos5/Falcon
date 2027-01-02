@@ -1452,6 +1452,10 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->hurtTime = 10;
     }
     m->health -= applied;
+    // WitherBoss.hurtServer: a blow adds three to each side head's count of looks (idleHeadUpdates), so they shoot sooner
+    if (std::string_view(m->species->id) == "wither") {
+        for (int& idle : m->witherHeadIdle) idle += 3;
+    }
     if (m->health <= 0.0f && !dragon) deaths_.push_back({m->id, m->species->id, m->x, m->y, m->z});  // (the dragon is not dead until it has landed)
     if (std::string_view(m->species->id) == "warden") {  // Warden.hurtServer: a blow from the player angers it, and one from near by makes them its target
         wardenHurt(*m, byPlayer, std::hypot(fromX - m->x, fromZ - m->z) < 5.0, playerSurvives_);
