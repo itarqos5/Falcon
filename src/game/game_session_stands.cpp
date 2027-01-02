@@ -165,7 +165,10 @@ void GameSession::renderLocalStands(const std::array<double, 3>& camPos) {
         pose.skyLight = sky;
         pose.blockLight = block;
         for (int slot = 0; slot < 4; ++slot) {  // head, chest, legs, feet
-            if (!stand.slots[static_cast<std::size_t>(slot)].isEmpty()) pose.armor[static_cast<std::size_t>(slot)] = stand.slots[static_cast<std::size_t>(slot)].type().name;
+            if (!stand.slots[static_cast<std::size_t>(slot)].isEmpty()) {
+                pose.armor[static_cast<std::size_t>(slot)] = stand.slots[static_cast<std::size_t>(slot)].type().name;
+                pose.armorTint[static_cast<std::size_t>(slot)] = stand.slots[static_cast<std::size_t>(slot)].tintColor;  // (dyed leather on the stand)
+            }
         }
         if (!stand.slots[4].isEmpty()) pose.mainHand = stand.slots[4].type().name;
         mobs_->render(viewProj, camPos, "armor_stand", pose, fogColor, fogRange, envFog);

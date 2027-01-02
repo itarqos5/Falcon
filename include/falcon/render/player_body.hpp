@@ -63,6 +63,8 @@ struct BodyPose {
     std::array<std::string, 4> armor;
     // The trim of each worn piece as "<material>/<pattern>" (ItemIcons::armorTrimKey), "" for a plain piece: the trim is drawn over it.
     std::array<std::string, 4> armorTrim;
+    // The colour of each worn piece that is dyed leather (ItemStack.tintColor, 0xRRGGBB), -1 for an undyed one (HumanoidArmorLayer: DyedItemColor).
+    std::array<int, 4> armorTint{-1, -1, -1, -1};
     // Which worn pieces have an enchantment glint (ItemStack.hasFoil), and the options that move it.
     std::array<bool, 4> armorGlint{};
     float glintStrength = 0.75f;  // the glintStrength option (GlobalSettings GlintAlpha)

@@ -603,7 +603,10 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         std::vector<Vertex> list;
         collect(worn, Xf{}, entity, pose.parts, list);
         const bool leather = material == "leather";
-        draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: the colour of undyed leather)
+        // HumanoidArmorLayer: dyed leather takes its dye (DyedItemColor); undyed leather is 0xA06540.
+        const std::uint32_t leatherColour = pose.armorTint[slot] >= 0 ? static_cast<std::uint32_t>(pose.armorTint[slot]) : 0xA06540u;
+        draw(list, *texture, leather ? static_cast<float>((leatherColour >> 16) & 0xFFu) / 255.0f : 1.0f, leather ? static_cast<float>((leatherColour >> 8) & 0xFFu) / 255.0f : 1.0f,
+             leather ? static_cast<float>(leatherColour & 0xFFu) / 255.0f : 1.0f);
         if (leather) {
             if (const Texture2D* overlay = armorTexture(slot == 2 ? "humanoid_leggings" : "humanoid", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
         }

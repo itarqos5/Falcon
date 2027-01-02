@@ -1605,6 +1605,7 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             for (std::size_t piece = 0; piece < 4; ++piece) {
                 const ItemStack& armor = p.equipment[5 - piece];
                 mob.armor[piece] = armor.isEmpty() ? std::string() : armor.type().name;
+                mob.armorTint[piece] = armor.isEmpty() ? -1 : armor.tintColor;  // (dyed leather on a remote mob)
             }
             mob.hurt = p.deathTime > 0 ? 1.0f : p.hurtTime > 0 ? (static_cast<float>(p.hurtTime) - partial) / 10.0f : 0.0f;
             mob.death = p.deathTime > 0 ? static_cast<float>(p.deathTime) + partial + 1.0f : 0.0f;
@@ -1715,6 +1716,7 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             const ItemStack& worn = p.equipment[5 - i];
             if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) {
                 pose.armor[i] = worn.type().name;
+                pose.armorTint[i] = worn.tintColor;  // (dyed leather, as the local player's)
                 pose.armorTrim[i] = ItemIcons::armorTrimKey(worn);  // (the trim over a remote player's piece, as the local player's)
                 pose.armorGlint[i] = !worn.enchantments.empty() || worn.type().glint;  // (ItemStack.hasFoil, as the local player's)
             }

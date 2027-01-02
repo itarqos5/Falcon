@@ -120,6 +120,9 @@ struct MobPose {
     std::array<std::string, 4> armorTrim;
     // Which worn pieces have an enchantment glint (ItemStack.hasFoil: enchanted, or a glint override), and the options that move it.
     std::array<bool, 4> armorGlint{};
+    // The colour of each worn piece that is dyed leather (ItemStack.tintColor, 0xRRGGBB), -1 for an undyed one: the leather layer takes it
+    // (HumanoidArmorLayer: DyedItemColor), and the undyed leather is 0xA06540.
+    std::array<int, 4> armorTint{-1, -1, -1, -1};
     float glintStrength = 0.75f;  // the glintStrength option (GlobalSettings GlintAlpha)
     double glintSpeed = 0.5;      // the glintSpeed option (TextureTransform.setupGlintTexturing)
     // What it holds in its main hand (the item's name, "" for nothing): a skeleton's bow, a zombie's sword, an armored stand's item. The renderer
