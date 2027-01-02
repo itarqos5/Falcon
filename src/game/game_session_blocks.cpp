@@ -1797,6 +1797,12 @@ void GameSession::interact(double dt, bool active) {
             const bool tall = support_ && support_->isLowerHalf(placed);
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);
+            // Level.isUnobstructed (BlockItem.canPlace): a block with a whole cube of collision cannot go where a living mob stands (a cow, a zombie).
+            // Only whole cubes are asked this: the shapes of the other blocks are not kept here.
+            if (registry_->state(placed).has(kStateFullCollision) && mobSim_ &&
+                std::any_of(mobSim_->mobs().begin(), mobSim_->mobs().end(), [&](const Mob& mob) { return cell.intersects(mob.box()); })) {
+                return false;
+            }
             if (registry_->isAir(placed) || !roomAbove || !stands) return false;
             {
                 wasm::ModAsk asked;
