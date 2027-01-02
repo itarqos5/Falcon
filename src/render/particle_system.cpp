@@ -60,6 +60,7 @@ void ParticleSystem::quiesce() {
 void ParticleSystem::clear() {
     quiesce();
     particles_.clear();
+    timed_.clear();  // (a firework still putting its stars out does not carry on into the next world)
     children_.clear();
     attackEmitters_.clear();
 }
