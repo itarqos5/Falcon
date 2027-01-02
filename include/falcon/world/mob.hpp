@@ -671,6 +671,8 @@ struct MobsHost {
     std::function<void(double damage, bool spectral)> playerArrowHurt;
     // The player's shield stopped a projectile that would have hurt the player (the trigger entity_hurt_player with a projectile).
     std::function<void()> projectileBlockedByShield;
+    // A mob's arrow hit the player and stuck in them (AbstractArrow.onHitEntity: the player's arrow count goes up, which draws it in the body).
+    std::function<void()> arrowStuckInPlayer;
     // A zombie villager finished its cure (ZombieVillager.finishConversion: CURED_ZOMBIE_VILLAGER for the player who started it).
     std::function<void()> villagerCured;
     // An allay sets an item on a note block it likes, and its liked player is near: the trigger allay_drop_item_on_block (the block is a note block).

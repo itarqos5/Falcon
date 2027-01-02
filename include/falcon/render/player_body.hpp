@@ -67,6 +67,8 @@ struct BodyPose {
     std::array<bool, 4> armorGlint{};
     float glintStrength = 0.75f;  // the glintStrength option (GlobalSettings GlintAlpha)
     double glintSpeed = 0.5;      // the glintSpeed option (TextureTransform.setupGlintTexturing)
+    // Arrows that stuck in the player (LivingEntity.getArrowCount): each is drawn in the body (ArrowLayer, StuckInBodyLayer).
+    int arrowCount = 0;
     // How the right and the left arm are held (the arm that holds the main hand's item is the main arm: the left one for a left-handed player).
     ArmPose rightArmPose = ArmPose::Empty;
     ArmPose leftArmPose = ArmPose::Empty;
@@ -150,6 +152,10 @@ private:
     std::map<std::string, std::unique_ptr<Texture2D>> armorTextures_;  // by "humanoid/iron"; null for one that cannot be read
     std::unique_ptr<Texture2D> glintTexture_;  // enchanted_glint_armor.png, repeated (null until it is read)
     bool glintTried_ = false;
+    EntityPart arrowModel_;  // the arrow stuck in the body (minecraft:arrow#main), with its picture (textures/entity/projectiles/arrow.png)
+    bool haveArrow_ = false;
+    std::unique_ptr<Texture2D> arrowTexture_;
+    bool arrowTried_ = false;
     const ResourceManager* resources_ = nullptr;
     IrisPipeline* pack_ = nullptr;  // (a pack's gbuffers_entities program draws the body instead of shader_)
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);

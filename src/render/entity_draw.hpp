@@ -160,6 +160,38 @@ inline Xf partTransform(const EntityPart& p) {
                mul(rotZ(p.rotation[2]), mul(rotY(p.rotation[1]), mul(rotX(p.rotation[0]), scaling({p.scale[0], p.scale[1], p.scale[2]})))));
 }
 
+// The named part of a posed model and its world transform (the walk collect makes, stopped at that part). Null if there is no such part.
+inline const EntityPart* findPartWorld(const EntityPart& part, const Xf& parent, const Xf& toWorld, const std::string& name, Xf& out) {
+    const Xf here = mul(parent, partTransform(part));
+    if (part.name == name) {
+        out = mul(toWorld, here);
+        return &part;
+    }
+    for (const EntityPart& child : part.children) {
+        if (const EntityPart* found = findPartWorld(child, here, toWorld, name, out)) return found;
+    }
+    return nullptr;
+}
+
+// The boxes of a part (ModelPart.cubes): the model bakes each box as six faces in a row, so each run of six faces is one box, as (min x, y, z, max x, y, z)
+// in 1/16 of a block in the part's own space.
+inline std::vector<std::array<float, 6>> partCubes(const EntityPart& part) {
+    std::vector<std::array<float, 6>> cubes;
+    for (std::size_t first = 0; first + 6 <= part.polygons.size(); first += 6) {
+        std::array<float, 6> box{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+        for (std::size_t face = first; face < first + 6; ++face) {
+            for (const auto& corner : part.polygons[face].vertex) {
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    box[axis] = std::min(box[axis], corner[axis]);
+                    box[axis + 3] = std::max(box[axis + 3], corner[axis]);
+                }
+            }
+        }
+        cubes.push_back(box);
+    }
+    return cubes;
+}
+
 // Mth.rotLerp for radians (ModelPart: HumanoidModel.rotlerpRad): the short way round.
 inline float rotlerp(float a, float from, float to) {
     float f = std::fmod(to - from, 2.0f * kPi);

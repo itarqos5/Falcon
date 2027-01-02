@@ -996,6 +996,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 advancementEvent("player_hurt_entity", spectral ? "spectral_arrow" : "arrow", "", "", "", "", "", 0, damage);
             };
             mobHost.projectileBlockedByShield = [this] { advancementEvent("entity_hurt_player", "projectile"); };
+            mobHost.arrowStuckInPlayer = [this] {
+                advanceStuckArrows();  // (the count is brought up to this tick first, so the timer of the ones already there is right)
+                ++playerArrows_;
+            };
             mobHost.villagerCured = [this] { advancementEvent("cured_zombie_villager"); };
             mobHost.heroGift = [this](const std::string& table, double x, double y, double z) {  // (gameplay/hero_of_the_village/<profession>_gift)
                 if (!loot_) return;

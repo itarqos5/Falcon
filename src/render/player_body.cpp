@@ -3,6 +3,7 @@
 #include "falcon/assets/image.hpp"
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
+#include "falcon/worldgen/random.hpp"
 
 #include "entity_draw.hpp"
 
@@ -71,6 +72,13 @@ std::unique_ptr<PlayerBodyRenderer> PlayerBodyRenderer::create(const ResourceMan
                 out->armorModels_[i] = std::move(*armorModel);
                 out->haveArmorModel_[i] = true;
             }
+        }
+    }
+    {  // the arrows stuck in the body (ArrowModel, ModelLayers.ARROW)
+        std::string arrowError;
+        if (auto arrow = loadEntityModel(dir, "minecraft:arrow#main", arrowError)) {
+            out->arrowModel_ = std::move(*arrow);
+            out->haveArrow_ = true;
         }
     }
     {  // the riptide's spin effect (SpinAttackEffectModel, ModelLayers.PLAYER_SPIN_ATTACK)
@@ -605,6 +613,40 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         if (slash != std::string::npos) {
             if (const Texture2D* trim = trimTexture(slot == 2 ? "humanoid_leggings" : "humanoid", pose.armorTrim[slot].substr(0, slash), pose.armorTrim[slot].substr(slash + 1))) {
                 draw(list, *trim, 1.0f, 1.0f, 1.0f);
+            }
+        }
+    }
+    // ArrowLayer (StuckInBodyLayer.submit, IN_CUBE): each arrow that stuck in the player sits on a random box of a random body part, at a random point
+    // of that box, turned to the way it came in. The draws are the game's (a legacy random source, one per submit), seeded here with 0 rather than the
+    // player's entity id, which Falcon does not keep; an invisible player shows none.
+    if (pose.arrowCount > 0 && !pose.invisible && haveArrow_) {
+        if (!arrowTried_) {
+            arrowTried_ = true;
+            if (resources_ != nullptr) {
+                const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/projectiles/arrow.png"));
+                if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) arrowTexture_ = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+            }
+        }
+        if (arrowTexture_) {
+            static const char* const kBodyParts[6] = {"head", "body", "left_arm", "right_arm", "left_leg", "right_leg"};  // PlayerModel.bodyParts
+            worldgen::LegacyRandomSource random(0);
+            for (int i = 0; i < pose.arrowCount; ++i) {
+                Xf partXf;
+                const EntityPart* bodyPart = findPartWorld(model, Xf{}, entity, kBodyParts[random.nextInt(6)], partXf);
+                const std::vector<std::array<float, 6>> cubes = bodyPart != nullptr ? partCubes(*bodyPart) : std::vector<std::array<float, 6>>{};
+                if (cubes.empty()) continue;
+                const std::array<float, 6>& cube = cubes[static_cast<std::size_t>(random.nextInt(static_cast<std::int32_t>(cubes.size())))];
+                const float midX = random.nextFloat(), midY = random.nextFloat(), midZ = random.nextFloat();
+                // Mth.lerp of the box, in 1/16 of a block, then the part's own space.
+                const V3 at = {(cube[0] + midX * (cube[3] - cube[0])) / 16.0, (cube[1] + midY * (cube[4] - cube[1])) / 16.0,
+                               (cube[2] + midZ * (cube[5] - cube[2])) / 16.0};
+                // submitStuckItem: the way it came in, from the point (the arrow's own direction, reversed), as a yaw (about Y, less 90 degrees) and a pitch.
+                const double dx = -(static_cast<double>(midX) * 2.0 - 1.0), dy = -(static_cast<double>(midY) * 2.0 - 1.0), dz = -(static_cast<double>(midZ) * 2.0 - 1.0);
+                const double yaw = std::atan2(dx, dz), pitch = std::atan2(dy, std::sqrt(dx * dx + dz * dz));
+                const Xf placed = mul(partXf, mul(translation(at), mul(rotY(yaw - 1.5707963267948966), rotZ(pitch))));
+                std::vector<Vertex> list;
+                collect(arrowModel_, Xf{}, placed, pose.parts, list);
+                draw(list, *arrowTexture_, 1.0f, 1.0f, 1.0f);
             }
         }
     }

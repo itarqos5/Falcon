@@ -4613,7 +4613,16 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.stepDist += travelled;
         if (m.stepDist > 1.7) {
             m.stepDist = 0.0;
-            if (host_.sound) host_.sound(std::string("entity.") + sp.id + ".step", m.x, m.y, m.z, 0.15f, 1.0f, sp.kind != MobKind::Passive);
+            if (host_.sound) {
+                // The block the mob stands on (Entity.playStepSound's onPos) and the one at its feet: camel sand, and a strider in lava.
+                const BlockRegistry& reg = blockRegistry();
+                const Block below = in.level != nullptr ? in.level->block(fl(m.x), fl(m.y - 0.2), fl(m.z)) : Block::Air;
+                const Block feet = in.level != nullptr ? in.level->block(fl(m.x), fl(m.y), fl(m.z)) : Block::Air;
+                const bool onSand = in.tags != nullptr && in.tags->contains("#minecraft:camel_sand_step_sound_blocks", static_cast<std::size_t>(reg.state(below).block));
+                const bool inLava = reg.type(feet).name == "lava";
+                const FootStep step = footStep(m, onSand, inLava);
+                host_.sound(step.event, m.x, m.y, m.z, step.volume, 1.0f, sp.kind != MobKind::Passive);
+            }
         }
     }
 

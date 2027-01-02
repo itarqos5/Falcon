@@ -1777,6 +1777,10 @@ private:
     // through the systems that own the world, under the caps a mod cannot lift (game_session_mod_world.cpp).
     [[nodiscard]] ModWorld& modWorld();
     void tickTime();  // the clock: a tick of the day, unless the game rule advance_time is off
+    int playerArrows_ = 0;     // LivingEntity.arrowCount of the player: the arrows a mob shot that stuck in them (drawn in the body)
+    int playerArrowTime_ = 0;  // LivingEntity.removeArrowTime: ticks until one of them leaves
+    long long arrowsTick_ = 0;  // the game tick the arrows were last brought up to date at
+    void advanceStuckArrows();  // LivingEntity.tick: one arrow leaves every 20 * (30 - count) ticks, run for each tick since the last call
     void tickRemoteTime();  // the day of a server: advanced locally at the rate the server's own clock runs at, and set outright by every set_time
     void tickWeather();  // the weather: a tick of the cycle (unless advance_weather is off), the eased levels, the bolts and the rain's sound (game_session_weather.cpp)
     // The y of the highest block of a column that is not air (kMinY - 1 for a column of nothing, or one that is not loaded): where a bolt comes

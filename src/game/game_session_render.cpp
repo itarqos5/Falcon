@@ -729,6 +729,8 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             }
             pose.glintStrength = static_cast<float>(services_.options.glintStrength);
             pose.glintSpeed = services_.options.glintSpeed;
+            advanceStuckArrows();
+            pose.arrowCount = playerArrows_;
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
