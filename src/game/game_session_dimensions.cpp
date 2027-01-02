@@ -154,6 +154,15 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         mobSim_->clear();
         if (dim.mobs.type == NbtTag::Type::Compound) mobSim_->fromNbt(dim.mobs);
     }
+    if (mobSim_) {  // (the arrows and fireballs that went through a portal into this dimension fly on from the portal)
+        for (Projectile& shot : dim.shots) mobSim_->projectiles().push_back(std::move(shot));
+    }
+    dim.shots.clear();
+    for (LocalPotion& thrown : dim.thrown) {  // (the pearls, snowballs and bottles that went through a portal carry on in this dimension)
+        thrown.dimension = dimension;
+        potions_.push_back(std::move(thrown));
+    }
+    dim.thrown.clear();
     WorldRenderer::DimensionWorld world;
     world.generator = dim.generator;
     world.decorator = dimension == 0 ? dim.decorator : nullptr;

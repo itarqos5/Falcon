@@ -1289,6 +1289,8 @@ private:
         bool surviveAfterDeath = true;
         int age = 0;
         int dimension = 0;
+        int portalCooldown = 0;       // Entity.portalCooldown: 300 after it went through a portal (not saved: a thrown thing is the moment's)
+        bool portalArrival = false;   // it came through a portal into this dimension: put at the matching portal once the dimension is entered
     };
     std::vector<LocalPotion> potions_;  // (not saved with the world: a bottle in the air is the moment's, like the bobber)
 
@@ -1537,6 +1539,9 @@ private:
         std::vector<SavedHanging> hangings;
         std::vector<SavedStand> stands;  // the armor stands of this dimension
         std::vector<SavedModEntity> modEntities;  // the mod entities of this dimension: the ones that asked to be saved come back with it
+        // The thrown things and the mob shots that went through a portal into this dimension, and are put back into the air when it is entered (not saved).
+        std::vector<LocalPotion> thrown;
+        std::vector<Projectile> shots;
         ModWorldData modData;  // what the mods keep in this dimension (the live store while the player is here, stashed when they travel)
         NbtTag maps;           // the maps of this dimension (MapStore::toNbt): a map belongs to the level it pictures, as MapItemSavedData does
         bool visited = false;
@@ -1604,6 +1609,7 @@ private:
     bool portalDestinationOf(int target, double& x, double& y, double& z) const;  // where a thing goes in `target`; true: the matching portal on arrival
     void tickVehiclePortals();  // the boats and carts that stand in a portal go to the other dimension (the items' rule)
     void tickMobPortals();      // the mobs that stand in a portal go to the other dimension, saved with their cooldown (tickEntityPortals' rule)
+    void tickProjectilePortals();  // the thrown things and the mob shots that stand in a portal go to the other dimension (not saved)
     void portalArrivalSpot(double& x, double& y, double& z);
     void placePortalTravellers();  // the things that came through a portal are put at the matching portal, once their dimension is entered
     void tickDragonFight();

@@ -425,8 +425,61 @@ void GameSession::tickMobPortals() {
     }
 }
 
+// The things thrown (an ender pearl, a snowball, a bottle) and the mob shots (arrows, fireballs) that stand in a portal go through as the items
+// do: a projectile is an entity the game sends through (Entity.handleInsidePortals). They wait in the other dimension's list and are put back in
+// the air when it is entered, with their velocity. A fang an evoker raises is not one of the shots that go through.
+void GameSession::tickProjectilePortals() {
+    if (remote_ || !ready_ || dead_) return;
+    for (std::size_t i = 0; i < potions_.size();) {
+        LocalPotion& p = potions_[i];
+        int target = -1;
+        const Aabb box{p.x - 0.125, p.y - 0.125, p.z - 0.125, p.x + 0.125, p.y + 0.125, p.z + 0.125};
+        if (p.dimension != dimension_ || !stepEntityPortal(box, p.portalCooldown, target)) {
+            ++i;
+            continue;
+        }
+        LocalPotion moved = p;
+        moved.portalArrival = portalDestinationOf(target, moved.x, moved.y, moved.z);
+        dims_[static_cast<std::size_t>(target)].thrown.push_back(std::move(moved));
+        potions_.erase(potions_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    if (!mobSim_) return;
+    std::vector<Projectile>& shots = mobSim_->projectiles();
+    for (std::size_t i = 0; i < shots.size();) {
+        Projectile& s = shots[i];
+        int target = -1;
+        const Aabb box{s.x - 0.125, s.y - 0.125, s.z - 0.125, s.x + 0.125, s.y + 0.125, s.z + 0.125};
+        if (s.kind == Projectile::Kind::Fangs || s.stuck > 0 || !stepEntityPortal(box, s.portalCooldown, target)) {
+            ++i;
+            continue;
+        }
+        Projectile moved = s;
+        moved.portalArrival = portalDestinationOf(target, moved.x, moved.y, moved.z);
+        dims_[static_cast<std::size_t>(target)].shots.push_back(std::move(moved));
+        shots.erase(shots.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
 // Once a dimension is entered and its chunks are there: everything that came through a portal into it is put at the matching portal.
 void GameSession::placePortalTravellers() {
+    for (LocalPotion& p : potions_) {
+        if (!p.portalArrival) continue;
+        portalArrivalSpot(p.x, p.y, p.z);
+        p.xo = p.x;
+        p.yo = p.y;
+        p.zo = p.z;
+        p.portalArrival = false;
+    }
+    if (mobSim_) {
+        for (Projectile& s : mobSim_->projectiles()) {
+            if (!s.portalArrival) continue;
+            portalArrivalSpot(s.x, s.y, s.z);
+            s.xo = s.x;
+            s.yo = s.y;
+            s.zo = s.z;
+            s.portalArrival = false;
+        }
+    }
     if (mobSim_) {
         for (Mob& m : mobSim_->mobs()) {
             if (!m.portalArrival) continue;

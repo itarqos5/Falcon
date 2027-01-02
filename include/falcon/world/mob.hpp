@@ -505,6 +505,8 @@ struct Projectile {
     bool spectral = false;   // drawn with the spectral arrow's own texture
     std::vector<MobEffectSpec> effects;  // what a tipped or spectral arrow gives the body it hits
     ItemStack pickup;                    // what the player gets back by walking into it once it is stuck (empty: nothing)
+    int portalCooldown = 0;              // Entity.portalCooldown: 300 after it went through a portal, kept while it stands in one (not saved: a shot is the moment's)
+    bool portalArrival = false;          // it came through a portal into this dimension: it is put at the matching portal once the dimension is entered
 };
 
 // What the world gives and takes: the session sets it up once.

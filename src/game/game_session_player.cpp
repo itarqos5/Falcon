@@ -463,6 +463,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickEntityPortals();  // (an item in a portal goes to the other dimension, as Entity.handleInsidePortals sends it)
         if (ready_ && !remote_) tickVehiclePortals();  // (a boat or a cart in a portal goes to the other dimension, as the items do)
         if (ready_ && !remote_) tickMobPortals();  // (a mob in a portal goes to the other dimension too, with its cooldown saved)
+        if (ready_ && !remote_) tickProjectilePortals();  // (a thrown thing or an arrow in a portal goes to the other dimension too)
         if (ready_) tickDisplays();  // (a display is the client's own: a server's display entities come with its entities, and mods spawn theirs here)
         if (ready_ && !remote_) tickModEntities();  // (the entities a mod summoned: theirs to move, the world's to stop and to hurt)
         if (ready_ && !remote_) tickXpOrbs();
