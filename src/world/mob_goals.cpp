@@ -582,21 +582,16 @@ static bool pandaGoals(MobActs& a) {
     return false;
 }
 
-// PiglinSpecificSensor.findNearestRepellent: the nearest piglin repellent (the piglin_repellents tag: soul fire, a soul torch, lantern or wall torch,
-// and a soul campfire only when lit), eight blocks across and four up, by Manhattan distance.
-static bool nearestRepellent(MobActs& a, const Mob& m, std::array<int, 3>& at) {
-    const BlockRegistry& registry = blockRegistry();
+// The nearest block the test takes, within eight blocks across and four up of the mob, by Manhattan distance (the sensors' findBlocksInBoxByManhattanDistance
+// (8, 4): PiglinSpecificSensor.findNearestRepellent, HoglinSpecificSensor.findNearestRepellent).
+template <typename Repels> static bool nearestBlock(MobActs& a, const Mob& m, std::array<int, 3>& at, Repels repels) {
     const int fx = floorCell(m.x), fy = floorCell(m.y), fz = floorCell(m.z);
     int best = -1;
     for (int dy = -4; dy <= 4; ++dy) {
         for (int dx = -8; dx <= 8; ++dx) {
             for (int dz = -8; dz <= 8; ++dz) {
                 const int x = fx + dx, y = fy + dy, z = fz + dz;
-                const Block b = a.level.block(x, y, z);
-                const std::string_view name = registry.type(b).name;
-                const bool repels = name == "soul_fire" || name == "soul_torch" || name == "soul_lantern" || name == "soul_wall_torch" ||
-                                    (name == "soul_campfire" && registry.get(b, "lit") == "true");
-                if (!repels) continue;
+                if (!repels(a.level.block(x, y, z))) continue;
                 const int distance = std::abs(dx) + std::abs(dy) + std::abs(dz);
                 if (best < 0 || distance < best) {
                     best = distance;
@@ -967,9 +962,31 @@ bool tickGoals(MobActs& a) {
     }
     // PiglinAi.avoidRepellent (the idle activity, after the hunting of hoglins and the wither skeletons): a piglin with nothing to fight walks away
     // from a repellent it can see within eight blocks across and four up, eight blocks from it at the walk speed.
+    // (The piglin repellents of the piglin_repellents tag: soul fire, a soul torch, lantern or wall torch, and a soul campfire only when lit.)
     if (id == "piglin" && m.target == 0) {
         std::array<int, 3> repellent{};
-        if (nearestRepellent(a, m, repellent)) {
+        const BlockRegistry& registry = blockRegistry();
+        const auto soulLight = [&](Block b) {
+            const std::string_view name = registry.type(b).name;
+            return name == "soul_fire" || name == "soul_torch" || name == "soul_lantern" || name == "soul_wall_torch" ||
+                   (name == "soul_campfire" && registry.get(b, "lit") == "true");
+        };
+        if (nearestBlock(a, m, repellent, soulLight)) {
+            fleeFrom(a, repellent[0] + 0.5, repellent[2] + 0.5, 1.0f);
+            return true;
+        }
+    }
+    // HoglinAi (idle and fight): a hoglin with a repellent in reach (the hoglin_repellents tag: warped fungus, a nether portal, a respawn anchor) is
+    // passive, so it does not attack, and it walks away from the block at the walk speed (BecomePassiveIfMemoryPresent, SetWalkTargetAwayFrom 8).
+    // (The game keeps it passive for 200 ticks after it leaves the block; that pacifying is not kept here.)
+    if (id == "hoglin") {
+        std::array<int, 3> repellent{};
+        const auto hoglinRepels = [](Block b) {
+            const std::string_view name = blockRegistry().type(b).name;
+            return name == "warped_fungus" || name == "potted_warped_fungus" || name == "nether_portal" || name == "respawn_anchor";
+        };
+        if (nearestBlock(a, m, repellent, hoglinRepels)) {
+            m.target = 0;
             fleeFrom(a, repellent[0] + 0.5, repellent[2] + 0.5, 1.0f);
             return true;
         }
