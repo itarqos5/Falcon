@@ -1121,11 +1121,35 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
     // (FALCON_TEST_AIR=<0..300> shows that much breath whatever the player is doing: a pinned camera, --cam, has no ticks to use any up.)
     static const char* const testAir = std::getenv("FALCON_TEST_AIR");
     const int shownAir = testAir != nullptr ? std::clamp(std::atoi(testAir), -20, 300) : airSupply_;
+    // Hud.extractAirBubbles: ten bubbles; the full ones are those the breath less two covers, one bubble pops (only under water) where the breath runs out
+    // of its last one, and the rest are empty (the empty ones wobble every other tick when all ten are). A pop sound is made once per bubble, louder and
+    // higher the more are gone (Hud.playAirBubblePoppedSound).
     if (const int maxAir = 300; player_.isUnderWater() || shownAir < maxAir) {
-        const int air = std::max(shownAir, 0);
-        const int bubbles = std::max(static_cast<int>(std::ceil((air - 2) * 10.0 / maxAir)), 0);
-        const int popping = std::max(static_cast<int>(std::ceil(air * 10.0 / maxAir)) - bubbles, 0);
-        for (int i = 0; i < bubbles + popping; ++i) g.blitSprite(i < bubbles ? "hud/air" : "hud/air_bursting", l.foodX(i), l.rowY - 10, 9, 9);
+        const bool underWater = player_.isUnderWater();
+        const int air = std::clamp(shownAir, 0, maxAir);
+        const auto bubbleAt = [air, maxAir](int offset) { return static_cast<int>(std::ceil(static_cast<float>((air + offset) * 10) / static_cast<float>(maxAir))); };
+        const int full = bubbleAt(-2);
+        const int popPosition = bubbleAt(0);
+        const int empty = 10 - bubbleAt(air != 0 && underWater ? 1 : 0);
+        const bool popping = full != popPosition;
+        if (!underWater) lastBubblePop_ = 0;
+        for (int bubble = 1; bubble <= 10; ++bubble) {
+            const int x = l.foodX(bubble - 1);
+            if (bubble <= full) {
+                g.blitSprite("hud/air", x, l.rowY - 10, 9, 9);
+            } else if (popping && bubble == popPosition && underWater) {
+                g.blitSprite("hud/air_bursting", x, l.rowY - 10, 9, 9);
+                if (lastBubblePop_ != bubble) {
+                    const float volume = 0.5f + 0.1f * static_cast<float>(std::max(0, empty - 3 + 1));
+                    const float pitch = 1.0f + 0.1f * static_cast<float>(std::max(0, empty - 5 + 1));
+                    playWorldSound("ui.hud.bubble_pop", SoundSource::Players, volume, pitch);
+                    lastBubblePop_ = bubble;
+                }
+            } else if (bubble > 10 - empty) {
+                const int wobble = empty == 10 && tick % 2 == 0 ? tickJitter(tick, bubble, 2) : 0;
+                g.blitSprite("hud/air_empty", x, l.rowY - 10 + wobble, 9, 9);
+            }
+        }
     }
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.
     if (showsJumpBar()) {  // (on a saddled horse the jump bar stands where the experience does)

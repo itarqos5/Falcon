@@ -1828,6 +1828,7 @@ private:
     float lastHurt_ = 0.0f;      // the damage of the last hit
     float hurtDirection_ = 0.0f; // which way the view tilts, degrees (0 or 180)
     int airSupply_ = 300;      // 15 seconds of breath (the bubbles above the food bar), refilled four times as fast as it runs out
+    int lastBubblePop_ = 0;    // Hud.lastBubblePopSoundPlayed: the bubble the last pop sound was made for (0 after a breath above water)
     int regenTimer_ = 0;       // The slow and the fast healing and the starving count in it
     float exhaustion_ = 0.0f;  // At more than 4 the saturation (then the food) goes down by one
     bool dead_ = false;
