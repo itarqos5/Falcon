@@ -242,6 +242,8 @@ private:
     bool swinging_ = false;
     bool swingOffHand_ = false;       // the arm that is swinging (the game has one swing at a time)
     int swingTime_ = 0;
+    int swingTicks_ = 6;       // how long this swing lasts: the held item's ATTACK_ANIMATION (a spear's stab is longer), six for the rest
+    bool swingStab_ = false;   // that swing is a STAB (SpearAnimations.firstPersonAttack), not the usual WHACK
     float attackAnim_ = 0.0f, oAttackAnim_ = 0.0f;
     float xBob_ = 0.0f, yBob_ = 0.0f, xBobO_ = 0.0f, yBobO_ = 0.0f;
     int attackTicker_ = 100;

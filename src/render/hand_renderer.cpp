@@ -320,11 +320,30 @@ HandRenderer::~HandRenderer() {
 // ---------------------------------------------------------------------------------------------------------------
 // Animation
 
+// Items.spear: each spear's attack duration in seconds, and the ticks its ATTACK_ANIMATION lasts ((int)(attackDuration * 20)).
+static int spearSwingTicks(std::string_view name) {
+    struct Spear {
+        std::string_view name;
+        int ticks;
+    };
+    static constexpr Spear kSpears[] = {{"wooden_spear", 13},  {"stone_spear", 15},  {"copper_spear", 17}, {"iron_spear", 19},
+                                        {"golden_spear", 19},  {"diamond_spear", 21}, {"netherite_spear", 23}};
+    for (const Spear& spear : kSpears) {
+        if (spear.name == name) return spear.ticks;
+    }
+    return 0;
+}
+
 void HandRenderer::swing(bool offhand) {
-    if (!swinging_ || swingTime_ >= 3 || swingTime_ < 0) {  // (a swing past its middle starts over)
+    if (!swinging_ || swingTime_ >= swingTicks_ / 2 || swingTime_ < 0) {  // (a swing past its middle starts over)
         swingTime_ = -1;
         swinging_ = true;
         swingOffHand_ = offhand;
+        // LivingEntity.swing takes the held item's ATTACK_ANIMATION: a spear's is a longer STAB, everything else the six-tick WHACK.
+        const ItemStack& item = offhand ? heldOffhand_ : held_;
+        const int spearTicks = item.isEmpty() ? 0 : spearSwingTicks(item.type().name);
+        swingTicks_ = spearTicks > 0 ? spearTicks : 6;
+        swingStab_ = spearTicks > 0;
     }
 }
 
@@ -336,19 +355,18 @@ void HandRenderer::tick(const ItemStack& held, const ItemStack& offhand, float y
         xBob_ = xBobO_ = pitch;
         yBob_ = yBobO_ = yaw;
     }
-    // The swing: six ticks.
-    constexpr int kSwingTicks = 6;
+    // The swing: its item's ATTACK_ANIMATION ticks (six for the usual WHACK; see swing()).
     oAttackAnim_ = attackAnim_;
     if (swinging_) {
         ++swingTime_;
-        if (swingTime_ >= kSwingTicks) {
+        if (swingTime_ >= swingTicks_) {
             swingTime_ = 0;
             swinging_ = false;
         }
     } else {
         swingTime_ = 0;
     }
-    attackAnim_ = static_cast<float>(swingTime_) / static_cast<float>(kSwingTicks);
+    attackAnim_ = static_cast<float>(swingTime_) / static_cast<float>(swingTicks_);
     // The arm follows the view slowly, so it sways when the player turns.
     xBobO_ = xBob_;
     yBobO_ = yBob_;
@@ -966,7 +984,28 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     M4 pose = sway * arm;
     const std::string& name = stack.type().name;
     if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
-        pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
+        if (swingStab_ && name.ends_with("_spear")) {
+            // SpearAnimations.firstPersonAttack (a spear's STAB): it thrusts out over the first part of the swing and draws back by its end.
+            // Ease.inOutSine, Ease.outBack and Ease.inOutExpo, as the game's Ease class has them.
+            const auto progressOf = [](double t, double start, double end) { return std::clamp((t - start) / (end - start), 0.0, 1.0); };
+            const auto inOutSine = [](double t) { return -(std::cos(kPi * t) - 1.0) / 2.0; };
+            const auto outBack = [](double t) {
+                const double u = t - 1.0;
+                return 1.0 + 2.70158 * u * u * u + 1.70158 * u * u;
+            };
+            const auto inOutExpo = [](double t) {
+                if (t < 0.5) return t == 0.0 ? 0.0 : std::pow(2.0, 20.0 * t - 10.0) / 2.0;
+                return t == 1.0 ? 1.0 : (2.0 - std::pow(2.0, -20.0 * t + 10.0)) / 2.0;
+            };
+            const double attack = static_cast<double>(swing);
+            const double starting = inOutSine(progressOf(attack, 0.0, 0.05));
+            const double middle = outBack(progressOf(attack, 0.05, 0.2));
+            const double ending = inOutExpo(progressOf(attack, 0.4, 1.0));
+            pose = pose * translate(s * 0.1 * (starting - middle), -0.075 * (starting - ending), 0.65 * (starting - middle)) * rotX(-70.0 * (starting - ending)) *
+                   translate(0.0, 0.0, -0.25 * (ending - middle));
+        } else {
+            pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
+        }
         if (name == "crossbow" && stack.charged && !other && swing < 0.001f) pose = pose * translate(s * -0.641864, 0.0, 0.0) * rotY(s * 10.0);
     } else if (name == "brush") {
         // ItemInHandRenderer.applyBrushTransform (ItemUseAnimation.BRUSH): the brush sweeps over the block once every ten ticks. The game's
