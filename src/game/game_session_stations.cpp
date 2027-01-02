@@ -1350,7 +1350,6 @@ void GameSession::craftFrom(int x, int y, int z) {
     }
     storage->crafter.craftingTicks = 6;  // (CrafterBlockEntity.craftingTicks: the block shows it crafting for six ticks)
     storage->crafter.crafting = true;
-    playWorldSound("block.crafter.craft", SoundSource::Blocks, 1.0f, 1.0f, &where);
     if (renderer_.level().isLoaded(x, z)) setBlock(x, y, z, registry_->with(here, "crafting", "true"));
     // The front is the first half of the block's `orientation` ("north_up", "up_east"): the way the crafter was put down facing.
     const std::string_view orientation = registry_->get(here, "orientation");
@@ -1359,42 +1358,40 @@ void GameSession::craftFrom(int x, int y, int z) {
     // The face (dispenseFaceOf's order: east, west, up, down, south, north) as Direction.get3DDataValue (down, up, north, south, west, east).
     static constexpr int kFaceDataNumber[6] = {5, 4, 1, 0, 3, 2};
     const std::array<int, 3> cell = face >= 0 ? dispenseCell(face, x, y, z) : std::array<int, 3>{x, y, z};
-    for (const ItemStack& left : craft.remainders) itemEntities_.spawn(left, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
-    // A container in front takes the result (CrafterBlock ejects into one); otherwise it is thrown out in front.
-    if (BlockStorage* target = storages_.find(cell); target != nullptr) {
-        ItemStack result = craft.result;
-        for (int i = 0; i < target->items.size() && !result.isEmpty(); ++i) {
-            ItemStack& slot = target->items.item(i);
-            if (!slot.isEmpty() && slot.item == result.item && slot.count + result.count <= slot.maxStackSize() &&
-                isSameItemSameComponents(slot, result)) {
-                slot.count += result.count;
-                result = ItemStack();
+    // CrafterBlock.dispenseFrom: the result, then each thing left over from the recipe, goes through CrafterBlock.dispenseItem. A container in
+    // front takes it (a crafter always; another while it has room), and what does not fit is thrown out in front: that is the one place the
+    // craft sound (level event 1049), the white smoke (2010) and the recipe's advancement (within 17 blocks) come from. A container that takes
+    // all of it makes no sound.
+    const auto dispenseCrafted = [&](ItemStack stack) {
+        if (BlockStorage* target = storages_.find(cell); target != nullptr) {
+            for (int i = 0; i < target->items.size() && !stack.isEmpty(); ++i) {
+                ItemStack& slot = target->items.item(i);
+                if (!slot.isEmpty() && slot.item == stack.item && slot.count + stack.count <= slot.maxStackSize() && isSameItemSameComponents(slot, stack)) {
+                    slot.count += stack.count;
+                    stack = ItemStack();
+                }
             }
-        }
-        for (int i = 0; i < target->items.size() && !result.isEmpty(); ++i) {
-            ItemStack& slot = target->items.item(i);
-            if (slot.isEmpty()) {
-                slot = result;
-                result = ItemStack();
+            for (int i = 0; i < target->items.size() && !stack.isEmpty(); ++i) {
+                ItemStack& slot = target->items.item(i);
+                if (slot.isEmpty()) {
+                    slot = stack;
+                    stack = ItemStack();
+                }
             }
+            if (stack.isEmpty()) return;
         }
-        if (result.isEmpty()) {
-            falcon::log::line("crafter at %d %d %d: %s into the container at %d %d %d\n", x, y, z, craft.result.type().name.c_str(), cell[0], cell[1], cell[2]);
-            return;
-        }
-        // CrafterBlock.dispenseFrom: what is left over and thrown out puffs white smoke out of the front (LevelEvent 2010, the front's 3D number).
+        playWorldSound("block.crafter.craft", SoundSource::Blocks, 1.0f, 1.0f, &where);
         if (face >= 0) levelEventParticles(2010, x, y, z, kFaceDataNumber[face]);
-        itemEntities_.spawn(result, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
-        return;
-    }
-    if (face >= 0) levelEventParticles(2010, x, y, z, kFaceDataNumber[face]);  // (CrafterBlock.dispenseFrom: a thrown result puffs smoke too)
-    itemEntities_.spawn(craft.result, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
-    // CrafterBlock.dispenseFrom: players within 17 blocks of a thrown result are told of the recipe (Crafters Crafting Crafters asks for the
-    // "crafter" recipe, whose id is its result's name).
-    if (std::abs(player_.x - (x + 0.5)) <= 17.0 && std::abs(player_.y - (y + 0.5)) <= 17.0 && std::abs(player_.z - (z + 0.5)) <= 17.0) {
-        advancementEvent("crafter_recipe_crafted", {}, {}, {}, {}, craft.result.type().name);
-    }
-    falcon::log::line("crafter at %d %d %d: made %s, thrown to %d %d %d\n", x, y, z, craft.result.type().name.c_str(), cell[0], cell[1], cell[2]);
+        itemEntities_.spawn(stack, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
+        // Players within 17 blocks of a thrown item are told of the recipe (Crafters Crafting Crafters asks for the "crafter" recipe, whose id is
+        // its result's name).
+        if (std::abs(player_.x - (x + 0.5)) <= 17.0 && std::abs(player_.y - (y + 0.5)) <= 17.0 && std::abs(player_.z - (z + 0.5)) <= 17.0) {
+            advancementEvent("crafter_recipe_crafted", {}, {}, {}, {}, craft.result.type().name);
+        }
+    };
+    dispenseCrafted(craft.result);
+    for (const ItemStack& left : craft.remainders) dispenseCrafted(left);
+    falcon::log::line("crafter at %d %d %d: made %s, out to %d %d %d\n", x, y, z, craft.result.type().name.c_str(), cell[0], cell[1], cell[2]);
 }
 
 // LecternRenderer: the book lying open on the lectern. The game's own book model is not in the entity models (it is built by code), so the
