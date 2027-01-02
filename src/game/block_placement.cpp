@@ -39,12 +39,9 @@ int horizontalFace(float yaw) {
 
 int opposite(int face) { return face ^ 1; }  // east/west, up/down, south/north are pairs
 
-// Direction.getNearestLookingDirection: the way the player looks, up and down included.
-int lookingFace(float yaw, float pitch) {
-    if (pitch > 60.0f) return kDown;   // (positive pitch looks down)
-    if (pitch < -60.0f) return kUp;
-    return horizontalFace(yaw);
-}
+// BlockPlaceContext.getNearestLookingDirection: the first of the six directions the look runs along, up and down included (the largest
+// component of the look, not a 60 degree cut). Pistons, dispensers, barrels and observers are turned by it.
+int lookingFace(float yaw, float pitch) { return nearestLookingDirections(yaw, pitch, kUp, true)[0]; }
 
 int clockwise(int face) {  // Direction.getClockWise (about Y)
     switch (face) {
