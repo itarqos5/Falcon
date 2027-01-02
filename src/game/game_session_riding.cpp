@@ -213,7 +213,8 @@ void GameSession::dismountMob() {
     const double yaw = static_cast<double>(mob->yaw) / kDegreesPerRadian;
     const double out = static_cast<double>(mob->width + 0.6f) * 0.5 + 0.05;
     double x = mob->x, y = mob->y + seatHeight(mob->species->id), z = mob->z;
-    for (const double side : {1.0, -1.0}) {
+    // AbstractHorse.getDismountLocationForPassenger tries the side of the passenger's main hand first (yaw + 90 for the right hand, the default), then the other.
+    for (const double side : {-1.0, 1.0}) {
         const double sx = mob->x + std::cos(yaw) * out * side, sz = mob->z + std::sin(yaw) * out * side;
         const int bx = static_cast<int>(std::floor(sx)), by = static_cast<int>(std::floor(mob->y + 0.01)), bz = static_cast<int>(std::floor(sz));
         if (!mobBlocks(level.block(bx, by, bz)) && !mobBlocks(level.block(bx, by + 1, bz)) && mobBlocks(level.block(bx, by - 1, bz))) {
