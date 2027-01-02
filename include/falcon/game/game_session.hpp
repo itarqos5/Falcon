@@ -885,6 +885,7 @@ private:
     // BeaconBlockEntity.serverTick: every 80 ticks, the powers of every beacon whose chunk is loaded go on the player when they stand in reach.
     void tickBeacons();
     // The beams of the beacons of this world, drawn with the world: a column of light from the top of each powered beacon to the sky.
+    bool loadBeamPicture(Texture2D& texture, bool& tried, const char* path);  // (its V wraps round)
     void renderBeaconBeams(const std::array<double, 3>& camPos);
     void renderGatewayBeams(const std::array<double, 3>& camPos);  // (game_session_stations.cpp: the beams of the End's gateways)
     void renderBrushedItems(const std::array<double, 3>& camPos);  // (game_session_brush.cpp: the item a brushed block gives up, coming out of its face)
@@ -2074,7 +2075,7 @@ private:
     std::string loomPattern_;                       // the loom's chosen pattern ("minecraft:bricks")
     int beaconPendingPrimary_ = -1, beaconPendingSecondary_ = -1;  // the open beacon's choice before Confirm (indices into beaconPowers(), -1 none)
     int beaconTickTimer_ = 0;                       // ticks to the next time every beacon hands its powers out (80, as the game's)
-    Texture2D beaconBeamTexture_;                   // textures/entity/beacon/beacon_beam.png, tiled to 16 blocks' length
+    Texture2D beaconBeamTexture_;                   // textures/entity/beacon/beacon_beam.png
     bool beaconBeamTried_ = false;
     Texture2D gatewayBeamTexture_;                  // textures/entity/end_portal/end_gateway_beam.png, tiled like the beacon's
     bool gatewayBeamTried_ = false;
