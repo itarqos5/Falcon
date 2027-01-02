@@ -83,7 +83,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------
 // The binary cache: the parsed items (without block links, which come from the block registry) in one small file.
 
-constexpr char kCacheMagic[4] = {'F', 'I', 'R', '8'};  // (the tables' format: a cache written by another version is rebuilt)
+constexpr char kCacheMagic[4] = {'F', 'I', 'R', '9'};  // (the tables' format: a cache written by another version is rebuilt)
 
 struct Fingerprint {
     std::uint64_t size[2] = {};
@@ -174,6 +174,7 @@ public:
             put(out, t.weaponDamagePerAttack);
             put(out, t.armor);
             put(out, t.armorToughness);
+            put(out, t.knockbackResistance);
             put(out, t.enchantability);
             put(out, static_cast<std::uint8_t>(t.armorSlot));
             put(out, static_cast<std::uint8_t>(t.equipSlot));
@@ -225,7 +226,7 @@ public:
                 t.toolRules.push_back(std::move(rule));
             }
             ok = get(in, t.attackDamageBonus) && get(in, t.attackSpeedBonus) && get(in, hasAttack) && get(in, weapon) && get(in, t.weaponDamagePerAttack) &&
-                 get(in, t.armor) && get(in, t.armorToughness) && get(in, t.enchantability) && get(in, armorSlot) && get(in, equipSlot) &&
+                 get(in, t.armor) && get(in, t.armorToughness) && get(in, t.knockbackResistance) && get(in, t.enchantability) && get(in, armorSlot) && get(in, equipSlot) &&
                  get(in, t.fuelBurnTicks);
             std::uint8_t consumable = 0, consumeParticles = 0;
             ok = ok && get(in, consumable) && get(in, t.consumeSeconds) && getString(in, t.consumeAnimation) && getString(in, t.consumeSound) && get(in, consumeParticles) &&
@@ -373,6 +374,8 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::loadFromGameData(const fs::pat
                             t.armorSlot = slotOf(slot);
                         } else if (type == "armor_toughness") {
                             t.armorToughness += amount;
+                        } else if (type == "knockback_resistance" && slot != "body") {
+                            t.knockbackResistance += amount;
                         }
                     }
                 }

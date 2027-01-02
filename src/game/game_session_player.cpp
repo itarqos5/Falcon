@@ -853,7 +853,14 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->playerHurt(amount);  // (Falcon's own mods: kEventPlayerHurt, in hundredths of a heart)
     const double dx = fromX - player_.x, dz = fromZ - player_.z;
     const double length = std::sqrt(dx * dx + dz * dz);
-    if (length > 1.0e-4) {
+    // LivingEntity.knockback: the blow's strength less the knockback resistance worn (a tenth a piece of netherite).
+    float resisted = 0.0f;
+    for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+        const ItemStack& worn = inventory_.item(slot);
+        if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) resisted += worn.type().knockbackResistance;
+    }
+    knockback *= 1.0f - std::clamp(resisted, 0.0f, 1.0f);
+    if (length > 1.0e-4 && knockback > 0.0f) {
         player_.vx = player_.vx / 2.0 - dx / length * static_cast<double>(knockback);
         player_.vz = player_.vz / 2.0 - dz / length * static_cast<double>(knockback);
         if (player_.onGround) player_.vy = std::min(0.4, player_.vy / 2.0 + static_cast<double>(knockback));

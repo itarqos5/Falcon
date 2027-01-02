@@ -138,6 +138,10 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
             lines.push_back({fill2(language.get("attribute.modifier.plus.0"), formatTooltipNumber(type.armorToughness), language.get("attribute.name.armor_toughness")),
                              kTooltipBlue});
         }
+        if (type.knockbackResistance > 0.0f) {  // (ItemAttributeModifiers shows this one ten times over)
+            lines.push_back({fill2(language.get("attribute.modifier.plus.0"), formatTooltipNumber(type.knockbackResistance * 10.0f), language.get("attribute.name.knockback_resistance")),
+                             kTooltipBlue});
+        }
     }
     if (stack.tooltipShows("unbreakable")) appendUnbreakableTooltip(lines, stack, language);
     if (advanced) {

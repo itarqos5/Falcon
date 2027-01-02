@@ -93,6 +93,7 @@ struct ItemType {
     int weaponDamagePerAttack = 1;
     float armor = 0.0f;
     float armorToughness = 0.0f;
+    float knockbackResistance = 0.0f;  // netherite armour's knockback_resistance modifier
     // The enchantable component's value: how good the enchanting table is to it (EnchantmentHelper.getEnchantmentCost adds up to
     // twice value / 4). 0: the table has nothing to offer it.
     int enchantability = 0;
