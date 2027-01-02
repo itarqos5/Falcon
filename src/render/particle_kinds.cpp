@@ -347,10 +347,11 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
-    if (name == "falling_spore_blossom") {
-        p.size *= 0.75f;
-        p.lifetime = lifeOf(64.0);
-        p.gameGravity = 0.005f;
+    if (name == "falling_spore_blossom") {  // DripParticle.SporeBlossomFallProvider: a FallingParticle (gravity 0.005 a tick), gone when it lands
+        p.lifetime = static_cast<double>(static_cast<int>(64.0 / (0.1 + static_cast<double>(r()) * 0.8)));  // (64 / randomBetween(0.1, 0.9))
+        p.gameGravity = 0.125f;
+        p.motion = Motion::DripFall;
+        p.lifeFrames = false;
         p.color = {0.32f, 0.5f, 0.22f};
         p.vx = p.vy = p.vz = 0.0;
         return true;
