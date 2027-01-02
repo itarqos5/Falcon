@@ -79,6 +79,7 @@ struct MobPose {
     int stance = 0;                     // a mannequin's pose (Mob::stance)
     bool carrying = false;              // an enderman with a block holds its arms forward
     bool angry = false;                 // a wolf that was provoked wears the angry picture, red eyes and all
+    bool creepy = false;                // an enderman with a target (Enderman.isCreepy): its head drops and its hat stays up
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
     bool ridden = false;                // with a rider: a saddled horse's reins show
