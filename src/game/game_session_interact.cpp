@@ -505,6 +505,7 @@ void GameSession::ringBell(int x, int y, int z, int face) {
         bells_.push_back(fresh);
         bell = bells_.end() - 1;
     }
+    bell->face = face;  // (BellBlockEntity.onHit: the side struck sets clickDirection, which the swing leans away from)
     bell->shaking = true;
     bell->ticks = 0;
     bell->resonationTicks = 0;
