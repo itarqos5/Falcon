@@ -309,7 +309,12 @@ bool ChatScreen::mouseScrolled(double /*x*/, double /*y*/, double dy) {
         cycleSuggestion(dy > 0 ? -1 : 1);
         return true;
     }
-    if (services_.session != nullptr) services_.session->chat().scroll(static_cast<int>(dy > 0 ? 1 : -1) * (dy == 0 ? 0 : std::max(1, static_cast<int>(std::abs(dy)))), services_.options);
+    // ChatScreen.mouseScrolled: one notch is clamped to one step, then seven lines (one line with Shift), cut to whole lines.
+    if (services_.session != nullptr) {
+        double step = std::clamp(dy, -1.0, 1.0);
+        if (!navigator_.isShiftDown()) step *= 7.0;
+        services_.session->chat().scroll(static_cast<int>(step), services_.options);
+    }
     return true;
 }
 
