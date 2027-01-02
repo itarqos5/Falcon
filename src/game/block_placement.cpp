@@ -254,10 +254,15 @@ Block blockStateForPlacement(const PlacementContext& context) {
     }
 
     // PointedDripstoneBlock.getStateForPlacement: it hangs when put under a block (or aimed upward at a side) and stands otherwise.
+    // SpeleothemBlock.getStateForPlacement and calculateTipDirection: the look picks the tip (looking up hangs it, looking down stands it); when
+    // that tip cannot stay, the other way is tried, and when neither can, nothing is placed.
     if (name == "pointed_dripstone") {
-        set("tip_direction", clicked == kDown || (sideClicked && context.pitch < 0.0f) ? "down" : "up");
-        set("thickness", "tip");
-        return state;
+        const bool lookingUp = context.pitch < 0.0f;
+        for (const char* way : {lookingUp ? "down" : "up", lookingUp ? "up" : "down"}) {
+            const Block candidate = registry.with(registry.with(state, "tip_direction", way), "thickness", "tip");
+            if (!context.stays || context.stays(candidate)) return candidate;
+        }
+        return Block::Air;
     }
 
     if (hasProperty(type, "axis") && !endsWith(name, "portal")) {  // logs, pillars, chains, hay: along the face that was clicked

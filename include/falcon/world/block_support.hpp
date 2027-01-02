@@ -99,6 +99,7 @@ private:
         Hanging,         // lanterns: above when hanging, else below
         Cocoa,           // a jungle log the way it faces
         HangingWall,     // a wall hanging sign: a solid block, or a wall hanging sign on its own axis, on either side along it
+        Speleothem,      // a pointed dripstone: a solid block behind its tip, or a dripstone of its kind pointing the same way
     };
     const BlockRegistry* registry_ = nullptr;
     std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks answer

@@ -205,6 +205,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
             else if (name == "lantern" || nameEnds(name, "_lantern")) rule = name == "sea_lantern" || name == "jack_o_lantern" ? Rule::None : Rule::Hanging;
             else if (name == "ladder" || nameEnds(name, "_wall_banner") || (nameEnds(name, "_wall_sign") && !nameEnds(name, "_wall_hanging_sign"))) rule = Rule::Behind;
             else if (nameEnds(name, "_wall_hanging_sign")) rule = Rule::HangingWall;
+            else if (name == "pointed_dripstone") rule = Rule::Speleothem;
             else if (name == "hanging_roots" || name == "spore_blossom" || name == "weeping_vines" || name == "weeping_vines_plant" || name == "cave_vines" ||
                      name == "cave_vines_plant")
                 rule = Rule::Ceiling;
@@ -392,6 +393,14 @@ bool BlockSupport::canSurvive(Block block, int x, int y, int z, const Reader& at
                 return isSupport(beside);
             };
             return attachesTo(-dz, dx) || attachesTo(dz, -dx);
+        }
+        case Rule::Speleothem: {
+            // SpeleothemBlock.isValidSpeleothemPlacement: the block behind the tip (on the side it does not point to) is a solid face, or a dripstone
+            // of the same block pointing the same way.
+            const std::string_view way = registry_->get(block, "tip_direction");
+            const Block behind = at(x, way == "down" ? y + 1 : y - 1, z);
+            if (registry_->state(behind).block == registry_->state(block).block) return registry_->get(behind, "tip_direction") == way;
+            return isSupport(behind);
         }
         case Rule::Floor:
         case Rule::Ceiling:
