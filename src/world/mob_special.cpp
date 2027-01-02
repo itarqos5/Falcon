@@ -193,19 +193,44 @@ void dolphin(MobActs& a) {
     }
 }
 
-// Nautilus: one that was hit goes for whoever did it (NautilusAi's fight activity); otherwise it just swims about.
+// Nautilus (NautilusAi's fight activity, ChargeAttack): one that was hit charges at the player while they are within eleven blocks and in its sight, at
+// 0.6 a tick in a straight line, for up to twelve blocks from where the charge began. A blow is its attack damage with a knockback of 1.2 (the speed
+// factor 0.6 times the knockback force 2.0); then it waits 80 ticks (CHARGE_COOLDOWN). While it waits it swims about.
 void nautilus(MobActs& a) {
     Mob& m = a.m;
     if (m.attackCooldown > 0) --m.attackCooldown;
     if (m.angry > 0) --m.angry;
-    if (m.angry > 0 && !m.tamed && a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 100.0) {
+    const bool target = m.angry > 0 && !m.tamed && a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 11.0 * 11.0 && a.canSeePlayer();
+    if (m.nautilusCharging) {
+        const double moved = (m.x - m.nautilusChargeStart[0]) * (m.x - m.nautilusChargeStart[0]) + (m.y - m.nautilusChargeStart[1]) * (m.y - m.nautilusChargeStart[1]) +
+                             (m.z - m.nautilusChargeStart[2]) * (m.z - m.nautilusChargeStart[2]);
+        if (!target || moved >= 12.0 * 12.0) {  // (ChargeAttack.canStillUse)
+            m.nautilusCharging = false;
+            m.attackCooldown = 80;
+            return;
+        }
         a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
-        swimTo(a, a.in.player[0], a.in.player[1] + 0.5, a.in.player[2], 0.2);
-        if (a.distSq < 3.0 && m.attackCooldown <= 0) {
-            m.attackCooldown = 40;
-            a.hurtPlayer(m.species->attack, 0.4f);
+        m.vx = m.nautilusChargeDir[0] * 0.6;  // (ChargeAttack.tick: the velocity is set each tick)
+        m.vy = m.nautilusChargeDir[1] * 0.6;
+        m.vz = m.nautilusChargeDir[2] * 0.6;
+        // (the player's box, against the nautilus's: the two widths and the player's height above its feet)
+        const double reach = (static_cast<double>(m.width) + static_cast<double>(a.in.playerWidth)) * 0.5;
+        if (std::abs(a.dx) < reach && std::abs(a.dz) < reach && a.dy < static_cast<double>(m.height) && a.dy + static_cast<double>(a.in.playerHeight) > 0.0) {
+            a.hurtPlayer(m.species->attack, 1.2f);
+            m.nautilusCharging = false;
+            m.attackCooldown = 80;
         }
         return;
+    }
+    if (target && m.attackCooldown <= 0) {  // (ChargeAttack.start: the direction to the player, and the dash sound)
+        const double len = std::sqrt(a.dx * a.dx + a.dy * a.dy + a.dz * a.dz);
+        if (len > 1.0e-6) {
+            m.nautilusCharging = true;
+            m.nautilusChargeStart = {m.x, m.y, m.z};
+            m.nautilusChargeDir = {a.dx / len, a.dy / len, a.dz / len};
+            a.sound("entity.nautilus.dash", 1.0f, 1.0f);
+            return;
+        }
     }
     swimAround(a, 0.1);
 }

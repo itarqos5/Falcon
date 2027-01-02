@@ -416,6 +416,9 @@ struct Mob {
     // mount.boostTime) and the countdown to its idle fidget (idleAnimationTimeout, 80 to 119 ticks). Not saved.
     bool camelDashing = false;
     int camelIdleTimeout = 0;
+    // A nautilus's charge (ChargeAttack): whether it is charging, where the charge began and the unit direction it goes in. Not saved.
+    bool nautilusCharging = false;
+    std::array<double, 3> nautilusChargeStart{}, nautilusChargeDir{};
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first
