@@ -94,7 +94,8 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     lines.push_back(std::move(name));
     for (const TooltipLine& e : extra) lines.push_back(e);
     appendComponentTooltip(lines, stack, language, advanced, withPicture);
-    if (!stack.enchantments.empty()) {  // ItemEnchantments.addToTooltip: in the game's own order, the curses in red
+    // (ItemStack.addToTooltip: a component the tooltip_display hides has no lines; a book's enchantments are its stored ones)
+    if (!stack.enchantments.empty() && stack.tooltipShows(type.name == "enchanted_book" ? "stored_enchantments" : "enchantments")) {  // ItemEnchantments.addToTooltip: in the game's own order, the curses in red
         std::vector<AppliedEnchantment> sorted = stack.enchantments;
         const auto orderOf = [enchantments](const AppliedEnchantment& e) { return enchantments != nullptr ? enchantments->find(e.id) : nullptr; };
         std::sort(sorted.begin(), sorted.end(), [&](const AppliedEnchantment& a, const AppliedEnchantment& b) {
@@ -111,13 +112,16 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
             lines.push_back({enchantmentDisplayName(e.id, e.level, language, def != nullptr ? def->maxLevel : 0), curse ? 0xFFFF5555u : kTooltipGray});
         }
     }
-    appendDyedTooltip(lines, stack, language, advanced);
+    if (stack.tooltipShows("dyed_color")) appendDyedTooltip(lines, stack, language, advanced);
     // LORE in ItemStack.addDetailsToTooltip comes after the dyed colour and before the attribute lines. A line's own colour wins;
     // the rest is ItemLore's LORE_STYLE (dark purple).
-    for (const StyledText& line : stack.lore) lines.push_back({plainText(line), kTooltipDarkPurple, line});
+    if (stack.tooltipShows("lore")) {
+        for (const StyledText& line : stack.lore) lines.push_back({plainText(line), kTooltipDarkPurple, line});
+    }
 
     // (a stack's attribute_modifiers component replaces the item's own: its attack lines are its own, and none when it gives no attack)
-    const bool attackShown = stack.attackComponent ? (stack.attackComponent->damage != 0.0f || stack.attackComponent->speed != 0.0f) : type.hasAttackModifiers;
+    const bool attackShown = stack.tooltipShows("attribute_modifiers") &&
+                             (stack.attackComponent ? (stack.attackComponent->damage != 0.0f || stack.attackComponent->speed != 0.0f) : type.hasAttackModifiers);
     if (attackShown) {
         lines.push_back({"", kTooltipGray});
         lines.push_back({language.get("item.modifiers.mainhand"), kTooltipGray});
@@ -126,7 +130,7 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
         lines.push_back({" " + fill2(language.get("attribute.modifier.equals.0"), formatTooltipNumber(stack.attackSpeed()), language.get("attribute.name.attack_speed")),
                          kTooltipDarkGreen});
     }
-    if (type.armor > 0.0f && type.armorSlot != EquipSlot::None) {
+    if (type.armor > 0.0f && type.armorSlot != EquipSlot::None && stack.tooltipShows("attribute_modifiers")) {
         lines.push_back({"", kTooltipGray});
         lines.push_back({language.get(slotKey(type.armorSlot)), kTooltipGray});
         lines.push_back({fill2(language.get("attribute.modifier.plus.0"), formatTooltipNumber(type.armor), language.get("attribute.name.armor")), kTooltipBlue});
@@ -135,9 +139,9 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
                              kTooltipBlue});
         }
     }
-    appendUnbreakableTooltip(lines, stack, language);
+    if (stack.tooltipShows("unbreakable")) appendUnbreakableTooltip(lines, stack, language);
     if (advanced) {
-        if (stack.maxDamage() > 0 && stack.isDamaged()) {
+        if (stack.maxDamage() > 0 && stack.isDamaged() && stack.tooltipShows("damage")) {
             lines.push_back({fill2(language.get("item.durability"), std::to_string(stack.maxDamage() - stack.damage), std::to_string(stack.maxDamage())), 0xFFFFFFFFu});
         }
         lines.push_back({"minecraft:" + type.name, kTooltipDarkGray});

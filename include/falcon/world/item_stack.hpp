@@ -118,6 +118,12 @@ struct ItemStack {
     [[nodiscard]] float consumeSeconds() const { return consumeSecondsComponent.value_or(type().consumeSeconds); }
     // The tooltip_display component's hide_tooltip: the stack shows no tooltip at all, except to a creative player (ItemStack.getTooltipLines).
     bool hideTooltip = false;
+    // The tooltip_display component's hidden_components: the components (without "minecraft:") whose tooltip lines are left out, such as
+    // "enchantments" or "attribute_modifiers". Empty for none.
+    std::vector<std::string> hiddenTooltip;
+    [[nodiscard]] bool tooltipShows(const std::string& component) const {
+        return std::find(hiddenTooltip.begin(), hiddenTooltip.end(), component) == hiddenTooltip.end();
+    }
     // The weapon component (empty: the item's own). A weapon wears by its damage per attack on a hit, whichever way it has the component.
     std::optional<WeaponComponent> weaponComponent;
     [[nodiscard]] bool hasWeapon() const { return !isEmpty() && (weaponComponent.has_value() || type().weapon); }
@@ -205,7 +211,7 @@ struct ItemStack {
         return false;
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
     if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData || a.weaponComponent != b.weaponComponent || a.hideTooltip != b.hideTooltip) return false;
-    if (a.toolComponent != b.toolComponent || a.attackComponent != b.attackComponent) return false;
+    if (a.toolComponent != b.toolComponent || a.attackComponent != b.attackComponent || a.hiddenTooltip != b.hiddenTooltip) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))

@@ -119,8 +119,12 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             stack.cooldownGroup = value->getString("cooldown_group");
         } else if (name == "use_remainder" && value->type == NbtTag::Type::Compound) {  // an ItemStackTemplate: its item's id
             if (const auto left = itemRegistry().find(stripNamespace(value->getString("id")))) stack.useRemainderComponent = *left;
-        } else if (name == "tooltip_display" && value->type == NbtTag::Type::Compound) {  // TooltipDisplay: hide_tooltip (the components it hides are not kept)
+        } else if (name == "tooltip_display" && value->type == NbtTag::Type::Compound) {  // TooltipDisplay: hide_tooltip, and the components whose lines are left out
             stack.hideTooltip = value->getBool("hide_tooltip", false);
+            stack.hiddenTooltip.clear();
+            if (const NbtTag* hidden = value->get("hidden_components")) {
+                for (const NbtTag& component : hidden->items) stack.hiddenTooltip.push_back(stripNamespace(component.text));
+            }
         } else if (name == "glider") {  // a unit: written as {} and present or not
             stack.glider = true;
         } else if (name == "enchantable" && value->isInteger()) {  // the game's codec: at least 1
