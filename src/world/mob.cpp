@@ -1289,6 +1289,13 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn, armorBreach);
     if (std::string_view(m->species->id) == "armadillo" && m->action > 0.5f) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (rolled up: Armadillo.hurtServer)
     if (applied <= 0.0f) return false;
+    // Axolotl.hurtServer: in the water a blow may make it play dead for 200 ticks: one time in three, when the blow is under what it has in health and
+    // either a roll of three is under the blow or it is under half its health. (The blow's raw amount, before the armour, as the game has it.) The
+    // attacker is told by the knockback a blow from a mob or a player carries; the world's own harm (drowning, a fall) has none.
+    if (std::string_view(m->species->id) == "axolotl" && m->inWater && m->stateTicks == 0 && (byPlayer || knockback > 0.0f) && amount < m->health &&
+        randomInt(3) == 0 && (static_cast<float>(randomInt(3)) < amount || m->health / m->healthValue() < 0.5f)) {
+        m->stateTicks = 200;
+    }
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
         if (applied <= m->lastHurt) return false;
         const float difference = applied - m->lastHurt;

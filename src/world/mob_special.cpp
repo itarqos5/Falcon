@@ -222,10 +222,6 @@ void axolotl(MobActs& a) {
         a.lookAhead();
         return;
     }
-    if (m.hurtTime == 9 && m.inWater && a.randomInt(3) == 0) {
-        m.stateTicks = 200;
-        return;
-    }
     Mob* prey = nearestMob(a, 8.0, [](const Mob& o) {
         const std::string_view id = o.species->id;
         return id == "cod" || id == "salmon" || id == "pufferfish" || id == "tropical_fish" || id == "squid" || id == "glow_squid" || id == "tadpole" || id == "drowned" ||
