@@ -12,10 +12,12 @@
 #include "falcon/world/recipes.hpp"
 #include "falcon/util/log.hpp"
 #include "falcon/assets/image.hpp"
+#include "falcon/worldgen/overworld_generator.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <string>
 
 // GameSession: the blocks of a world played here that hold items or open a window: a crafting table, chests (single and double), barrels, shulker boxes, hoppers, dispensers and droppers,
@@ -69,7 +71,12 @@ void GameSession::prepareLootStorage(BlockStorage& storage) {
     if (!loot_) return;
     // A template's LootTableSeed pins the draw; a seed of 0 (or none) is a fresh roll from the session's own random.
     std::mt19937 random = storage.lootSeed != 0 ? std::mt19937(static_cast<std::uint32_t>(storage.lootSeed)) : std::mt19937(rng_());
-    std::vector<ItemStack> rolled = loot_->roll(table, random);
+    // The table's location_check conditions (a chest in a bamboo jungle or a sulfur cave) read the biome of the chest's place.
+    std::function<std::string(int, int, int)> biomeAt;
+    if (const worldgen::OverworldGenerator* generator = activeGenerator()) {
+        biomeAt = [generator](int x, int y, int z) { return std::string(generator->biomeNameAt(x, y, z)); };
+    }
+    std::vector<ItemStack> rolled = loot_->rollAt(table, random, storage.place, biomeAt);
     fillLootContainer(storage.items, std::move(rolled), random);
 }
 

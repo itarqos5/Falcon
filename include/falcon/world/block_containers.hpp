@@ -176,6 +176,7 @@ struct BlockStorage {
     std::string lootTable;
     std::int64_t lootSeed = 0;
     bool lootRolled = false;
+    std::array<int, 3> place{};  // the block this is at (BlockStorages::ensure sets it): where the loot table's location_check reads the biome
 };
 
 // LootTable.fill's container half: getAvailableSlots + shuffleAndSplitItems then one stack per slot. `rolled` is what the

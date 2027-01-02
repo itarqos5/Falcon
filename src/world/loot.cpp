@@ -57,6 +57,8 @@ struct BlockLoot::Context {
     float luck = 0.0f;       // LootContextParams luck: the luck effect, plus (for fishing) the luck of the sea on the rod
     float explosionRadius = 0.0f;  // LootContextParams.EXPLOSION_RADIUS: 0 unless an explosion broke the block
     const MobLoot* mob = nullptr;  // a mob's death (rollMob): its own state and the blow; null for a block or a fishing hook
+    std::array<int, 3> at{};       // where a container is (rollAt): the place location_check is taken from
+    const std::function<std::string(int, int, int)>* biomeAt = nullptr;  // the biome of a place (rollAt); null when not asked
     // The level of an enchantment on the tool in hand: what the tables' table_bonus chances and apply_bonus formulas are read by
     // (fortune on a pickaxe, luck of the sea and lure on a rod, looting on a weapon). 0 when the tool has it not, or there is none.
     // A mob's death reads its looting from the killer's weapon instead (LootContext's killer looting: the player's blow).
@@ -251,7 +253,31 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
         }
         return true;
     }
-    return true;  // survives_explosion, location_check ... and what is not known
+    // LocationCheck: the biome at the place (the container's, offset by offsetX/Y/Z). Only a predicate that is just a biome, or a list of them
+    // or a #tag of them, is read here (the chests' music discs and camp maps); every other place check stays unknown and is taken as met.
+    if (type == "location_check") {
+        const auto pred = condition.find("predicate");
+        if (c.biomeAt == nullptr || !*c.biomeAt || pred == condition.end() || !pred->is_object() || pred->size() != 1 || !pred->contains("biomes")) return true;
+        const int x = c.at[0] + condition.value("offsetX", 0);
+        const int y = c.at[1] + condition.value("offsetY", 0);
+        const int z = c.at[2] + condition.value("offsetZ", 0);
+        const std::string here = (*c.biomeAt)(x, y, z);
+        if (here.empty()) return true;
+        const auto named = [&](const std::string& wanted) {
+            if (!wanted.empty() && wanted.front() == '#') {  // a biome tag: #minecraft:is_overworld
+                for (const std::string& value : tagValues("worldgen/biome", withoutNamespace(wanted.substr(1)))) {
+                    if (withoutNamespace(value) == withoutNamespace(here)) return true;
+                }
+                return false;
+            }
+            return withoutNamespace(wanted) == withoutNamespace(here);
+        };
+        const json& biomes = (*pred)["biomes"];
+        if (biomes.is_string()) return named(biomes.get<std::string>());
+        if (biomes.is_array()) return std::any_of(biomes.begin(), biomes.end(), [&](const json& b) { return b.is_string() && named(b.get<std::string>()); });
+        return true;
+    }
+    return true;  // survives_explosion, and what is not known
 }
 
 void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& stack) const {
@@ -541,6 +567,19 @@ std::vector<ItemStack> BlockLoot::roll(const std::string& path, std::mt19937& ra
     Context c{Block::Air, tool, random};
     c.luck = luck;
     c.openWater = openWater;
+    runPools(*doc, c, out, 1);
+    return out;
+}
+
+std::vector<ItemStack> BlockLoot::rollAt(const std::string& path, std::mt19937& random, const std::array<int, 3>& at,
+                                         const std::function<std::string(int, int, int)>& biomeAt) const {
+    std::vector<ItemStack> out;
+    const json* doc = tableAt(path);
+    if (doc == nullptr) return out;
+    const ItemStack none;  // (a container's table has no tool: the tool's own conditions are not met)
+    Context c{Block::Air, none, random};
+    c.at = at;
+    c.biomeAt = biomeAt ? &biomeAt : nullptr;
     runPools(*doc, c, out, 1);
     return out;
 }

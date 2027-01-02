@@ -91,24 +91,30 @@ CookingKind cookingKindOf(StorageKind kind) {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+// A storage knows the block it is at: a container's loot table reads the biome there (BlockLoot::rollAt, location_check).
+static BlockStorage& placed(BlockStorage& storage, const std::array<int, 3>& pos) {
+    storage.place = pos;
+    return storage;
+}
+
 BlockStorage& BlockStorages::ensure(const Pos& pos, StorageKind kind) {
     auto it = storages_.find(pos);
-    if (it == storages_.end()) return *storages_.emplace(pos, std::make_unique<BlockStorage>(kind)).first->second;
+    if (it == storages_.end()) return placed(*storages_.emplace(pos, std::make_unique<BlockStorage>(kind)).first->second, pos);
     if (it->second->kind != kind) {
         if (beforeRemove) beforeRemove(pos, *it->second);
         it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind)).first;
     }
-    return *it->second;
+    return placed(*it->second, pos);
 }
 
 BlockStorage& BlockStorages::ensure(const Pos& pos, StorageKind kind, int slots) {
     auto it = storages_.find(pos);
-    if (it == storages_.end()) return *storages_.emplace(pos, std::make_unique<BlockStorage>(kind, slots)).first->second;
+    if (it == storages_.end()) return placed(*storages_.emplace(pos, std::make_unique<BlockStorage>(kind, slots)).first->second, pos);
     if (it->second->kind != kind || it->second->items.size() != slots) {
         if (beforeRemove) beforeRemove(pos, *it->second);
         it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind, slots)).first;
     }
-    return *it->second;
+    return placed(*it->second, pos);
 }
 
 BlockStorage* BlockStorages::find(const Pos& pos) {

@@ -5,7 +5,9 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <array>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -72,6 +74,10 @@ public:
     // (entity_properties: type_specific/fishing_hook, in_open_water): over open water the treasure entries are drawn at all. `tool` is the
     // rod: its luck of the sea and lure are read by the table's own conditions.
     [[nodiscard]] std::vector<ItemStack> roll(const std::string& path, std::mt19937& random, float luck = 0.0f, bool openWater = false, const ItemStack& tool = ItemStack()) const;
+    // A container's loot table (a chest a structure left), rolled where the container is: its location_check conditions ask `biomeAt` for the
+    // biome of a place (the chest's own, offset by the condition's offsetX/Y/Z). An empty answer, or no function, leaves such a check unknown.
+    [[nodiscard]] std::vector<ItemStack> rollAt(const std::string& path, std::mt19937& random, const std::array<int, 3>& at,
+                                                const std::function<std::string(int, int, int)>& biomeAt) const;
 
 private:
     struct Context;
