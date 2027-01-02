@@ -30,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace falcon {
@@ -113,6 +114,7 @@ struct Particle {
     bool lava = false;                 // a drip of lava rather than of water
     bool tear = false;                 // a drip of an obsidian tear (purple, and its falling and landing children are tears too)
     bool honey = false;                // a drip of honey: its hanging drop falls as honey, and a falling one lands as honey
+    bool dripstone = false;            // a drip from a pointed dripstone: a falling one plays the dripstone's drip sound where it lands
     float roll = 0.0f, rollSpeed = 0.0f, rollAcceleration = 0.0f;  // a falling leaf turns as it falls (radians)
     bool swirl = false, flowAway = false;                          // FallingLeavesParticle's two kinds of wind
     float wind = 0.0f, windAngle = 0.0f;
@@ -278,6 +280,10 @@ public:
     // One game tick (a twentieth of a second): age, gravity, drag, the move and what it lands on, the animation frame, and the light of the block it is in. `level`
     // is what a colliding particle lands on (null: it falls through everything).
     void tick(const Level* level);
+    // A sound a particle made (a dripstone drip landing on the ground), for the caller to play at its place.
+    struct Sound { std::string event; double x, y, z; float volume, pitch; };
+    // The sounds made by the particles since the last call, emptied: the session plays them (the game plays them on the client, in the particle).
+    [[nodiscard]] std::vector<Sound> takeSounds() { return std::exchange(sounds_, {}); }
     // Starts culling and sorting the particles on the culling worker while the frame thread draws the terrain; render() takes the
     // result back. Call it at the start of the frame with the camera it will be drawn with (render() still works without it: it then
     // does the culling and sorting itself).
@@ -318,6 +324,7 @@ private:
     void tickKind(Particle& p, const Level* level);
     struct Child { std::string name; double x, y, z, vx, vy, vz; bool force = false; };
     std::vector<Child> children_;
+    std::vector<Sound> sounds_;  // (the sounds the particles made this tick: see takeSounds)
     // The trail sparks a firework spark made this tick: they join the particles once the tick's list is settled (a push while the list is walked would move it).
     std::vector<Particle> sparks_;
     // SparkParticle.tick and SimpleAnimatedParticle.tick for a firework spark: the colour fade, then its trail child.

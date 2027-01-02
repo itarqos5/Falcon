@@ -21,7 +21,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kEndPortal, kPotentSulfur, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor, kLightningRod,
-    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast, kEndGateway, kSculkSensor,
+    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast, kEndGateway, kSculkSensor, kPointedDripstone,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -48,6 +48,7 @@ Ambient ambientOf(const std::string& n) {
     if (n == "fire" || n == "soul_fire") return kFire;
     if (n == "end_rod") return kEndRod;
     if (n == "crying_obsidian") return kCryingObsidian;
+    if (n == "pointed_dripstone") return kPointedDripstone;
     if (n == "mycelium") return kMycelium;
     if (n == "cherry_leaves") return kCherryLeaves;
     if (n == "pale_oak_leaves") return kPaleLeaves;
@@ -380,6 +381,23 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             const int sx = face == 4 ? -1 : face == 5 ? 1 : 0, sy = face == 0 ? -1 : 0, sz = face == 2 ? -1 : face == 3 ? 1 : 0;
             if (registry_->state(renderer_.level().block(x + sx, y + sy, z + sz)).has(kStateOpaqueCube)) break;  // (a full cube seals its face)
             put("dripping_obsidian_tear", x + (sx != 0 ? 0.5 + 0.6 * sx : r()), y + (sy != 0 ? 0.5 + 0.6 * sy : r()), z + (sz != 0 ? 0.5 + 0.6 * sz : r()));
+            break;
+        }
+        case kPointedDripstone: {  // PointedDripstoneBlock.animateTick: a free-hanging stalactite that is not waterlogged drips. Its roll is taken first: above
+                                   // 0.12 nothing falls, and under 0.02 there is a drip even with no fluid above; a water or lava source above needs only 0.12.
+            if (registry_->get(block, "tip_direction") != "down" || registry_->get(block, "thickness") != "tip" || registry_->get(block, "waterlogged") == "true") break;
+            const float roll = randomFloat();
+            if (roll > 0.12f) break;
+            // getFluidAboveStalactite: up the column of dripstone to its root (eleven blocks at most), then the block above that root. Mud drips
+            // water (the overworld's WATER_EVAPORATES is off there).
+            const Level& level = renderer_.level();
+            int root = y;
+            while (root - y < 11 && registry_->type(level.block(x, root + 1, z)).name == "pointed_dripstone" && registry_->get(level.block(x, root + 1, z), "tip_direction") == "down") ++root;
+            const std::string& fluid = registry_->type(level.block(x, root + 1, z)).name;
+            const bool lava = fluid == "lava";
+            if (roll >= 0.02f && !lava && fluid != "water" && fluid != "mud") break;  // (the filter: canFillCauldron holds for water and lava)
+            // spawnDripParticle: the drip starts under the tip (its shape's bottom pixel, 5 of 16, less a sixteenth), with no speed.
+            particles_.spawnNamed(lava ? "dripping_dripstone_lava" : "dripping_dripstone_water", x + 0.5, y + 0.25, z + 0.5, 0.0, 0.0, 0.0);
             break;
         }
         case kMycelium:

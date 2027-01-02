@@ -346,6 +346,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
     }
     if (water || lava) {  // DripParticle: hanging under a block, then falling, then (lava) lying where it landed
         p.lava = lava;
+        p.dripstone = name.find("dripstone") != std::string_view::npos;  // (DripstoneFallAndLandParticle: its landing has a sound)
         p.lifeFrames = false;
         p.color = lava ? std::array<float, 3>{1.0f, 0.2857143f, 0.083333336f} : std::array<float, 3>{0.2f, 0.3f, 1.0f};
         if (lava) p.glow = Particle::Glow::Lava;
@@ -952,7 +953,7 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             // (A drop of lava cools as it hangs.)
             if (p.lava) p.color = {1.0f, 16.0f / static_cast<float>(p.age + 16.0), 4.0f / static_cast<float>(p.age + 8.0)};
             if (p.age + 1.0 >= p.lifetime) {
-                children_.push_back({p.tear ? "falling_obsidian_tear" : p.honey ? "falling_honey" : p.lava ? "falling_lava" : "falling_water", p.x, p.y, p.z, p.vx, p.vy, p.vz});
+                children_.push_back({p.tear ? "falling_obsidian_tear" : p.honey ? "falling_honey" : p.dripstone ? (p.lava ? "falling_dripstone_lava" : "falling_dripstone_water") : p.lava ? "falling_lava" : "falling_water", p.x, p.y, p.z, p.vx, p.vy, p.vz});
             }
             break;
         case Motion::DripFall:
@@ -962,6 +963,8 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             if (p.onGround) {
                 p.age = p.lifetime;
                 if (p.lava) children_.push_back({"landing_lava", p.x, p.y, p.z, 0.0, 0.0, 0.0});
+                // DripstoneFallAndLandParticle.postMoveUpdate: the drip lands with its sound, at a volume of 0.3 to 1.0 and a pitch of 1.
+                if (p.dripstone) sounds_.push_back({p.lava ? "block.pointed_dripstone.drip_lava" : "block.pointed_dripstone.drip_water", p.x, p.y, p.z, 0.3f + random() * 0.7f, 1.0f});
                 if (p.tear) children_.push_back({"landing_obsidian_tear", p.x, p.y, p.z, 0.0, 0.0, 0.0});
                 if (p.honey) children_.push_back({"landing_honey", p.x, p.y, p.z, 0.0, 0.0, 0.0});  // HoneyFallAndLandParticle
             }

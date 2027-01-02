@@ -572,6 +572,11 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             tickRemoteThrownTrails();
             emitters_.tick(particles_);
             particles_.tick(&renderer_.level());
+            // DripstoneFallAndLandParticle.postMoveUpdate: a dripstone drip that lands plays its sound where it came down.
+            for (const auto& sound : particles_.takeSounds()) {
+                const std::array<double, 3> at = {sound.x, sound.y, sound.z};
+                playWorldSound(sound.event, SoundSource::Blocks, sound.volume, sound.pitch, &at);
+            }
         }
         if (ready_) tickMods();
         // the end-of-tick packet goes out at the end of the tick, after the level has ticked, not with
