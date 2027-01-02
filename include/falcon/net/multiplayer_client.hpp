@@ -306,6 +306,7 @@ struct RemoteHandler {
     std::function<void()> newWorld;  // the server puts the player in another world (a login on a proxy, a respawn to another dimension): what was of the old one is gone
     std::function<void(const TradeOffers&)> merchantOffers;  // a villager's window: what it offers
     std::function<void(int slot)> heldSlot;                          // the server picks the hotbar slot in the hand
+    std::function<void(const std::string& group, int ticks)> cooldown;  // an item's cooldown by its group (item_cooldown: 0 ends it); the group is the item's id
     // The big text in the middle of the screen (ClientboundSetTitleTextPacket, SetSubtitleTextPacket, SetTitlesAnimationPacket, ClearTitlesPacket).
     std::function<void(const StyledText& title, bool subtitle)> title;
     std::function<void(int fadeIn, int stay, int fadeOut)> titleTimes;  // in ticks

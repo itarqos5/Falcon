@@ -765,6 +765,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         // The same particles a local break makes (ClientLevel.addDestroyBlockEffect: always, whatever the Particles option says).
         spawnBlockBreakParticles(broken, x, y, z);
     };
+    h.cooldown = [this](const std::string& group, int ticks) {  // ItemCooldowns.addCooldown / removeCooldown: the cooldowns here are keyed by item name
+        const std::string item = group.rfind("minecraft:", 0) == 0 ? group.substr(10) : group;
+        if (ticks > 0) cooldowns_[item] = {ticks, ticks};
+        else cooldowns_.erase(item);
+    };
     h.heldSlot = [this](int slot) {
         inventory_.setSelected(slot);
         lastHeldSent_ = inventory_.selected;

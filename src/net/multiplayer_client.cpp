@@ -2276,6 +2276,12 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
+        case 22: {  // cooldown (ClientboundCooldownPacket): the group (an identifier) and the ticks; ClientPacketListener.handleItemCooldown adds or removes it
+            const std::string group = r.string();
+            const int ticks = r.varint();
+            if (r.ok && h.cooldown) h.cooldown(group, ticks);
+            break;
+        }
         case 95: {  // set_camera (ClientboundSetCameraPacket): the entity the view is on, a spectator's; our own id brings it back to the player
             const int id = r.varint();
             if (r.ok) cameraEntity_ = id;
