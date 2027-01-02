@@ -820,20 +820,29 @@ bool tickGoals(MobActs& a) {
     }
     // Rabbit, Fox and Ocelot.registerGoals' AvoidEntityGoals: from the player (unless they hold out its food), and from what preys on it.
     if (id == "rabbit" || id == "fox" || id == "ocelot") {
-        const double wary = id == "rabbit" ? 8.0 : id == "fox" ? 16.0 : 10.0;
+        // (Ocelot.registerGoals: its AvoidEntityGoal on Player is 16 blocks, at 0.8 and sprinting at 1.33; Cat's is the same.)
+        const double wary = id == "rabbit" ? 8.0 : 16.0;
         const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
         // Fox.registerGoals' AvoidEntityGoal on Player: not from a player it trusts (Fox.trusts).
         const bool trusted = id == "fox" && m.trustsPlayer;
-        // Rabbit.registerGoals: its flight from the player (8 blocks), from a wolf (10) and from a monster within four blocks is at 2.2, both ways.
-        const float walk = id == "rabbit" ? 2.2f : 1.6f;
+        // The walk and sprint speeds of each AvoidEntityGoal: Rabbit 2.2 and 2.2 (its player, wolf and monster goals alike), Fox 1.6 and 1.4,
+        // Ocelot 0.8 and 1.33.
+        const float walk = id == "rabbit" ? 2.2f : id == "fox" ? 1.6f : 0.8f;
+        const float sprint = id == "rabbit" ? 2.2f : id == "fox" ? 1.4f : 1.33f;
         if (!m.tamed && !offered && !trusted && a.in.playerTargetable && a.distSq < wary * wary) {
-            fleeFrom(a, a.in.player[0], a.in.player[2], walk, walk);
+            fleeFrom(a, a.in.player[0], a.in.player[2], walk, sprint);
             return true;
         }
-        const Mob* threat = nearest(a, 10.0, [&](const Mob& o) { return std::string_view(o.species->id) == "wolf" && id != "ocelot"; });
+        // Fox.registerGoals: an AvoidEntityGoal on an untamed Wolf and on a PolarBear, eight blocks. Rabbit: a wolf at ten (not the ocelot's).
+        const Mob* threat = nearest(a, id == "fox" ? 8.0 : 10.0, [&](const Mob& o) {
+            const std::string_view s = o.species->id;
+            if (id == "fox") return (s == "wolf" && !o.tamed) || s == "polar_bear";
+            return s == "wolf" && id != "ocelot";
+        });
+        // Rabbit.registerGoals: RabbitAvoidEntityGoal on a Monster within four blocks.
         if (threat == nullptr && id == "rabbit") threat = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; });
         if (threat != nullptr) {
-            fleeFrom(a, threat->x, threat->z, walk, walk);
+            fleeFrom(a, threat->x, threat->z, walk, sprint);
             return true;
         }
     }
