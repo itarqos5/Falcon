@@ -1022,54 +1022,57 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (difficulty_ == 1) amount = std::min(amount / 2.0f + 1.0f, amount);
         if (difficulty_ == 3) amount = amount * 3.0f / 2.0f;
     }
-    if (!bypassArmor) {
-        // LivingEntity.hurtArmor, before the armor soaks the hit: every worn piece loses max(1, damage / 4) durability, and netherite does not burn
-        // in fire (its damage_resistant component).
-        const int wear = std::max(1, static_cast<int>(amount / 4.0f));
-        for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
-            ItemStack& piece = inventory_.item(slot);
-            if (piece.isEmpty() || !piece.isDamageable()) continue;
-            if (kind == DamageKind::Fire && piece.type().name.starts_with("netherite_")) continue;
-            wearTool(piece, wear);
+    // LivingEntity.actuallyHurt: the armor, Resistance and Protection take their share of a blow that gets past the invulnerability. They work
+    // on the part of the blow that is new (damage - lastHurt), and the armor wears only for that part.
+    const auto reduceBlow = [&](float blow) {
+        if (!bypassArmor && blow > 0.0f) {
+            // LivingEntity.hurtArmor, before the armor soaks the hit: every worn piece loses max(1, damage / 4) durability, and netherite does not
+            // burn in fire (its damage_resistant component).
+            const int wear = std::max(1, static_cast<int>(blow / 4.0f));
+            for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+                ItemStack& piece = inventory_.item(slot);
+                if (piece.isEmpty() || !piece.isDamageable()) continue;
+                if (kind == DamageKind::Fire && piece.type().name.starts_with("netherite_")) continue;
+                wearTool(piece, wear);
+            }
+            // CombatRules.getDamageAfterAbsorb: armor takes up to four fifths of a hit (more of a small one), toughness helps against big ones
+            const float armor = armorPoints();
+            if (armor > 0.0f) {
+                const float f = 2.0f + armorToughness() / 4.0f;
+                const float g = std::clamp(armor - blow / f, armor * 0.2f, 20.0f);
+                blow *= 1.0f - g / 25.0f;
+            }
         }
-    }
-    if (!bypassArmor) {  // CombatRules.getDamageAfterAbsorb: armor takes up to four fifths of a hit (more of a small one), toughness helps against big ones
-        const float armor = armorPoints();
-        if (armor > 0.0f) {
-            const float f = 2.0f + armorToughness() / 4.0f;
-            const float g = std::clamp(armor - amount / f, armor * 0.2f, 20.0f);
-            amount *= 1.0f - g / 25.0f;
+        // LivingEntity.getDamageAfterMagicAbsorb: a type with the bypasses_effects tag (starving) or bypasses_resistance tag (the void) takes no
+        // Resistance off the hit.
+        const bool bypassesEffects = cause != nullptr && std::string_view(cause) == "starve";
+        const bool bypassesResistance = kind == DamageKind::OutOfWorld;
+        if (const int resistance = effectAmplifier("resistance"); resistance >= 0 && !bypassesEffects && !bypassesResistance) {
+            // ResistanceMobEffect: the hit is cut by a fifth a level (level IV takes everything).
+            const float beforeResistance = blow;
+            blow *= std::max(0.0f, 1.0f - 0.2f * static_cast<float>(std::min(resistance, 4) + 1));
+            // The part it cut is the player's damage_resisted, in tenths of a point.
+            if (beforeResistance - blow > 0.0f) stats_["custom/damage_resisted"] += static_cast<std::int64_t>(std::lround((beforeResistance - blow) * 10.0f));
         }
-    }
-    // LivingEntity.getDamageAfterMagicAbsorb: a type with the bypasses_effects tag (starving) or bypasses_resistance tag (the void) takes no
-    // Resistance off the hit.
-    const bool bypassesEffects = cause != nullptr && std::string_view(cause) == "starve";
-    const bool bypassesResistance = kind == DamageKind::OutOfWorld;
-    if (const int resistance = effectAmplifier("resistance"); resistance >= 0 && !bypassesEffects && !bypassesResistance) {
-        // ResistanceMobEffect: the hit is cut by a fifth a level (level IV takes everything).
-        const float beforeResistance = amount;
-        amount *= std::max(0.0f, 1.0f - 0.2f * static_cast<float>(std::min(resistance, 4) + 1));
-        // The part it cut is the player's damage_resisted, in tenths of a point, and it is counted before a hit that is cut to nothing returns.
-        if (beforeResistance - amount > 0.0f) stats_["custom/damage_resisted"] += static_cast<std::int64_t>(std::lround((beforeResistance - amount) * 10.0f));
-        if (amount <= 0.0f) return false;
-    }
-    // CombatRules.getDamageAfterMagicAbsorb with what the armor is enchanted with (EnchantmentHelper.getDamageProtection): a point of
-    // protection takes 4 % off, and no more than 20 points are ever counted.
-    if (const EnchantmentRegistry* registry = enchantments_.get(); registry != nullptr) {
-        bool enchanted = false;
-        for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) enchanted = enchanted || !inventory_.item(slot).enchantments.empty();
-        if (enchanted) {
-            const int points = std::min(20, enchantmentProtection(wornArmor(), kind, *registry));
-            if (points > 0) amount *= static_cast<float>(25 - points) / 25.0f;
+        // CombatRules.getDamageAfterMagicAbsorb with what the armor is enchanted with (EnchantmentHelper.getDamageProtection): a point of
+        // protection takes 4 % off, and no more than 20 points are ever counted.
+        if (const EnchantmentRegistry* registry = enchantments_.get(); registry != nullptr) {
+            bool enchanted = false;
+            for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) enchanted = enchanted || !inventory_.item(slot).enchantments.empty();
+            if (enchanted) {
+                const int points = std::min(20, enchantmentProtection(wornArmor(), kind, *registry));
+                if (points > 0) blow *= static_cast<float>(25 - points) / 25.0f;
+            }
         }
-    }
-    float applied = amount;
-    if (!bypassCooldown && invulnerableTime_ > 10) {  // In the half second after a hit only a stronger one counts, for the difference
-        if (amount <= lastHurt_) return false;
-        applied = amount - lastHurt_;
-        lastHurt_ = amount;
-    } else {
-        lastHurt_ = amount;
+        return blow;
+    };
+    // LivingEntity.hurtServer: in the half second after a hit (damageCooldownTime > 10) only a blow stronger than the last one counts, and it is
+    // judged on the blow as it came, before the armor takes its share. A turned-away blow wears no armor and does nothing.
+    const bool cooldownHit = !bypassCooldown && invulnerableTime_ > 10;
+    if (cooldownHit && amount <= lastHurt_) return false;
+    float applied = reduceBlow(cooldownHit ? amount - lastHurt_ : amount);
+    lastHurt_ = amount;
+    if (!cooldownHit) {
         invulnerableTime_ = 20;
         hurtTime_ = 10;
         hurtDirection_ = randomFloat() < 0.5f ? 0.0f : 180.0f;  // (a hit with no attacker tilts the view to a random side)
