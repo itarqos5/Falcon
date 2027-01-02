@@ -197,6 +197,11 @@ void GameSession::updateLoomResult() {
         if (choice.id == loomPattern_) menu->loomSelected = static_cast<int>(menu->loomChoices.size());
         menu->loomChoices.push_back(std::move(choice));
     }
+    // LoomMenu.slotsChanged: a list of one pattern selects it by itself, so the banner it makes shows at once.
+    if (menu->loomChoices.size() == 1) {
+        menu->loomSelected = 0;
+        loomPattern_ = menu->loomChoices[0].id;
+    }
     if (menu->loomSelected < 0) loomPattern_.clear();
     const BannerPattern* pattern = loomPattern_.empty() ? nullptr : data->bannerPattern(loomPattern_);
     const std::optional<LoomResult> made = pattern != nullptr ? loomResult(menu->slot(0).getItem(), menu->slot(1).getItem(), *pattern, itemRegistry()) : std::nullopt;
