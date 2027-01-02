@@ -740,7 +740,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     const std::string eyes = type == "enderman" ? "enderman/enderman_eyes"
                              : type == "spider" || type == "cave_spider" ? "spider/spider_eyes"
                              : type == "phantom" ? "phantom/phantom_eyes" : type == "ender_dragon" ? "enderdragon/dragon_eyes"
-                             : type == "breeze" ? "breeze/breeze_eyes" : "";
+                             : type == "breeze" ? "breeze/breeze_eyes" : type == "creaking" ? "creaking/creaking_eyes" : "";
     if (!eyes.empty()) {
         if (const auto eyesImage = readPicture("textures/entity/" + eyes + ".png"); eyesImage && !eyesImage->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImage, FilterMode::Nearest);
@@ -1371,7 +1371,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         const char* level = pose.healthFraction < 0.25f ? "high" : pose.healthFraction < 0.5f ? "medium" : "low";
         if (const Texture2D* cracks = entityPicture(std::string("iron_golem/iron_golem_crackiness_") + level, false)) draw(vertices, *cracks, 1.0f, 1.0f, 1.0f);
     }
-    if (loaded.eyesTexture) {  // EyesLayer: the same model again, unlit
+    // EyesLayer: the same model again, unlit. A creaking's eyes (LivingEntityEmissiveLayer) are drawn only while it is active (state.eyesGlowing).
+    if (loaded.eyesTexture && (type != "creaking" || pose.eyesGlowing)) {
         // A breeze's eyes are a model of their own (BreezeModel.createEyesLayer keeps only the head's "eyes" part): the head's eyes alone,
         // in the head's place in the body.
         std::vector<Vertex> eyeVertices;

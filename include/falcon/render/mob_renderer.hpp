@@ -59,6 +59,7 @@ struct MobPose {
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
     bool charged = false;  // a creeper lightning struck: the blue charge runs over it
     bool shooting = false;  // a ghast charging its fireball (Ghast.isCharging): it wears its shooting picture
+    bool eyesGlowing = false;  // a creaking that is active (Creaking.isActive): its eyes layer is drawn lit
     // A villager lying in its bed (Pose.SLEEPING with a bed to lie on): LivingEntityRenderer.setupRotations lays it on its back, turned by sleepYaw,
     // and submit moves it back along the bed by bedStepX/Z times the eye height less 0.1.
     bool sleeping = false;

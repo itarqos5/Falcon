@@ -204,6 +204,9 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.charged = m.charged;
         // Ghast.isCharging: the fireball's wind-up, which the goal sets while its charge is past 10 ticks (Falcon's shootCooldown counts it).
         pose.shooting = std::string_view(m.species->id) == "ghast" && m.shootCooldown > 10 && !m.dead();
+        // Creaking.isActive (its eyes glow): set once a player looks at it close by and kept while one stays near. Falcon's hunting state
+        // (a player in range and in sight) stands in for it; the game's activation and flicker while torn down are not modelled.
+        pose.eyesGlowing = std::string_view(m.species->id) == "creaking" && m.target != 0 && !m.dead();
         // Villager SleepInBed: a villager that has come to its bed (within a block of its middle) lies on it, turned by the way the bed faces
         // (LivingEntityRenderer.sleepDirectionToRotation, the same mapping as the player's bed).
         if (std::string_view(m.species->id) == "villager" && m.bed[1] >= 0 && !m.dead()) {
