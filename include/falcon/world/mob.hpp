@@ -919,7 +919,7 @@ public:
     // ---- villagers' children (world/villager_breeding.cpp) ----
     // Food off the ground, into the villager's store; false when this is not something it takes.
     bool villagerTakesFood(Mob& m, ItemStack& stack);
-    void tickVillagerLove(Mob& m, const MobTick& in);
+    void tickVillagerLove(Mob& m);
     [[nodiscard]] bool villagerHasSpareBed(const Mob& m, const MobTick& in) const;
 
     // Saving: the mobs as they are and the chunks that already had their animals.

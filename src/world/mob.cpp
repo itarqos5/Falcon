@@ -2931,6 +2931,18 @@ struct MobBrain final : MobActs {
         if (++m.breedLoveTime >= kAnimalBreedLoveTicks / 2) {
             const double ddx = partner->x - m.x, ddy = partner->y - m.y, ddz = partner->z - m.z;
             if (ddx * ddx + ddy * ddy + ddz * ddz < kAnimalBreedDistance * kAnimalBreedDistance) {
+                if (m.trader && partner->trader && !mobs.villagerHasSpareBed(m, in)) {
+                    // VillagerMakeLove.tryToGiveBirth: no bed is free for the child, so both get the angry cloud (entity event 13) and there is no
+                    // child. Both have eaten for it all the same (eatAndDigestFood), and the love is over.
+                    m.trader->food -= 12;
+                    partner->trader->food -= 12;
+                    mobs.emitAround(m, "angry_villager", 5);
+                    mobs.emitAround(*partner, "angry_villager", 5);
+                    m.love = partner->love = 0;
+                    m.breedPartner = 0;
+                    m.breedLoveTime = 0;
+                    return false;
+                }
                 mobs.breed(m, *partner);  // (the baby is made once every mob has thought: see Mobs::finishBirths)
             }
         }
@@ -4743,7 +4755,7 @@ bool Mobs::addTrades(Mob& m, int level, const MobTick& in) {
 // the job and its offers away. (A used-up offer comes back at the job site: see villagerWork in mob_goals.cpp.)
 void Mobs::tickVillager(Mob& m, const MobTick& in) {
     if (!m.trader || in.level == nullptr || m.dead() || m.baby()) return;  // (a child has no job)
-    tickVillagerLove(m, in);
+    tickVillagerLove(m);
     VillagerTrader& trader = *m.trader;
     const Level& level = *in.level;
     const bool check = m.age % 20 == 0;

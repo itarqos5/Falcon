@@ -1,4 +1,4 @@
-// Villagers' children (Villager.canBreed, VillagerMakeLove): food off the ground makes them willing, and a free bed gives the child somewhere to be.
+// Villagers' children (Villager.canBreed, VillagerMakeLove): food off the ground makes them willing, and a free bed at the birth gives the child somewhere to be.
 #include "falcon/util/log.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/mob.hpp"
@@ -60,14 +60,14 @@ bool Mobs::villagerHasSpareBed(const Mob& m, const MobTick& in) const {
     return beds > villagers;
 }
 
-// Two grown, willing villagers near each other, with a bed to spare, fall in love; Animal's own walk and birth do the rest.
-void Mobs::tickVillagerLove(Mob& m, const MobTick& in) {
+// Two grown, willing villagers near each other fall in love (VillagerMakeLove.checkExtraStartConditions asks for food and age, not for a bed); Animal's
+// own walk does the rest. The bed is asked for when the child would be born (Mobs' seekPartner).
+void Mobs::tickVillagerLove(Mob& m) {
     if (!m.trader || m.growingAge != 0 || m.love > 0 || m.trader->food < kFoodToBreed || m.age % 40 != 0) return;
     for (Mob& other : mobs_) {
         if (&other == &m || other.dead() || !other.trader || other.growingAge != 0 || other.love > 0 || other.trader->food < kFoodToBreed) continue;
         const double dx = other.x - m.x, dy = other.y - m.y, dz = other.z - m.z;
         if (dx * dx + dy * dy + dz * dz > 64.0) continue;
-        if (!villagerHasSpareBed(m, in)) return;
         m.love = other.love = kAnimalLoveTicks;
         emitAround(m, "heart", 5);
         emitAround(other, "heart", 5);
