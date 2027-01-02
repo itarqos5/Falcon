@@ -1698,6 +1698,18 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             if (leather) {
                 if (const Texture2D* overlay = armorTexture("horse_body", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
             }
+            // WolfArmorLayer.maybeRenderCracks: the picture of the armour's crackiness, over the armour itself.
+            if (type == "wolf" && pose.armorCracks >= 1 && pose.armorCracks <= 3) {
+                if (!loaded.armorCracksTried) {
+                    loaded.armorCracksTried = true;
+                    static const char* const kCracks[3] = {"low", "medium", "high"};
+                    for (std::size_t i = 0; resources_ != nullptr && i < 3; ++i) {
+                        const auto bytes = resources_->readBytes(ResourceLocation("minecraft", std::string("textures/entity/wolf/wolf_armor_crackiness_") + kCracks[i] + ".png"));
+                        if (const auto image = bytes ? decodePng(*bytes) : std::nullopt; image && !image->empty()) loaded.armorCrackTextures[i] = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+                    }
+                }
+                if (const Texture2D* cracks = loaded.armorCrackTextures[static_cast<std::size_t>(pose.armorCracks - 1)].get(); cracks != nullptr) draw(list, *cracks, 1.0f, 1.0f, 1.0f);
+            }
         }
     }
     // LlamaDecorLayer: an adult llama's carpet (its dye's llama_body texture), then a trader llama's own striped decor, which every trader wears (baby included).

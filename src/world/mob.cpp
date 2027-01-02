@@ -1293,6 +1293,11 @@ bool Mobs::sightLine(const Level& level, double x0, double y0, double z0, double
     return lineClear(level, x0, y0, z0, x1, y1, z1);
 }
 
+int wolfArmorCracks(int damage, int maxDamage) {
+    const float left = static_cast<float>(maxDamage - damage) / static_cast<float>(maxDamage);
+    return left < 0.32f ? 3 : left < 0.69f ? 2 : left < 0.95f ? 1 : 0;
+}
+
 void Mobs::hurtByExplosion(int id, float amount, int dragonPart) {
     if (Mob* m = find(id); m != nullptr && m->dragonState) m->dragonState->struckPart = dragonPart;
     const bool before = explosionDamage_;
@@ -1412,6 +1417,25 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (std::string_view(m->species->id) == "axolotl" && m->inWater && m->stateTicks == 0 && (byPlayer || knockback > 0.0f) && amount < m->health &&
         randomInt(3) == 0 && (static_cast<float>(randomInt(3)) < amount || m->health / m->healthValue() < 0.5f)) {
         m->stateTicks = 200;
+    }
+    // Wolf.actuallyHurt: wolf armour in the body slot takes the blow instead of the wolf (canArmorAbsorb; the blows it lets through are the game's
+    // bypasses_wolf_armor ones, which is the bypassArmor flag here). The armour takes the blow's damage rounded up (hurtAndBreak), breaks at its max
+    // damage, and cracks when its crackiness steps down. Only outside the half second of invulnerability, as the game's hurtServer has it.
+    if (std::string_view(m->species->id) == "wolf" && !m->mount.bodyArmor.isEmpty() && m->mount.bodyArmor.type().name == "wolf_armor" && !bypassArmor &&
+        m->invulnerable <= 10) {
+        ItemStack& armor = m->mount.bodyArmor;
+        const int maxDamage = armor.maxDamage();
+        const int cracksBefore = wolfArmorCracks(armor.damage, maxDamage);
+        armor.damage += static_cast<int>(std::ceil(amount));
+        if (armor.damage >= maxDamage) {
+            armor = ItemStack();
+            if (host_.sound) host_.sound("item.wolf_armor.break", m->x, m->y + 0.5, m->z, 1.0f, 1.0f, false);
+        } else {
+            if (wolfArmorCracks(armor.damage, maxDamage) != cracksBefore && host_.sound) host_.sound("item.wolf_armor.crack", m->x, m->y + 1.0, m->z, 1.0f, 1.0f, false);
+            if (host_.sound) host_.sound("item.wolf_armor.damage", m->x, m->y + 0.5, m->z, 1.0f, 1.0f, false);
+        }
+        m->hurtTime = 10;
+        return true;
     }
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
         if (applied <= m->lastHurt) return false;

@@ -221,6 +221,9 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         else if (bodyPicture.empty()) bodyPicture = nautilusArmorMaterial(wornName);  // (a nautilus armour's picture folder: nautilus_body)
         if (bodyPicture.empty()) bodyPicture = llamaCarpetMaterial(wornName);
         pose.bodyArmor = bodyPicture;
+        if (wornName == "wolf_armor") pose.armorCracks = wolfArmorCracks(m.mount.bodyArmor.damage, m.mount.bodyArmor.maxDamage());  // (WolfArmorLayer.maybeRenderCracks)
+        // RopesLayer: a happy ghast in a harness, with something on a lead to it (the lead is the mob's leashed flag here).
+        pose.ghastRopes = m.leashed && !m.mount.bodyArmor.isEmpty() && std::string_view(m.species->id) == "happy_ghast";
         // A sheep named jeb_ cycles through the dyes (SheepRenderState.isJebSheep), and its undercoat is drawn whatever its colour (SheepWoolUndercoatLayer).
         const bool jebSheep = m.customName == "jeb_";
         const int dye = std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1);

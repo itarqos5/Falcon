@@ -170,6 +170,8 @@ struct MobKit {
 [[nodiscard]] std::string axolotlBucketComponents(int variant);
 [[nodiscard]] int axolotlVariantOfBucket(const std::string& components);  // -1 when the bucket holds none
 [[nodiscard]] int tropicalVariantOfBucket(const std::string& components);
+// Crackiness.WOLF_ARMOR.byDamage: how worn a wolf's armour shows, 0 whole, 1 low, 2 medium, 3 high cracks (the fraction left under 0.95, 0.69 and 0.32).
+[[nodiscard]] int wolfArmorCracks(int damage, int maxDamage);
 
 // What a villager works with (world/trading.hpp): the profession one of the blocks within sixteen blocks gave it (Villager's POI claim,
 // Villager.assignProfessionWhenSpawned and VillagerProfession), the level its experience buys (Villager.setVillagerXp), the offers of that

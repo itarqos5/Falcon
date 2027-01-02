@@ -98,6 +98,7 @@ struct MobPose {
     bool ridden = false;                // with a rider: a saddled horse's reins show
     std::string coat, markings;         // a horse's or a llama's own picture, and what is painted over it (under textures/entity/, no ".png"); "" for the usual
     std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
+    int armorCracks = 0;                // a wolf's armour: its crackiness (wolfArmorCracks: 1 low, 2 medium, 3 high), drawn over it; 0 for none
     bool sheared = false;               // a shorn sheep has no fleece to draw
     bool upsideDown = false;            // a mob named Dinnerbone or Grumm is drawn upside down (LivingEntityRenderer.isEntityUpsideDown)
     std::uint32_t woolColor = 0xE6E6E6;  // the tint of a sheep's fleece (sheepWoolTint: an undyed one is 0xE6E6E6, the game's white)
@@ -246,6 +247,8 @@ private:
         std::unique_ptr<Texture2D> saddleTexture;
         std::optional<EntityPart> bodyArmor;  // a horse's armour layer
         bool bodyArmorTried = false;
+        std::array<std::unique_ptr<Texture2D>, 3> armorCrackTextures;  // WolfArmorLayer's low, medium and high crackiness pictures (null when unreadable)
+        bool armorCracksTried = false;
         std::optional<EntityPart> decor;  // LlamaDecorLayer's model: a llama's carpet, and a trader llama's own decor
         bool decorTried = false;
         std::array<std::optional<EntityPart>, 4> armorLayers;  // head, chest, legs, feet: the model's own armour layers, read when first worn
