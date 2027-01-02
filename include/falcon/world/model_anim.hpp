@@ -37,6 +37,16 @@ enum ModelAnim : std::size_t {
     kAnimArmadilloPeek,     // Armadillo: peekAnimationState, while it is scared, and again at each peek (entity event 64)
     kAnimRabbitHop,   // Rabbit: hopAnimationState, while it hops (Rabbit.setupAnimationStates: while its jump ticks run, the hop's fifteen)
     kAnimRabbitIdle,  // Rabbit: idleHeadTiltAnimationState, from its idle countdown running out until its next hop
+    kAnimCamelDash,   // Camel: dashAnimationState, while it dashes (Camel.setupAnimationStates: animateWhen(isDashing))
+    kAnimCamelIdle,   // Camel: idleAnimationState, the fidget, started each time its idle countdown runs out (80 to 119 ticks)
+    // A baby axolotl (BabyAxolotlModel): each of these is one of the seven states of Axolotl.tickBabyAnimations, and only the chosen one runs.
+    kAnimAxolotlSwim,                  // swimAnimationState: moving in water and not on the ground
+    kAnimAxolotlWalk,                  // walkAnimationState: moving on the ground, out of water
+    kAnimAxolotlWalkUnderwater,        // walkUnderWaterAnimationState: moving on the ground in water, or otherwise not in the two above
+    kAnimAxolotlIdleUnderwater,        // idleUnderWaterAnimationState: still, in water and not on the ground
+    kAnimAxolotlIdleFloorUnderwater,   // idleUnderWaterOnGroundAnimationState: still, in water on the ground
+    kAnimAxolotlIdleFloor,             // idleOnGroundAnimationState: still, out of water
+    kAnimAxolotlPlayDead,              // playDeadAnimationState: playing dead (stateTicks, 200 ticks after a blow in water)
     kModelAnimCount
 };
 

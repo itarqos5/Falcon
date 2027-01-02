@@ -412,6 +412,10 @@ struct Mob {
     int rabbitJumpDelay = 0, rabbitHopTicks = 0, rabbitHopDuration = 0, rabbitIdleTimeout = -1, moreCarrotTicks = 0, rabbitRaidDelay = 0;
     bool rabbitWasOnGround = false;
     std::optional<std::array<int, 3>> rabbitCrop;
+    // A camel (Camel): whether it is dashing (Camel.isDashing: from a rider's dash until it is on the ground with under 50 ticks of its cooldown left, which is
+    // mount.boostTime) and the countdown to its idle fidget (idleAnimationTimeout, 80 to 119 ticks). Not saved.
+    bool camelDashing = false;
+    int camelIdleTimeout = 0;
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first

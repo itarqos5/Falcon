@@ -44,6 +44,16 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         if (EntityPart* body = model.find("body")) {
             std::erase_if(body->children, [&pose](const EntityPart& part) { return part.name == "croaking_body" && pose.animStart[kAnimFrogCroak] == kAnimNotStarted; });
         }
+    } else if (type == "axolotl" && pose.baby) {  // BabyAxolotlModel.setupAnim: the floor walk (at 15 and 30) while its walk runs, then the one state that plays
+        // (the swim, the walks, the idles and the play dead). The underwater walk uses the floor walk's keyed animation, as the model's walk state does.
+        if (pose.animStart[kAnimAxolotlWalk] != kAnimNotStarted) anim::applyWalk(anim::baby_axolotl::AXOLOTL_WALK_FLOOR(), pose.walkPosition, pose.walkSpeed, 15.0f, 30.0f, model);
+        playKeyed(anim::baby_axolotl::BABY_AXOLOTL_SWIM(), pose, kAnimAxolotlSwim, model);
+        playKeyed(anim::baby_axolotl::WALK_FLOOR_UNDERWATER(), pose, kAnimAxolotlWalk, model);
+        playKeyed(anim::baby_axolotl::WALK_FLOOR_UNDERWATER(), pose, kAnimAxolotlWalkUnderwater, model);
+        playKeyed(anim::baby_axolotl::IDLE_UNDERWATER(), pose, kAnimAxolotlIdleUnderwater, model);
+        playKeyed(anim::baby_axolotl::IDLE_FLOOR_UNDERWATER(), pose, kAnimAxolotlIdleFloorUnderwater, model);
+        playKeyed(anim::baby_axolotl::BABY_AXOLOTL_IDLE_FLOOR(), pose, kAnimAxolotlIdleFloor, model);
+        playKeyed(anim::baby_axolotl::BABY_AXOLOTL_PLAY_DEAD(), pose, kAnimAxolotlPlayDead, model);
     } else if (type == "axolotl") {  // AxolotlModel: the tail sways and the legs paddle
         turn("tail", 1, 0.25f * std::sin(age * 0.2f));
         const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed;
@@ -74,21 +84,15 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("center_head", 0, pose.headPitch * 0.017453293f);
         turn("left_head", 0, std::sin(age * 0.05f) * 0.2f);
         turn("right_head", 0, std::cos(age * 0.05f) * 0.2f);
-    } else if ((type == "camel" || type == "camel_husk") && !pose.baby) {  // CamelModel.setupAnim: the walk (at 2 and 2.5), then the sit down, the sitting
-        // pose and getting up, each from its own start tick (a baby camel still has the hand-made sit below)
-        anim::applyWalk(anim::camel::CAMEL_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);
-        playKeyed(anim::camel::CAMEL_SIT(), pose, kAnimCamelSit, model);
-        playKeyed(anim::camel::CAMEL_SIT_POSE(), pose, kAnimCamelSitPose, model);
-        playKeyed(anim::camel::CAMEL_STANDUP(), pose, kAnimCamelStandUp, model);
-    } else if (type == "camel") {  // CamelAnimation's sit: the body comes down and the legs fold under it
-        const float t = pose.action;
-        if (EntityPart* body = model.find("body")) body->offset[1] += 17.0f * t;
-        for (const char* leg : {"right_front_leg", "left_front_leg", "right_hind_leg", "left_hind_leg"}) {
-            if (EntityPart* part = model.find(leg)) {
-                part->offset[1] += 17.0f * t;
-                part->rotation[0] = part->rotation[0] * (1.0f - t) - 1.5707964f * t;
-            }
-        }
+    } else if (type == "camel" || type == "camel_husk") {  // CamelModel.setupAnim (BabyCamelModel's tables for a calf): the walk (at 2 and 2.5), then the
+        // sit down, the sitting pose, getting up, the fidget and the dash, each from its own start tick
+        const bool baby = pose.baby;
+        anim::applyWalk(baby ? anim::camel_baby::CAMEL_BABY_WALK() : anim::camel::CAMEL_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);
+        playKeyed(baby ? anim::camel_baby::CAMEL_BABY_SIT() : anim::camel::CAMEL_SIT(), pose, kAnimCamelSit, model);
+        playKeyed(baby ? anim::camel_baby::CAMEL_BABY_SIT_POSE() : anim::camel::CAMEL_SIT_POSE(), pose, kAnimCamelSitPose, model);
+        playKeyed(baby ? anim::camel_baby::CAMEL_BABY_STANDUP() : anim::camel::CAMEL_STANDUP(), pose, kAnimCamelStandUp, model);
+        playKeyed(baby ? anim::camel_baby::CAMEL_BABY_IDLE() : anim::camel::CAMEL_IDLE(), pose, kAnimCamelIdle, model);
+        playKeyed(baby ? anim::camel_baby::CAMEL_BABY_DASH() : anim::camel::CAMEL_DASH(), pose, kAnimCamelDash, model);
     } else if (type == "creaking") {  // CreakingModel.setupAnim: the walk while it can move (not while a player watches it), then the attack and the flinch
         if (pose.action == 0.0f) anim::applyWalk(anim::creaking::CREAKING_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 1.0f, model);
         playKeyed(anim::creaking::CREAKING_ATTACK(), pose, kAnimCreakingAttack, model);

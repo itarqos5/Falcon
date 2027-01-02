@@ -1014,6 +1014,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
     if (type == "axolotl") m.variant = randomInt(4);  // (the four common colours; the blue one only comes of breeding)
+    if (type == "warden") m.warden.digCooldown = 1200;  // Warden.finalizeSpawn: DIG_COOLDOWN, 60 seconds of calm before it digs back into the ground
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     rollEquipment(m);
@@ -1293,6 +1294,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         }
         return true;
     }
+    if (std::string_view(m->species->id) == "warden" && wardenInvulnerable(*m)) return false;  // Warden.isInvulnerableTo: while it digs or emerges
     if (m->heartBound) {  // Creaking.hurtServer: only a blow or a shot shows, and it takes no harm
         if ((!byPlayer && knockback <= 0.0f) || m->invulnerable > 12) return false;
         m->invulnerable = 20;
@@ -1369,6 +1371,9 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     }
     m->health -= applied;
     if (m->health <= 0.0f && !dragon) deaths_.push_back({m->id, m->species->id, m->x, m->y, m->z});  // (the dragon is not dead until it has landed)
+    if (std::string_view(m->species->id) == "warden") {  // Warden.hurtServer: a blow from the player angers it, and one from near by makes them its target
+        wardenHurt(*m, byPlayer, std::hypot(fromX - m->x, fromZ - m->z) < 5.0, playerSurvives_);
+    }
     const std::string_view kind = m->species->id;
     if (byPlayer && !m->tamed && kind != "creeper" && kind != "end_crystal") ownerFoe_ = m->id;
     // Guardian.hurtServer: its spines answer a blow struck by hand (knockback is what tells one from an arrow or the world's own harm).
@@ -1442,6 +1447,28 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     }
     if (callsHelp) callReinforcement(struckId, byPlayer || m->target != 0);
     return true;
+}
+
+// Warden.finalizeSpawn (TRIGGERED): the agitated sound as it comes, and the emerge's sound as the pose begins.
+void Mobs::summonWarden(Mob& m) {
+    if (host_.sound) host_.sound("entity.warden.agitated", m.x, m.y + 0.5, m.z, 5.0f, 1.0f, true);
+    wardenEmerge(m);
+    if (host_.sound) host_.sound("entity.warden.emerge", m.x, m.y + 0.5, m.z, 5.0f, 1.0f, true);
+}
+
+// VibrationSystem: every warden within sixteen blocks of the sound hears it, its ear being its eye (0.85 of its height, Entity.getEyeHeight). The
+// player is taken at the height of the warden's feet, as Falcon keeps only their place across.
+void Mobs::hearVibration(double x, double y, double z, bool byPlayer, bool playerTargetable, bool byProjectile) {
+    for (Mob& m : mobs_) {
+        if (m.dead() || std::string_view(m.species->id) != "warden") continue;
+        const double dx = x - m.x, dy = y - (m.y + static_cast<double>(m.height) * 0.85), dz = z - m.z;
+        if (dx * dx + dy * dy + dz * dz > 256.0) continue;  // (VibrationUser.getListenerRadius: 16)
+        std::vector<WardenSound> sounds;
+        wardenHears(m, x, y, z, byPlayer, byProjectile, playerTargetable, {playerAt_[0], m.y, playerAt_[1]}, sounds);
+        for (const WardenSound& s : sounds) {
+            if (host_.sound) host_.sound(s.event, m.x, m.y + 0.5, m.z, s.volume, 1.0f, true);
+        }
+    }
 }
 
 void Mobs::die(Mob& m) {
@@ -1980,6 +2007,9 @@ struct MobBrain final : MobActs {
     int randomInt(int bound) override { return mobs.randomInt(bound); }
     void hurtPlayer(float amount, float knockback) override {
         if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+    }
+    void hurtPlayerAsIs(float amount, float knockback) override {
+        if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(amount, m.x, m.z, knockback);
     }
     void effectPlayer(const char* effect, int ticks, int amplifier) override {
         if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
@@ -3750,9 +3780,9 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     }
     if (m.hurtTime > 0) --m.hurtTime;
     // Warden.tick (client side): the heart beats every heartbeat delay, 40 ticks calm and 10 at the angriest (getHeartBeatDelay), and both
-    // animations run down from 10. Falcon keeps no anger level, so the anger is the warden hunting the player: ANGRY's minimum of 80, else 0.
+    // animations run down from 10. The anger is the warden's own (its suspects' anger, as getActiveAnger gives it).
     if (std::string_view(m.species->id) == "warden") {
-        const float anger = m.target != 0 ? 80.0f : 0.0f;
+        const float anger = static_cast<float>(wardenActiveAnger(m));
         const int delay = 40 - static_cast<int>(std::floor(std::clamp(anger / 80.0f, 0.0f, 1.0f) * 30.0f));
         if (m.age % delay == 0) m.heart = 10;
         m.tendrilOld = m.tendril;
@@ -4067,6 +4097,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (randomInt(1000) < m.ambientTimer++) {
             m.ambientTimer = -ambientSoundInterval(sp.id);
             std::string ambient = mobSoundEvent(m, "ambient");
+            if (std::string_view(sp.id) == "warden") ambient = wardenAmbient(m);  // Warden.getAmbientSound: by its anger, and silent while it roars or digs
             // Parrot.getAmbient: off peaceful, one ambient in a thousand is a copy of some creature's sound (a happy ghast's copy is silent).
             if (std::string_view(sp.id) == "parrot" && in.difficulty != 0 && randomInt(1000) == 0) ambient = parrotMimicSound(randomInt(parrotMimicCount()));
             if (host_.sound && !ambient.empty()) host_.sound(ambient, m.x, m.y + 0.5, m.z, soundVolume(sp.id, m.size, m.baby()), voicePitch(sp.id, m.baby(), random() - random()), sp.kind != MobKind::Passive);
@@ -4146,6 +4177,18 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     } else {
         const double yawRad = static_cast<double>(m.yaw) / static_cast<double>(kDegrees);
         const double fx = -std::sin(yawRad), fz = std::cos(yawRad);
+        // Baby axolotl (Axolotl.tickBabyAnimations): one of its seven animations plays at a time, chosen by whether it plays dead, moves, is in water and is on
+        // the ground; the others stop. (The adult's are blends in its model, not these.)
+        if (std::string_view(sp.id) == "axolotl" && m.baby()) {
+            const bool moving = m.moveSpeed > 0.0f || m.vx * m.vx + m.vz * m.vz > 1.0e-6;
+            const ModelAnim chosen = m.stateTicks > 0 ? kAnimAxolotlPlayDead
+                                   : moving ? (m.inWater && !m.onGround ? kAnimAxolotlSwim : !m.inWater && m.onGround ? kAnimAxolotlWalk : kAnimAxolotlWalkUnderwater)
+                                            : (m.inWater && !m.onGround ? kAnimAxolotlIdleUnderwater : m.inWater && m.onGround ? kAnimAxolotlIdleFloorUnderwater : kAnimAxolotlIdleFloor);
+            for (const ModelAnim slot : {kAnimAxolotlSwim, kAnimAxolotlWalk, kAnimAxolotlWalkUnderwater, kAnimAxolotlIdleUnderwater, kAnimAxolotlIdleFloorUnderwater, kAnimAxolotlIdleFloor, kAnimAxolotlPlayDead}) {
+                if (slot != chosen) m.animStart[slot] = kAnimNotStarted;
+                else if (m.animStart[slot] == kAnimNotStarted) m.animStart[slot] = m.age;  // (startIfStopped)
+            }
+        }
         // Rabbit (Rabbit.customServerAiStep, aiStep, RabbitMoveControl, RabbitJumpControl): it gets about by hopping. Each landing sets a delay (ten ticks,
         // three when it flees); a hop starts on the ground when that is over and it wants to move, with the jump power of Rabbit.getJumpPower (0.3, 0.2 at a
         // walk, 0.5 up a step or into a wall), and it stands still between hops. A hop lasts fifteen ticks. In water the swim below stays.
@@ -4211,6 +4254,37 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
         const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
         const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
+        if (std::string_view(sp.id) == "camel" || std::string_view(sp.id) == "camel_husk") {
+            // Camel.executeRidersJump: a dash along the rider's look at 22.2 blocks a second times the jump's scale and the camel's speed, with a lift of
+            // 1.4285 times the scale and the jump power (0.42); then 55 ticks of cooldown (mount.boostTime), and no jump until it is done. Camel.tick ends the
+            // dash on the ground with under 50 ticks left, and plays the dash-ready sound when the cooldown is over.
+            if (m.mount.boostTime > 0 && --m.mount.boostTime == 0 && host_.sound) host_.sound("entity.camel.dash_ready", m.x, m.y, m.z, 1.0f, 1.0f, false);
+            if (reins && m.mount.jumpPending > 0.0f && m.onGround && m.mount.boostTime == 0) {
+                const double scale = static_cast<double>(m.mount.jumpPending);
+                const float jumpFactor = registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor;
+                const double push = 22.2222 * scale * static_cast<double>(sp.speed);
+                m.vx += fx * push;
+                m.vz += fz * push;
+                m.vy += 1.4285 * scale * 0.42 * static_cast<double>(jumpFactor);
+                m.mount.boostTime = 55;
+                m.camelDashing = true;
+                if (host_.sound) host_.sound("entity.camel.dash", m.x, m.y, m.z, 1.0f, 1.0f, false);
+            }
+            m.mount.jumpPending = 0.0f;  // (a camel's jump is its dash: the horse's jump below does not apply)
+            if (m.camelDashing && m.mount.boostTime < 50 && (m.onGround || m.inWater)) m.camelDashing = false;
+            // Camel.setupAnimationStates: the dash plays while it dashes; the fidget starts each time its idle countdown (80 to 119 ticks) runs out
+            if (m.camelDashing) {
+                if (m.animStart[kAnimCamelDash] == kAnimNotStarted) m.animStart[kAnimCamelDash] = m.age;
+            } else {
+                m.animStart[kAnimCamelDash] = kAnimNotStarted;
+            }
+            if (m.camelIdleTimeout <= 0) {
+                m.camelIdleTimeout = 80 + randomInt(40);
+                m.animStart[kAnimCamelIdle] = m.age;
+            } else {
+                --m.camelIdleTimeout;
+            }
+        }
         if (reins && m.mount.jumpPending > 0.0f && m.onGround) {  // AbstractHorse.executeRidersJump
             const double scale = static_cast<double>(m.mount.jumpPending);
             const float jumpFactor = registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor;
@@ -4517,6 +4591,9 @@ void Mobs::tickShots(const MobTick& in) {
         }
         // TargetBlock.onProjectileHit: the block it came to, the face it struck (it was flying along the axis of that face), and the point of
         // the hit -- the arrow's own, just short of the block again, which is the point TargetBlock reads its strength from.
+        // A projectile that lands on a block is a game event (GameEvent.PROJECTILE_LAND, from the shot's owner): the wardens near by hear it, and
+        // the player's own shot angers them at the player.
+        if (hitBlock) hearVibration(hitX + 0.5, hitY + 0.5, hitZ + 0.5, false, playerSurvives_, p.ownerId == projectiles::kPlayerOwner);
         if (hitBlock && host_.projectileHitBlock) {
             const double ax = std::fabs(p.vx), ay = std::fabs(p.vy), az = std::fabs(p.vz);
             const int face = ax >= ay && ax >= az ? (p.vx > 0.0 ? 1 : 0) : ay >= az ? (p.vy > 0.0 ? 3 : 2) : (p.vz > 0.0 ? 5 : 4);
