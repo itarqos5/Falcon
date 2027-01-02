@@ -1057,7 +1057,7 @@ const StateRender* BlockModels::bake(Block block) const {
         out->particleLayer = out->fluidStill;
         out->type = out->isLava ? RenderType::Opaque : RenderType::Translucent;
         out->tintSource = static_cast<std::uint8_t>(out->isLava ? TintSource::None : TintSource::Water);
-    } else if (!info.has(kStateHasModel) && type.name != "end_portal" && !isChest(type.name) && !isBed(type.name) && !isSign(type.name)) {
+    } else if (!info.has(kStateHasModel) && type.name != "end_portal" && type.name != "end_gateway" && !isChest(type.name) && !isBed(type.name) && !isSign(type.name)) {
         out->kind = RenderKind::Nothing;
     } else if (info.has(kStateAir)) {
         out->kind = RenderKind::Nothing;
