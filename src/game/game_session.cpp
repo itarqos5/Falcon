@@ -674,7 +674,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                         static constexpr std::pair<const char*, int> kDiscs[] = {{"13", 1},       {"cat", 2},        {"blocks", 3}, {"chirp", 4},      {"far", 5},      {"mall", 6},
                                                                                  {"mellohi", 7},  {"stal", 8},       {"strad", 9},  {"ward", 10},      {"11", 11},      {"creator_music_box", 11},
                                                                                  {"wait", 12},    {"creator", 12},   {"pigstep", 13}, {"precipice", 13}, {"otherside", 14}, {"relic", 14},
-                                                                                 {"5", 15}};
+                                                                                 {"bounce", 8},   {"lava_chicken", 9}, {"tears", 10}, {"5", 15}};
                         const std::string song = disc.type().name.substr(11);
                         for (const auto& [name, signal] : kDiscs) {
                             if (song == name) return signal;
