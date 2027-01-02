@@ -2323,6 +2323,33 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.borderWarningBlocks) h.borderWarningBlocks(blocks);
             break;
         }
+        case 52: {  // map_item_data (ClientboundMapItemDataPacket): the map's id, its scale and whether it is locked; the icons (a list, each a type,
+                    // a place and a turn, and maybe a name: read past); then a colour patch, when the server sends pixels
+            const int id = r.varint();
+            const int scale = r.u8();
+            const bool locked = r.boolean();
+            if (r.boolean()) {  // decorations
+                const int count = r.varint();
+                for (int i = 0; i < count && r.ok && i < 4096; ++i) {
+                    (void)r.varint();  // the type (a registry holder)
+                    r.u8();            // x
+                    r.u8();            // z
+                    r.u8();            // rotation
+                    if (r.boolean()) (void)readNetworkNbt(r);  // the name
+                }
+            }
+            if (!r.ok) break;
+            if (h.mapState) h.mapState(id, scale, locked);
+            if (r.boolean()) {  // the colour patch: its width, height, the place of its first pixel, then the packed bytes
+                const int width = r.u8(), height = r.u8(), x = r.u8(), y = r.u8();
+                const int length = r.varint();
+                if (!r.ok || length < 0 || static_cast<std::size_t>(length) > r.left()) break;
+                std::vector<std::uint8_t> packed(r.here(), r.here() + length);
+                r.skip(static_cast<std::size_t>(length));
+                if (r.ok && h.mapPatch) h.mapPatch(id, x, y, width, height, packed);
+            }
+            break;
+        }
         case 95: {  // set_camera (ClientboundSetCameraPacket): the entity the view is on, a spectator's; our own id brings it back to the player
             const int id = r.varint();
             if (r.ok) cameraEntity_ = id;

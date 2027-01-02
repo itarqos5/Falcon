@@ -1065,7 +1065,8 @@ const Texture2D* GameSession::mapTexture(int id, bool onFrame) {
     if (map == nullptr) return nullptr;
     const int explored = map->exploredPixels();
     // What the picture is made from: the explored pixels, and the icons it shows (their kind, place and turn), so a moving icon is drawn again.
-    std::size_t signature = static_cast<std::size_t>(explored);
+    // (a server's picture changes pixels without changing how many are explored: its revision counts those too)
+    std::size_t signature = static_cast<std::size_t>(explored) * 1000003u + map->revision;
     bool icons = false;
     for (const MapMark& mark : map->marks) {
         const MapDecorationKind* kind = mapDecorationKind(mark.type);

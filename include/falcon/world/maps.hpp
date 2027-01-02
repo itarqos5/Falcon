@@ -75,6 +75,7 @@ struct MapData {
     std::vector<std::uint8_t> pixels;             // kMapPixels * kMapPixels, row by row (z * kMapPixels + x); 0 not explored
     std::vector<std::uint32_t> palette{0};        // the shaded colours the pixels index; [0] is never drawn
     std::vector<MapMark> marks;                   // the icons on the map, in the order they were put (the last is drawn on top)
+    std::uint32_t revision = 0;                   // counts the pictures a server sent (applyMapPatch): the map's own picture is drawn again when it changes
 
     MapData();
     // A pixel, and a pixel set. Both are bounds-checked a side at a time: a coordinate off the picture reads as "not explored" and a write
@@ -132,6 +133,13 @@ void removeMapMark(MapData& map, const std::string& key);
 // chunk is not made leaves its pixel as it was, so a map fills in as the player explores it. How many pixels were written.
 int updateMap(MapData& map, const MapView& view);
 
+// The colour of a packed map byte (MapColor id * 4 + shade, as a server sends it): MapColor.getColorFromPackedId. 0 for an id the game has no
+// colour for.
+[[nodiscard]] std::uint32_t mapPackedColour(int packed);
+// ClientboundMapItemDataPacket's colour patch, MapItemSavedData.MapPatch.applyToMap: a width by height block of packed bytes put at (x, y) of
+// the picture. A byte of 0 is a pixel not explored yet; the rest become palette entries of the map (paletteIndex). Bumps the map's revision.
+void applyMapPatch(MapData& map, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed);
+
 // MapItem.inventoryTick -> MapItem.update, for a map in one of the player's hands, once a tick. The holder's step (MapData::holdStep) goes
 // up each tick, and only the columns of the picture whose x is that step's sixteenth are brought up to date, with a run of changed columns
 // going on past it, and only those within reach of the player (128 / scale pixels, half that in a dimension with a ceiling). So a map
@@ -156,6 +164,9 @@ public:
     // MapItemSavedData.createFresh: a blank map with the lowest id this dimension does not use, or null when it holds as many as it
     // may (kMaxMapsPerDimension).
     [[nodiscard]] MapData* create(int dimension, int centerX, int centerZ, int scale = 0);
+    // The map with this id, or a blank one made under that id when there is none: a server's map_item_data names a map this client has not
+    // seen yet. Null when the dimension holds as many as it may.
+    [[nodiscard]] MapData* fetch(int id, int dimension);
     // The id a new map would get (what a lockstone of a test may want to know), or -1 when the world is full.
     [[nodiscard]] int nextId() const;
     // CartographyTableMenu's zoom: a new, blank map one scale further out, at the same place (MapItem.scaleMap makes it fresh, so the

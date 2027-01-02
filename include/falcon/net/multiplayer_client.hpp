@@ -313,6 +313,10 @@ struct RemoteHandler {
     std::function<void(double from, double to, long long ticks)> borderSize;
     std::function<void(int blocks)> borderWarningBlocks;
     std::function<void(int ticks)> borderWarningTime;
+    // A map (map_item_data): its id, its scale and whether it is locked; then a picture of its pixels, a width by height block at (x, y) of
+    // packed colour bytes (MapColor id * 4 + shade). The icons it carries are not read into a map yet.
+    std::function<void(int id, int scale, bool locked)> mapState;
+    std::function<void(int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed)> mapPatch;
     // The big text in the middle of the screen (ClientboundSetTitleTextPacket, SetSubtitleTextPacket, SetTitlesAnimationPacket, ClearTitlesPacket).
     std::function<void(const StyledText& title, bool subtitle)> title;
     std::function<void(int fadeIn, int stay, int fadeOut)> titleTimes;  // in ticks

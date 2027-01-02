@@ -4,6 +4,7 @@
 #include "falcon/world/components.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -357,6 +358,50 @@ MapData* MapStore::create(int dimension, int centerX, int centerZ, int scale) {
     map.centerZ = centerZ;
     const auto at = lower(id);
     return &*maps_.insert(at, std::move(map));
+}
+
+MapData* MapStore::fetch(int id, int dimension) {
+    if (MapData* known = find(id)) return known;
+    if (maps_.size() >= static_cast<std::size_t>(kMaxMapsPerDimension)) return nullptr;
+    MapData map;
+    map.id = id;
+    map.dimension = dimension;
+    const auto at = lower(id);
+    return &*maps_.insert(at, std::move(map));
+}
+
+namespace {
+// MapColor.MATERIAL_COLORS: the RGB of each of the game's 62 map colours, by id (the id 0 is "no colour").
+constexpr std::array<std::uint32_t, 62> kMapBaseColours = {
+    0x000000, 0x7FB238, 0xF7E9A3, 0xC7C7C7, 0xFF0000, 0xA0A0FF, 0xA7A7A7, 0x007C00,
+    0xFFFFFF, 0xA4A8B8, 0x976D4D, 0x707070, 0x4040FF, 0x8F7748, 0xFFFCF5, 0xD87F33,
+    0xB24CD8, 0x6699D8, 0xE5E533, 0x7FCC19, 0xF27FA5, 0x4C4C4C, 0x999999, 0x4C7F99,
+    0x7F3FB2, 0x334CB2, 0x664C33, 0x667F33, 0x993333, 0x191919, 0xFAEE4D, 0x5CDBD5,
+    0x4A80FF, 0x00D93A, 0x815631, 0x700200, 0xD1B1A1, 0x9F5224, 0x95576C, 0x706C8A,
+    0xBA8524, 0x677535, 0xA04D4E, 0x392923, 0x876B62, 0x575C5C, 0x7A4958, 0x4C3E5C,
+    0x4C3223, 0x4C522A, 0x8E3C2E, 0x251610, 0xBD3031, 0x943F61, 0x5C191D, 0x167E86,
+    0x3A8E8C, 0x562C3E, 0x14B485, 0x646464, 0xD8AF93, 0x7FA796,
+};
+}  // namespace
+
+std::uint32_t mapPackedColour(int packed) {
+    const int base = packed >> 2;
+    if (base <= 0 || base >= static_cast<int>(kMapBaseColours.size())) return 0;
+    return mapShaded(kMapBaseColours[static_cast<std::size_t>(base)], packed & 3);
+}
+
+// MapItemSavedData.MapPatch.applyToMap: the bytes are row by row, a row of `width` bytes.
+void applyMapPatch(MapData& map, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed) {
+    for (int j = 0; j < height; ++j) {
+        for (int i = 0; i < width; ++i) {
+            const std::size_t index = static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * static_cast<std::size_t>(width);
+            if (index >= packed.size()) return;
+            const int value = packed[index];
+            // (a byte under 4 is the base colour 0, which is "not explored": the pixel goes back to nothing)
+            map.set(x + i, y + j, value < 4 ? 0 : map.paletteIndex(mapPackedColour(value)));
+        }
+    }
+    ++map.revision;
 }
 
 // CartographyTableMenu's zoom: the same centre one scale further out (the scale is one more, the centre is kept).

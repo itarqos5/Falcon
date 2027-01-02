@@ -782,6 +782,17 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         border_.startTick = gameTime_;
         border_.endTick = gameTime_ + std::max(0LL, ticks);
     };
+    // Maps (ClientboundMapItemDataPacket): the server keeps the pictures of the maps it sends, and a copy of each is kept here so the map item
+    // in the hand shows it. tickMaps does not fill a map on a server (MapItem.inventoryTick runs on the server only).
+    h.mapState = [this](int id, int scale, bool locked) {
+        MapData* map = maps_.fetch(id, dimension_);
+        if (map == nullptr) return;
+        map->scale = std::max(0, std::min(scale, kMaxMapScale));
+        map->locked = locked;
+    };
+    h.mapPatch = [this](int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed) {
+        if (MapData* map = maps_.fetch(id, dimension_)) applyMapPatch(*map, x, y, width, height, packed);
+    };
     h.borderWarningBlocks = [this](int blocks) { border_.warningBlocks = blocks; };
     h.borderWarningTime = [this](int ticks) { border_.warningTime = ticks; };
     h.heldSlot = [this](int slot) {
