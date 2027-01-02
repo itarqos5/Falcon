@@ -1342,6 +1342,33 @@ void HandRenderer::renderBlockEntities(WorldRenderer& world, const Matrix4f& vie
     }
 }
 
+void HandRenderer::renderItemActivation(WorldRenderer& world, const ItemStack& stack, float age, float offX, float offY, float guiWidth, float guiHeight) {
+    const DisplayModel model = displayModel(stack, "fixed");
+    if (model.empty || guiWidth <= 0.0f || guiHeight <= 0.0f) return;
+    const double f = std::min(1.0, static_cast<double>(age) / 40.0), f1 = f * f, f2 = f * f * f;
+    const double curve = 10.25 * f2 * f1 - 24.95 * f1 * f1 + 25.5 * f2 - 13.8 * f1 + 4.0 * f;
+    const double turn = curve * 3.14159265358979;
+    const double swing = std::abs(std::sin(turn * 2.0));
+    const double size = 50.0 + 175.0 * std::sin(turn);
+    const M4 pose = translate(offX * (guiWidth / 4.0) * swing + guiWidth / 2.0, offY * (guiHeight / 4.0) * swing + guiHeight / 2.0, 0.0) *
+                    scaleBy(size, -size, size) * rotY(900.0 * std::abs(std::sin(turn))) * rotX(6.0 * std::cos(f * 8.0)) * rotZ(6.0 * std::cos(f * 8.0)) *
+                    applyTransform(model.transform, false) * translate(-0.5, -0.5, -0.5);
+    M4 screen = M4::id();  // the GUI's own space: x to the right, y down, a deep enough box for the item to turn in
+    screen.m[0] = 2.0 / guiWidth;
+    screen.m[5] = -2.0 / guiHeight;
+    screen.m[10] = -1.0 / 1000.0;
+    screen.m[12] = -1.0;
+    screen.m[13] = 1.0;
+    std::vector<MeshVertex> vertices = model.vertices;
+    for (MeshVertex& v : vertices) v.sky = v.block = 255;
+    gl::Clear(gl::DEPTH_BUFFER_BIT);
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    const BlendedPass blended;
+    const std::array<float, 2> noFog{1.0e9f, 2.0e9f};
+    world.drawHeld((screen * pose).toFloat(), pose.toFloat(), IrisObject::Basic, vertices, fogColor_, noFog, noFog, model.texture, model.sheet);
+}
+
 void HandRenderer::renderSlidingBlocks(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<SlidingBlock>& blocks, const std::array<double, 3>& cam) {
     gl::Enable(gl::DEPTH_TEST);
     gl::Enable(gl::CULL_FACE);

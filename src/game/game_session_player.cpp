@@ -199,6 +199,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
         playerAgeTicks_ += 1.0;
         tickMovingBlocks();
+        if (activationTicks_ > 0) --activationTicks_;
         tickChestLids();
         if (dead_) ++deathTime_;  // (LivingEntity.tickDeath: the fall-over runs while the death screen is up)
         for (int slot = 0; slot < inventory_.size(); ++slot) {
@@ -1147,6 +1148,10 @@ bool GameSession::useTotem() {
     if (remote_ || player_.y < static_cast<double>(kMinY - 64)) return false;
     for (ItemStack* held : {&inventory_.selectedItem(), &inventory_.offhand()}) {
         if (held->isEmpty() || held->type().name != "totem_of_undying") continue;
+        activationItem_ = held->copyWithCount(1);
+        activationTicks_ = 40;
+        activationOffX_ = randomFloat() * 2.0f - 1.0f;
+        activationOffY_ = randomFloat() * 2.0f - 1.0f;
         held->shrink(1);
         advancementEvent("used_totem", {}, "totem_of_undying");
         addStat("used/totem_of_undying");  // LivingEntity.checkTotemDeathProtection: Stats.ITEM_USED for the totem, next to USED_TOTEM

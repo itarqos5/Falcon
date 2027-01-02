@@ -549,6 +549,11 @@ public:
     // "<name> drowned" for the last death (empty on a server, which sends its own).
     [[nodiscard]] const std::string& deathMessage() const { return deathMessage_; }
     bool useTotem();  // a totem of undying in a hand is spent in place of a death: false when there is none
+    // Gui.displayItemActivation (entity event 35): the totem flung across the screen for forty ticks.
+    ItemStack activationItem_;
+    int activationTicks_ = 0;
+    float activationOffX_ = 0.0f, activationOffY_ = 0.0f;
+    int lastGuiWidth_ = 0, lastGuiHeight_ = 0;  // what the HUD was last drawn at
     // What the armor in the four armor slots adds up to (the armor bar) and its toughness.
     [[nodiscard]] float armorPoints();
     [[nodiscard]] float armorToughness();

@@ -808,6 +808,10 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         }
     }
     if (!handWithWorld) drawHand();
+    if (activationTicks_ > 0) {
+        hand_.renderItemActivation(renderer_, activationItem_, static_cast<float>(40 - activationTicks_ + partialTick_), activationOffX_, activationOffY_,
+                                   static_cast<float>(lastGuiWidth_), static_cast<float>(lastGuiHeight_));
+    }
     if (ready_ && !postEffectIds_.empty() && services_.graphicsApi == GraphicsApi::OpenGL && !gl::glesMode()) {  // (GameRenderer: over the level and the hand, under the HUD)
         if (!postEffects_) postEffects_ = std::make_unique<PostEffects>(resources_);
         postEffects_->apply(postEffectIds_, framebufferWidth, framebufferHeight, services_.options.menuBackgroundBlurriness);
@@ -875,6 +879,8 @@ void GameSession::renderLoading(GuiGraphics& g, int guiWidth, int guiHeight, flo
 }
 
 void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool chatFocused) {
+    lastGuiWidth_ = guiWidth;
+    lastGuiHeight_ = guiHeight;
     chatFont_ = &g.font();  // so a sent message can be word-wrapped
     if (!ready_) return;  // the loading screen (renderLoading) takes the place of the HUD until the world is ready
 

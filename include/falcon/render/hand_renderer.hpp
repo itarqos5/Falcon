@@ -134,6 +134,9 @@ public:
     // heads, decorated pots, conduits and copper golem statues -- from the game's entity models and textures (BlockEntityRenderer).
     // What each chunk holds is cached and scanned again only when the chunk is reloaded or edited; `openStorage` is the position
     // of the container the player has open, whose lid is raised.
+    // ScreenEffectRenderer.renderItemActivationAnimation: the totem that saved the player flies up across the screen, turning and swelling.
+    // `age` is in ticks (0 to 40), `offX`/`offY` the -1..1 drawn when it went off, and the sizes are the GUI's.
+    void renderItemActivation(WorldRenderer& world, const ItemStack& stack, float age, float offX, float offY, float guiWidth, float guiHeight);
     // A block a piston is sliding: its state, the cell it is bound for (which its tint and light are read at) and where its corner is now.
     struct SlidingBlock {
         Block state = Block::Air;
