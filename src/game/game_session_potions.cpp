@@ -403,8 +403,9 @@ void GameSession::dragonFireballBreath(double x, double y, double z) {
     levelEventParticles(2006, static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)), 1);
 }
 
-// AreaEffectCloud.serverTick: it waits half a second, then shrinks over thirty, giving whoever stands in it a quarter of the potion's time
-// (half of an instant effect) once a second, and losing half a block of radius each time it does.
+// AreaEffectCloud.serverTick: it waits half a second, then shrinks over thirty, giving whoever stands in it the whole of each timed effect
+// (a copy of the instance, not a share: the 26.3 bytecode has no division) and half of an instant effect, once a second, losing half a block of
+// radius each time it does.
 void GameSession::tickPotionClouds() {
     for (PotionCloud& cloud : clouds_) {
         if (cloud.dimension != dimension_) continue;
@@ -461,7 +462,7 @@ void GameSession::tickPotionClouds() {
                 } else if (spec.id == "instant_damage") {
                     hurt(static_cast<float>(6 << spec.amplifier) * 0.5f, false, true, DamageKind::Generic, "magic");
                 } else {
-                    addEffect(spec.id, spec.duration / 4, spec.amplifier, spec.showIcon);
+                    addEffect(spec.id, spec.duration, spec.amplifier, spec.showIcon);
                 }
             }
             used(-1);
@@ -472,7 +473,7 @@ void GameSession::tickPotionClouds() {
             if (!m.dead() && ready(m.id) && inside(m.x, m.y, m.z)) standing.push_back(m.id);
         }
         for (const int id : standing) {
-            for (const MobEffectSpec& spec : cloud.contents.effects) mobSim_->addEffect(id, spec.id, spec.duration / 4, spec.amplifier, 0.5f);
+            for (const MobEffectSpec& spec : cloud.contents.effects) mobSim_->addEffect(id, spec.id, spec.duration, spec.amplifier, 0.5f);
             used(id);
             // A lingering potion's cloud that leaves a creature dead is the player's kill, as a splash is; the dragon's breath is not the player's.
             if (!cloud.flame) {
