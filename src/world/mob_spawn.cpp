@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -47,6 +48,18 @@ bool isSlimeChunk(std::int32_t chunkX, std::int32_t chunkZ, std::int64_t worldSe
 
 
 int fl(double v) { return static_cast<int>(std::floor(v)); }
+
+// SpecialDates.isHalloween: the local date is October 31 (the game's ZonedDateTime.now, in the machine's own zone).
+bool isHalloween() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    return local.tm_mon == 9 && local.tm_mday == 31;
+}
 
 // The lists without the game's biome data (a test's world): each dimension's monsters and the grassland's animals.
 const std::vector<SpawnChoice>& fallback(int dimension, SpawnCategory category) {
@@ -327,6 +340,13 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 setAge(made->id, kAnimalBabyAge);
             }
             if (id == "polar_bear" && placed > 1) setAge(made->id, kAnimalBabyAge);  // (PolarBear.finalizeSpawn: the rest of a group are cubs)
+            // Zombie.finalizeSpawn and AbstractSkeleton.finalizeSpawn: on Halloween, a quarter of those with no helmet wear a carved pumpkin (one in ten a jack o'lantern),
+            // which does not drop. (Only these two base species are done here: the other zombies and skeletons keep their own finalizeSpawn, not read yet.)
+            if ((id == "zombie" || id == "skeleton") && made->equipment[kMobHead].isEmpty() && isHalloween() && random() < 0.25f) {
+                const char* head = random() < 0.1f ? "jack_o_lantern" : "carved_pumpkin";
+                if (const auto item = itemRegistry().find(head)) made->equipment[kMobHead] = ItemStack(*item, 1);
+                made->equipmentDropChance[kMobHead] = 0.0f;
+            }
             if (id == "zombie_nautilus" && biome.ends_with("warm_ocean")) made->variant = 1;  // (ZombieNautilusVariants: coral in warm oceans)
             if (id == "frog") {  // (FrogVariants.selectVariant: by the biome's warmth)
                 const bool warm = biome.ends_with("mangrove_swamp") || biome.ends_with("desert") || biome.find("jungle") != std::string::npos || biome.find("savanna") != std::string::npos;
