@@ -279,7 +279,7 @@ ArgResult parseArgument(const CommandNode& node, const std::string& text, std::s
     }
     if (p == "minecraft:entity_anchor") {
         if (word.empty()) return missing();
-        if (word != "eyes" && word != "feet") return fail("Invalid anchor '" + word + "'");
+        if (word != "eyes" && word != "feet") return fail("Invalid entity anchor position '" + word + "'");  // (EntityAnchorArgument: argument.anchor.invalid)
         return done(we);
     }
     if (p == "minecraft:message" || p == "minecraft:component" || p == "minecraft:style" || p == "minecraft:dialog") return pos >= text.size() ? missing() : done(text.size());
