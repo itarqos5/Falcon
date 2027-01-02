@@ -412,6 +412,8 @@ struct Mob {
     bool foxCrouching = false;    // Fox.isCrouching: it creeps up on a chicken or rabbit it has come within six blocks of
     float foxCrouch = 0.0f;       // Fox.crouchAmount, 0..5: a fifth more a tick while crouching; fully crouched at 5 lets it pounce
     int foxPounce = 0;            // ticks since a pounce began (FoxPounceGoal): 0 when it is not pouncing
+    bool foxSleeping = false;     // Fox.isSleeping (FLAG 32): it lies down by day under cover, curled up (Fox.SleepGoal)
+    int foxSleepCountdown = 0;    // SleepGoal's countdown: ticks of waiting before it may lie down again (reducedTickDelay(140), a random start)
     std::optional<std::array<int, 3>> berryBush;  // the ripe sweet berry bush a fox is walking to (FoxEatBerriesGoal's target); its stateTicks count the wait there
     bool gotFish = false;          // Dolphin.gotFish: it was given a fish and swims to the treasure it was sent to (DolphinSwimToTreasureGoal)
     std::array<int, 3> treasure{}; // the shipwreck or ocean ruin nearest the dolphin when the fish went in (its x and z; y unused)
@@ -573,6 +575,8 @@ struct MobTick {
     bool playerTargetable = false;   // alive, in survival or adventure
     bool playerWearsGold = false;    // any piece of gold armour: a piglin lets them be
     bool playerSleeping = false;     // the player is lying in a bed
+    bool playerSneaking = false;     // the player is sneaking (Entity.isDiscrete): a sleeping fox does not wake for a sneaking player
+    bool thundering = false;         // Level.isThundering: a fox that is asleep wakes, and one that is awake seeks cover
     bool playerHasHero = false;        // the hero of the village effect (GiveGiftToHero's target; the villagers' prices)
     bool playerWokeLongSleep = false;  // the player got up this tick after a full night's sleep (Player.isSleepingLongEnough)
     std::array<double, 3> playerBed{};  // the top of the bed the player lies in

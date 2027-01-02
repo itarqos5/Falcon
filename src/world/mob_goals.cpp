@@ -344,6 +344,59 @@ static void wolfBegs(MobActs& a) {
     }
 }
 
+// Fox.SleepGoal's canSleep (FoxBehaviorGoal.hasShelter, alertable): by day (Level.isBrightOutside, darkening under 4), under cover (the sky
+// not seen from the cell over its head, Level.canSeeSky as the column's top block), and nothing alertable within twelve blocks across and six
+// up. What is alertable: a chicken, a rabbit or a monster, a wolf, cat or parrot that is not tame, and a player who is not trusted, not asleep and
+// not sneaking (FoxAlertableEntitiesSelector). Not ported: the powder snow test, and the village test of SeekShelterGoal.
+static bool foxCanSleep(MobActs& a) {
+    const Mob& m = a.m;
+    if (a.in.darkSteps >= 4.0f) return false;
+    const int hx = static_cast<int>(std::floor(m.x)), hz = static_cast<int>(std::floor(m.z));
+    const int top = a.mobs.host().surfaceY ? a.mobs.host().surfaceY(hx, hz) : 0;
+    if (static_cast<int>(std::floor(m.y + static_cast<double>(m.height))) >= top) return false;  // (canSeeSky: the cell over its head is at or above the heightmap, the first open cell over the column)
+    for (const Mob& other : a.mobs.mobs()) {
+        if (&other == &m || other.dead()) continue;
+        const double dx = other.x - m.x, dy = other.y - m.y, dz = other.z - m.z;
+        if (std::abs(dy) > 6.0 || dx * dx + dz * dz > 144.0) continue;
+        const std::string_view id = other.species->id;
+        if (id == "fox") continue;
+        if (id == "chicken" || id == "rabbit" || other.species->kind == MobKind::Hostile) return false;
+        if ((id == "wolf" || id == "cat" || id == "parrot") && !other.tamed) return false;
+    }
+    const double px = a.in.player[0] - m.x, py = a.in.player[1] - m.y, pz = a.in.player[2] - m.z;
+    const bool playerAlertable = a.in.playerTargetable && !m.trustsPlayer && !a.in.playerSleeping && !a.in.playerSneaking;
+    if (playerAlertable && std::abs(py) <= 6.0 && px * px + pz * pz <= 144.0) return false;
+    return true;
+}
+
+// Fox.SleepGoal (priority 7): a fox that is not moving, and has waited out its countdown (reducedTickDelay(140), one in seventy ticks the count
+// runs down), lies down where it is when foxCanSleep holds. It wakes when it is in the water, has a target, or there is thunder (Fox.tick), and
+// when foxCanSleep stops holding, and then waits a new countdown. Its start clears the crouch and the walk. Returns true while it lies there.
+static bool foxSleep(MobActs& a) {
+    Mob& m = a.m;
+    if (m.foxSleeping) {
+        if (m.inWater || m.target != 0 || a.in.thundering || !foxCanSleep(a)) {  // (canContinueToUse fails: stop() clears the states)
+            m.foxSleeping = false;
+            m.foxSleepCountdown = a.randomInt(70);
+            return false;
+        }
+        a.stop();
+        a.lookAhead();
+        return true;
+    }
+    if (m.pathIndex < m.path.size()) return false;  // (the movement input is not zero: canUse is false)
+    if (m.foxSleepCountdown > 0) {  // (canSleep's countdown, which runs only while the fox stands still)
+        --m.foxSleepCountdown;
+        return false;
+    }
+    if (!foxCanSleep(a)) return false;
+    m.foxSleeping = true;  // start(): not sitting, not crouching, not interested, and the walk stops
+    m.foxCrouching = false;
+    m.foxCrouch = 0.0f;
+    a.stop();
+    a.lookAhead();
+    return true;
+}
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -653,6 +706,7 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    if (id == "fox" && foxSleep(a)) return true;  // (Fox.SleepGoal, priority 7: above the berries, below the hunting and the flight)
     if (id == "fox" && foxEatBerries(a)) return true;  // (Fox.FoxEatBerriesGoal, priority 10: after the hunting, before the rest)
     // Enderman.registerGoals: with nothing else to do it goes for endermites.
     if (id == "enderman" && m.target == 0) {

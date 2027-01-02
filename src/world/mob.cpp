@@ -982,6 +982,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.flyAngle = random() * 6.28318f;
     // Turtle.finalizeSpawn: the beach it was born on is its home, and it goes back there to lay.
     if (std::string_view(type) == "turtle") m.turtleHome = {fl(x), fl(y), fl(z)};
+    if (std::string_view(type) == "fox") m.foxSleepCountdown = randomInt(70);  // Fox.SleepGoal's constructor: nextInt(reducedTickDelay(140))
     if (type == "axolotl") m.variant = randomInt(4);  // (the four common colours; the blue one only comes of breeding)
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
@@ -4904,6 +4905,7 @@ NbtTag Mobs::toNbt() const {
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         if (m.charged) t.put("powered", NbtTag::ofBool(true));
         if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
+        if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
         if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
             t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
             t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
@@ -5064,6 +5066,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));
+            if (std::string_view(m->species->id) == "fox") m->foxSleeping = t.getBool("Sleeping");  // (Fox.readAdditionalSaveData)
             if (std::string_view(m->species->id) == "panda") {
                 m->mainGene = static_cast<int>(t.getInt("MainGene"));
                 m->hiddenGene = static_cast<int>(t.getInt("HiddenGene"));
