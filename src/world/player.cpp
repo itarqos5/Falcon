@@ -442,7 +442,8 @@ void Player::applyEffectsFromBlocks() {
                 const std::uint32_t t = traitsOf(registry, blockAt(bx, by, bz));
                 if ((t & kCobweb) != 0) {
                     resetFallDistance();
-                    stuck_ = {0.25, 0.05000000074505806, 0.25};
+                    // WebBlock.entityInside: a weaving body goes through the web at half the squeeze (0.5, 0.25, 0.5).
+                    stuck_ = weaving ? Vec3{0.5, 0.25, 0.5} : Vec3{0.25, 0.05000000074505806, 0.25};
                     tryResetCurrentImpulseContext();  // Player.makeStuckInBlock
                 } else if ((t & kSweetBerry) != 0) {
                     resetFallDistance();

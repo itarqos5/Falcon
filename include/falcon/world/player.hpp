@@ -105,6 +105,8 @@ public:
     // Dolphin's grace: travelInWater's slow factor becomes 0.96 after the depth strider step (LivingEntity.travelInWater, not an attribute).
     bool dolphinsGrace = false;
     int levitation = -1;
+    // The weaving effect: a cobweb squeezes less (WebBlock.entityInside takes 0.5, 0.25, 0.5 instead of 0.25, 0.05, 0.25). The session sets it.
+    bool weaving = false;
     // Powder snow (world/powder_snow.hpp). `powderSnowBoots` is PowderSnowBlock.canEntityWalkOnPowderSnow: the boots of
     // #minecraft:freeze_immune_wearables are on, so the block is a floor under the player instead of something to sink into. `freezeTime` is
     // Entity.freezeTime, the ticks of cold taken; the session sets the first and steps the second every tick (GameSession::tickFreezing).
