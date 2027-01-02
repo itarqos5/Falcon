@@ -2,6 +2,7 @@
 
 #include "falcon/audio/sound_source.hpp"
 #include "falcon/game/key_mappings.hpp"
+#include "falcon/game/tutorial_step.hpp"
 #include "falcon/gfx/graphics_api.hpp"
 #include "falcon/util/options_file.hpp"
 
@@ -107,6 +108,8 @@ struct GameOptions {
     // ---- multiplayer ----
     bool skipMultiplayerWarning = false;  // the "Do not show this screen again" box of the third-party warning
     std::string lastServer;               // the address last typed into Direct Connection (options.txt "lastServer")
+    // The tutorial's step (options.txt "tutorialStep"): the one the tutorial is on, and the first one when a world is joined. Kept by Tutorial.setStep.
+    TutorialStep tutorialStep = TutorialStep::Movement;
     bool narratorHotkey = true;
     bool rotateWithMinecart = false;
     bool highContrastBlockOutline = false;

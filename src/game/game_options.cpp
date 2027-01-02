@@ -84,6 +84,7 @@ void GameOptions::save(OptionsFile& f) const {
     keyBindings.save(f);
     f.set("skipMultiplayerWarning", skipMultiplayerWarning);
     f.set("lastServer", lastServer);
+    f.set("tutorialStep", std::string(tutorialStepName(tutorialStep)));
     f.set("narratorHotkey", narratorHotkey);
     f.set("rotateWithMinecart", rotateWithMinecart);
     f.set("highContrastBlockOutline", highContrastBlockOutline);
@@ -221,6 +222,7 @@ void GameOptions::load(const OptionsFile& f) {
     keyBindings.load(f);
     skipMultiplayerWarning = f.getBool("skipMultiplayerWarning", skipMultiplayerWarning);
     lastServer = f.getString("lastServer", lastServer);
+    tutorialStep = tutorialStepByName(f.getString("tutorialStep", tutorialStepName(tutorialStep)), TutorialStep::Movement);
     narratorHotkey = f.getBool("narratorHotkey", narratorHotkey);
     rotateWithMinecart = f.getBool("rotateWithMinecart", rotateWithMinecart);
     highContrastBlockOutline = f.getBool("highContrastBlockOutline", highContrastBlockOutline);
