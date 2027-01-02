@@ -147,6 +147,10 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     }
     if (!held.isEmpty() && held.type().name == "lead" && mobTakesLead(*mob->species)) {
         mob->leashed = true;
+        // (Player.interactOn: a lead on a frog tells PlayerInteractedWithEntity the frog's climate variant, for leash_all_frog_variants)
+        std::set<std::string> facts;
+        if (std::string_view(mob->species->id) == "frog") facts.insert(std::string("minecraft:frog/variant=minecraft:") + (mob->variant == 1 ? "warm" : mob->variant == 2 ? "cold" : "temperate"));
+        advancementEvent("player_interacted_with_entity", std::string(mob->species->id), "lead", "", "", "", "", -1, -1.0, facts);
         useUpOne(held);
         playWorldSound("item.lead.tied", SoundSource::Neutral, 1.0f, 1.0f, &neck);
         return true;
@@ -407,7 +411,11 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         const bool healed = species == "wolf" && mob->tamed && mob->health < mob->healthValue();
         if (healed) mob->health = std::min(mob->healthValue(), mob->health + 2.0f);
         if (fed == Mobs::Fed::Nothing && !healed) return false;
-        if (fed != Mobs::Fed::Nothing) advancementEvent("player_interacted_with_entity", std::string(species), itemName);
+        if (fed != Mobs::Fed::Nothing) {
+            // (PlayerInteractedWithEntity: the entity as it is after the feeding, a baby or not, for the criteria that ask for one)
+            const Mob* fedMob = mobSim_->find(mobId);
+            advancementEvent("player_interacted_with_entity", std::string(species), itemName, "", "", "", "", -1, -1.0, {std::string("is_baby=") + (fedMob != nullptr && fedMob->baby() ? "true" : "false")});
+        }
         if (fed == Mobs::Fed::InLove) loveCause_.insert(mobId);  // (Animal.setInLove(player): the player's love, for bred_animals)
         useOne();
         return true;

@@ -788,7 +788,7 @@ private:
     // The recipe toast: a recipe the inventory has just unlocked (RecipeToast), checked every tick the stock changes (game_session_player.cpp).
     void checkRecipeUnlocks();
     // A criterion trigger of the game's happened (see AdvancementTree::happened).
-    void advancementEvent(const char* trigger, const std::string& entity = {}, const std::string& item = {}, const std::string& block = {}, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0);
+    void advancementEvent(const char* trigger, const std::string& entity = {}, const std::string& item = {}, const std::string& block = {}, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0, const std::set<std::string>& facts = {});
     // A beacon's pyramid level as found now: stored, and construct_beacon told when it rises to a level that builds something.
     void beaconLevelFound(const std::array<int, 3>& pos, BlockStorage& storage);
     // ---- the blocks of a world played here that hold items or open a window (game_session_containers.cpp) ----
