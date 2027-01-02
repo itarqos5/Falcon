@@ -59,6 +59,12 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
         }
         if (name == "damage" && value->isInteger()) {
             stack.damage = std::clamp(static_cast<int>(value->integer), 0, std::max(0, stack.maxDamage()));
+        } else if (name == "food" && value->type == NbtTag::Type::Compound) {  // FoodProperties: nutrition, saturation, can_always_eat
+            FoodInfo info;
+            info.nutrition = static_cast<int>(value->getInt("nutrition", 0));
+            info.saturation = static_cast<float>(value->getDouble("saturation", 0.0));
+            info.canAlwaysEat = value->getBool("can_always_eat", false);
+            stack.foodComponent = info;
         } else if (name == "glider") {  // a unit: written as {} and present or not
             stack.glider = true;
         } else if (name == "enchantable" && value->isInteger()) {  // the game's codec: at least 1

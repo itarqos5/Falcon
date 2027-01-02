@@ -672,11 +672,14 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             }
             return r.ok;
         }
-        case ComponentKind::Food:
-            r.varint();
-            r.f32();
-            r.boolean();
+        case ComponentKind::Food: {  // FoodProperties: the nutrition, the saturation, and whether it can be eaten when full (can_always_eat)
+            FoodInfo info;
+            info.nutrition = r.varint();
+            info.saturation = r.f32();
+            info.canAlwaysEat = r.boolean();
+            if (stack != nullptr && r.ok) stack->foodComponent = info;
             return r.ok;
+        }
         case ComponentKind::Consumable:
             r.f32();
             r.varint();

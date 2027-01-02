@@ -991,7 +991,7 @@ void GameSession::interact(double dt, bool active) {
     // On a server the packet goes for whatever is in the hand, empty or not: the server is what decides whether the item does anything (a plugin's
     // lobby selector, a written book, a menu item, an item that answers a click). Only what Falcon itself *shows* has to be recognised here.
     const bool chargeable = heldName == "bow" || heldName == "crossbow" || heldName == "shield" || heldName == "trident";
-    const bool showsLocally = !heldStack.isEmpty() && (heldStack.type().food.has_value() || heldName == "spyglass" || heldStack.type().consumable ||
+    const bool showsLocally = !heldStack.isEmpty() && (heldStack.foodInfo().has_value() || heldName == "spyglass" || heldStack.type().consumable ||
                                                        heldStack.type().armorSlot != EquipSlot::None || chargeable);  // (a chargeable item: the pose and the charge are predicted, the arrow is the server's)
     const auto startHeldItemUse = [&] {
         if (std::getenv("FALCON_USE_LOG") != nullptr) falcon::log::line("--use: '%s' sent, pitch %.1f\n", heldName.c_str(), player_.pitch);  // (a test aid)

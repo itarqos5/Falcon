@@ -41,7 +41,7 @@ UseKind useKindOf(const ItemType& type) {
 // Food only when the player is hungry (or the food can always be eaten, or it is creative mode); anything else (a potion, milk) always.
 bool GameSession::canConsume(const ItemStack& stack) const {
     if (stack.isEmpty() || !stack.type().consumable) return false;
-    if (const auto& food = stack.type().food) return creative() || food->canAlwaysEat || vitals_.food < 20;
+    if (const auto food = stack.foodInfo()) return creative() || food->canAlwaysEat || vitals_.food < 20;
     return true;
 }
 
@@ -314,7 +314,7 @@ void GameSession::completeUsingItem() {
     emitUseEffects(type);
     advancementEvent("consume_item", {}, type.name);
     addStat("used/" + type.name);  // Consumable.onConsume: Stats.ITEM_USED for the food or drink, next to the consume_item trigger
-    if (const auto& food = type.food) {
+    if (const auto food = before.foodInfo()) {  // (the stack's food component, else its item's)
         playWorldSound(type.consumeSound, SoundSource::Neutral, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.4f);
         vitals_.food = std::min(20, vitals_.food + food->nutrition);
         vitals_.saturation = std::clamp(vitals_.saturation + food->saturation, 0.0f, static_cast<float>(vitals_.food));
