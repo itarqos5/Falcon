@@ -203,8 +203,14 @@ void GameSession::tickUsingItem() {
         const int elapsedTicks = useDuration_ - useTicksLeft_;
         const float percent = static_cast<float>(elapsedTicks) / static_cast<float>(chargeTicks);
         const float previous = static_cast<float>(elapsedTicks - 1) / static_cast<float>(chargeTicks);
-        if (percent >= 0.2f && previous < 0.2f) playWorldSound("item.crossbow.loading_start", SoundSource::Players, 0.5f, 1.0f);
-        if (percent >= 0.5f && previous < 0.5f) playWorldSound("item.crossbow.loading_middle", SoundSource::Players, 0.5f, 1.0f);
+        // quick_charge.json's crossbow_charging_sounds (the highest level's): its start is quick_charge_<level> and it has no mid sound, so a
+        // charged crossbow with quick charge is silent at the half way mark. Without it, the defaults (CrossbowItem.DEFAULT_SOUNDS).
+        const int quickCharge = arrowHooks(held).quickCharge;
+        if (percent >= 0.2f && previous < 0.2f) {
+            const std::string start = quickCharge > 0 ? "item.crossbow.quick_charge_" + std::to_string(std::min(quickCharge, 3)) : "item.crossbow.loading_start";
+            playWorldSound(start, SoundSource::Players, 0.5f, 1.0f);
+        }
+        if (quickCharge == 0 && percent >= 0.5f && previous < 0.5f) playWorldSound("item.crossbow.loading_middle", SoundSource::Players, 0.5f, 1.0f);
         if (elapsedTicks >= chargeTicks && loadCrossbow(held)) {
             stopUsingItem();
             useHoldOff_ = true;  // the click that wound it does not also shoot it: the key is let go and pressed again
