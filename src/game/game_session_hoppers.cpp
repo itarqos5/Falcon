@@ -117,7 +117,7 @@ void GameSession::holderChanged(const std::array<int, 3>& pos, const BlockStorag
 
 // HopperBlockEntity.addItem: one item of `stack` into the first of `targets` that will take it, from above or from the side. A furnace takes
 // what is to be cooked from above and fuel from the side; a brewing stand its ingredient from above, bottles and blaze powder from the side.
-bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove) {
+bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove, bool fromHopper) {
     for (const auto& [pos, target] : targets) {
         std::vector<int> slots;
         if (isFurnaceKind(target->kind)) {
@@ -160,7 +160,9 @@ bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<st
         const bool wasEmpty = std::all_of(slots.begin(), slots.end(), [&](int i) { return target->items.item(i).isEmpty(); });
         if (!putOne(stack, target->items, slots)) continue;
         // HopperBlockEntity.tryMoveInItem: an empty hopper that is fed waits its own eight ticks before it passes the item on.
-        if (target->kind == StorageKind::Hopper && wasEmpty) hopperCooldowns_[pos] = kHopperCooldown;
+        // (HopperBlockEntity.tryMoveInItem: the wait is eight ticks less one when the hopper fed it has already had its turn this tick, since
+        // the fed hopper's own count-down of this tick is then already spent; only a hopper feeding it counts, not a dispenser or a chest.)
+        if (target->kind == StorageKind::Hopper && wasEmpty) hopperCooldowns_[pos] = kHopperCooldown - (fromHopper && hoppersTicked_.count(pos) != 0 ? 1 : 0);
         holderChanged(pos, *target);
         if (redstone_) redstone_->blockChanged(pos[0], pos[1], pos[2]);  // (a comparator reads the new fill)
         return true;
@@ -188,7 +190,7 @@ bool GameSession::hopperPush(int x, int y, int z, BlockStorage& hopper) {
     if (targets.empty()) return false;
     for (int slot = 0; slot < hopper.items.size(); ++slot) {
         ItemStack& stack = hopper.items.item(slot);
-        if (!stack.isEmpty() && insertOneItem(stack, targets, facing == "down")) return true;
+        if (!stack.isEmpty() && insertOneItem(stack, targets, facing == "down", true)) return true;
     }
     return false;
 }
@@ -259,10 +261,12 @@ void GameSession::tickHoppers() {
     for (const auto& [pos, storage] : storages_.all()) {
         if (storage->kind == StorageKind::Hopper) hoppers.push_back(pos);
     }
+    hoppersTicked_.clear();
     for (const std::array<int, 3>& pos : hoppers) {
         if (!renderer_.level().isLoaded(pos[0], pos[2])) continue;
         const Block block = renderer_.level().block(pos[0], pos[1], pos[2]);
         if (registry_->type(block).name != "hopper") continue;
+        hoppersTicked_.insert(pos);  // (HopperBlockEntity.pushItemsTick sets tickedGameTime before anything else)
         int& cooldown = hopperCooldowns_[pos];
         if (cooldown > 0 && --cooldown > 0) continue;
         if (registry_->get(block, "enabled") != "true") continue;  // (powered: it neither gives nor takes)

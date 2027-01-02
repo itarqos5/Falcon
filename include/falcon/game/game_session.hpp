@@ -835,7 +835,7 @@ private:
     // ---- hoppers (game_session_hoppers.cpp)
     void tickHoppers();
     void holderChanged(const std::array<int, 3>& pos, const BlockStorage& holder);  // the block states that show what a holder has
-    bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove);
+    bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove, bool fromHopper = false);
     bool hopperPush(int x, int y, int z, BlockStorage& hopper);
     bool hopperPull(int x, int y, int z, Container& into);  // (also a hopper cart's: its five slots are the target)
     bool hopperCollect(int x, int y, int z, BlockStorage& hopper);
@@ -2432,6 +2432,7 @@ private:
     bool commandEditRequested_ = false;
     BlockStorages storages_;                                // what the chests, furnaces ... of this world hold
     std::map<std::array<int, 3>, int> hopperCooldowns_;     // ticks until each hopper may move an item again
+    std::set<std::array<int, 3>> hoppersTicked_;            // the hoppers whose turn has come this game tick (HopperBlockEntity.tickedGameTime)
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)
     std::unique_ptr<CompoundContainer> openCompound_;       // the two halves of the double chest that is open
     // Shulker boxes broken since the last tick, with what was in them: their drop takes it with it (ShulkerBoxBlock). A decorated pot with
