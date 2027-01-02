@@ -1145,7 +1145,7 @@ bool GameSession::useTotem() {
         if (held->isEmpty()) *held = ItemStack();
         vitals_.health = 1.0f;
         while (!effects_.empty()) removeEffect(std::string(effects_.front().id));
-        burnTicks_ = 0;
+        // (LivingEntity.checkTotemDeathProtection puts no fire out: a burning player keeps burning, fire resistance keeps it harmless)
         addEffect("regeneration", 900, 1);
         addEffect("absorption", 100, 1);
         addEffect("fire_resistance", 800, 0);
@@ -1248,6 +1248,12 @@ void GameSession::checkAdvancements() {
     }
     context.dimension = dimension_ == 1 ? "the_nether" : dimension_ == 2 ? "the_end" : "overworld";
     context.y = player_.y;
+    if (const ItemStack& feet = inventory_.item(Inventory::kFeet); !feet.isEmpty()) context.feet = feet.type().name;
+    if (player_.onGround) {  // (Entity.getBlockPosBelowThatAffectsMyMovement: the block half a block under the feet)
+        const int bx = static_cast<int>(std::floor(player_.x)), bz = static_cast<int>(std::floor(player_.z));
+        const int by = static_cast<int>(std::floor(player_.y - 0.500001));
+        context.steppingOn = registry_->type(renderer_.level().block(bx, by, bz)).name;
+    }
     for (const ActiveEffect& effect : effects_) context.effects.insert(effect.id);
     if (const worldgen::OverworldGenerator* generator = activeGenerator(); generator != nullptr) {  // (Level.getBiome at the feet)
         const std::string_view biome = generator->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));

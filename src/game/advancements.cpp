@@ -218,6 +218,21 @@ bool playerStateOnly(const std::filesystem::path& base, const nlohmann::json& pl
     return true;
 }
 
+// A location trigger's player predicate that asks what is on the feet and what the player stands on (walk_on_powder_snow_with_leather_boots):
+// the feet's item, and the block under them, and nothing else.
+bool steppingOnly(const std::filesystem::path& base, const nlohmann::json& player, AdvancementDef::Criterion& c) {
+    if (!player.is_object() || !player.contains("predicate") || !player["predicate"].is_object()) return false;
+    const nlohmann::json& predicate = player["predicate"];
+    if (predicate.size() != 2 || !predicate.contains("minecraft:equipment") || !predicate.contains("minecraft:stepping_on")) return false;
+    const nlohmann::json& equipment = predicate["minecraft:equipment"];
+    const nlohmann::json& stepping = predicate["minecraft:stepping_on"];
+    if (!equipment.is_object() || equipment.size() != 1 || !equipment.contains("feet") || !equipment["feet"].is_object() || equipment["feet"].size() != 1 || !equipment["feet"].contains("items")) return false;
+    if (!stepping.is_object() || stepping.size() != 1 || !stepping.contains("block") || !stepping["block"].is_object() || stepping["block"].size() != 1 || !stepping["block"].contains("blocks")) return false;
+    collectNames(base, "item", equipment["feet"]["items"], c.feetItems);
+    collectNames(base, "block", stepping["block"]["blocks"], c.steppingOn);
+    return !c.feetItems.empty() && !c.steppingOn.empty();
+}
+
 // What an event must be about, from a criterion's conditions.
 void readEventConditions(const std::filesystem::path& base, const nlohmann::json& conditions, AdvancementDef::Criterion& c) {
     for (const auto& [key, value] : conditions.items()) {
@@ -271,7 +286,7 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             const bool known = useOnBlock ? useOnBlockOnly(base, value, c) : matchBlockOnly(base, value, c.blocks);
             if (!known) c.unchecked = true;
         } else if (key == "player" && (c.trigger == "minecraft:location" || c.trigger == "minecraft:fall_from_height" || c.trigger == "minecraft:villager_trade")) {  // LocationTrigger, the player where a fall ends, and the trader's height
-            if (!locationOnly(base, value, c)) c.unchecked = true;
+            if (!locationOnly(base, value, c) && !steppingOnly(base, value, c)) c.unchecked = true;
         } else if (key == "projectile") {  // TargetBlockTrigger: the projectile's distance from its origin, and nothing else
             const nlohmann::json& predicate = value.is_object() && value.contains("predicate") ? value["predicate"] : nlohmann::json();
             if (!predicate.is_object() || predicate.size() != 1 || !predicate.contains("minecraft:distance")) {
@@ -400,6 +415,8 @@ bool met(const AdvancementDef::Criterion& c, const AdvancementContext& context) 
         return true;
     }
     if (c.trigger == "minecraft:location") {  // (an unchecked one asks for something Falcon cannot see, so it is never met)
+        // LocationTrigger with minecraft:stepping_on: the boots on the feet and the block under them (the player on the ground, as Entity.mainSupportingBlockPos).
+        if (!c.steppingOn.empty()) return !c.unchecked && c.feetItems.count(context.feet) != 0 && c.steppingOn.count(context.steppingOn) != 0;
         if (c.unchecked || (c.biomes.empty() && c.dimension.empty() && !c.hasY)) return false;
         if (!c.biomes.empty() && c.biomes.count(context.biome) == 0) return false;
         if (!c.dimension.empty() && c.dimension != context.dimension) return false;
