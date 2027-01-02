@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -476,8 +477,8 @@ void Mobs::wanderingTraderSpawning(const MobTick& in) {
 }
 
 // PatrolSpawner.tick: every 12000 to 13199 ticks, in the day (the sky not dark), one try in five for a player who is not in a village: a pack of
-// pillagers 24 to 47 blocks away, one to ceil(regional difficulty) + 1 of them, each a few blocks from the last. Not ported: the village check (isCloseToVillage),
-// and the patrol itself (the leader's walk to its targets and the followers that keep with it: these pillagers hunt as any pillager does).
+// pillagers 24 to 47 blocks away, one to ceil(regional difficulty) + 1 of them, each a few blocks from the last. No patrol is made in a village
+// (isCloseToVillage, as Falcon sees one: a villager within two sections of the player). Not ported: the patrol itself (the leader's walk to its targets and the followers that keep with it: these pillagers hunt as any pillager does).
 void Mobs::patrolSpawning(const MobTick& in) {
     if (!in.spawnPatrols || in.difficulty == 0 || in.level == nullptr || in.dimension != 0) return;
     if (--patrolNextTick_ > 0) return;
@@ -485,6 +486,15 @@ void Mobs::patrolSpawning(const MobTick& in) {
     if (std::lround(in.darkSteps) >= 4) return;  // (ServerLevel.isBrightOutside: the sky is not dark)
     if (randomInt(5) != 0) return;
     if (!in.playerAlive || in.playerSpectating) return;
+    // ServerLevel.isCloseToVillage(player, 2), checked before the spot is drawn as the game does. Falcon has no point-of-interest map, so a villager
+    // (who sleeps and works in a village) stands for a village section: one within two sections of the player's section, in any of the three axes.
+    {
+        const int pcx = chunkOf(fl(in.player[0])), pcy = fl(in.player[1]) >> 4, pcz = chunkOf(fl(in.player[2]));
+        for (const Mob& m : mobs_) {
+            if (m.dead() || std::string_view(m.species->id) != "villager") continue;
+            if (std::abs(chunkOf(fl(m.x)) - pcx) <= 2 && std::abs((fl(m.y) >> 4) - pcy) <= 2 && std::abs(chunkOf(fl(m.z)) - pcz) <= 2) return;
+        }
+    }
     const Level& level = *in.level;
     // The spot: 24 to 47 blocks off on each axis, either way (the game draws the distance, then the sign, for x and then for z).
     int dx = 24 + randomInt(24);
