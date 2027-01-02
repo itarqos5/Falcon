@@ -58,6 +58,8 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"salmon_bucket", DispenseKind::EmptyBucket},
     {"pufferfish_bucket", DispenseKind::EmptyBucket},
     {"tropical_fish_bucket", DispenseKind::EmptyBucket},
+    {"axolotl_bucket", DispenseKind::EmptyBucket},  // (DispenseItemBehavior: filledBucketBehavior for these two too)
+    {"tadpole_bucket", DispenseKind::EmptyBucket},
     {"bucket", DispenseKind::FillBucket},
     {"bone_meal", DispenseKind::BoneMeal},
     {"flint_and_steel", DispenseKind::LightFire},
