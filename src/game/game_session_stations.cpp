@@ -52,14 +52,6 @@ std::string_view withoutNamespace(std::string_view name) {
     return name;
 }
 
-bool hasItemNamed(const Inventory& inventory, std::uint16_t item) {
-    for (int slot = 0; slot < Inventory::kSize; ++slot) {
-        const ItemStack& stack = inventory.item(slot);
-        if (!stack.isEmpty() && itemId(stack.item) == item) return true;
-    }
-    return false;
-}
-
 }  // namespace
 
 // The recipes and patterns the windows need. They are read from the game's files on the loading thread at start-up (with the recipes, as they are the
@@ -182,21 +174,21 @@ bool GameSession::openLoom(int x, int y, int z) {
     return true;
 }
 
-// LoomMenu.slotsChanged and the pattern list: the patterns this player may pick are the ones of #minecraft:banner_pattern/no_item_required and the
-// ones of the pattern items they carry (the game lists exactly those, so a pattern whose item they do not have is not offered).
+// LoomMenu.slotsChanged and the pattern list (LoomMenu.getSelectablePatterns): with no banner or no dye the list is empty; with no pattern item it
+// is #minecraft:banner_pattern/no_item_required; with one it is the patterns that item provides, and nothing else.
 void GameSession::updateLoomResult() {
     RemoteMenu* menu = remoteMenu_.get();
     const StationData* data = stationData();
     if (menu == nullptr || data == nullptr || !menu->localLoom()) return;
-    const auto has = [this](Item item) { return hasItemNamed(inventory_, itemId(item)); };
     menu->loomChoices.clear();
     menu->loomSelected = -1;
+    const bool readyForList = menu->slot(0).hasItem() && menu->slot(1).hasItem();
+    const bool hasPatternItem = menu->slot(2).hasItem();
+    const std::uint16_t patternItem = hasPatternItem ? itemId(menu->slot(2).getItem().item) : 0;
     for (const BannerPattern& pattern : data->bannerPatterns()) {
-        // What the game's window offers: the patterns of #minecraft:banner_pattern/no_item_required, and the ones whose item the player carries (in
-        // the pattern slot or anywhere in the inventory).
-        const bool carried = pattern.item != 0 && has(static_cast<Item>(pattern.item));
-        const bool inSlot = pattern.item != 0 && menu->slot(2).hasItem() && itemId(menu->slot(2).getItem().item) == pattern.item;
-        if (!pattern.noItemRequired && !carried && !inSlot) continue;
+        if (!readyForList) break;
+        const bool offered = hasPatternItem ? pattern.item != 0 && pattern.item == patternItem : pattern.noItemRequired;
+        if (!offered) continue;
         RemoteMenu::PatternChoice choice;
         choice.id = pattern.id;
         choice.assetId = std::string(withoutNamespace(pattern.assetId));
