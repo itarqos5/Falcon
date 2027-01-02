@@ -372,7 +372,9 @@ void BlockPhysics::landFalling(FallingBlock& e) {
             const PhysicsPlayer player = host_.player();
             if (player.hurtable && e.box().intersects(player.box)) host_.hurtPlayer(std::min(static_cast<float>(fell) * 6.0f, 40.0f), "fallingStalactite");
         }
-        if (host_.sound) host_.sound("block.pointed_dripstone.land", 1.0f, 1.0f, e.x, e.y, e.z);
+        // PointedDripstoneBlock.onBrokenAfterFall sends its landing level event: LevelEventHandler 1045 (SOUND_POINTED_DRIPSTONE_LAND), at volume 2
+        // and a pitch of 0.9 to 1.0.
+        if (host_.sound) host_.sound("block.pointed_dripstone.land", 2.0f, 0.9f + nextFloat() * 0.1f, e.x, e.y, e.z);
         const Item item = itemRegistry().itemOfBlock(index);
         if (item != Item::Air) items_.spawn(ItemStack(item, 1), e.x, e.y, e.z, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
         e.id = -1;
