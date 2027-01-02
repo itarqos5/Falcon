@@ -660,6 +660,13 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // Pillager and Vindicator.registerGoals: an AvoidEntityGoal on a Creaking within eight blocks, at 1.0 walking and 1.2 sprinting.
+    if (id == "pillager" || id == "vindicator") {
+        if (const Mob* creaking = nearest(a, 8.0, [](const Mob& o) { return std::string_view(o.species->id) == "creaking"; }, 3.0)) {
+            fleeFrom(a, creaking->x, creaking->z, 1.0f, 1.2f);
+            return true;
+        }
+    }
     // VillagerHostilesSensor: a villager runs from what it can see coming for it, each at the sensor's own distance.
     if (id == "villager" || id == "wandering_trader") {
         const Mob* threat = nullptr;
