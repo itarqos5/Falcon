@@ -840,10 +840,12 @@ bool tickGoals(MobActs& a) {
             const bool wolf = id == "wolf", fox = id == "fox", wild = !m.tamed;
             Mob* prey = nearest(a, 10.0, [&](const Mob& o) {
                 const std::string_view s = o.species->id;
-                if (wolf) return s == "skeleton" || s == "stray" || s == "wither_skeleton" || s == "bogged" || (wild && (s == "sheep" || s == "rabbit" || s == "fox"));
+                // Turtle.BABY_ON_LAND_SELECTOR: a baby turtle out of the water is prey for a wild wolf, cat and ocelot (their turtle goals).
+                const bool landTurtle = s == "turtle" && o.baby() && !o.inWater;
+                if (wolf) return s == "skeleton" || s == "stray" || s == "wither_skeleton" || s == "bogged" || (wild && (s == "sheep" || s == "rabbit" || s == "fox" || landTurtle));
                 if (fox) return s == "chicken" || s == "rabbit" || s == "cod" || s == "salmon" || s == "tropical_fish";
                 // Cat.registerGoals hunts rabbits; Ocelot.registerGoals hunts chickens (and not rabbits).
-                return wild && (id == "ocelot" ? s == "chicken" : s == "rabbit");
+                return wild && (id == "ocelot" ? s == "chicken" || landTurtle : s == "rabbit" || landTurtle);
             });
             if (prey != nullptr) {
                 // A fox stalks and pounces on a chicken or a rabbit before it strikes (foxStalk); the rest is a chase and a bite.
