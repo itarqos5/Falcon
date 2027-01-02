@@ -365,6 +365,8 @@ void Player::checkFallDamage(double movedY, Block landedOn) {
             multiplier = 2.0f;
         } else if ((t & kPowderSnow) != 0) {
             hurts = false;  // PowderSnowBlock.fallOn never calls causeFallDamage
+            // ... and from four blocks or more it plays the entity's small fall sound (under seven) or its big one instead.
+            if (!(fallDistance < 4.0)) lastFallSound = fallDistance < 7.0 ? 1 : 2;
         } else if ((t & (kHay | kHoney)) != 0) {
             multiplier = 0.2f;
         } else if ((t & kSlime) != 0) {

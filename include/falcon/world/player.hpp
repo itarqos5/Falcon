@@ -132,6 +132,9 @@ public:
     // The fall damage the last landing would have dealt (0: none); takeFallDamage() reads and clears it.
     int lastFallDamage = 0;
     bool lastFallStalagmite = false;  // that landing was on the point of a stalagmite
+    // A landing in powder snow from four blocks or more: 1 for the small fall sound, 2 for the big one (PowderSnowBlock.fallOn plays it
+    // instead of hurting); the session plays it and clears this.
+    int lastFallSound = 0;
 
     // ---- the tick ----
     // One game tick (1/20 s) with the keys held right now: the same steps in the same order as the game's

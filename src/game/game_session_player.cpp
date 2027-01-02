@@ -427,6 +427,10 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             if (ready_ && !dead_) {
                 footsteps(input.shift);
                 if (const int damage = player_.takeFallDamage(); damage > 0 && survivalBars() && !remote_) fallDamage(damage);  // (on a server it says how much it hurt)
+                if (player_.lastFallSound != 0) {  // PowderSnowBlock.fallOn: the player's own small or big fall sound, and no damage
+                    playWorldSound(player_.lastFallSound == 1 ? "entity.player.small_fall" : "entity.player.big_fall", SoundSource::Players, 1.0f, 1.0f);
+                    player_.lastFallSound = 0;
+                }
                 if (player_.inWater && !wasInWater_) {
                     splash(vx, vy, vz);
                     spawnSplashParticles(vx, vy, vz);
