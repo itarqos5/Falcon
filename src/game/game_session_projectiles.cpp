@@ -557,6 +557,16 @@ void GameSession::tickPlayerTridents() {
             ++it;
             continue;
         }
+        // A loyal trident that stuck in a block waits in it before it turns back: ThrownTrident.tick only sets dealtDamage once it has been in
+        // the ground for over four ticks (a trident that hit a mob turns back at once). The return sound plays as the return starts.
+        if (t.stuck > 0) {
+            if (++t.stuck > 5) {
+                playWorldSound("item.trident.return", SoundSource::Players, 1.0f, 1.0f);
+                t.returning = true;
+            }
+            ++it;
+            continue;
+        }
         const int blockX = static_cast<int>(std::floor(t.x)), blockZ = static_cast<int>(std::floor(t.z));
         if (!world.isLoaded(blockX, blockZ)) {  // (a trident that flew into a chunk that is not there waits where it is)
             ++it;
@@ -632,9 +642,13 @@ void GameSession::tickPlayerTridents() {
             }
             const int loyalty = t.stack.enchantments.empty() ? 0 : enchantmentLevel(t.stack, "minecraft:loyalty");
             t.vx = t.vy = t.vz = 0.0;
-            if (loyalty > 0) {  // ThrownTrident's loyalty: it turns round and flies back
-                playWorldSound("item.trident.return", SoundSource::Players, 1.0f, 1.0f);
-                t.returning = true;
+            if (loyalty > 0) {  // ThrownTrident's loyalty: it turns round and flies back (from a mob at once; from a block after a few ticks, above)
+                if (hitMob) {
+                    playWorldSound("item.trident.return", SoundSource::Players, 1.0f, 1.0f);
+                    t.returning = true;
+                } else {
+                    t.stuck = 1;
+                }
                 ++it;
                 continue;
             }
