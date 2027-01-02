@@ -21,6 +21,16 @@ std::string GameSession::teamOf(const std::string& holder) const {
     return std::string();
 }
 
+// Entity.isInvisibleTo(player): a spectator sees every invisible entity, and so does a teammate when the team can see friendly invisibles
+// (Team.canSeeFriendlyInvisibles, on by default). Everyone else does not see it.
+bool GameSession::hiddenFromViewer(const std::string& holder) const {
+    if (info_.gameType == 3) return false;
+    const std::string mine = teamOf(services_.playerName);
+    if (mine.empty() || mine != teamOf(holder)) return true;
+    const auto team = teams_.find(mine);
+    return team == teams_.end() || !team->second.seeFriendlyInvisibles;
+}
+
 std::string GameSession::teamedName(const std::string& holder) const {
     const auto found = teams_.find(teamOf(holder));
     if (found == teams_.end()) return holder;

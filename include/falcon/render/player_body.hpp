@@ -37,8 +37,12 @@ struct BodyPose {
     bool crouching = false;
     // A riptide spin (LivingEntity.isAutoSpinAttack): the body tips over and turns as it goes, and the spin's effect is drawn round it.
     bool autoSpin = false;
-    // The invisibility effect: the game draws no body at all for an invisible player, and the items in the hands are still drawn.
+    // The invisibility effect (Entity.isInvisible): the game draws no body for an invisible player, but its armor, wings and the items in its hands are still drawn.
+    // `invisibleToViewer` is Entity.isInvisibleTo the local player: when false, the body is drawn translucent (a spectator or a teammate sees it).
     bool invisible = false;
+    bool invisibleToViewer = false;
+    // The glowing outline (Entity.isCurrentlyGlowing): the body's shape drawn in white over the rest, as a mob's is.
+    bool glowing = false;
     // The skin: -1 is the plain Steve (wide arms); 0-8 are the nine default skins with slim arms and 9-17 the same with wide arms, in the order of the game's own
     // PlayerSkin.DEFAULT_SKINS (alex, ari, efe, kai, makena, noor, steve, sunny, zuri), which is how a player without a skin of their own gets one.
     int skin = -1;
@@ -133,6 +137,7 @@ private:
     EntityPart spinModel_;  // the riptide's spin effect (minecraft:spin_attack#main): two boxes of the trident's picture
     bool haveSpin_ = false;
     std::unique_ptr<Texture2D> riptideTexture_;
+    std::unique_ptr<Texture2D> whiteTexture_;  // a white pixel, for the glowing outline (the body's shape in white)
     bool riptideTried_ = false;
     const Texture2D* riptideTexture();
     gl::GLint uHurt_ = -1;

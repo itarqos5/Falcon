@@ -455,8 +455,6 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         column(mul(root, partTransform(*leftArm)), hands->left);
         hands->valid = true;
     }
-    // An invisible player has no body (the game skips the skin and the armor layers); the hands are still worked out above, so the item in them is drawn.
-    if (pose.invisible) return;
     std::vector<Vertex> vertices;
     vertices.reserve(2048);
     collect(model, Xf{}, entity, pose.parts, vertices);
@@ -511,7 +509,46 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
-    draw(vertices, pose.customSkin != nullptr ? *pose.customSkin : skinTexture(pose.skin), 1.0f, 1.0f, 1.0f);
+    // The glowing outline (Entity.isCurrentlyGlowing): the body's shape again, 4 percent larger about its feet, in white, drawn with no depth test so it shows
+    // through walls, as the mob renderer draws it. Only the faces that look at the viewer are drawn, so the body covers all but the rim.
+    if (pose.glowing) {
+        constexpr double kGrow = 1.04;
+        if (whiteTexture_ == nullptr) {  // (a white pixel, as the other flat shapes use)
+            Image white;
+            white.width = white.height = 1;
+            white.rgba = {255, 255, 255, 255};
+            whiteTexture_ = std::make_unique<Texture2D>(white, FilterMode::Nearest);
+        }
+        const V3 feet = entity.t;
+        const Xf grown = mul(translation(feet), mul(scaling({kGrow, kGrow, kGrow}), mul(translation({-feet.x, -feet.y, -feet.z}), entity)));
+        std::vector<Vertex> shell;
+        collect(model, Xf{}, grown, pose.parts, shell);
+        if (!shell.empty()) {
+            gl::Enable(gl::CULL_FACE);
+            gl::CullFace(gl::BACK);
+            gl::Disable(gl::DEPTH_TEST);
+            bindShader();
+            gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+            whiteTexture_->bind(0);
+            gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(shell.size() * sizeof(Vertex)), shell.data(), gl::STREAM_DRAW);
+            gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(shell.size()));
+            gl::Enable(gl::DEPTH_TEST);
+            gl::Disable(gl::CULL_FACE);
+        }
+    }
+    // LivingEntityRenderer.submit: an invisible body is not drawn; one the viewer can see is drawn at 15% alpha. The shader has no alpha, so it is added
+    // to what is behind at 15% brightness (the mob renderer does the same). The armor and the items are drawn below whatever the body does.
+    const Texture2D& bodySkin = pose.customSkin != nullptr ? *pose.customSkin : skinTexture(pose.skin);
+    if (!pose.invisible) {
+        draw(vertices, bodySkin, 1.0f, 1.0f, 1.0f);
+    } else if (!pose.invisibleToViewer) {
+        gl::Enable(gl::BLEND);
+        gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
+        draw(vertices, bodySkin, 0.15f, 0.15f, 0.15f);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+        gl::Disable(gl::BLEND);
+    }
     // The armor worn: each layer of the model in the posed body's pose, with its own picture (leather is brown unless dyed, with a plain overlay on top).
     for (std::size_t slot = 0; slot < 4; ++slot) {
         const std::string& item = pose.armor[slot];
@@ -553,7 +590,7 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
             draw(list, *spinTexture, 1.0f, 1.0f, 1.0f);
         }
     }
-    if (pose.cape != nullptr && pose.parts[0] && !pose.elytra && haveCape_) {  // CapeLayer: not drawn over elytra; a little out from the body under armor; posed by PlayerCapeModel.setupAnim
+    if (pose.cape != nullptr && pose.parts[0] && !pose.elytra && !pose.invisible && haveCape_) {  // CapeLayer (not for an invisible player): not drawn over elytra; a little out from the body under armor; posed by PlayerCapeModel.setupAnim
         EntityPart cloak = capeModel_;
         copyPose(cloak, model);
         if (EntityPart* cloakBody = cloak.find("body")) {

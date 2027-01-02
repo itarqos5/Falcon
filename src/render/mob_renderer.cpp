@@ -1389,9 +1389,23 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     }
     // WolfRenderer.getModelTint: a wet wolf's body is greyed by its wet shade (ARGB.colorFromFloat(1, shade, shade, shade)).
     const float wet = type == "wolf" ? pose.wetShade : 1.0f;
-    draw(vertices, *body, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f * wet, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f * wet,
-         static_cast<float>(tint & 0xFFu) / 255.0f * wet);
-    if (loaded.pattern && loaded.patternTexture) {  // TropicalFishPatternLayer: the pattern over the body, in the pattern colour (coloredCutoutModelCopyLayerRender)
+    // LivingEntityRenderer.submit: an invisible body is not drawn. One the viewer can see is drawn at 15% alpha (the game's forceTransparent, 0x26 of
+    // white). The shader has no alpha, so it is added to what is behind at 15% brightness: a faint shape of the same colours.
+    if (!pose.invisible) {
+        draw(vertices, *body, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f * wet, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f * wet,
+             static_cast<float>(tint & 0xFFu) / 255.0f * wet);
+    } else if (!pose.invisibleToViewer) {
+        constexpr float kSeen = 0.15f;
+        gl::Enable(gl::BLEND);
+        gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
+        draw(vertices, *body, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f * wet * kSeen, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f * wet * kSeen,
+             static_cast<float>(tint & 0xFFu) / 255.0f * wet * kSeen);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+        gl::Disable(gl::BLEND);
+    }
+    // The layers below are the game's coloured-cutout layers (RenderLayer.coloredCutoutModelCopyLayerRender) and the others that check isInvisible:
+    // none of them is drawn on an invisible mob unless it glows. The armour (HumanoidArmorLayer) and what it holds are not among them.
+    if (loaded.pattern && loaded.patternTexture && !pose.invisible) {  // TropicalFishPatternLayer: the pattern over the body, in the pattern colour (coloredCutoutModelCopyLayerRender)
         EntityPart layer = *loaded.pattern;
         copyPose(layer, model);
         std::vector<Vertex> list;
@@ -1399,14 +1413,14 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         const std::uint32_t dye = kAnimalDyes[(pose.variant >> 24) & 0xF].color;
         draw(list, *loaded.patternTexture, static_cast<float>((dye >> 16) & 0xFFu) / 255.0f, static_cast<float>((dye >> 8) & 0xFFu) / 255.0f, static_cast<float>(dye & 0xFFu) / 255.0f);
     }
-    if (loaded.clothes && loaded.clothesTexture) {
+    if (loaded.clothes && loaded.clothesTexture && !pose.invisible) {
         EntityPart clothes = *loaded.clothes;
         copyPose(clothes, model);
         std::vector<Vertex> list;
         collect(clothes, Xf{}, entity, all, list);
         draw(list, *loaded.clothesTexture, 1.0f, 1.0f, 1.0f);
     }
-    if (type == "villager" || type == "zombie_villager") {  // VillagerProfessionLayer: the biome's clothes, the profession's, then the level's badge
+    if ((type == "villager" || type == "zombie_villager") && !pose.invisible) {  // VillagerProfessionLayer: the biome's clothes, the profession's, then the level's badge
         const std::string root = type + "/";
         const std::string biome = pose.villagerType.empty() ? std::string("plains") : pose.villagerType;
         const std::string typePath = root + (pose.baby ? "baby/" : "type/") + biome;
@@ -1437,7 +1451,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     // What grows on a mob or sits on it: blocks, placed by the game's own numbers.
     const double deg = static_cast<double>(kDegrees);
     const Xf centre = translation({-0.5, -0.5, -0.5});
-    if (type == "mooshroom" && !pose.baby) {  // MushroomCowMushroomLayer: two on its back, one on its head
+    if (type == "mooshroom" && !pose.baby && !pose.invisible) {  // MushroomCowMushroomLayer: two on its back, one on its head
         if (const Texture2D* mushroom = blockPicture("red_mushroom")) {
             const auto placed = [&](const Xf& at) { return mul(at, mul(scaling({-1.0, -1.0, 1.0}), centre)); };
             std::vector<Xf> places;
@@ -1456,7 +1470,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             draw(list, *mushroom, 1.0f, 1.0f, 1.0f);
         }
     }
-    if (type == "snow_golem" && !pose.sheared) {  // SnowGolemHeadLayer: a carved pumpkin, its face to the front
+    if (type == "snow_golem" && !pose.sheared && !pose.invisible) {  // SnowGolemHeadLayer: a carved pumpkin, its face to the front
         const EntityPart* head = model.find("head");
         const Texture2D* face = blockPicture("carved_pumpkin");
         const Texture2D* side = blockPicture("pumpkin_side");
@@ -1476,12 +1490,12 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             draw(ends, *top, 1.0f, 1.0f, 1.0f);
         }
     }
-    if (type == "iron_golem" && pose.healthFraction < 0.75f) {  // IronGolemCrackinessLayer (Crackiness.GOLEM)
+    if (type == "iron_golem" && pose.healthFraction < 0.75f && !pose.invisible) {  // IronGolemCrackinessLayer (Crackiness.GOLEM)
         const char* level = pose.healthFraction < 0.25f ? "high" : pose.healthFraction < 0.5f ? "medium" : "low";
         if (const Texture2D* cracks = entityPicture(std::string("iron_golem/iron_golem_crackiness_") + level, false)) draw(vertices, *cracks, 1.0f, 1.0f, 1.0f);
     }
     // EyesLayer: the same model again, unlit. A creaking's eyes (LivingEntityEmissiveLayer) are drawn only while it is active (state.eyesGlowing).
-    if (loaded.eyesTexture && (type != "creaking" || pose.eyesGlowing)) {
+    if (loaded.eyesTexture && !pose.invisible && (type != "creaking" || pose.eyesGlowing)) {
         // A breeze's eyes are a model of their own (BreezeModel.createEyesLayer keeps only the head's "eyes" part): the head's eyes alone,
         // in the head's place in the body.
         std::vector<Vertex> eyeVertices;
@@ -1540,10 +1554,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         glow(loaded.texture.get(), pose.tendril, {"left_tendril", "right_tendril"});
         glow(loaded.wardenHeart.get(), pose.heart, {"body"});
     }
-    if (!pose.markings.empty()) {  // HorseMarkingLayer
+    if (!pose.markings.empty() && !pose.invisible) {  // HorseMarkingLayer
         if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);
     }
-    if (pose.tamed && loaded.collarTexture) {  // the same model again with the collar's picture, in its dye
+    if (pose.tamed && loaded.collarTexture && !pose.invisible) {  // the same model again with the collar's picture, in its dye
         draw(vertices, *loaded.collarTexture, static_cast<float>((pose.collarColor >> 16) & 0xFFu) / 255.0f, static_cast<float>((pose.collarColor >> 8) & 0xFFu) / 255.0f,
              static_cast<float>(pose.collarColor & 0xFFu) / 255.0f);
     }
@@ -1656,7 +1670,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         draw(list, *loaded.saddleTexture, 1.0f, 1.0f, 1.0f);
     }
     // SheepWoolUndercoatLayer: the fur is drawn whether or not the sheep is shorn, and only in a dye: an undyed sheep (DyeColor.WHITE) has none.
-    if (loaded.undercoat && loaded.undercoatTexture && pose.woolUndercoat) {
+    if (loaded.undercoat && loaded.undercoatTexture && pose.woolUndercoat && !pose.invisible) {
         EntityPart undercoat = *loaded.undercoat;
         copyPose(undercoat, model);
         std::vector<Vertex> list;
@@ -1664,7 +1678,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         draw(list, *loaded.undercoatTexture, static_cast<float>((pose.woolColor >> 16) & 0xFFu) / 255.0f, static_cast<float>((pose.woolColor >> 8) & 0xFFu) / 255.0f,
              static_cast<float>(pose.woolColor & 0xFFu) / 255.0f);
     }
-    if (loaded.wool && loaded.woolTexture && !pose.sheared) {  // (a shorn sheep has nothing on its back to draw)
+    if (loaded.wool && loaded.woolTexture && !pose.sheared && !pose.invisible) {  // (a shorn sheep has nothing on its back to draw)
         EntityPart fleece = *loaded.wool;
         copyPose(fleece, model);
         std::vector<Vertex> list;
@@ -1675,7 +1689,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         const float blue = static_cast<float>(pose.woolColor & 0xFFu) / 255.0f;
         draw(list, *loaded.woolTexture, red, green, blue);
     }
-    if (loaded.outer) {
+    if (loaded.outer && !pose.invisible) {
         std::vector<Vertex> list;
         collect(*loaded.outer, Xf{}, entity, all, list);
         gl::Enable(gl::BLEND);

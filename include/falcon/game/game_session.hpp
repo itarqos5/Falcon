@@ -2215,6 +2215,8 @@ private:
     std::map<std::string, Team> teams_;
     [[nodiscard]] std::string teamOf(const std::string& holder) const;    // the team a holder is in, "" for none
     [[nodiscard]] std::string teamedName(const std::string& holder) const;  // the name in the team's colour, with its prefix and suffix
+    // Entity.isInvisibleTo(the local player) for an invisible entity whose team is `holder`'s (not a player: "" and no team): true when it is hidden.
+    [[nodiscard]] bool hiddenFromViewer(const std::string& holder) const;
     void saveCommandData() const;  // falcon_commands.json (game_commands_save.cpp)
     void loadCommandData();
     std::map<std::string, NbtTag> storage_;  // /data storage, by id

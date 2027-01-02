@@ -47,6 +47,10 @@ struct MobPose {
     float headRoll = 0.0f;  // a wolf's head tilt as it begs (Wolf.getHeadRollAngle), in radians
     bool dancing = false;   // an allay dancing to a jukebox (Allay.isDancing): its head tilts and its root rocks to the beat
     bool glowing = false;   // the glowing outline (Entity.isCurrentlyGlowing): it has the glowing effect, from a potion or a spectral arrow's hit (white, no team)
+    // An invisible mob (Entity.isInvisible): its body is not drawn, but its worn armour and what it holds still are (LivingEntityRenderer.submit: the layers
+    // are submitted whatever the body does). `invisibleToViewer` is Entity.isInvisibleTo the local player; when it is false the body is drawn translucent.
+    bool invisible = false;
+    bool invisibleToViewer = false;
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of the model started on (Mob.animStart); stopped when not set
     bool swimming = false;  // in water (Entity.isInWater): a frog's walk is its swimming one (FrogRenderState.isSwimming)
     // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is

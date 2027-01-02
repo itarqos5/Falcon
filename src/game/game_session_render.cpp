@@ -125,9 +125,16 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (!renderer_.isChunkVisible(cx, cz)) continue;
         const double dx = m.x - camPos[0], dz = m.z - camPos[2];
         if (dx * dx + dz * dz > maxDistSq) continue;
+        // Entity.isInvisible: the invisibility effect. An invisible mob has no shadow (EntityRenderer.submit: !state.isInvisible).
+        bool invisible = false;
+        for (const Mob::Effect& effect : m.effects) {
+            if (effect.id == "invisibility") invisible = true;
+        }
         MobPose pose;
+        pose.invisible = invisible;
+        pose.invisibleToViewer = invisible && hiddenFromViewer("");  // (a mob is on no team here: only a spectator sees it)
         pose.position = {m.xo + (m.x - m.xo) * partialTick_, m.yo + (m.y - m.yo) * partialTick_, m.zo + (m.z - m.zo) * partialTick_};
-        if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
+        if (services_.options.entityShadows && !invisible) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
         // Enderman.getRenderOffset (EndermanRenderer): an angry enderman shakes a little in x and z every frame, a Gaussian of 0.02 times its scale.
         // The renderer's own generator, not the game's: a picture must not change what the world does.
         if (std::string_view(m.species->id) == "enderman" && m.target != 0) {
@@ -610,7 +617,11 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                     pose.headYaw = pose.headPitch = 0.0f;
                 }
             }
-            pose.invisible = hasEffect("invisibility");  // (the game draws no body for an invisible player: only what is in their hands is seen)
+            // Entity.isInvisible and Entity.isInvisibleTo: no body for an invisible player (its armour and what it holds are still drawn), and a
+            // spectator or a teammate who sees friendly invisibles sees the body translucent.
+            pose.invisible = hasEffect("invisibility");
+            pose.invisibleToViewer = pose.invisible && hiddenFromViewer(services_.playerName);
+            pose.glowing = hasEffect("glowing");  // Entity.isCurrentlyGlowing: the outline
             pose.riding = ridingLocalBoat() || ridingLocalMinecart() || ridingMobId_ >= 0;  // (sitting on the boat or in the cart: the legs go forward)
             pose.ageTicks = playerAgeTicks_ + partialTick_;
             pose.parts = services_.options.modelParts;

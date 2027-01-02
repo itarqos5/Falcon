@@ -1349,7 +1349,8 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
         if (!remote_->isPlayerEntity(p)) {  // a mob: its model and picture by its type
             const std::string* type = remote_->mobName(p.type);
             if (type == nullptr || !mobs_) continue;
-            if ((p.entityFlags & 32) != 0) continue;  // invisible (the flag of entity data 0)
+            // Invisible (the flag of entity data 0): a mob is drawn without its body (below); a hanging frame or painting is still left out as before.
+            if ((p.entityFlags & 32) != 0 && (*type == "item_frame" || *type == "glow_item_frame" || *type == "painting")) continue;
             if (thrownItems_.count(p.type) != 0) continue;  // (drawn as its picture: see renderThrown)
             if (*type == "item_frame" || *type == "glow_item_frame") {  // a frame with what is in it
                 const std::array<double, 3> middle = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
@@ -1398,6 +1399,9 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             }
             mob.standFlags = p.standFlags;
             mob.standPose = p.standPose;
+            mob.invisible = (p.entityFlags & 32) != 0;
+            mob.invisibleToViewer = mob.invisible && hiddenFromViewer("");
+            mob.glowing = (p.entityFlags & 64) != 0;  // (entity data 0: glowing is 64)
             mob.baby = p.baby;  // (the baby model and picture, at half the size: AgeableMobRenderer)
             mob.scale = p.baby ? 0.5f : 1.0f;
             mob.swell = p.maxSwell > 0 ? std::clamp((static_cast<float>(p.oldSwell) + static_cast<float>(p.swell - p.oldSwell) * partial) / static_cast<float>(p.maxSwell), 0.0f, 1.0f) : 0.0f;
@@ -1432,11 +1436,15 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             }
             continue;
         }
-        // Who is not seen: the invisible (the flag of entity data 0) and, unless this player is one too, spectators.
-        if ((p.entityFlags & 32) != 0) continue;
+        // Who is not seen: spectators, unless this player is one too. An invisible player (the flag of entity data 0) has no body but its armour and items.
         if (const net::TabEntry* listed = remote_->tabEntry(p.id); listed != nullptr && listed->gameMode == 3 && info_.gameType != 3) continue;
         BodyPose pose;
         pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
+        // Entity.isInvisible (entity data 0: 32) and Entity.isInvisibleTo: no body, its armour and items still drawn; glowing is 64 of the same flags.
+        pose.invisible = (p.entityFlags & 32) != 0;
+        const net::TabEntry* named = remote_->tabEntry(p.id);
+        pose.invisibleToViewer = pose.invisible && hiddenFromViewer(named != nullptr ? named->name : std::string());
+        pose.glowing = (p.entityFlags & 64) != 0;
         const float headYaw = p.headYawO + wrap(p.headYaw - p.headYawO) * t;
         const float lookPitch = p.pitchO + (p.pitch - p.pitchO) * t;
         const float lookYaw = p.yawO + wrap(p.yaw - p.yawO) * t;
