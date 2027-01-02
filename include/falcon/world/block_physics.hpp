@@ -117,6 +117,8 @@ public:
         std::function<weather::Precipitation(int, int, int)> precipitation;
         // Whether the biome is cold enough there for water to freeze (Biome.warmEnoughToRain says no). Unset: nothing freezes.
         std::function<bool(int, int, int)> coldAt;
+        // EnvironmentAttributes.INCREASED_FIRE_BURNOUT at a block: the biome's gameplay/increased_fire_burnout. Unset: fire burns as usual.
+        std::function<bool(int, int, int)> increasedFireBurnout;
         // The last hours before dawn, when turtle eggs crack readily, and the baby turtles that come out of them. Unset: they never hatch.
         std::function<bool()> beforeDawn;
         std::function<bool()> nightTime;  // (the hours closed eyeblossoms open in) unset: they never change

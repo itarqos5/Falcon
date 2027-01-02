@@ -520,6 +520,19 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
                 };
                 host.coldAt = [this](int x, int y, int z) { return precipitationAt(x, y, z) == weather::Precipitation::Snow; };
+                host.increasedFireBurnout = [this](int x, int y, int z) {  // Biome gameplay/increased_fire_burnout, read as precipitationAt reads the biome
+                    if (dimension_ != 0) return false;
+                    const worldgen::OverworldGenerator* generator = activeGenerator();
+                    const worldgen::BiomeRegistry* biomes = generator != nullptr ? &generator->biomes() : remoteBiomes_.get();
+                    if (biomes == nullptr) return false;
+                    worldgen::BiomeId id = worldgen::kNoBiome;
+                    if (generator != nullptr) {
+                        id = generator->biomeAt(x, y, z);
+                    } else if (const Chunk* chunk = renderer_.level().chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->biomes) {
+                        id = static_cast<worldgen::BiomeId>(chunk->biomes->at(x & 15, y, z & 15));
+                    }
+                    return id != worldgen::kNoBiome && id < biomes->size() && biomes->info(id).increasedFireBurnout;
+                };
                 // The turtle eggs' hatch chance is 1 (every random tick) from tick 21062 to 21905 and 0.002 the rest of the day: the day timeline's
                 // gameplay/turtle_egg_hatch_chance (a constant ease, so the one keyframe holds until the next), with the maximum of the default.
                 host.beforeDawn = [this] {

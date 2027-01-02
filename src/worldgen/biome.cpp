@@ -189,6 +189,7 @@ bool parseBiome(const JsonValue& js, BiomeInfo& b) {
         }
     }
     if (const JsonValue* a = js.find("attributes"); a && a->isObject()) {
+        if (const JsonValue* f = a->find("minecraft:gameplay/increased_fire_burnout"); f && f->kind == JsonValue::Kind::Bool) b.increasedFireBurnout = f->boolean;
         readColor(a->find("minecraft:visual/sky_color"), b.skyColor);
         readColor(a->find("minecraft:visual/fog_color"), b.fogColor);
         readColor(a->find("minecraft:visual/water_fog_color"), b.waterFogColor);

@@ -647,12 +647,16 @@ void BlockPhysics::fireTick(int x, int y, int z) {
             return;
         }
     }
-    checkBurnOut(x + 1, y, z, 300, age);
-    checkBurnOut(x - 1, y, z, 300, age);
-    checkBurnOut(x, y - 1, z, 250, age);
-    checkBurnOut(x, y + 1, z, 250, age);
-    checkBurnOut(x, y, z - 1, 300, age);
-    checkBurnOut(x, y, z + 1, 300, age);
+    // FireBlock.tick: in a biome with increased fire burnout (the jungles, the mangrove swamp, the peaks) each neighbour's burn roll is
+    // 50 out of a smaller range (so it burns more often), and the fire spreads at half the odds.
+    const bool increasedBurnout = host_.increasedFireBurnout && host_.increasedFireBurnout(x, y, z);
+    const int extra = increasedBurnout ? -50 : 0;
+    checkBurnOut(x + 1, y, z, 300 + extra, age);
+    checkBurnOut(x - 1, y, z, 300 + extra, age);
+    checkBurnOut(x, y - 1, z, 250 + extra, age);
+    checkBurnOut(x, y + 1, z, 250 + extra, age);
+    checkBurnOut(x, y, z - 1, 300 + extra, age);
+    checkBurnOut(x, y, z + 1, 300 + extra, age);
     for (int dx = -1; dx <= 1; ++dx) {
         for (int dz = -1; dz <= 1; ++dz) {
             for (int dy = -1; dy <= 4; ++dy) {
@@ -662,7 +666,8 @@ void BlockPhysics::fireTick(int x, int y, int z) {
                 const int mx = x + dx, my = y + dy, mz = z + dz;
                 const int ignite = igniteOddsAround(mx, my, mz);
                 if (ignite <= 0) continue;
-                const int odds = (ignite + 40 + difficulty_ * 7) / (age + 30);  // (FireBlock.tick: harder worlds burn faster)
+                int odds = (ignite + 40 + difficulty_ * 7) / (age + 30);  // (FireBlock.tick: harder worlds burn faster)
+                if (increasedBurnout) odds /= 2;
                 if (odds > 0 && nextInt(rate) <= odds && !nearRain(mx, my, mz)) {  // (FireBlock.tick: not into the rain)
                     const int fireAge = std::min(15, age + nextInt(5) / 4);
                     host_.setBlock(mx, my, mz, fireWithAge(mx, my, mz, fireAge, at));

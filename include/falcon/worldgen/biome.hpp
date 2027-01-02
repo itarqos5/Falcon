@@ -63,6 +63,8 @@ struct BiomeInfo {
     float downfall = 0.5f;
     TemperatureModifier temperatureModifier = TemperatureModifier::None;
     bool hasPrecipitation = true;
+    // "minecraft:gameplay/increased_fire_burnout": fire here goes out sooner (EnvironmentAttributes.INCREASED_FIRE_BURNOUT).
+    bool increasedFireBurnout = false;
     // 0xRRGGBB colour overrides; unset means "derive from the colour maps" (grass, foliage) or the game's default.
     std::optional<std::uint32_t> waterColor, foliageColor, dryFoliageColor, grassColor;
     std::optional<std::uint32_t> skyColor, fogColor, waterFogColor;
