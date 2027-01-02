@@ -34,6 +34,7 @@
 #include <GLFW/glfw3.h>
 
 #include "falcon/world/bundle.hpp"
+#include "falcon/game/snbt.hpp"
 
 // GameSession: what the player does to blocks: digging, drops, placing, fire starters, the right click.
 
@@ -1283,6 +1284,24 @@ void GameSession::interact(double dt, bool active) {
         if ((useStack.type().name == "written_book" || useStack.type().name == "writable_book") &&
             !(target_ && !player_.sneaking && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "chiseled_bookshelf")) &&
             openBook(useOffHand ? Inventory::kOffhand : inventory_.selected)) {
+            swingArm(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
+        // KnowledgeBookItem.use: the book is used up (consume, before it looks at its recipes), then every recipe it names is awarded to the
+        // player (awardRecipes) and the use is counted (Stats.ITEM_USED). A book that names none fails: nothing is awarded, the arm does not swing.
+        if (useStack.type().name == "knowledge_book") {
+            std::vector<std::string> ids;
+            if (const std::optional<NbtTag> list = parseSnbt(std::string(componentValue(useStack.components, "recipes")));
+                list && list->type == NbtTag::Type::List) {
+                for (const NbtTag& id : list->items) {
+                    if (id.type == NbtTag::Type::String) ids.push_back(id.text.substr(id.text.find(':') + 1));  // (the recipe book keeps paths)
+                }
+            }
+            useUpOne(useStack);
+            if (ids.empty()) return;
+            for (const std::string& id : ids) recipeBookState().known.insert(id);
+            addStat("used/knowledge_book");
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;
