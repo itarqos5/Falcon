@@ -2,6 +2,7 @@
 // methods, Entity's sprint and splash particles, and the level events that are only particles. 26.3 client.
 
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/block_outlines.hpp"
 #include "falcon/world/melee.hpp"
 #include "falcon/world/potions.hpp"
 
@@ -972,6 +973,23 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
         case 3004: sparkleFaces("wax_off", x, y, z); break;
         case 3005: sparkleFaces("scrape", x, y, z); break;
         case 3006: sculkChargeParticles(x, y, z, data); break;  // LevelEventHandler 3006: the sculk charge
+        case 2011:    // a bee's growth of a crop
+        case 2012: {  // a turtle egg clutch's change (TurtleEggBlock.onPlace, when it comes from a server)
+            // LevelEventHandler 2011/2012: ParticleUtils.spawnParticleInBlock(level, pos, data, HAPPY_VILLAGER). `data` is the count: that many
+            // bits of happy villager inside the block, across its middle and up to the top of its shape (1 for air), each with gaussian speeds of 0.02.
+            const Block in = renderer_.level().block(x, y, z);
+            double top = 1.0;
+            if (!registry_->isAir(in)) {
+                top = 0.0;
+                for (const Aabb& box : blockOutlines().shape(in).boxes) top = std::max(top, box.maxY);
+            }
+            for (int i = 0; i < data; ++i) {
+                const double gx = gaussian() * 0.02, gy = gaussian() * 0.02, gz = gaussian() * 0.02;
+                const double px = x + static_cast<double>(randomFloat()), py = y + static_cast<double>(randomFloat()) * top, pz = z + static_cast<double>(randomFloat());
+                particles_.spawnNamed("happy_villager", px, py, pz, gx, gy, gz);
+            }
+            break;
+        }
         case 2013: {  // ParticleUtils.spawnSmashAttackParticles: the mace smash attack's dust pillar and ring
             // TerrainParticle.DustPillarProvider uses TerrainParticle.createTerrainParticle, which refuses air, moving_piston and blocks
             // whose state has shouldSpawnTerrainParticles false (barrier, structure_void: block_behaviours has no flag for it yet).
