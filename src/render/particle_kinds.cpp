@@ -489,13 +489,17 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.sizeCurve = Curve::Snap;
         return true;
     }
-    if (name == "crit") {  // CritParticle: a star thrown along its speed, turning golden
+    if (name == "crit" || name == "enchanted_hit") {  // CritParticle: a star thrown along its speed, turning golden (MagicProvider: a blue-violet one)
         scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
         p.vx = p.vx * 0.1 + xs * 0.4;
         p.vy = p.vy * 0.1 + ys * 0.4;
         p.vz = p.vz * 0.1 + zs * 0.4;
         const float grey = r() * 0.3f + 0.6f;
         p.color = {grey, grey, grey};
+        if (name == "enchanted_hit") {  // CritParticle.MagicProvider: red to 30%, green to 80%
+            p.color[0] *= 0.3f;
+            p.color[1] *= 0.8f;
+        }
         p.size *= 0.75f;
         p.lifetime = std::max(1.0, std::floor(6.0 / (static_cast<double>(r()) * 0.8 + 0.6)));
         p.gameGravity = 0.5f;
