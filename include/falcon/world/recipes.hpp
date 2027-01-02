@@ -119,6 +119,9 @@ struct SpecialRecipe {
 // smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
 // result.
 enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking, Campfire };
+// CookingBookCategory: the tab of a furnace's recipe book a cooking recipe is listed under (the "category" of its JSON, misc when it names none): the
+// game's FURNACE_FOOD, FURNACE_BLOCKS and FURNACE_MISC (RecipeBookCategories), in the order the tabs come in.
+enum class CookingBookCategory : std::uint8_t { Food, Blocks, Misc };
 struct CookingRecipe {
     std::string id;
     CookingKind kind = CookingKind::Smelting;
@@ -126,6 +129,7 @@ struct CookingRecipe {
     ItemStack result;
     int cookingTime = 200;     // ticks a furnace takes (a blast furnace and a smoker go through it twice as fast, see AbstractFurnaceBlockEntity)
     float experience = 0.0f;   // what the player gets for one result when taking it out
+    CookingBookCategory category = CookingBookCategory::Misc;
 };
 
 // ---------------------------------------------------------------------------------------------------------------

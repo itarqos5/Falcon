@@ -325,7 +325,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'C'};  // (C: map extending is a recipe now; B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'D'};  // (D: cooking recipes keep their recipe book category; C: map extending is a recipe now; B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -502,6 +502,7 @@ public:
             putResult(out, r.result);
             put(out, static_cast<std::int32_t>(r.cookingTime));
             put(out, r.experience);
+            put(out, static_cast<std::uint8_t>(r.category));
         }
         put(out, static_cast<std::uint32_t>(m.brewing_.size()));
         for (const BrewingRecipe& r : m.brewing_) {
@@ -628,9 +629,13 @@ public:
             std::uint8_t kind = 0;
             std::uint32_t a = 0;
             std::int32_t time = 0;
-            if (!getString(in, r.id) || !get(in, kind) || kind > 3 || !get(in, a) || !ingredientAt(a, r.ingredient) || !getResult(in, r.result) || !get(in, time) || !get(in, r.experience)) return false;
+            std::uint8_t book = 0;
+            if (!getString(in, r.id) || !get(in, kind) || kind > 3 || !get(in, a) || !ingredientAt(a, r.ingredient) || !getResult(in, r.result) || !get(in, time) || !get(in, r.experience) ||
+                !get(in, book) || book > static_cast<std::uint8_t>(CookingBookCategory::Misc))
+                return false;
             r.kind = static_cast<CookingKind>(kind);
             r.cookingTime = time;
+            r.category = static_cast<CookingBookCategory>(book);
             m.cooking_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
@@ -696,6 +701,14 @@ public:
         if (name == "building") return RecipeCategory::Building;
         if (name == "redstone") return RecipeCategory::Redstone;
         return RecipeCategory::Misc;
+    }
+
+    // The furnace book's tab of a cooking recipe ("food" and "blocks" in the game's data; anything else is misc).
+    static CookingBookCategory cookingCategoryOf(const json& doc) {
+        const std::string name = doc.value("category", std::string());
+        if (name == "food") return CookingBookCategory::Food;
+        if (name == "blocks") return CookingBookCategory::Blocks;
+        return CookingBookCategory::Misc;
     }
 
     void shaped(const std::string& id, const json& doc) const {
@@ -827,6 +840,7 @@ public:
         if (!result(doc.value("result", json()), r.result)) return;
         r.cookingTime = doc.value("cookingtime", 200);
         r.experience = doc.value("experience", 0.0f);
+        r.category = cookingCategoryOf(doc);
         m_.cooking_.push_back(std::move(r));
     }
 
@@ -1048,6 +1062,7 @@ std::shared_ptr<const RecipeManager> RecipeManager::makeMinimal(const ItemRegist
         r.result = stack(to, 1);
         r.cookingTime = time;
         r.experience = xp;
+        r.category = CookingBookCategory::Blocks;  // (the game's stone recipes are in the furnace's blocks tab)
         RecipeBuilder::addCooking(*manager, std::move(r));
     };
     cook("cobblestone", "stone", CookingKind::Smelting, 200, 0.1f);
