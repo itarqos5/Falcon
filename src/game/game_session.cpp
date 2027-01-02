@@ -1231,7 +1231,13 @@ void GameSession::save(bool inBackground) {
             falcon::log::line("could not save the world: %s\n", e.what());
         }
     };
-    if (inBackground) saveThread_ = std::thread(std::move(write));
+    if (inBackground) {
+        savingNow_ = true;  // (the saving indicator shows while the thread writes)
+        saveThread_ = std::thread([this, job = std::move(write)]() {
+            job();
+            savingNow_ = false;
+        });
+    }
     else write();
 }
 

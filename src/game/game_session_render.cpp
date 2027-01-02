@@ -889,6 +889,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     drawScoreboard(g, guiWidth, guiHeight);
     drawPlayerList(g, guiWidth);
     drawTitles(g, guiWidth, guiHeight);
+    drawSavingIndicator(g, guiWidth, guiHeight);
 
     drawDebugScreen(g, guiWidth, guiHeight);
 
@@ -1313,6 +1314,19 @@ void GameSession::drawEffectIcons(GuiGraphics& g, int guiWidth) {
         } catch (const std::exception&) {
         }
     }
+}
+
+// Hud.extractSavingIndicator: "Saving level..." in the bottom right corner, five pixels in from the edges, faded in while the world is being written and
+// out again after it (the option "autosave indicator" turns it off). The game draws it on a box of the text background; Falcon draws just the text.
+void GameSession::drawSavingIndicator(GuiGraphics& g, int guiWidth, int guiHeight) {
+    if (!services_.options.showAutosaveIndicator) return;
+    const float partial = static_cast<float>(partialTick_);
+    const float value = savingIndicatorO_ + (savingIndicator_ - savingIndicatorO_) * partial;
+    const auto alpha = static_cast<std::uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f);  // (Mth.floor(255 * value))
+    if (alpha == 0) return;
+    const std::string text = services_.language.get("menu.savingLevel");
+    const int width = g.textWidth(text);
+    g.text(text, static_cast<float>(guiWidth - width - 5), static_cast<float>(guiHeight - 9 - 5), (alpha << 24) | 0xFFFFFFu, true);
 }
 
 }  // namespace falcon

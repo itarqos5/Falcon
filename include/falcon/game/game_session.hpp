@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <utility>
@@ -1592,6 +1593,7 @@ private:
     void drawPortalOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
     void drawNauseaOverlay(GuiGraphics& g, int guiWidth, int guiHeight);  // Hud.extractConfusionOverlay: the wobbling green wash of nausea
     void drawSpyglassOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
+    void drawSavingIndicator(GuiGraphics& g, int guiWidth, int guiHeight);  // Hud.extractSavingIndicator: "Saving level..." bottom right while the world is written
     // Every boss bar at the top of the screen, the Ender Dragon's own fight among them (BossHealthOverlay.render).
     void drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight);
     void tickPortal();
@@ -1837,6 +1839,9 @@ private:
     double lastSaveTicks_ = 0.0;
     bool autosaveOff_ = false;  // /save-off
     std::thread saveThread_;  // writes the autosave's files; joined before anything else reads or writes them
+    // The saving indicator: the background write is running (MinecraftServer.isCurrentlySaving), and how far the "Saving level..." line has faded in.
+    std::atomic<bool> savingNow_{false};
+    float savingIndicator_ = 0.0f, savingIndicatorO_ = 0.0f;
     void finishSaving() {
         if (saveThread_.joinable()) saveThread_.join();
     }

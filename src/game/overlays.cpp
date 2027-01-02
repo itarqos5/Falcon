@@ -355,7 +355,12 @@ void GameSession::tickOverlays(double seconds) {
     overlayTickAccumulator_ += std::max(seconds, 0.0);
     const int due = static_cast<int>(overlayTickAccumulator_ / kTickSeconds);
     overlayTickAccumulator_ -= due * kTickSeconds;
-    for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) overlays_.tick();
+    for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
+        overlays_.tick();
+        // Hud.tickAutosaveIndicator: the indicator moves a fifth of the way to on or off each tick (Mth.lerp(0.2, ...)).
+        savingIndicatorO_ = savingIndicator_;
+        savingIndicator_ = savingIndicator_ + ((savingNow_.load() ? 1.0f : 0.0f) - savingIndicator_) * 0.2f;
+    }
 }
 
 // ---- the closed captions ------------------------------------------------------------------------------------------------------------
