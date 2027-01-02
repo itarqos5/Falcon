@@ -389,7 +389,7 @@ struct Mob {
     std::string description;
     // A creaking a heart brought out (Creaking.setTransient): it cannot be harmed, and a blow on it is the heart's to feel.
     bool heartBound = false, heartHurt = false;
-    std::array<int, 3> heart{};
+    std::array<int, 3> heartPos{};  // the block of the creaking heart that brought it
     int pickupTimer = 0;  // a sheared sulfur cube: the ticks it leaves blocks on the ground alone
     bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     Block carried = Block::Air;  // the block an enderman is walking about with

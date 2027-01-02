@@ -166,7 +166,7 @@ void GameSession::tickCreakingHearts() {
     std::vector<int> orphans;
     for (const Mob& m : mobSim_->mobs()) {
         if (!m.heartBound || m.dead()) continue;
-        const auto found = creakingHearts_.find(m.heart);
+        const auto found = creakingHearts_.find(m.heartPos);
         if (found == creakingHearts_.end() || found->second.mob != m.id) orphans.push_back(m.id);
     }
     for (const int id : orphans) tearDownCreaking(id);
@@ -185,7 +185,7 @@ int GameSession::spawnCreaking(int x, int y, int z) {
             Mob* made = mobSim_->spawn("creaking", sx + 0.5, sy, sz + 0.5, /*persistent=*/true);
             if (made == nullptr) return 0;
             made->heartBound = true;
-            made->heart = {x, y, z};
+            made->heartPos = {x, y, z};
             const std::array<double, 3> at = {sx + 0.5, sy + 1.0, sz + 0.5};
             const std::array<double, 3> centre = {x + 0.5, y + 0.5, z + 0.5};
             playWorldSound("entity.creaking.spawn", SoundSource::Hostile, 1.0f, 1.0f, &at);
