@@ -134,8 +134,15 @@ public:
     // heads, decorated pots, conduits and copper golem statues -- from the game's entity models and textures (BlockEntityRenderer).
     // What each chunk holds is cached and scanned again only when the chunk is reloaded or edited; `openStorage` is the position
     // of the container the player has open, whose lid is raised.
+    // A bell that is swinging: where it hangs, the Face it was struck on (Face enum of world/block_render.hpp), and how long it has swung.
+    struct BellSwing {
+        int x = 0, y = 0, z = 0;
+        int face = 0;
+        int ticks = 0;
+    };
     void renderWorldBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::array<double, 3>& cam, double partialTick,
-                                  const std::array<int, 3>* openStorage = nullptr, float viewYaw = 0.0f, float viewPitch = 0.0f);
+                                  const std::array<int, 3>* openStorage = nullptr, float viewYaw = 0.0f, float viewPitch = 0.0f,
+                                  const std::vector<BellSwing>* bells = nullptr);
 
     // ---- display entities (world/display.hpp): the same models, placed by the display rather than by a hand ----
     // What an ItemDisplayRenderer or a BlockDisplayRenderer draws, in the model's own 0..1 space.

@@ -1989,11 +1989,12 @@ private:
         int x = 0, y = 0, z = 0;
         bool shaking = false;
         int ticks = 0;  // how long the bell has swung (the swing ends at 50)
+        int face = 0;   // the Face it was struck on (world/block_render.hpp): the way the swing leans (BellBlockEntity.clickDirection)
         bool resonating = false;
         int resonationTicks = 0;  // counts to 40, then the raiders glow and the resonance is over
     };
     std::vector<BellRing> bells_;
-    void ringBell(int x, int y, int z);  // BellBlock.onHit and BellBlockEntity.triggerEvent(1): the bell swings from now on
+    void ringBell(int x, int y, int z, int face);  // BellBlock.onHit and BellBlockEntity.triggerEvent(1): the bell swings from now on, leaning away from `face`
     void tickBells();                    // BellBlockEntity.serverTick: the swing, the resonance and the glow of the raiders it hears
     int sinceAttack_ = 100;         // ticks since the player last swung at a mob (the attack cooldown)
     int spinTicks_ = 0;             // LivingEntity.autoSpinAttackTicks: a riptide spin left (20 at the launch)

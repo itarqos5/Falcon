@@ -619,7 +619,11 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         if (renderer_.iris() == nullptr || renderer_.iris()->packSwitch("beacon")) renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
         renderGatewayBeams(camPos);  // the beams of the End's gateways while they spawn or are dark
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
-        hand_.renderWorldBlockEntities(renderer_, renderer_.viewProjection(), camPos, partialTick_, openStoragePos_ ? &*openStoragePos_ : nullptr, cam.look.yaw, cam.look.pitch);
+        std::vector<HandRenderer::BellSwing> swinging;  // the bells being rung: their body leans in the block entity pass (BellRenderer)
+        for (const BellRing& bell : bells_) {
+            if (bell.shaking) swinging.push_back({bell.x, bell.y, bell.z, bell.face, bell.ticks});
+        }
+        hand_.renderWorldBlockEntities(renderer_, renderer_.viewProjection(), camPos, partialTick_, openStoragePos_ ? &*openStoragePos_ : nullptr, cam.look.yaw, cam.look.pitch, &swinging);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);
             const auto wrap = [](float degrees) {

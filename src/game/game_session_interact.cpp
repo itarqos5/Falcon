@@ -296,7 +296,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
     // BellBlock.useWithoutItem: a hand on the side of the bell rings it (the top of a standing one and the posts do not).
     if (block == "bell" && handFree && hit.face != kDown && hit.face != kUp) {
         playWorldSound("block.bell.use", SoundSource::Blocks, 2.0f, 1.0f, &where);
-        if (!remote_) ringBell(x, y, z);  // (a server's bell swings on the server: its own ring and resonance come with the server's)
+        if (!remote_) ringBell(x, y, z, hit.face);  // (a server's bell swings on the server: its own ring and resonance come with the server's)
         addStat("custom/bell_ring");
         return true;
     }
@@ -495,7 +495,7 @@ bool raiderNear(const Mob& m, double cx, double cy, double cz, double radius) {
 }  // namespace
 
 // BellBlockEntity.triggerEvent(1): a ring starts the swing from nothing, and a resonance that is running starts counting over.
-void GameSession::ringBell(int x, int y, int z) {
+void GameSession::ringBell(int x, int y, int z, int face) {
     auto bell = std::find_if(bells_.begin(), bells_.end(), [&](const BellRing& b) { return b.x == x && b.y == y && b.z == z; });
     if (bell == bells_.end()) {
         BellRing fresh;

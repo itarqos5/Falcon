@@ -1703,7 +1703,7 @@ void HandRenderer::rescanSpecialChunk(ChunkPos pos, const Chunk& chunk, SpecialC
 }
 
 void HandRenderer::renderWorldBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::array<double, 3>& cam, double partialTick,
-                                            const std::array<int, 3>* openStorage, float viewYaw, float viewPitch) {
+                                            const std::array<int, 3>* openStorage, float viewYaw, float viewPitch, const std::vector<BellSwing>* bells) {
     if (!hasBlockRegistry()) return;
     const std::vector<SpecialMeta>& meta = specialMeta();
     if (meta.empty()) return;
@@ -1978,7 +1978,31 @@ void HandRenderer::renderWorldBlockEntities(WorldRenderer& world, const Matrix4f
                     break;
                 }
                 case kSpecialBell: {
-                    addModel("bell#main", "entity/bell/bell_body", M4::id(), 0xFFFFFFu, kUvDirect, 0, noPoseMod);
+                    // BellRenderer.submit with BellModel.setupAnim: a swinging bell leans its body by sin(ticks / pi) / (4 + ticks / 3) radians, away from the
+                    // side it was struck on. NORTH and SOUTH tilt it about X (xRot), EAST and WEST about Z (zRot). Its ticks are the swing's and the partial tick.
+                    float bellX = 0.0f, bellZ = 0.0f;
+                    if (bells != nullptr) {
+                        for (const BellSwing& b : *bells) {
+                            if (b.x != x || b.y != y || b.z != z) continue;
+                            const double t = b.ticks + partialTick;
+                            const double lean = std::sin(t / kPi) / (4.0 + t / 3.0);
+                            switch (b.face) {
+                                case kNorth: bellX = static_cast<float>(-lean); break;
+                                case kSouth: bellX = static_cast<float>(lean); break;
+                                case kEast: bellZ = static_cast<float>(-lean); break;
+                                case kWest: bellZ = static_cast<float>(lean); break;
+                                default: break;
+                            }
+                            break;
+                        }
+                    }
+                    const auto bellSwing = [bellX, bellZ](const EntityPart& part, SpecialPose& sp, bool&) {
+                        if (part.name == "bell_body") {  // (the part BellModel turns: its pivot is the bell's top, at (8, 12, 8))
+                            sp.rotation[0] = bellX;
+                            sp.rotation[2] = bellZ;
+                        }
+                    };
+                    addModel("bell#main", "entity/bell/bell_body", M4::id(), 0xFFFFFFu, kUvDirect, 0, bellSwing);
                     break;
                 }
                 case kSpecialGolem: {
