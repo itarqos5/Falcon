@@ -176,6 +176,7 @@ void GameSession::tickUsingItem() {
         const int used = useDuration_ - useTicksLeft_;
         if (!remote_ && (used == 0 || (used >= 10 && used % 2 == 0))) {
             if (const ItemStack out = bundle::takeOne(held); !out.isEmpty()) {
+                addStat("used/" + type.name);  // BundleItem.dropContent: Stats.ITEM_USED for the bundle each time something comes out of it
                 dropFromPlayer(out);
                 playWorldSound("item.bundle.drop_contents", SoundSource::Players, 0.8f, 0.8f + randomFloat() * 0.4f);
             }
