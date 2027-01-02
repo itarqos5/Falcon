@@ -650,6 +650,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     return *openStoragePos_ == std::array<int, 3>{x, y, z} ? 1 : 0;
                 };
                 redstone.dispense = [this](int x, int y, int z) { dispenseFrom(x, y, z); };
+                // StructureBlock.neighborChanged: a structure block beside a signal change works out whether it is a rising edge, and its mode runs then.
+                redstone.structureBlockSignal = [this](int x, int y, int z, bool signal) { structureBlockSignal(x, y, z, signal); };
                 // CrafterBlock.tick (the four-tick tick a pulse schedules): the grid is crafted and what it makes is thrown out in front.
                 redstone.craft = [this](int x, int y, int z) { craftFrom(x, y, z); };
                 // AbstractContainerMenu.getRedstoneSignalFromBlockEntity: what a comparator behind a block entity reads -- a
@@ -1173,6 +1175,7 @@ void GameSession::loadSave() {
     storages_.fromNbt(saved.containers);
     session::sculkCursorsFromNbt(saved.sculk, sculkCursors_);  // (the charges walking out from the catalysts carry on where they stopped)
     signs_.fromNbt(saved.signs);
+    structureBlocks_.fromNbt(saved.structureBlocks);
     signMeshes_.clear();
     maps_.fromNbt(saved.maps);  // (the maps of the Overworld: this file is its own)
     for (const auto& [slot, stack] : saved.enderChest) enderChest_.item(slot) = stack;
@@ -1258,6 +1261,7 @@ void GameSession::save(bool inBackground) {
     out.containers = dims_[0].containers;
     out.sculk = session::sculkCursorsToNbt(sculkCursors_);  // (the sculk spreaders are not kept per dimension: the Overworld's file holds them all)
     out.signs = dims_[0].signs;
+    out.structureBlocks = dims_[0].structureBlocks;
     out.maps = dims_[0].maps;
     for (int slot = 0; slot < enderChest_.size(); ++slot) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
@@ -1301,6 +1305,7 @@ void GameSession::save(bool inBackground) {
         other.modEntities = dim.modEntities;
         other.containers = dim.containers;
         other.signs = dim.signs;
+        other.structureBlocks = dim.structureBlocks;
         other.maps = dim.maps;
         other.mobs = dim.mobs;
         other.modData = dim.modData;
@@ -1552,6 +1557,7 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
     if (registry_->type(old).name != registry_->type(block).name) {  // (the text goes with the sign)
         signs_.erase({x, y, z});
         signMeshes_.erase({x, y, z});
+        structureBlocks_.erase({x, y, z});  // (a structure block that goes takes its settings with it)
     }
     storageBlockReplaced(old, block, x, y, z);  // (a chest that goes spills what it held)  // on a server what happens to the neighbours is the server's to say (it sends the changes)
     if (isBlockNamed(block, "hopper") && !isBlockNamed(old, "hopper")) storages_.ensure({x, y, z}, StorageKind::Hopper);  // (it works from the moment it is down)

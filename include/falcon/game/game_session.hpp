@@ -39,6 +39,7 @@
 #include "falcon/render/particle_emitters.hpp"
 #include "falcon/render/player_body.hpp"
 #include "falcon/world/sign.hpp"
+#include "falcon/world/structure_block.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/world/minecart.hpp"
 #include "falcon/world/block_containers.hpp"
@@ -1615,7 +1616,7 @@ private:
         std::function<void(Chunk&, int, int)> build;
         std::function<void()> activateBeard;  // this dimension's buildings as the generator's beardifier hook (its decorator's)
         std::shared_ptr<WorldEdits> edits;
-        NbtTag mobs, containers, signs;
+        NbtTag mobs, containers, signs, structureBlocks;
         std::vector<ItemEntity> items;
         std::vector<XpOrb> orbs;
         std::vector<Display> displays;  // the displays belong to the level they were summoned in, as the game's entities do
@@ -1747,6 +1748,8 @@ private:
     void runEntityCull(const Frustum& frustum);
     // F3 + B and F3 + G: the lines the game's EntityHitboxDebugRenderer and ChunkBorderRenderer draw (game_session_debug.cpp).
     [[nodiscard]] std::vector<WorldRenderer::DebugLine> debugGizmos();
+    // Whether any structure block's box is drawn now (a player who may use game master blocks, or a spectator, sees the boxes of SAVE and LOAD blocks).
+    [[nodiscard]] bool structureOutlinesVisible() const;
     bool debugChord(int key);  // the rest of the F3 chords (D, C, A, B, G, Q), with the chat feedback the game gives; true if the key was one (it is then not a key of the game as well)
     void debugMessage(const std::string& text);
     void renderModHud(GuiGraphics& graphics, int guiWidth, int guiHeight);  // what the mods' HUDs draw
@@ -2389,6 +2392,15 @@ private:
     void buildSignFace(const SignFrame& frame, const SignText& text, bool front, const Font& font, std::vector<SignQuad>& letters, std::vector<SignQuad>& outline) const;
     void renderSigns(const std::array<double, 3>& camPos);
     Signs signs_;
+    // ---- structure blocks (game_session_structure_blocks.cpp) ----
+    // The structure blocks of this dimension, by position. A block with no entry yet is the default one its block state gives (StructureBlockEntity's constructor).
+    StructureBlocks structureBlocks_;
+    // SAVEs made without a file (StructureBlockEntity.saveStructure(false): a redstone SAVE), kept for this session as the game's template manager keeps them.
+    std::map<std::string, NbtTag> structureTemplates_;
+    void structureBlockSignal(int x, int y, int z, bool signal);  // StructureBlock.neighborChanged: a rising edge runs the block's mode
+    void runStructureBlock(int x, int y, int z);                 // StructureBlock.trigger
+    bool saveStructureBlock(int x, int y, int z, bool toDisk);   // StructureBlockEntity.saveStructure: the box the block marks, into the template (and its file)
+    bool placeStructureBlock(int x, int y, int z);               // StructureBlockEntity.placeStructure: the block's template, at its offset, turned and mirrored as it says
     std::map<std::array<int, 3>, SignMesh> signMeshes_;
     std::optional<SignEditTarget> signEdit_;
     bool signEditRequested_ = false;

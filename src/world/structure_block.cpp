@@ -107,6 +107,11 @@ const StructureBlockData* StructureBlocks::find(const Pos& pos) const {
     return it == entries_.end() ? nullptr : &it->second;
 }
 
+StructureBlockData* StructureBlocks::find(const Pos& pos) {
+    const auto it = entries_.find(pos);
+    return it == entries_.end() ? nullptr : &it->second;
+}
+
 void StructureBlocks::set(const Pos& pos, StructureBlockData data) { entries_[pos] = std::move(data); }
 
 void StructureBlocks::eraseChunk(int chunkX, int chunkZ) {

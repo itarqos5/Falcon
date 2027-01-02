@@ -637,6 +637,8 @@ add_library(falcon_core
     src/world/xp_orb.cpp
     src/world/display.cpp
     src/world/sign.cpp
+    src/world/structure_block.cpp
+    src/world/structure_block_files.cpp
     src/world/mod_entity.cpp
     src/world/day_cycle.cpp
     src/world/weather.cpp
@@ -873,6 +875,7 @@ add_library(falcon_core
     src/game/game_session_render.cpp
     src/game/game_session_displays.cpp
     src/game/game_session_signs.cpp
+    src/game/game_session_structure_blocks.cpp
     src/game/game_session_mod_entities.cpp
     src/game/game_session_mod_screens.cpp
     src/game/wasm_mod_screen.cpp

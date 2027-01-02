@@ -74,6 +74,7 @@ bool GameSession::prepareDimension(int dimension) {
         dim.modEntities = std::move(saved.modEntities);
         dim.containers = std::move(saved.containers);
         dim.signs = std::move(saved.signs);
+        dim.structureBlocks = std::move(saved.structureBlocks);
         dim.maps = std::move(saved.maps);  // (the maps of this dimension: their pixels and where they are)
         dim.mobs = std::move(saved.mobs);
         dim.modData = std::move(saved.modData);  // (what the mods kept in this dimension before)
@@ -94,6 +95,7 @@ void GameSession::stashDimension() {
     dim.modEntities = savedModEntities();  // (the mod entities belong to the level they were summoned in, as the displays do)
     dim.containers = storages_.toNbt();
     dim.signs = signs_.toNbt();
+    dim.structureBlocks = structureBlocks_.toNbt();
     dim.maps = maps_.toNbt();
     if (mobSim_) {
         dim.mobs = mobSim_->toNbt();
@@ -131,6 +133,7 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     itemEntities_.clear();
     pickups_.clear();
     signs_.fromNbt(dim.signs);
+    structureBlocks_.fromNbt(dim.structureBlocks);
     signMeshes_.clear();
     signEdit_.reset();
     storages_.fromNbt(dim.containers);  // (a list, as toNbt writes it; an empty or missing one clears the map in fromNbt)

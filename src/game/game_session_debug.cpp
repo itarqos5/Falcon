@@ -31,6 +31,52 @@ void line(std::vector<Line>& out, double ax, double ay, double az, double bx, do
 }
 
 // Gizmos.cuboid: the twelve edges of a box.
+// StructureBlockEntity.getRenderableBox: the box a structure block outlines, local to the block (its min corner and its far one), from its offset and size,
+// turned and mirrored as the block is (the game's rotation and mirror cases).
+std::array<int, 6> structureBox(const StructureBlockData& d) {
+    const int xOrigin = d.offset[0], zOrigin = d.offset[2], y0 = d.offset[1], y1 = y0 + d.size[1];
+    int xDiff = d.size[0], zDiff = d.size[2];
+    if (d.mirror == 1) zDiff = -d.size[2];  // Mirror.LEFT_RIGHT
+    else if (d.mirror == 2) xDiff = -d.size[0];  // Mirror.FRONT_BACK
+    int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    switch (d.rotation) {
+        case 1:  // Rotation.CLOCKWISE_90
+            x0 = zDiff < 0 ? xOrigin : xOrigin + 1;
+            z0 = xDiff < 0 ? zOrigin + 1 : zOrigin;
+            x1 = x0 - zDiff;
+            z1 = z0 + xDiff;
+            break;
+        case 2:  // Rotation.CLOCKWISE_180
+            x0 = xDiff < 0 ? xOrigin : xOrigin + 1;
+            z0 = zDiff < 0 ? zOrigin : zOrigin + 1;
+            x1 = x0 - xDiff;
+            z1 = z0 - zDiff;
+            break;
+        case 3:  // Rotation.COUNTERCLOCKWISE_90
+            x0 = zDiff < 0 ? xOrigin + 1 : xOrigin;
+            z0 = xDiff < 0 ? zOrigin : zOrigin + 1;
+            x1 = x0 + zDiff;
+            z1 = z0 - xDiff;
+            break;
+        default:  // Rotation.NONE
+            x0 = xDiff < 0 ? xOrigin + 1 : xOrigin;
+            z0 = zDiff < 0 ? zOrigin + 1 : zOrigin;
+            x1 = x0 + xDiff;
+            z1 = z0 + zDiff;
+            break;
+    }
+    // BoundingBoxRenderable.RenderableBox.fromCorners: the smaller corner, and the size up to the other one.
+    return {std::min(x0, x1), y0, std::min(z0, z1), std::max(x0, x1), y1, std::max(z0, z1)};
+}
+
+// BlockEntityWithBoundingBoxRenderer: the box is drawn in SAVE, and in LOAD unless the block hides it (DATA and CORNER have none), and only for a box
+// with some size on every axis.
+bool structureBoxShown(const StructureBlockData& d) {
+    if (d.mode != StructureMode::Save && d.mode != StructureMode::Load) return false;
+    if (d.mode == StructureMode::Load && !d.showBoundingBox) return false;
+    return d.size[0] >= 1 && d.size[1] >= 1 && d.size[2] >= 1;
+}
+
 void cuboid(std::vector<Line>& out, double x0, double y0, double z0, double x1, double y1, double z1, const Colour& c, float width, bool onTop = false) {
     for (const double y : {y0, y1}) {
         line(out, x0, y, z0, x1, y, z0, c, width, onTop);
@@ -73,6 +119,12 @@ void hitbox(std::vector<Line>& out, double x, double y, double z, double width, 
 
 }  // namespace
 
+// BlockEntityWithBoundingBoxRenderer.extract: the boxes are for a player who canUseGameMasterBlocks (an operator, or cheats on) and for a spectator.
+bool GameSession::structureOutlinesVisible() const {
+    if (!(info_.allowCommands || permissionLevel_ >= 2 || info_.gameType == 3)) return false;
+    return std::any_of(structureBlocks_.all().begin(), structureBlocks_.all().end(), [](const auto& entry) { return structureBoxShown(entry.second); });
+}
+
 std::vector<WorldRenderer::DebugLine> GameSession::debugGizmos() {
     std::vector<Line> out;
     if (showChunkBorders_) {
@@ -111,6 +163,15 @@ std::vector<WorldRenderer::DebugLine> GameSession::debugGizmos() {
             line(out, x0, y, z0 + 16, x0 + 16, y, z0 + 16, kMajorLines, 4.0f);
             line(out, x0 + 16, y, z0 + 16, x0 + 16, y, z0, kMajorLines, 4.0f);
             line(out, x0 + 16, y, z0, x0, y, z0, kMajorLines, 4.0f);
+        }
+    }
+    // The structure blocks' boxes (BlockEntityWithBoundingBoxRenderer), for a player who may see them.
+    if (structureOutlinesVisible()) {
+        constexpr Colour kStructureBox{0.9f, 0.9f, 0.9f, 1.0f};  // GizmoStyle.stroke(ARGB.colorFromFloat(1, 0.9, 0.9, 0.9)) at the default width, 2.5
+        for (const auto& [pos, data] : structureBlocks_.all()) {
+            if (!structureBoxShown(data)) continue;
+            const std::array<int, 6> box = structureBox(data);
+            cuboid(out, pos[0] + box[0], pos[1] + box[1], pos[2] + box[2], pos[0] + box[3], pos[1] + box[4], pos[2] + box[5], kStructureBox, 2.5f);
         }
     }
     if (showHitboxes_) {

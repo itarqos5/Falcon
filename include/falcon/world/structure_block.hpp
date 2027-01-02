@@ -56,6 +56,7 @@ class StructureBlocks {
 public:
     using Pos = std::array<int, 3>;
     [[nodiscard]] const StructureBlockData* find(const Pos& pos) const;
+    [[nodiscard]] StructureBlockData* find(const Pos& pos);
     void set(const Pos& pos, StructureBlockData data);
     void erase(const Pos& pos) { entries_.erase(pos); }
     void eraseChunk(int chunkX, int chunkZ);

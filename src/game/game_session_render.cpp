@@ -805,7 +805,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     }
     if (ready_ && target_) renderer_.drawSelection(cam, framebufferWidth, framebufferHeight, target_->x, target_->y, target_->z);
     if (ready_ && digPos_ && destroyStage(digProgress_) >= 0) renderer_.drawBreakOverlay(cam, framebufferWidth, framebufferHeight, (*digPos_)[0], (*digPos_)[1], (*digPos_)[2], destroyStage(digProgress_));
-    if (ready_ && (showHitboxes_ || showChunkBorders_)) renderer_.drawDebugLines(cam, framebufferWidth, framebufferHeight, debugGizmos());  // (after the entities: the lines are not drawn into the depth)
+    if (ready_ && (showHitboxes_ || showChunkBorders_ || structureOutlinesVisible())) renderer_.drawDebugLines(cam, framebufferWidth, framebufferHeight, debugGizmos());  // (after the entities: the lines are not drawn into the depth)
     if (ready_) renderModLevel(cam, framebufferWidth, framebufferHeight);  // what the mods draw in the level
     // What a mod draws in the world itself (render/mod_world_draw.hpp): after the world's own geometry is finished and before the hand, so a mod's marker is in
     // the world it marks and not over the HUD. It is fogged like the world (fogRange has the water, blindness and darkness in it) and lit by the light of the
