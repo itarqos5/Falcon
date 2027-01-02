@@ -490,6 +490,8 @@ struct MobsHost {
     std::function<void()> villagerCured;
     // An allay gives its item to its player: the stack, and where it lands (the item remembers the allay as its thrower).
     std::function<void(ItemStack stack, double x, double y, double z)> allayThrow;
+    // A mob picked up an item the player threw (ServerPlayer.onItemPickup's entity side): its species and the item's name.
+    std::function<void(const std::string& species, const std::string& item)> thrownTaken;
 };
 
 // What a tick knows about the world and the player.

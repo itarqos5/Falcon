@@ -1512,6 +1512,8 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
             for (ItemEntity& item : items) {
                 if (item.pickupDelay > 0 || item.stack.isEmpty() || item.stack.type().name != "gold_ingot") continue;
                 if (!item.box().intersects({at.minX - 1.0, at.minY - 0.5, at.minZ - 1.0, at.maxX + 1.0, at.maxY + 0.5, at.maxZ + 1.0})) continue;
+                // Mob.onItemPickup: a thrown item is counted for whoever threw it (thrown_item_picked_up_by_entity, the piglin).
+                if (item.thrower == ItemEntity::Thrower::Player && host_.thrownTaken) host_.thrownTaken("piglin", item.stack.type().name);
                 item.stack.shrink(1);
                 if (item.stack.isEmpty()) item.stack = ItemStack();
                 m.stateTicks = 120;
