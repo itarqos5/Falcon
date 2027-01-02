@@ -78,6 +78,8 @@ bool GameSession::useOnSulfurCube(Mob& mob, bool offhand) {
     if (sulfurArchetypeOf(item) >= 0) {
         if (mob.carried != Block::Air && blockRegistry().type(mob.carried).name == name) return false;
         giveCubeBlock(mob, item);
+        // (Player.interactOn: PlayerInteractedWithEntity with what was held, the cube grown: give_tnt_directly, uh_oh)
+        advancementEvent("player_interacted_with_entity", "sulfur_cube", name, "", "", "", "", -1, -1.0, {"is_baby=false"});
         useOne();
         swingArm(offhand);
         return true;
