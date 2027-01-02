@@ -1308,10 +1308,17 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
             }
         }
     }
+    // Zombie.hurtServer: a blow with a target behind it may call a reinforcement in (after the blow, and it is the last thing here: spawning
+    // may move the mob list).
+    const int struckId = m->id;
+    const bool callsHelp = (byPlayer || m->target != 0) && (m->species->id == std::string_view("zombie") || m->species->id == std::string_view("husk") ||
+                                                           m->species->id == std::string_view("drowned") || m->species->id == std::string_view("zombie_villager") ||
+                                                           m->species->id == std::string_view("zombified_piglin"));
     if (m->dead()) {
         if (byPlayer) { m->lastHurt = -1.0f; m->killLooting = looting; }  // (marks who did it, for the drops and the experience)
         die(*m);
     }
+    if (callsHelp) callReinforcement(struckId, byPlayer || m->target != 0);
     return true;
 }
 

@@ -143,6 +143,34 @@ bool airAround(const Level& level, int x, int y, int z, int halfWidth, int rows)
 
 }  // namespace
 
+// Zombie.hurtServer: on Hard, a zombie that is hit by a player (or has a target) may call a zombie of its kind to its side. The game tries 50 spots
+// seven to forty blocks off in each direction, and takes the first with no player within seven blocks and room for the body. The caller's chance
+// falls by 0.05 for each call (its modifier REINFORCEMENT_CALLER_CHARGE), and the one called starts 0.05 below its own rolled chance.
+void Mobs::callReinforcement(int id, bool playerTarget) {
+    if (level_ == nullptr || kitDifficulty_ != 3) return;
+    const Mob* self = find(id);
+    if (self == nullptr || self->species == nullptr || !(self->reinforcementChance > 0.0f)) return;
+    if (random() >= self->reinforcementChance) return;
+    const std::string kind = self->species->id;
+    const Level& level = *level_;
+    const int x = static_cast<int>(std::floor(self->x)), y = static_cast<int>(std::floor(self->y)), z = static_cast<int>(std::floor(self->z));
+    for (int tries = 0; tries < 50; ++tries) {
+        const int xt = x + (randomInt(34) + 7) * (randomInt(3) - 1);
+        const int zt = z + (randomInt(34) + 7) * (randomInt(3) - 1);
+        int yt = y + (randomInt(34) + 7) * (randomInt(3) - 1);
+        if (!level.isLoaded(xt, zt)) continue;
+        if (!findFloor(level, xt, yt, zt, 2)) continue;
+        const double px = playerAt_[0] - (xt + 0.5), pz = playerAt_[1] - (zt + 0.5);
+        if (px * px + pz * pz < 49.0) continue;
+        Mob* called = spawn(kind, xt + 0.5, yt, zt + 0.5);
+        if (called == nullptr) return;
+        if (playerTarget) called->target = 1;
+        called->reinforcementChance -= 0.05f;
+        if (Mob* caller = find(id); caller != nullptr) caller->reinforcementChance -= 0.05f;
+        return;
+    }
+}
+
 // Places up to `count` mobs of a species round a point, each on a spot of its own within five blocks, by the rules of its category: in the dark, on
 // its ground in the light, or in water. Returns how many were placed.
 int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, SpawnCategory category) {

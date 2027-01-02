@@ -672,6 +672,8 @@ private:
     [[nodiscard]] int spawnableChunks(const MobTick& in) const;
     void die(Mob& m);
     int spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, SpawnCategory category);
+    // Zombie.hurtServer's reinforcement: a zombie hit on Hard may call one of its kind in from 7 to 40 blocks off (mob_spawn.cpp).
+    void callReinforcement(int id, bool playerTarget);
     [[nodiscard]] const std::vector<SpawnChoice>* spawnList(const MobTick& in, SpawnCategory category, int x, int y, int z) const;
     // Animal.getBreedingPartner's end: the two go into the five-minute cooldown and a baby is queued, which `finishBirths` makes once every mob has
     // thought this tick (a mob list that grows under its own loop is nothing to walk).
