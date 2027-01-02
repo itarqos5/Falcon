@@ -60,6 +60,7 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"tropical_fish_bucket", DispenseKind::EmptyBucket},
     {"axolotl_bucket", DispenseKind::EmptyBucket},  // (DispenseItemBehavior: filledBucketBehavior for these two too)
     {"tadpole_bucket", DispenseKind::EmptyBucket},
+    {"sulfur_cube_bucket", DispenseKind::EmptyBucket},  // (DispenseItemBehavior: filledBucketBehavior too)
     {"bucket", DispenseKind::FillBucket},
     {"bone_meal", DispenseKind::BoneMeal},
     {"flint_and_steel", DispenseKind::LightFire},
@@ -194,6 +195,18 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             // BucketItemDispenseBehavior: the source goes in front. A source of the same fluid already there is left alone,
             // and a solid block bars it (the bucket is thrown out instead, which is the behaviour's own fallback).
             // (a fish may go into water that is already a source: the fish is what is new; powder snow is a solid and fills no fluid)
+            // A sulfur cube bucket is a MobBucketItem with no fluid: it always empties (the bucket's emptyContents has no block test), and
+            // the cube is let out in front whether that is solid or not.
+            if (name == "sulfur_cube_bucket") {
+                const auto sulfurBucket = itemRegistry().find("bucket");
+                if (!sulfurBucket) {
+                    plan.kind = DispenseKind::Drop;
+                    return plan;
+                }
+                plan.kind = DispenseKind::EmptyBucket;
+                plan.replacement = *sulfurBucket;
+                return plan;
+            }
             const bool sameFluid = frontInfo.has(kStateLiquid) && frontInfo.fluidLevel == 0 &&
                                    ((name == "water_bucket" && frontInfo.has(kStateWater)) || (name == "lava_bucket" && frontInfo.has(kStateLava)) ||
                                     (name == "powder_snow_bucket"));

@@ -185,7 +185,11 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             const std::string& bucket = plan.stack.type().name;
             const bool lava = bucket == "lava_bucket";
             const std::string fish = fishSpeciesOfBucket(bucket);
-            if (bucket == "powder_snow_bucket") {
+            if (bucket == "sulfur_cube_bucket") {
+                // MobBucketItem.checkExtraContent: the cube is let out where the bucket points (no fluid is placed), and the sound is the bucket's own.
+                if (mobSim_ != nullptr) mobSim_->spawn("sulfur_cube", plan.cell[0] + 0.5, plan.cell[1], plan.cell[2] + 0.5, /*persistent=*/true);
+                playWorldSound("item.bucket.empty_sulfur_cube", SoundSource::Neutral, 1.0f, 1.0f, &at);
+            } else if (bucket == "powder_snow_bucket") {
                 if (const auto snow = registry_->find("powder_snow")) setBlock(plan.cell[0], plan.cell[1], plan.cell[2], *snow);
                 playWorldSound("item.bucket.empty_powder_snow", SoundSource::Blocks, 1.0f, 1.0f, &at);
             } else {
