@@ -842,7 +842,8 @@ bool tickGoals(MobActs& a) {
                 const std::string_view s = o.species->id;
                 if (wolf) return s == "skeleton" || s == "stray" || s == "wither_skeleton" || s == "bogged" || (wild && (s == "sheep" || s == "rabbit" || s == "fox"));
                 if (fox) return s == "chicken" || s == "rabbit" || s == "cod" || s == "salmon" || s == "tropical_fish";
-                return wild && (s == "rabbit" || s == "chicken") && (s != "chicken" || std::string_view(a.m.species->id) == "ocelot");
+                // Cat.registerGoals hunts rabbits; Ocelot.registerGoals hunts chickens (and not rabbits).
+                return wild && (id == "ocelot" ? s == "chicken" : s == "rabbit");
             });
             if (prey != nullptr) {
                 // A fox stalks and pounces on a chicken or a rabbit before it strikes (foxStalk); the rest is a chase and a bite.
