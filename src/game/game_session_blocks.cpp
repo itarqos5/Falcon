@@ -1690,6 +1690,8 @@ void GameSession::interact(double dt, bool active) {
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
             if (!remote_) advancementEvent("placed_block", {}, {}, registry_->type(placed).name);  // (PlaceBlock: the block the player put down)
+            // BlockItem.useOn: the place is a success that is an item interaction, so Stats.ITEM_USED counts the item that was put down.
+            if (!remote_) addStat("used/" + placing.type().name);
             if (!remote_ && mobSim_ && difficulty_ > 0 && registry_->type(placed).name.starts_with("wither_skeleton")) {  // (a skull may complete a wither)
                 WitherPattern pattern;
                 if (findWitherPattern(renderer_.level(), place[0], place[1], place[2], pattern)) {
