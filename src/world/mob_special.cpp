@@ -49,7 +49,9 @@ void cube(MobActs& a) {
     }
     const bool magma = std::string_view(m.species->id) == "magma_cube";
     const double range = static_cast<double>(m.species->follow);
-    const bool hunting = !sulfur && a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && a.canSeePlayer();
+    // Slime.addTargetingGoals and MagmaCube.addTargetingGoals: a player only counts when they are within four blocks up or down (the predicate
+    // |target.y - y| <= 4, kept while it hunts too), and is seen (mustSee).
+    const bool hunting = !sulfur && a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && std::abs(a.dy) <= 4.0 && a.canSeePlayer();
     m.target = hunting ? 1 : 0;
     if (m.attackCooldown > 0) --m.attackCooldown;
     if (hunting) {
