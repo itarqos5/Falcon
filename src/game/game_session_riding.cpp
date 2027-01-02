@@ -96,6 +96,15 @@ bool GameSession::saddleMob(int mobId, bool offhand) {
             if (held.isEmpty()) held = ItemStack();
         }
         const std::string species = mob->species->id;
+        // AbstractNautilus.getEquipSound: a nautilus's saddle has its own sound, the underwater one when it is under water. (The game asks
+        // isUnderWater, the eyes; the middle of the body is the nearest test made here.)
+        if (species.ends_with("nautilus")) {
+            const int bx = static_cast<int>(std::floor(mob->x)), bz = static_cast<int>(std::floor(mob->z));
+            const int by = static_cast<int>(std::floor(mob->y + static_cast<double>(mob->height) * 0.5));
+            const bool underWater = registry_->state(renderer_.level().block(bx, by, bz)).has(kStateWater);
+            playWorldSound(underWater ? "item.nautilus_saddle_underwater_equip" : "item.nautilus_saddle_equip", SoundSource::Neutral, 0.5f, 1.0f, &where);
+            return true;
+        }
         playWorldSound(species == "pig" || species == "strider" || species == "camel" || species == "camel_husk" ? "entity." + species + ".saddle" : std::string("entity.horse.saddle"), SoundSource::Neutral, 0.5f, 1.0f, &where);
         return true;
     }
