@@ -2001,6 +2001,7 @@ int Client::run() {
             falcon::log::line("%s\n", pattern.c_str());
         }
         window.setCursor(gameOptions.allowCursorChanges ? graphics.requestedCursor() : CursorType::Default);  // (Window.setAllowCursorChanges)
+        window.setQuitShortcuts(gameOptions.quitShortcuts);  // (Window.setQuitShortcuts: Alt + F4 only closes the window when it is on)
 
         if (!memFirstFrame) {
             // Loading is over: return everything it used up and no longer needs.

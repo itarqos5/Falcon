@@ -260,7 +260,15 @@ Window::Window(int width, int height, const std::string& title, bool background,
 
     glfwSetKeyCallback(handle_, [](GLFWwindow* w, int key, int, int action, int mods) {
         auto* self = static_cast<Window*>(glfwGetWindowUserPointer(w));
+        // Alt + F4 asks for the close as the key goes down, so the key's state is kept for the close request that follows it.
+        if (self != nullptr && key == GLFW_KEY_F4 && (mods & GLFW_MOD_ALT) != 0) self->altF4Down_ = action != GLFW_RELEASE;
         if (self != nullptr && self->onKey) self->onKey(key, action, mods);
+    });
+    // The close request (Alt + F4, or the window's close button): with Quit Shortcuts off, Alt + F4 is taken back (the flag is already
+    // set when GLFW calls this, and glfwSetWindowShouldClose takes the request back).
+    glfwSetWindowCloseCallback(handle_, [](GLFWwindow* w) {
+        auto* self = static_cast<Window*>(glfwGetWindowUserPointer(w));
+        if (self != nullptr && !self->quitShortcuts_ && self->altF4Down_) glfwSetWindowShouldClose(w, GLFW_FALSE);
     });
     glfwSetCharCallback(handle_, [](GLFWwindow* w, unsigned int codePoint) {
         auto* self = static_cast<Window*>(glfwGetWindowUserPointer(w));

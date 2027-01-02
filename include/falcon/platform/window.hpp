@@ -41,6 +41,8 @@ public:
     void windowSize(int& width, int& height) const;
     void cursorPosition(double& x, double& y) const;
     void setCursor(CursorType type);
+    // Options.quitShortcuts (Window.setQuitShortcuts): with it off, Alt + F4 does not close the window.
+    void setQuitShortcuts(bool on) { quitShortcuts_ = on; }
     // Title bar / taskbar icon; the OS picks the best-fitting size from the list.
     void setIcon(const std::vector<Image>& images);
     // Windows: gives the window the icon linked into the exe (the GLFW_ICON resource), picking the right size
@@ -119,6 +121,8 @@ private:
     bool vsync_ = true;
     bool captured_ = false;
     bool haveLastCursor_ = false;
+    bool quitShortcuts_ = true;  // setQuitShortcuts: Alt + F4 closes the window unless the option is off
+    bool altF4Down_ = false;     // F4 went down with Alt held, and the close request it makes is held back when quitShortcuts_ is off
     bool touchLook_ = false;
     double extraDx_ = 0.0;
     double extraDy_ = 0.0;
