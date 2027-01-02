@@ -113,6 +113,8 @@ Interaction interact(Contents contents, const std::string& heldItem) {
 
 Contents precipitationStep(Contents contents, weather::Precipitation falls) {
     if (falls == weather::Precipitation::Rain) {
+        // CauldronBlock.handlePrecipitation: rain on an empty cauldron makes it a water one at the first level.
+        if (contents.fill == Fill::Empty) return Contents{Fill::Water, 1};
         if (contents.fill == Fill::Water && contents.level < kMaxLevel) contents.level = clampLevel(contents.level) + 1;
     } else if (falls == weather::Precipitation::Snow) {
         // (the data gives the water cauldron RAIN as its precipitationType and the powder snow one SNOW: a snowfall fills the
