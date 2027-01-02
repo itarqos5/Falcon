@@ -146,7 +146,7 @@ inline constexpr float kTitleScale = 4.0f;
 inline constexpr float kSubtitleScale = 2.0f;
 inline constexpr int kTitleCentreAbove = 22;
 inline constexpr int kSubtitleBelowTitle = 41;
-inline constexpr int kActionBarAboveBottom = 68;
+inline constexpr int kActionBarAboveBottom = 72;  // Hud.extractOverlayMessage: translated 68 up, then its text drawn at y -4
 
 // Everything a mod (or the client's own fight, or a server) may put over the HUD at once.
 class Overlays {
