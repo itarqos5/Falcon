@@ -207,6 +207,9 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
             else if (name == "hanging_roots" || name == "spore_blossom" || name == "weeping_vines" || name == "weeping_vines_plant" || name == "cave_vines" ||
                      name == "cave_vines_plant")
                 rule = Rule::Ceiling;
+            // CeilingHangingSignBlock.canSurvive: it needs a sturdy face above it (a wall hanging sign is a different block, with walls beside it).
+            else if (nameEnds(name, "_hanging_sign") && !nameEnds(name, "_wall_hanging_sign"))
+                rule = Rule::Ceiling;
             else if (name == "repeater" || name == "comparator" || name == "rail" || nameEnds(name, "_rail") || nameEnds(name, "_pressure_plate") || nameEnds(name, "_carpet") ||
                      name == "leaf_litter" ||  // LeafLitterBlock.canSurvive: it lies on a face that is sturdy up; a leaf on air or water pops off
                      name == "twisting_vines" || name == "twisting_vines_plant" || name == "kelp" || name == "kelp_plant" || (nameEnds(name, "_door") && !nameEnds(name, "_trapdoor")) ||
