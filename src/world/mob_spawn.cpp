@@ -488,12 +488,22 @@ void Mobs::wanderingTraderSpawning(const MobTick& in) {
             }
         }
         int gx = 0, gy = 0, gz = 0;
-        if (findSpot(bx, bz, 48, gx, gy, gz) && roomFor(gx, gy, gz) && spawn("wandering_trader", gx + 0.5, gy, gz + 0.5) != nullptr) {
-            for (int i = 0; i < 2; ++i) {  // (tryToSpawnLlamaFor, twice, within four blocks of the trader)
-                int lx = 0, ly = 0, lz = 0;
-                if (findSpot(gx, gz, 4, lx, ly, lz)) spawn("trader_llama", lx + 0.5, ly, lz + 0.5);
+        if (findSpot(bx, bz, 48, gx, gy, gz) && roomFor(gx, gy, gz)) {
+            // (a biome of #minecraft:without_wandering_trader_spawns keeps the trader out: the spawn gives up, and the chance is not reset)
+            const bool keptOut = in.biomeInTag && in.biomeInTag(gx, gy, gz, "minecraft:without_wandering_trader_spawns");
+            Mob* trader = keptOut ? nullptr : spawn("wandering_trader", gx + 0.5, gy, gz + 0.5);
+            if (trader != nullptr) {
+                const int traderId = trader->id;  // (the llamas' spawns may move the list: the trader's id is kept, not its place)
+                for (int i = 0; i < 2; ++i) {  // (tryToSpawnLlamaFor, twice, within four blocks of the trader)
+                    int lx = 0, ly = 0, lz = 0;
+                    if (!findSpot(gx, gz, 4, lx, ly, lz)) continue;
+                    if (Mob* llama = spawn("trader_llama", lx + 0.5, ly, lz + 0.5)) {
+                        llama->leashed = true;  // (llama.setLeashedTo(trader, true))
+                        llama->leashHolder = traderId;
+                    }
+                }
+                came = true;
             }
-            came = true;
         }
     }
     if (came) traderSpawnChance_ = 25;
@@ -553,6 +563,97 @@ void Mobs::patrolSpawning(const MobTick& in) {
         z += randomInt(5);
         z -= randomInt(5);
     }
+}
+
+// VillageSiege.tick: at midnight (the roll_village_siege marker, tick 18000) one night in ten is a siege. While it is dark and monsters may spawn, a siege
+// that is on is set up once a player stands in a village (ServerLevel.isVillage, taken as a villager within a section) and in a biome that does not keep
+// sieges out (#minecraft:without_zombie_sieges). Then twenty zombies come two ticks apart, each on a spot drawn round the ring 32 blocks from the player.
+// A day ends it. Not saved with the world, as the game does not save it.
+void Mobs::villageSiegeSpawning(const MobTick& in) {
+    const bool dark = std::lround(in.darkSteps) >= 4;  // (!ServerLevel.isBrightOutside)
+    if (!dark || !in.spawnMonsters || in.dimension != 0 || in.level == nullptr) {
+        siegeOn_ = false;
+        siegeSetUp_ = false;
+        return;
+    }
+    const long long time = ((in.dayTime % 24000) + 24000) % 24000;
+    if (time == 18000) siegeOn_ = randomInt(10) == 0;  // (the roll_village_siege marker: nextInt(10) == 0)
+    if (!siegeOn_) return;
+    if (!siegeSetUp_) {
+        if (!setUpSiege(in)) return;
+        siegeSetUp_ = true;
+    }
+    if (siegeNextSpawn_ > 0) {
+        --siegeNextSpawn_;
+        return;
+    }
+    siegeNextSpawn_ = 2;
+    if (siegeZombies_ > 0) {
+        // (VillageSiege.trySpawn: a spot is drawn again each time; none found and the zombie is not made, but it still counts)
+        std::array<int, 3> at{};
+        if (siegeSpot(in, siegeAt_[0], siegeAt_[1], siegeAt_[2], at)) spawn("zombie", at[0] + 0.5, at[1], at[2] + 0.5);
+        --siegeZombies_;
+    } else {
+        siegeOn_ = false;
+    }
+}
+
+// VillageSiege.tryToSetupSiege: the first player who is not a spectator and stands in a village, in a biome that lets a siege come, gets ten tries at a
+// ring point 32 blocks off. Returns true once the player was looked at, even when no spot was found: then the night has no zombies, as in the game.
+bool Mobs::setUpSiege(const MobTick& in) {
+    if (!in.playerAlive || in.playerSpectating) return false;
+    const int px = fl(in.player[0]), py = fl(in.player[1]), pz = fl(in.player[2]);
+    if (!villagerNear(px, py, pz, 1)) return false;  // (ServerLevel.isVillage)
+    if (in.biomeInTag && in.biomeInTag(px, py, pz, "minecraft:without_zombie_sieges")) return false;
+    constexpr float kTau = 6.2831855f;
+    for (int i = 0; i < 10; ++i) {
+        const float angle = random() * kTau;
+        const int sx = px + fl(std::cos(angle) * 32.0f), sz = pz + fl(std::sin(angle) * 32.0f);
+        std::array<int, 3> at{};
+        if (siegeSpot(in, sx, py, sz, at)) {
+            siegeAt_ = {sx, py, sz};
+            siegeNextSpawn_ = 0;
+            siegeZombies_ = 20;
+            return true;
+        }
+    }
+    siegeNextSpawn_ = 0;
+    siegeZombies_ = 0;
+    return true;
+}
+
+// VillageSiege.findRandomSpawnPos: ten tries at a column within eight blocks of the ring point, on the ground of its top (the world surface), where the
+// spot is in a village and a zombie may stand: Monster.checkMonsterSpawnRules, which is isDarkEnoughToSpawn and the ground and air of checkMobSpawnRules.
+bool Mobs::siegeSpot(const MobTick& in, int cx, int cy, int cz, std::array<int, 3>& out) {
+    if (in.level == nullptr) return false;
+    const Level& level = *in.level;
+    for (int i = 0; i < 10; ++i) {
+        const int x = cx + randomInt(16) - 8;
+        const int z = cz + randomInt(16) - 8;
+        const int y = (host_.surfaceY ? host_.surfaceY(x, z) : 80) + 1;  // (the world surface: the air above the top block)
+        if (!level.isLoaded(x, z) || !villagerNear(x, y, z, 1)) continue;
+        if (!airAround(level, x, y, z, 0, 2) || !mobBlocks(level.block(x, y - 1, z))) continue;
+        int sky = 0, block = 0;
+        if (host_.light) host_.light(x, y, z, sky, block);
+        // Monster.isDarkEnoughToSpawn: the sky under what the night leaves must not beat nextInt(32); the overworld's block light limit is 0; and the
+        // brightness of the spot must be at most the overworld's monster light test, a uniform 0 to 7.
+        const int effective = std::max(0, sky - static_cast<int>(std::lround(in.darkSteps)));
+        if (effective > randomInt(32)) continue;
+        if (block > 0) continue;
+        if (effective > randomInt(8)) continue;
+        out = {x, y, z};
+        return true;
+    }
+    return false;
+}
+
+bool Mobs::villagerNear(int x, int y, int z, int sections) const {
+    const int cx = chunkOf(x), cy = y >> 4, cz = chunkOf(z);
+    for (const Mob& m : mobs_) {
+        if (m.dead() || std::string_view(m.species->id) != "villager") continue;
+        if (std::abs(chunkOf(fl(m.x)) - cx) <= sections && std::abs((fl(m.y) >> 4) - cy) <= sections && std::abs(chunkOf(fl(m.z)) - cz) <= sections) return true;
+    }
+    return false;
 }
 
 void Mobs::makeCaptain(Mob& m) {
@@ -626,6 +727,7 @@ void Mobs::naturalSpawning(const MobTick& in) {
     wanderingTraderSpawning(in);
     patrolSpawning(in);
     catSpawning(*this, in);
+    villageSiegeSpawning(in);
     if (!in.spawnMobs) return;
     const Level& level = *in.level;
     const int spawnable = spawnableChunks(in);

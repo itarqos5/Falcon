@@ -4015,7 +4015,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
-        else if (const std::array<double, 3> end = m.leadHolder(in.player); m.leashed && (end[0] - m.x) * (end[0] - m.x) + (end[2] - m.z) * (end[2] - m.z) > 4.0)
+        else if (const std::array<double, 3> end = leadEnd(m, in); m.leashed && (end[0] - m.x) * (end[0] - m.x) + (end[2] - m.z) * (end[2] - m.z) > 4.0)
             brain.walkTo(end[0], end[1], end[2], 1.0f);  // (PathfinderMob: it follows the lead)
         else if (std::string_view(sp.id) == "mannequin") {}
         else if (std::string_view(sp.id) == "cushion") {  // (it goes when what it is on goes, or into a fire)
@@ -5273,14 +5273,26 @@ bool mobTakesLead(const MobSpecies& species) {
 }
 
 // Leashable.tickLeash: past six blocks the lead drags what is on it towards the holder, past twelve it breaks and is left on the ground.
+std::array<double, 3> Mobs::leadEnd(const Mob& m, const MobTick& in) const {
+    if (m.leashHolder == 0) return m.leadHolder(in.player);
+    // (Leashable.getLeashOffset: the holder's eyes; the offset's turn with its body is not taken)
+    for (const Mob& holder : mobs_) {
+        if (holder.id == m.leashHolder && !holder.dead()) return {holder.x, holder.y + (holder.eyeHeight > 0.0f ? holder.eyeHeight : 0.85f * holder.height), holder.z};
+    }
+    return {m.x, m.y, m.z};
+}
+
 void Mobs::tickLead(Mob& m, const MobTick& in) {
-    const std::array<double, 3> held = m.leadHolder(in.player);
+    const std::array<double, 3> held = leadEnd(m, in);
     const double dx = held[0] - m.x, dy = held[1] - m.y, dz = held[2] - m.z;
     const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
     // (a knot goes when its fence does)
     const bool loose = m.tied && in.level->isLoaded(m.post[0], m.post[2]) && !blockRegistry().type(in.level->block(m.post[0], m.post[1], m.post[2])).name.ends_with("_fence");
-    if (m.dead() || loose || length > 12.0) {
+    // (a lead on a mob goes when that mob is gone: Leashable drops it with its holder)
+    const bool holderGone = m.leashHolder != 0 && !std::any_of(mobs_.begin(), mobs_.end(), [&](const Mob& o) { return o.id == m.leashHolder && !o.dead(); });
+    if (m.dead() || loose || holderGone || length > 12.0) {
         m.leashed = m.tied = false;
+        m.leashHolder = 0;
         if (const auto lead = itemRegistry().find("lead"); lead && host_.dropItem) host_.dropItem(ItemStack(*lead, 1), m.x, m.y + 0.5, m.z);
         if (host_.sound) host_.sound("item.lead.break", m.x, m.y + 0.5, m.z, 1.0f, 1.0f, false);
         return;
@@ -5521,7 +5533,7 @@ NbtTag Mobs::mobTag(const Mob& m) const {
         job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
         t.put("trader", std::move(job));
     }
-    if (m.leashed) t.put("Leashed", NbtTag::ofBool(true));
+    if (m.leashed && m.leashHolder == 0) t.put("Leashed", NbtTag::ofBool(true));  // (a lead on another mob is not saved: its holder's id is not kept)
     if (m.tied) {
         NbtTag knot;
         knot.type = NbtTag::Type::IntArray;

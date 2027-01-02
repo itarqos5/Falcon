@@ -252,6 +252,7 @@ struct Mob {
     bool jockeyed = false;  // carries a rider that says where to go (a chicken under a baby zombie); found again each tick
     bool leashed = false;   // on a lead (Leashable), held by the player or by a fence
     bool tied = false;      // ... a fence, the one at `post` (the game's LeashFenceKnotEntity)
+    int leashHolder = 0;    // ... another mob, by its id (WanderingTraderSpawner.tryToSpawnLlamaFor: a llama on its trader); 0 for the player or a fence. Not saved
     int caravanHead = 0;    // the llama this one walks behind in a caravan (Llama.caravanHead), 0 for none; not saved, as the game does not save it
     int caravanTail = 0;    // the llama that walks behind this one (Llama.caravanTail), 0 for none
     float caravanSpeed = 2.1f;  // LlamaFollowCaravanGoal.speedModifier: 2.1, times 1.2 each time the head is far away, up to 3
@@ -726,6 +727,7 @@ struct MobTick {
     const SpawnTables* spawns = nullptr;  // the biomes' spawn lists; null: a short list of the common ones
     std::function<bool(int x, int y, int z, std::string& name)> biomeAt;  // Level.getBiome
     std::function<bool(int x, int y, int z)> rainsAt;  // Level.isRainingAt
+    std::function<bool(int x, int y, int z, std::string_view tag)> biomeInTag;  // the biome at the cell is a member of the biome tag (BiomeTags): a tag the game's files name
     // The jukeboxes that hold a record now (the ones that play): the allays and parrots near them dance (Mobs::hearJukeboxes).
     std::vector<std::array<int, 3>> playingJukeboxes;
 };
@@ -876,6 +878,8 @@ private:
     void springTrap(int horseId);
     int spawnTrapSkeleton(double x, double y, double z, int mountId);  // SkeletonTrapGoal.createSkeleton: a bow and an iron helmet, riding mountId
     void tickLead(Mob& m, const MobTick& in);  // what the lead does to the one on it, and when it snaps
+    // Where the other end of the lead of `m` is: its holder's eyes when another mob holds it (leashHolder), else the player's hand or the fence.
+    [[nodiscard]] std::array<double, 3> leadEnd(const Mob& m, const MobTick& in) const;
     // The kit a species comes with, put on a mob that has just been spawned (Mob.finalizeSpawn, which rolls it once, at spawn).
     void rollEquipment(Mob& m);
     // DifficultyInstance of the place (x, z) at the last tick (ServerLevel.getCurrentDifficultyAt): the world's difficulty scaled by the time the
@@ -901,6 +905,13 @@ private:
     void phantomSpawning(const MobTick& in);  // PhantomSpawner.tick: the night's phantoms for a player who has not slept in three days
     void wanderingTraderSpawning(const MobTick& in);  // WanderingTraderSpawner.tick: a trader and two llamas every so often, chance rising until one comes
     void patrolSpawning(const MobTick& in);
+    // VillageSiege.tick: at midnight one night in ten is a siege, and zombies come round a village the player is in, twenty of them two ticks apart.
+    void villageSiegeSpawning(const MobTick& in);
+    bool setUpSiege(const MobTick& in);  // VillageSiege.tryToSetupSiege: false while no player stands in a village
+    // VillageSiege.findRandomSpawnPos: a spot within eight blocks of (cx, cy, cz) where a zombie may stand; false when ten tries find none.
+    bool siegeSpot(const MobTick& in, int cx, int cy, int cz, std::array<int, 3>& out);
+    // A villager within `sections` sections of the block (ServerLevel.isCloseToVillage, with Falcon's villagers standing for a village).
+    [[nodiscard]] bool villagerNear(int x, int y, int z, int sections) const;
 public:
     void makeCaptain(Mob& m);  // Raid.setLeader: the ominous banner on its head, which it always drops
 private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, out of the player's sight
@@ -929,6 +940,13 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     int traderSpawnDelay_ = 24000; // WanderingTraderData.spawnDelay (not saved with the world: a fresh load starts it again)
     int traderSpawnChance_ = 25;   // WanderingTraderData.spawnChance, a per cent (not saved either)
     int patrolNextTick_ = 0;       // PatrolSpawner.nextTick: ticks until the next try (one every 12000 to 13199 ticks)
+    // VillageSiege's state (not saved with the world, as the game does not save it): a siege is on tonight, it is set up, the zombies still to come,
+    // the ticks to the next one, and the middle of the ring its spots are drawn round.
+    bool siegeOn_ = false;
+    bool siegeSetUp_ = false;
+    int siegeZombies_ = 0;
+    int siegeNextSpawn_ = 0;
+    std::array<int, 3> siegeAt_{};
     std::vector<Projectile> shots_;
     std::vector<std::array<int, 2>> births_;  // the ids of the pairs whose baby is still to be made this tick
     std::vector<PendingSpawn> pending_;

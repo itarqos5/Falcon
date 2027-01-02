@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/biome_tags.hpp"
 #include "falcon/world/cauldron.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
@@ -658,6 +659,16 @@ void GameSession::tickMobs() {
     in.spawns = spawnTables_.get();
     in.biomeAt = [this](int x, int y, int z, std::string& name) { return modWorld().biomeAt(x, y, z, name); };
     in.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };
+    // The biome at a cell is a member of a biome tag the game's files name (without_zombie_sieges, without_wandering_trader_spawns): the tags are read
+    // from the data folder once, and kept for the folder's life.
+    in.biomeInTag = [this](int x, int y, int z, std::string_view tag) {
+        std::string name;
+        if (!modWorld().biomeAt(x, y, z, name)) return false;
+        static std::map<std::filesystem::path, BiomeTags> cache;
+        auto found = cache.find(dataRoot_);
+        if (found == cache.end()) found = cache.emplace(dataRoot_, BiomeTags(dataRoot_)).first;
+        return found->second.contains(tag, name);
+    };
     in.thundering = weather_.thundering;  // (Level.isThundering: a fox wakes for it and seeks cover)
     in.playerSneaking = player_.sneaking;  // (Entity.isDiscrete: a sleeping fox stays asleep for a sneaking player)
     in.playerSprinting = player_.sprinting;  // (Armadillo.isScaredBy: a sprinting player is a danger to it)
