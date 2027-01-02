@@ -98,9 +98,11 @@ struct CommandRunner {
     GameSession::CommandOrigin origin;
 
     // ---- output ----
+    // BaseCommandBlock.shouldInformAdmins: a command block's answer reaches the operators only while command_block_output is on.
+    [[nodiscard]] bool commandOutputShown() const { return !s.commandBlockRun_ || s.gameRuleOn("command_block_output"); }
     // A command's answer (sendSuccess): not shown while the game rule send_command_feedback is off. Failures always are.
     void say(const std::string& text) {
-        if (s.quietCommands_ == 0 && s.gameRuleOn("send_command_feedback")) s.addChatMessage(text);
+        if (s.quietCommands_ == 0 && s.gameRuleOn("send_command_feedback") && commandOutputShown()) s.addChatMessage(text);
     }
     bool failed = false;  // a command that failed has no result (/execute store keeps 0)
     void fail(const std::string& text) {
@@ -112,7 +114,7 @@ struct CommandRunner {
     // coordinate links): `action` is a click_event action, `field` the name that action keeps its text under.
     void sayLink(const std::string& key, std::vector<std::string> values, std::size_t linked, const char* action, const char* field, const std::string& value,
                  const std::string& tooltip) {
-        if (s.quietCommands_ != 0 || !s.gameRuleOn("send_command_feedback") || linked >= values.size()) return;
+        if (s.quietCommands_ != 0 || !s.gameRuleOn("send_command_feedback") || !commandOutputShown() || linked >= values.size()) return;
         const std::string shown = "[" + values[linked] + "]";
         values[linked] = "\x01";
         const std::string line = tr(key, values);

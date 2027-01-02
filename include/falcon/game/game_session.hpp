@@ -2056,6 +2056,7 @@ private:
     std::optional<std::optional<int>> functionReturn_;                // /return: what the running function ends with
     int functionDepth_ = 0;
     int quietCommands_ = 0;                                           // above 0: commands give no feedback
+    bool commandBlockRun_ = false;  // a command block cart's command is running: its answers reach the operators only with command_block_output (BaseCommandBlock.shouldInformAdmins)
     long long commandsInFunction_ = 0;
     WorldBorder border_;
     double borderDistance_ = 0.0;  // how far inside its nearest edge the player was a tick ago

@@ -501,7 +501,9 @@ void GameSession::tickLocalMinecarts() {
     for (const auto& [id, command] : commandRuns) {
         const LocalMinecart* cart = localMinecart(id);
         if (cart == nullptr) continue;
+        commandBlockRun_ = true;
         runCommandAs(command, false, -1, CommandOrigin{cart->body.x, cart->body.y, cart->body.z, 0.0f, 0.0f}, 0);
+        commandBlockRun_ = false;
     }
     // MinecartTNT.explode: the blast is 4, and grows with the speed the cart had (up to 5 of it); the cart is gone when it goes off. Done after the loop,
     // since a blast removes blocks and carts.
