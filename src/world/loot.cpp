@@ -354,6 +354,24 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 if (level > 0) stack.count *= 1 + std::max(0, c.between(0, level + 1) - 1);
             }
         }
+        else if (type == "enchanted_count_increase") {
+            // EnchantedCountIncreaseFunction.run: each level of the enchantment on the weapon adds the count (a float provider, rounded), and the
+            // stack is cut to the limit when it has one (a limit of 0 means none).
+            const int level = c.enchantedLevel(m.value("enchantment", std::string()));
+            if (level == 0) continue;
+            const auto count = m.find("count");
+            float n = 0.0f;
+            if (count != m.end() && count->is_number()) {
+                n = count->get<float>();
+            } else if (count != m.end() && count->is_object()) {
+                const std::string provider = withoutNamespace(count->value("type", std::string("constant")));
+                const auto number = [&](const char* key, float fallback) { return count->value(key, fallback); };
+                n = provider == "uniform" ? number("min", 0.0f) + c.unit() * (number("max", 0.0f) - number("min", 0.0f)) : number("value", 0.0f);
+            }
+            stack.count += static_cast<int>(std::lround(static_cast<double>(level) * static_cast<double>(n)));
+            const int limit = m.value("limit", 0);
+            if (limit > 0 && stack.count > limit) stack.count = limit;
+        }
         else if (type == "set_potion") {  // the brewed bottles of a chest, a fishing catch's water bottle
             if (const std::string potion = withoutNamespace(m.value("id", std::string())); !potion.empty()) {
                 stack.potion = makePotionContents(potion);
