@@ -1,5 +1,7 @@
 #include "falcon/net/protocol_data.hpp"
 
+#include "falcon/world/components.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -753,7 +755,11 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
         }
         case ComponentKind::DyedColor: {
             const std::int32_t rgb = r.i32();
-            if (stack != nullptr && r.ok) stack->tintColor = rgb & 0xFFFFFF;
+            if (stack != nullptr && r.ok) {
+                stack->tintColor = rgb & 0xFFFFFF;
+                // The game keeps it as a component (dyed_color): the tooltip's "Dyed" line and the save read it from there.
+                stack->components = withComponent(stack->components, "dyed_color", std::to_string(rgb & 0xFFFFFF));
+            }
             return r.ok;
         }
         case ComponentKind::PotionContents: {
