@@ -34,6 +34,8 @@ constexpr int projectileShoot = 3;
 constexpr int entityAction = 4;
 constexpr int elytraGlide = 4;  // LivingEntity.updateFallFlying: every ten ticks of a glide (VIBRATION_FREQUENCY_FOR_EVENT ELYTRA_GLIDE = 4)
 constexpr int entityInteract = 6;
+constexpr int entityMount = 6;      // Entity.startRiding: a rider gets on (GameEvent.ENTITY_MOUNT), at the vehicle's position
+constexpr int entityDismount = 5;   // Entity.removeVehicle: a rider gets off (GameEvent.ENTITY_DISMOUNT), at the vehicle's position
 constexpr int shear = 6;
 constexpr int entityDamage = 7;
 constexpr int eat = 8;

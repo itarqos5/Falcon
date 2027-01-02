@@ -151,6 +151,11 @@ void GameSession::boardLocalBoat(int id) {
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     if (physics_) physics_->reset();
+    // Entity.startRiding: GameEvent.ENTITY_MOUNT at the boat's position (frequency 6), which a sculk sensor in range hears.
+    if (redstone_ && !remote_) {
+        redstone_->vibrate(static_cast<int>(std::floor(boat->body.x)), static_cast<int>(std::floor(boat->body.y)), static_cast<int>(std::floor(boat->body.z)),
+                           vibration::entityMount);
+    }
 }
 
 void GameSession::dismountLocalBoat() {

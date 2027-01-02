@@ -203,6 +203,11 @@ void GameSession::boardLocalMinecart(int id) {
     player_.fallDistance = 0.0;
     if (physics_) physics_->reset();
     // (a cart turns nobody: unlike a boat it leaves the rider's own look alone, as AbstractMinecart.positionRider does)
+    // Entity.startRiding: GameEvent.ENTITY_MOUNT at the cart's position (frequency 6), which a sculk sensor in range hears.
+    if (redstone_ && !remote_) {
+        redstone_->vibrate(static_cast<int>(std::floor(cart->body.x)), static_cast<int>(std::floor(cart->body.y)), static_cast<int>(std::floor(cart->body.z)),
+                           vibration::entityMount);
+    }
 }
 
 void GameSession::dismountLocalMinecart() {

@@ -144,6 +144,11 @@ void GameSession::boardMob(int mobId) {
     ridingBoatId_ = -1;
     ridingMinecartId_ = -1;
     ridingMobId_ = mobId;
+    // Entity.startRiding: GameEvent.ENTITY_MOUNT at the animal's position (frequency 6), which a sculk sensor in range hears.
+    if (redstone_ && !remote_) {
+        redstone_->vibrate(static_cast<int>(std::floor(mob->x)), static_cast<int>(std::floor(mob->y)), static_cast<int>(std::floor(mob->z)),
+                           vibration::entityMount);
+    }
     advancementEvent("started_riding");
     jumpRidingTicks_ = 0;
     jumpRidingScale_ = 0.0f;
