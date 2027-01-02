@@ -607,6 +607,9 @@ private:
     void stopUnderwaterAdditions();
     // ElytraOnPlayerSoundInstance.tick: the glide's wind, louder the faster the player flies (game_session_music.cpp).
     void tickElytraWind();
+    // The rolling and riding loops of the minecarts (game_session_music.cpp); stopMinecartSounds ends them all (the world is left).
+    void tickMinecartSounds();
+    void stopMinecartSounds();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1833,6 +1836,18 @@ private:
     };
     ElytraWind elytraWind_;
     bool elytraWasFlying_ = false;
+    // The minecarts' sounds (game_session_music.cpp). Each cart in the world has its rolling loop (MinecartSoundInstance) from the tick it is put
+    // down, and the cart the player sits in has two riding loops, one for under water (LocalPlayer.startRiding). Not saved.
+    struct MinecartRoll {
+        std::uint64_t voice = 0;
+        float pitch = 0.0f;
+    };
+    std::map<int, MinecartRoll> minecartRolls_;  // by cart id
+    struct MinecartRide {
+        int cart = -1;
+        std::uint64_t dry = 0, underwater = 0;
+    };
+    MinecartRide minecartRide_;
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;

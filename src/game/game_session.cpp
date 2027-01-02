@@ -998,6 +998,7 @@ GameSession::~GameSession() {
     for (const UnderwaterLoop& loop : underwaterLoops_) services_.sounds.fadeOutLoop(loop.voice, 0.0f);
     stopUnderwaterAdditions();
     if (elytraWind_.voice != 0) services_.sounds.fadeOutLoop(elytraWind_.voice, 0.0f);  // (the glide's wind too)
+    stopMinecartSounds();
     save();
     finishSaving();  // (save() returns early in some cases: an autosave may still be writing)
 }

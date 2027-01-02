@@ -213,4 +213,77 @@ void GameSession::tickElytraWind() {
     services_.sounds.setLoop(elytraWind_.voice, volume, pitch);
 }
 
+// MinecartSoundInstance (the rolling of a cart, from the tick it shows up): it is heard only while the cart is on its rail and moving at a hundredth
+// of a block a tick or faster (the new minecart behaviour, the only one Falcon has: off the rail a cart is silent). Its pitch climbs by a quarter
+// of a step a tick while it rolls and is back at nothing when it stops; its volume is 0.7 at half a block a tick. It is heard from the cart, with
+// the linear falloff over 16 blocks that the world's sounds have (playWorldSound).
+// RidingMinecartSoundInstance (the two riding sounds of the cart the player sits in, one for each of the player being under water or not):
+// its volume is 0.75 at a block a tick, on the rail only, and it is relative to the player, so it does not fall off with distance.
+void GameSession::tickMinecartSounds() {
+    // A cart that is gone has its rolling stopped.
+    for (auto it = minecartRolls_.begin(); it != minecartRolls_.end();) {
+        const bool alive = std::any_of(localMinecarts_.begin(), localMinecarts_.end(), [&](const LocalMinecart& cart) { return cart.id == it->first; });
+        if (alive) {
+            ++it;
+        } else {
+            services_.sounds.fadeOutLoop(it->second.voice, 0.0f);
+            it = minecartRolls_.erase(it);
+        }
+    }
+    const auto eye = player_.eye();
+    for (const LocalMinecart& cart : localMinecarts_) {
+        MinecartRoll& roll = minecartRolls_[cart.id];
+        if (roll.voice == 0) roll.voice = services_.sounds.startLoop("entity.minecart.riding", SoundSource::Neutral, 1.0f, 1.0f, 0.0f);
+        const MinecartBody& body = cart.body;
+        const double speed = std::hypot(body.vx, body.vz);  // Vec3.horizontalDistance of the cart's movement
+        float volume = 0.0f;
+        if (body.onRails && speed >= 0.01) {
+            roll.pitch = std::min(roll.pitch + 0.0025f, 1.0f);
+            volume = 0.7f * static_cast<float>(std::clamp(speed, 0.0, 0.5));
+        } else {
+            roll.pitch = 0.0f;
+        }
+        const double dx = body.x - eye[0], dy = body.y - eye[1], dz = body.z - eye[2];
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const double range = 16.0 * std::max(1.0f, volume);
+        volume = distance >= range ? 0.0f : volume * static_cast<float>(1.0 - std::max(0.0, distance - 1.0) / (range - 1.0));
+        if (roll.voice != 0) services_.sounds.setLoop(roll.voice, volume, roll.pitch);
+    }
+
+    // LocalPlayer.startRiding starts the two riding sounds; the player getting off (or the cart going) ends them.
+    const LocalMinecart* ridden = ridingLocalMinecart() ? localMinecart(ridingMinecartId_) : nullptr;
+    if (ridden == nullptr) {
+        if (minecartRide_.cart != -1) {
+            services_.sounds.fadeOutLoop(minecartRide_.dry, 0.0f);
+            services_.sounds.fadeOutLoop(minecartRide_.underwater, 0.0f);
+            minecartRide_ = MinecartRide{};
+        }
+        return;
+    }
+    if (minecartRide_.cart != ridden->id) {
+        if (minecartRide_.cart != -1) {
+            services_.sounds.fadeOutLoop(minecartRide_.dry, 0.0f);
+            services_.sounds.fadeOutLoop(minecartRide_.underwater, 0.0f);
+        }
+        minecartRide_.cart = ridden->id;
+        minecartRide_.dry = services_.sounds.startLoop("entity.minecart.inside", SoundSource::Neutral, 1.0f, 1.0f, 0.0f);
+        minecartRide_.underwater = services_.sounds.startLoop("entity.minecart.inside.underwater", SoundSource::Neutral, 1.0f, 1.0f, 0.0f);
+    }
+    // RidingEntitySoundInstance.tick: the silent one is the one for the other medium.
+    const double speed = std::hypot(ridden->body.vx, ridden->body.vz);
+    const float volume = ridden->body.onRails && speed >= 0.01 ? 0.75f * static_cast<float>(std::clamp(speed, 0.0, 1.0)) : 0.0f;
+    const bool underwater = player_.isUnderWater();
+    if (minecartRide_.dry != 0) services_.sounds.setLoop(minecartRide_.dry, underwater ? 0.0f : volume, 1.0f);
+    if (minecartRide_.underwater != 0) services_.sounds.setLoop(minecartRide_.underwater, underwater ? volume : 0.0f, 1.0f);
+}
+
+// The world is left: every minecart sound ends with it.
+void GameSession::stopMinecartSounds() {
+    for (const auto& entry : minecartRolls_) services_.sounds.fadeOutLoop(entry.second.voice, 0.0f);
+    minecartRolls_.clear();
+    services_.sounds.fadeOutLoop(minecartRide_.dry, 0.0f);
+    services_.sounds.fadeOutLoop(minecartRide_.underwater, 0.0f);
+    minecartRide_ = MinecartRide{};
+}
+
 }  // namespace falcon
