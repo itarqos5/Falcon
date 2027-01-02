@@ -77,7 +77,9 @@ struct ItemStack {
     // The max_stack_size component (0 when the stack has none: the item's own limit).
     int maxStackComponent = 0;
     [[nodiscard]] int maxStackSize() const { return maxStackComponent > 0 ? maxStackComponent : type().maxStack; }
-    [[nodiscard]] int maxDamage() const { return type().maxDamage; }
+    // The max_damage component (0 when the stack has none: the item's own durability).
+    int maxDamageComponent = 0;
+    [[nodiscard]] int maxDamage() const { return maxDamageComponent > 0 ? maxDamageComponent : type().maxDamage; }
     // (an unbreakable component: the thing takes no wear)
     [[nodiscard]] bool isDamageable() const { return !isEmpty() && maxDamage() > 0 && (components.empty() || components.find("unbreakable") == std::string::npos); }
     [[nodiscard]] bool isDamaged() const { return isDamageable() && damage > 0; }
@@ -122,7 +124,7 @@ struct ItemStack {
     for (std::size_t i = 0; i < a.contents.size(); ++i) {
         if (a.contents[i].count != b.contents[i].count || !isSameItemSameComponents(a.contents[i], b.contents[i])) return false;
     }
-    if (a.maxStackComponent != b.maxStackComponent) return false;
+    if (a.maxStackComponent != b.maxStackComponent || a.maxDamageComponent != b.maxDamageComponent) return false;
     if (a.lodestone.present != b.lodestone.present) return false;
     return !a.lodestone.present || (a.lodestone.dimension == b.lodestone.dimension && a.lodestone.x == b.lodestone.x &&
                                     a.lodestone.y == b.lodestone.y && a.lodestone.z == b.lodestone.z);

@@ -131,8 +131,8 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     }
     appendUnbreakableTooltip(lines, stack, language);
     if (advanced) {
-        if (type.maxDamage > 0 && stack.isDamaged()) {
-            lines.push_back({fill2(language.get("item.durability"), std::to_string(type.maxDamage - stack.damage), std::to_string(type.maxDamage)), 0xFFFFFFFFu});
+        if (stack.maxDamage() > 0 && stack.isDamaged()) {
+            lines.push_back({fill2(language.get("item.durability"), std::to_string(stack.maxDamage() - stack.damage), std::to_string(stack.maxDamage())), 0xFFFFFFFFu});
         }
         lines.push_back({"minecraft:" + type.name, kTooltipDarkGray});
     }

@@ -883,8 +883,9 @@ bool readComponentValueDepth(Reader& r, int type, const ComponentIds& ids, ItemS
         if (stack != nullptr && r.ok) stack->maxStackComponent = limit;
         return r.ok;
     }
-    if (type == ids.maxDamage) {
-        r.varint();
+    if (type == ids.maxDamage) {  // (ItemStack.maxDamage: the durability this stack has, whatever its item's)
+        const int limit = r.varint();
+        if (stack != nullptr && r.ok) stack->maxDamageComponent = limit;
         return r.ok;
     }
     if (type == ids.unbreakable) return r.ok;  // (a unit: nothing is written)

@@ -59,6 +59,8 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
         }
         if (name == "damage" && value->isInteger()) {
             stack.damage = std::clamp(static_cast<int>(value->integer), 0, std::max(0, stack.maxDamage()));
+        } else if (name == "max_damage" && value->isInteger()) {  // the game's codec: at least 1
+            stack.maxDamageComponent = std::max(1, static_cast<int>(value->integer));
         } else if (name == "max_stack_size" && value->isInteger()) {  // the game's codec: 1 to 99
             stack.maxStackComponent = std::clamp(static_cast<int>(value->integer), 1, 99);
         } else if (name == "repair_cost" && value->isInteger()) {
