@@ -381,11 +381,16 @@ void GameSession::dragonFireballBreath(double x, double y, double z) {
     PotionContents breath;
     breath.effects.push_back(MobEffectSpec{"instant_damage", 1, 1});  // (MobEffectInstance(INSTANT_DAMAGE, 1, 1): one tick of it, level II)
     clouds_.push_back({breath, cx, cy, cz, 3.0f, 0, dimension_, {}, 4.0f / 600.0f, true});
-    // LevelEvent.PARTICLES_DRAGON_FIREBALL_SPLASH (2006): a burst of breath particles where it went off (the game plays no sound for it).
-    // The speeds are an approximation of the game's own.
+    // LevelEvent.PARTICLES_DRAGON_FIREBALL_SPLASH (2006), made from the block the fireball went off in (BlockPos, so whole-block origin): 200 breath
+    // particles, each at a random angle and a random distance out to 4, thrown up 0.01 to 0.51. The distance is the PowerParticleOption's power
+    // (DragonBreathParticle.Provider: Particle.setPower), which scales the speed the particle starts with. (The game's sound is not played here.)
+    const double bx = std::floor(x), by = std::floor(y), bz = std::floor(z);
     for (int i = 0; i < 200; ++i) {
-        const double angle = static_cast<double>(randomFloat()) * 6.2831853, speed = static_cast<double>(randomFloat()) * 0.2;
-        particles_.spawnNamed("dragon_breath", x, y, z, std::cos(angle) * speed, (static_cast<double>(randomFloat()) - 0.5) * 0.2, std::sin(angle) * speed);
+        const float dist = randomFloat() * 4.0f, angle = randomFloat() * 6.2831853f;
+        const double vx = std::cos(angle) * dist, vy = 0.01 + static_cast<double>(randomFloat()) * 0.5, vz = std::sin(angle) * dist;
+        ParticleOptions options;
+        options.power = dist;
+        particles_.spawnWithOptions("dragon_breath", bx + vx * 0.1, by + 0.3, bz + vz * 0.1, vx, vy, vz, options);
     }
 }
 

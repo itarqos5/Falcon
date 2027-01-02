@@ -189,6 +189,7 @@ struct ParticleOptions {
     std::array<double, 3> target{0.0, 0.0, 0.0};      // trail: where it goes; vibration: its destination (a block's centre)
     int duration = 0;                                 // trail: ticks it lives; vibration: ticks it takes to arrive
     int blockState = -1;                              // block: the block state number the packet gives (its picture and tint are looked up where it is); -1: none
+    float power = 1.0f;                               // dragon_breath: PowerParticleOption's power (Particle.setPower: the speed times it, the fall scaled about 0.1); 1: none
 };
 
 // The sprite ids a particles/<name>.json lists ("minecraft:flame", ...), in the order it lists them; empty for a file that is not a particle definition. Free so a

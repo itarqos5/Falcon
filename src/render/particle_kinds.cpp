@@ -59,6 +59,12 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         const float red = 0.7176471f + r() * (0.8745098f - 0.7176471f);
         p.color = {red, 0.0f, 0.8235294f + r() * (0.9764706f - 0.8235294f)};
         p.size *= 0.75f;
+        if (options.power != 1.0f) {  // Particle.setPower, which the 2006 fireball burst's power (its distance out) goes through: the speed times it, the fall too
+            const double power = static_cast<double>(options.power);
+            p.vx *= power;
+            p.vy = (p.vy - 0.1) * power + 0.1;
+            p.vz *= power;
+        }
         p.lifetime = lifeOf(20.0);
         p.drag = 0.96f;
         p.collide = false;
