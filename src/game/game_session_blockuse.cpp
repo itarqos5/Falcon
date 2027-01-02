@@ -583,8 +583,11 @@ void GameSession::playNoteBlock(int x, int y, int z) {
     const std::string instrument(registry_->get(block, "instrument"));
     const bool head = instrument == "zombie" || instrument == "skeleton" || instrument == "creeper" || instrument == "dragon" || instrument == "wither_skeleton" ||
                       instrument == "piglin";
-    if (!head && !registry_->isAir(renderer_.level().block(x, y + 1, z))) return;
+    // (NoteBlockInstrument.CUSTOM_HEAD works above the block too, but plays only the skull's own note sound, which Falcon does not read: silent.)
+    const bool custom = instrument == "custom_head";
+    if (!head && !custom && !registry_->isAir(renderer_.level().block(x, y + 1, z))) return;
     if (mobSim_ && !remote_) mobSim_->noteBlockPlayed(x, y, z);  // (the note_block_play game event: the allays that listen)
+    if (custom) return;
     const int note = std::atoi(std::string(registry_->get(block, "note")).c_str());
     const float pitch = head ? 1.0f : static_cast<float>(std::pow(2.0, (note - 12.0) / 12.0));
     const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
