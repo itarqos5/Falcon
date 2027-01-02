@@ -15,6 +15,7 @@
 #include "falcon/world/dragon.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/loot.hpp"
 #include "falcon/world/model_anim.hpp"
 #include "falcon/world/model_anim.hpp"
 #include "falcon/world/mount.hpp"
@@ -67,17 +68,6 @@ enum MobTrait : std::uint32_t {
     kMobNoClip = 1u << 23,            // vex: flies through blocks
 };
 
-struct MobDrop {
-    const char* item = nullptr;  // null ends the list
-    int min = 0, max = 0;
-    float chance = 1.0f;
-    bool playerOnly = false;  // the table's killed_by_player
-    // The looting terms (LootItemRandomChanceWithEnchantedBonusCondition, EnchantedCountIncreaseFunction): a looting level L adds
-    // Math.round(uniform(lootMin, lootMax) * L) to the count, and rolls lootChance + lootChanceStep * (L - 1) instead of chance. Zero: none.
-    float lootMin = 0.0f, lootMax = 0.0f;
-    float lootChance = 0.0f, lootChanceStep = 0.0f;
-};
-
 // One node's block path type (26.4.1 PathType in declaration order, the worst type wins in a footprint).
 enum class MobPathKind : std::uint8_t {
     Blocked, Open, Walkable, WalkableDoor, DropDown, PowderSnow, OnTopOfPowderSnow, Fence, Lava, Water, WaterBorder, Rail, UnpassableRail,
@@ -121,7 +111,6 @@ struct MobSpecies {
     float follow;  // how far it notices a player, in blocks
     std::uint32_t traits;
     int xp;
-    std::array<MobDrop, 6> drops;
     // PathNavigation.setRequiredPathLength: the floor under getMaxPathLength() = max(FOLLOW_RANGE, requiredPathLength).
     float requiredPathLength = 16.0f;
     MobSpeciesPath path{};
@@ -221,10 +210,7 @@ struct WardenMind {
     int disturbance = 0;              // DISTURBANCE_LOCATION: the ticks left of it (0: none)
     std::array<int, 3> disturbanceAt{};
 };
-    std::array<double, 3> slideTarget{}; // WALK_TARGET of its slide: the block it slides to (Slide.start)
-    int slideLimit = 0;                  // how many ticks the slide may take (MoveToTargetSink: 20 to 40)
 
-struct Mob {
 // A breeze's brain (Breeze and BreezeAi's Shoot): its pose, how long it has been in it, and the memories with a clock (BREEZE_SHOOT_COOLDOWN, and
 // BREEZE_SHOOT, the shot it may take now). Not saved.
 struct BreezeMind {
@@ -235,8 +221,11 @@ struct BreezeMind {
     int shootCooldown = 0; // BREEZE_SHOOT_COOLDOWN: 10 ticks after a shot
     int jumpCooldown = 0;  // BREEZE_JUMP_COOLDOWN: 10 ticks after a leap lands (2 when it was hurt)
     std::array<double, 3> jumpTarget{};  // BREEZE_JUMP_TARGET: where the leap it is preparing lands (the top of the block it aims at)
+    std::array<double, 3> slideTarget{}; // WALK_TARGET of its slide: the block it slides to (Slide.start)
+    int slideLimit = 0;                  // how many ticks the slide may take (MoveToTargetSink: 20 to 40)
 };
 
+struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
     int portalCooldown = 0;      // Entity.portalCooldown: 300 after it went through a portal, kept while it stands in one (saved)
@@ -281,8 +270,8 @@ struct BreezeMind {
     float interestedAngle = 0.0f, interestedAngleO = 0.0f;  // Wolf.interestedAngle: eased towards 1 while interested, which tilts the head (getHeadRollAngle)
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     WardenMind warden;  // a warden's brain (only a warden uses it)
-    int croakTicks = 0;  // a frog's Croak behaviour: the ticks it has croaked (60 at most; its pose is CROAKING meanwhile)
     BreezeMind breeze;  // a breeze's pose and clocks (only a breeze uses it)
+    int croakTicks = 0;  // a frog's Croak behaviour: the ticks it has croaked (60 at most; its pose is CROAKING meanwhile)
     struct Effect {
         std::string id;
         int duration = 0, amplifier = 0;
@@ -296,7 +285,11 @@ struct BreezeMind {
     bool relaxing = false;  // a tamed cat lying on its owner's bed while the owner sleeps (Cat.CatRelaxOnOwnerGoal)
     float lieDown = 0.0f, lieDownO = 0.0f, lieDownTail = 0.0f, lieDownTailO = 0.0f;  // a cat's lying down, and its tail's (Cat.updateLieDownAmount), this tick and the last
     float relaxOne = 0.0f, relaxOneO = 0.0f;  // a cat's relaxed head (Cat.updateRelaxStateOneAmount), this tick and the last
-    bool killedByFrog = false;  // its killer was a frog's tongue: the drop rows that say "not killed by a frog" give nothing then
+    // The blow that kills it, as its entity table's conditions see it (BlockLoot::rollMob): who struck (the attacker's type: "player", "skeleton",
+    // "frog"), a frog's climate, and the projectile that carried the blow ("arrow", "fireball"). Set by the code that lands the blow, and cleared after it.
+    std::string killAttacker;
+    std::string killAttackerVariant;
+    std::string killDirect;
     float limbSpeed = 0.0f, limbPos = 0.0f, limbSpeedO = 0.0f, limbPosO = 0.0f;  // The walk animation
     bool persistent = false;  // never despawns (a /summoned mob, a mob that was named)
     bool playerCreated = false;  // a golem the player built (IronGolem.isPlayerCreated): it never turns on them
@@ -357,7 +350,11 @@ struct BreezeMind {
     int meleePathTimer = 0;
     double meleePathedX = 0.0, meleePathedY = 0.0, meleePathedZ = 0.0;
     int meleeLastCanUse = -20;
-    int shootCooldown = 0;
+    int shootCooldown = 0;  // an archer's interval between shots (RangedBowAttackGoal's attackTime), run down while the bow is not drawn
+    int bowDraw = -1;       // the ticks the bow has been drawn for the next shot (-1: not drawing; the arrow leaves at 20)
+    // An illusioner's four mirror images (Illusioner.clientSideIllusionOffsets): the offsets they moved from and to, in blocks, and the ticks left of the move.
+    std::array<std::array<double, 3>, 4> illusionFrom{}, illusionTo{};
+    int illusionTicks = 0;
     int burn = 0;         // ticks it will burn
     int idle = 0;         // ticks without a player near (despawning)
     int ambientTimer = 0;
@@ -426,6 +423,9 @@ struct BreezeMind {
     // and the crop it makes for to eat (RaidGardenGoal's block, the farmland under a ripe carrot) and the ticks before it looks again. Not saved yet (the
     // game saves MoreCarrotTicks).
     int rabbitJumpDelay = 0, rabbitHopTicks = 0, rabbitHopDuration = 0, rabbitIdleTimeout = -1, moreCarrotTicks = 0, rabbitRaidDelay = 0;
+    // A copper golem on its way to a chest (game_session_golems.cpp): where it is going, and whether it has got there and stands.
+    std::optional<std::array<int, 3>> errand;
+    bool errandThere = false;
     int copperStage = 0;  // CopperGolem.getWeatherState: the weathering stage of its copper (0 copper block, 1 exposed, 2 weathered, 3 oxidized)
     long long copperWeatherTick = -1;  // CopperGolem.nextWeatheringTick: the game tick of its next stage (-1 not set yet, -2 waxed), see world/copper_golem.hpp
     int ghastStill = 0;  // HappyGhast.serverStillTimeout: the ticks an adult happy ghast stays still (a player stands on it: 10 each tick they do)
@@ -593,6 +593,9 @@ struct MobsHost {
     // wither, hunger, fire) is left off too, as the game applies those only to a hit that got through.
     std::function<bool(double fromX, double fromZ)> shieldBlocks;
     std::function<void(ItemStack stack, double x, double y, double z)> dropItem;
+    // A death's loot: the entity table at `path` (entities/<species>, shearing/sheep, charged_creeper/root) rolled against the dying mob and its blow
+    // (BlockLoot::rollMob). Unset: nothing is rolled.
+    std::function<std::vector<ItemStack>(const std::string& path, const MobLoot& mob)> rollTable;
     // The experience a death or a birth pays, dropped at (x, y, z) as orbs the player has to walk into (ExperienceOrb.award), not paid
     // straight into the bar.
     std::function<void(int points, double x, double y, double z)> addExperience;
@@ -698,6 +701,10 @@ struct MobTick {
 
 struct DragonTick;
 
+// What a mob's death (or a /loot kill of it) rolls its tables against: the mob's own state, and the blow when it is the player's (`byPlayer`) and the
+// mob that rides it (`vehicle`, null for none). See BlockLoot::rollMob.
+[[nodiscard]] MobLoot mobLootOf(const Mob& m, bool byPlayer, const Mob* vehicle);
+
 class Mobs {
 public:
     explicit Mobs(MobsHost host, std::uint64_t seed = 0);
@@ -784,8 +791,9 @@ public:
     void emitAround(const Mob& m, const char* name, int count);
     // TamableAnimal.setOrderedToSit: a tamed animal sits down where it is, or gets up and comes along.
     void setSitting(int id, bool sitting);
-    // Sheep.shear: how many wool items it gives up (0 when it has none, or is a lamb), and it is left shorn.
-    int shear(int id);
+    // Sheep.shear: what the shearing table gives (shearing/sheep: one to three of its colour's wool), rolled before the sheep is left shorn. Nothing
+    // for a lamb, or one that is shorn already. Needs MobsHost::rollTable.
+    std::vector<ItemStack> shear(int id);
     // Sheep.setColor: a dye on a sheep. False when it already is that colour.
     bool dye(int id, int color);
 

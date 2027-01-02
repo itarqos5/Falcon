@@ -466,14 +466,11 @@ bool GameSession::shearFromDispenser(const std::array<int, 3>& cell) {
     const Aabb space{static_cast<double>(cell[0]), static_cast<double>(cell[1]), static_cast<double>(cell[2]), cell[0] + 1.0, cell[1] + 1.0, cell[2] + 1.0};
     for (const Mob& m : mobSim_->mobs()) {
         if (m.dead() || !space.intersects(m.box())) continue;
-        const int colour = m.woolColor;
         const std::array<double, 3> body = {m.x, m.y + 0.5, m.z};
-        const int wool = mobSim_->shear(m.id);
-        if (wool <= 0) continue;
+        const std::vector<ItemStack> wool = mobSim_->shear(m.id);
+        if (wool.empty()) continue;
         playWorldSound("entity.sheep.shear", SoundSource::Blocks, 1.0f, 1.0f, &body);
-        if (const auto item = itemRegistry().find(woolItemName(colour))) {
-            itemEntities_.spawn(ItemStack(*item, wool), body[0], body[1], body[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
-        }
+        for (const ItemStack& stack : wool) itemEntities_.spawn(stack, body[0], body[1], body[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         return true;
     }
     return false;

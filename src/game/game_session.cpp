@@ -847,6 +847,13 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 if (!gameRuleOn("mob_drops")) return;
                 itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
             };
+            // A mob's death rolls its entity table (BlockLoot::rollMob): furnace_smelt reads the smelting recipes of the running game.
+            mobHost.rollTable = [this](const std::string& path, const MobLoot& mob) {
+                if (!loot_) return std::vector<ItemStack>{};
+                const auto recipes = currentRecipeManager();
+                loot_->setRecipes(recipes.get());
+                return loot_->rollMob(path, mob, rng_);
+            };
             mobHost.thrownTaken = [this](const std::string& species, const std::string& item) {
                 // A piglin does not count it while the player wears gold armour (the piglin-safe pieces are the golden ones).
                 for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {

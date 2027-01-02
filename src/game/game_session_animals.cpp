@@ -295,13 +295,11 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // Sheep.shear: shears on a sheep with its wool on give one to three wool of its colour, and it is left shorn until it has eaten some grass. A lamb
     // has none to give.
     if (species == "sheep" && itemName == "shears") {
-        const int wool = mobSim_->shear(mobId);
-        if (wool <= 0) return false;
+        const std::vector<ItemStack> wool = mobSim_->shear(mobId);
+        if (wool.empty()) return false;
         playWorldSound("entity.sheep.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
         if (!creative()) damageHeldTool(1);  // (Sheep.shear wears the shears by one)
-        if (const auto woolItem = itemRegistry().find(woolItemName(mob->woolColor))) {
-            itemEntities_.spawn(ItemStack(*woolItem, wool), mob->x, mob->y + 0.5, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
-        }
+        for (const ItemStack& stack : wool) itemEntities_.spawn(stack, mob->x, mob->y + 0.5, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         return true;
     }
     // Sheep.mobInteract / Wolf.mobInteract: a dye colours a sheep's wool, or the collar of a tamed wolf or cat.
@@ -326,8 +324,9 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     }
     if (species == "mooshroom" && !mob->baby() && itemName == "shears") {
         const double x = mob->x, y = mob->y, z = mob->z;
-        if (const auto mushroom = itemRegistry().find("red_mushroom")) {
-            itemEntities_.spawn(ItemStack(*mushroom, 5), x, y + 1.0, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        // MushroomCow.shear: the shearing table gives its variant's mushrooms (five of them), rolled before it turns into a cow.
+        if (loot_) {
+            for (const ItemStack& stack : loot_->rollMob("shearing/mooshroom", mobLootOf(*mob, false, nullptr), rng_)) itemEntities_.spawn(stack, x, y + 1.0, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         }
         playWorldSound("entity.mooshroom.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
         if (!creative()) damageHeldTool(1);

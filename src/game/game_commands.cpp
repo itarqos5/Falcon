@@ -2011,14 +2011,9 @@ void CommandRunner::lootCommand() {
             const Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr;
             if (mob == nullptr || mob->species == nullptr || mob->baby()) continue;
             any = true;
-            // Mob.dropCustomDeathLoot's own table (the species' drops): a chance, then a count between its two ends.
-            for (const MobDrop& drop : mob->species->drops) {
-                if (drop.item == nullptr) break;
-                if (s.randomFloat() >= drop.chance) continue;
-                const auto item = itemRegistry().find(drop.item);
-                const int n = drop.min + (drop.max > drop.min ? static_cast<int>(s.randomFloat() * static_cast<float>(drop.max - drop.min + 1)) : 0);
-                if (n <= 0 || !item || *item == Item::Air) continue;
-                drops.push_back(ItemStack(*item, n));
+            // The mob's own entity table, rolled as a death without a player's blow (LootParams of /loot kill: no killer).
+            if (s.loot_ != nullptr) {
+                for (ItemStack& stack : s.loot_->rollMob("entities/" + std::string(mob->species->id), mobLootOf(*mob, false, nullptr), s.rng_)) drops.push_back(std::move(stack));
             }
         }
         if (!any) return fail(tr("argument.entity.notfound.entity"));

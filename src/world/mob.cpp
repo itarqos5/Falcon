@@ -1,5 +1,6 @@
 #include "falcon/world/mob.hpp"
 #include "falcon/world/sulfur_cube.hpp"
+#include "falcon/world/copper_golem.hpp"
 
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/util/log.hpp"
@@ -190,108 +191,107 @@ std::string mobSoundEvent(const Mob& m, std::string_view event) {
     return name;
 }
 
-// The mobs Falcon knows. Health, speed, damage, follow range and drops are the game's.
+// The mobs Falcon knows. Health, speed, damage and follow range are the game's; what a death leaves is its entity table (entities/<id>, rolled by Mobs::die).
 std::vector<MobSpecies> buildSpeciesTable() {
     std::vector<MobSpecies> table = {
-        {"pig", MobKind::Passive, 10.0f, 0.25f, 0.0f, 16.0f, 0, 1, {{{"porkchop", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"cow", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"sheep", MobKind::Passive, 8.0f, 0.23f, 0.0f, 16.0f, 0, 1, {{{"mutton", 1, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"white_wool", 1, 1, 1.0f}}}},
-        {"chicken", MobKind::Passive, 4.0f, 0.25f, 0.0f, 16.0f, kMobNoFallDamage | kMobLaysEggs | kMobSlowFall, 1, {{{"chicken", 1, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"feather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"copper_golem", MobKind::Passive, 12.0f, 0.2f, 0.0f, 16.0f, 0, 0, {{{"copper_ingot", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}, 48.0f},
-        {"zombie", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"iron_ingot", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}, {"carrot", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}, {"potato", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}}}},
-        {"giant", MobKind::Hostile, 100.0f, 0.5f, 50.0f, 16.0f, 0, 5, {{}}},
-        {"husk", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"rabbit_foot", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"iron_ingot", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}, {"carrot", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}, {"potato", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}}}},
-        {"skeleton", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"bone", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"stray", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"bone", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"tipped_arrow", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"bogged", MobKind::Hostile, 16.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"bone", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"tipped_arrow", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}, {"tipped_arrow", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"parched", MobKind::Hostile, 16.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"bone", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"tipped_arrow", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"wither_skeleton", MobKind::Hostile, 20.0f, 0.25f, 4.0f, 16.0f, kMobFireImmune, 5, {{{"coal", 1, 1, 0.33333334f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"bone", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"wither_skeleton_skull", 1, 1, 0.025f, true, 0.0f, 0.0f, 0.035f, 0.01f}}}},
-        {"creeper", MobKind::Hostile, 20.0f, 0.25f, 0.0f, 16.0f, kMobCreeper, 5, {{{"gunpowder", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"spider", MobKind::Hostile, 16.0f, 0.3f, 2.0f, 16.0f, kMobNeutralInDaylight | kMobLeaps | kMobClimbs, 5, {{{"string", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"spider_eye", 1, 1, 0.33f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"cave_spider", MobKind::Hostile, 12.0f, 0.3f, 2.0f, 16.0f, kMobLeaps | kMobClimbs, 5, {{{"string", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"spider_eye", 1, 1, 0.33f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"iron_golem", MobKind::Neutral, 100.0f, 0.25f, 7.0f, 16.0f, kMobAngryWhenHurt, 0, {{{"iron_ingot", 3, 5, 1.0f}, {"poppy", 0, 2, 1.0f}}}},
-        {"snow_golem", MobKind::Passive, 4.0f, 0.2f, 0.0f, 16.0f, kMobNoFallDamage | kMobHurtByWater, 0, {{{"snowball", 0, 15, 1.0f}}}},
-        {"piglin", MobKind::Neutral, 16.0f, 0.35f, 5.0f, 16.0f, kMobAngryWhenHurt, 5, {{}}},
-        {"piglin_brute", MobKind::Hostile, 50.0f, 0.35f, 7.0f, 12.0f, 0, 20, {{}}},
-        {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"copper_ingot", 1, 1, 0.11f, true, 0.0f, 0.0f, 0.13f, 0.02f}}}},
-        {"zombie_villager", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"iron_ingot", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}, {"carrot", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}, {"potato", 1, 1, 0.0083333f, true, 0.0f, 0.0f, 0.0116667f, 0.00333333f}}}},
-        {"villager", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 0, {{}}, 48.0f},
-        {"wandering_trader", MobKind::Passive, 20.0f, 0.7f, 0.0f, 16.0f, 0, 0, {{}}},  // (WanderingTrader leaves Attributes.MOVEMENT_SPEED at its default 0.7)
-        {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 32.0f, kMobArcher, 5, {{}}},
-        {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 12.0f, 0, 5, {{{"emerald", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 12.0f, kMobFangs, 10, {{{"totem_of_undying", 1, 1, 1.0f}, {"emerald", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 18.0f, kMobArcher, 5, {{}}},
-        {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 16.0f, 0, 5, {{}}},
-        {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"wolf", MobKind::Neutral, 8.0f, 0.3f, 4.0f, 16.0f, kMobAngryWhenHurt, 1, {{}}},
-        {"horse", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"donkey", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"mule", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"goat", MobKind::Neutral, 10.0f, 0.2f, 2.0f, 16.0f, kMobAngryWhenHurt, 1, {{}}},
-        {"fox", MobKind::Passive, 10.0f, 0.3f, 0.0f, 32.0f, kMobNoFallDamage, 1, {{}}, 32.0f},
-        {"ocelot", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{}}},
-        {"cat", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{{"string", 0, 2, 1.0f}}}},
-        {"llama", MobKind::Neutral, 30.0f, 0.2f, 2.0f, 16.0f, kMobAngryWhenHurt, 1, {{{"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"trader_llama", MobKind::Neutral, 30.0f, 0.175f, 2.0f, 16.0f, kMobAngryWhenHurt, 1, {{{"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"polar_bear", MobKind::Neutral, 30.0f, 0.25f, 6.0f, 20.0f, kMobAngryWhenHurt, 1, {{{"cod", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"panda", MobKind::Passive, 20.0f, 0.15f, 0.0f, 16.0f, 0, 1, {{{"bamboo", 1, 1, 1.0f}}}},
-        {"hoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, 0, 5, {{{"porkchop", 2, 4, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"leather", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"rabbit", MobKind::Passive, 3.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{{"rabbit", 1, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"rabbit_hide", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"rabbit_foot", 1, 1, 0.1f, true, 0.0f, 0.0f, 0.13f, 0.03f}}}},
-        {"bat", MobKind::Passive, 6.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
-        {"silverfish", MobKind::Hostile, 8.0f, 0.25f, 1.0f, 16.0f, 0, 5, {{}}},
-        {"endermite", MobKind::Hostile, 8.0f, 0.25f, 2.0f, 16.0f, 0, 3, {{}}},
-        {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
+        {"pig", MobKind::Passive, 10.0f, 0.25f, 0.0f, 16.0f, 0, 1},
+        {"cow", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"sheep", MobKind::Passive, 8.0f, 0.23f, 0.0f, 16.0f, 0, 1},
+        {"chicken", MobKind::Passive, 4.0f, 0.25f, 0.0f, 16.0f, kMobNoFallDamage | kMobLaysEggs | kMobSlowFall, 1},
+        {"copper_golem", MobKind::Passive, 12.0f, 0.2f, 0.0f, 16.0f, 0, 0, 48.0f},
+        {"zombie", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5},
+        {"giant", MobKind::Hostile, 100.0f, 0.5f, 50.0f, 16.0f, 0, 5},
+        {"husk", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5},
+        {"skeleton", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5},
+        {"stray", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5},
+        {"bogged", MobKind::Hostile, 16.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5},
+        {"parched", MobKind::Hostile, 16.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5},
+        {"wither_skeleton", MobKind::Hostile, 20.0f, 0.25f, 4.0f, 16.0f, kMobFireImmune, 5},
+        {"creeper", MobKind::Hostile, 20.0f, 0.25f, 0.0f, 16.0f, kMobCreeper, 5},
+        {"spider", MobKind::Hostile, 16.0f, 0.3f, 2.0f, 16.0f, kMobNeutralInDaylight | kMobLeaps | kMobClimbs, 5},
+        {"cave_spider", MobKind::Hostile, 12.0f, 0.3f, 2.0f, 16.0f, kMobLeaps | kMobClimbs, 5},
+        {"iron_golem", MobKind::Neutral, 100.0f, 0.25f, 7.0f, 16.0f, kMobAngryWhenHurt, 0},
+        {"snow_golem", MobKind::Passive, 4.0f, 0.2f, 0.0f, 16.0f, kMobNoFallDamage | kMobHurtByWater, 0},
+        {"piglin", MobKind::Neutral, 16.0f, 0.35f, 5.0f, 16.0f, kMobAngryWhenHurt, 5},
+        {"piglin_brute", MobKind::Hostile, 50.0f, 0.35f, 7.0f, 12.0f, 0, 20},
+        {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5},
+        {"zombie_villager", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5},
+        {"villager", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 0, 48.0f},
+        {"wandering_trader", MobKind::Passive, 20.0f, 0.7f, 0.0f, 16.0f, 0, 0},  // (WanderingTrader leaves Attributes.MOVEMENT_SPEED at its default 0.7)
+        {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 32.0f, kMobArcher, 5},
+        {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 12.0f, 0, 5},
+        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 12.0f, kMobFangs, 10},
+        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 18.0f, kMobArcher, 5},
+        {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 16.0f, 0, 5},
+        {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"wolf", MobKind::Neutral, 8.0f, 0.3f, 4.0f, 16.0f, kMobAngryWhenHurt, 1},
+        {"horse", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"donkey", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"mule", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"goat", MobKind::Neutral, 10.0f, 0.2f, 2.0f, 16.0f, kMobAngryWhenHurt, 1},
+        {"fox", MobKind::Passive, 10.0f, 0.3f, 0.0f, 32.0f, kMobNoFallDamage, 1, 32.0f},
+        {"ocelot", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1},
+        {"cat", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1},
+        {"llama", MobKind::Neutral, 30.0f, 0.2f, 2.0f, 16.0f, kMobAngryWhenHurt, 1},
+        {"trader_llama", MobKind::Neutral, 30.0f, 0.175f, 2.0f, 16.0f, kMobAngryWhenHurt, 1},
+        {"polar_bear", MobKind::Neutral, 30.0f, 0.25f, 6.0f, 20.0f, kMobAngryWhenHurt, 1},
+        {"panda", MobKind::Passive, 20.0f, 0.15f, 0.0f, 16.0f, 0, 1},
+        {"hoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, 0, 5},
+        {"rabbit", MobKind::Passive, 3.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1},
+        {"bat", MobKind::Passive, 6.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0},
+        {"silverfish", MobKind::Hostile, 8.0f, 0.25f, 1.0f, 16.0f, 0, 5},
+        {"endermite", MobKind::Hostile, 8.0f, 0.25f, 2.0f, 16.0f, 0, 3},
+        {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1},
         // SulfurCube: never does harm; its size 2 has four hearts and its babies (size 1) two.
         // Cushion: a seat on top of a block; any blow takes it up.
-        {"cushion", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, 0, 0, {{}}},
+        {"cushion", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, 0, 0},
         // Mannequin: a figure in a player's shape with no mind of its own, only ever summoned.
-        {"mannequin", MobKind::Passive, 20.0f, 0.0f, 0.0f, 16.0f, 0, 0, {{}}},
-        {"sulfur_cube", MobKind::Passive, 8.0f, 0.4f, 0.0f, 8.0f, kMobCube, 1, {{}}},
-        {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"glow_ink_sac", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
+        {"mannequin", MobKind::Passive, 20.0f, 0.0f, 0.0f, 16.0f, 0, 0},
+        {"sulfur_cube", MobKind::Passive, 8.0f, 0.4f, 0.0f, 8.0f, kMobCube, 1},
+        {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1},
+        {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
+        {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
         // AbstractNautilus.createAttributes; the shell is the loot table's 5 % on the player's kill.
-        {"nautilus", MobKind::Passive, 15.0f, 1.0f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"nautilus_shell", 1, 1, 0.05f, true, 0.0f, 0.0f, 0.06f, 0.01f}}}},
-        {"zombie_nautilus", MobKind::Passive, 15.0f, 1.1f, 3.0f, 16.0f, kMobSwims | kMobAngryWhenHurt, 5, {{{"rotten_flesh", 0, 3, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"dolphin", MobKind::Neutral, 10.0f, 1.2f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"cod", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"axolotl", MobKind::Passive, 14.0f, 1.0f, 2.0f, 16.0f, kMobSwims, 1, {{}}},
-        {"frog", MobKind::Passive, 10.0f, 1.0f, 0.0f, 16.0f, kMobSwims | kMobNoFallDamage, 1, {{}}},
-        {"guardian", MobKind::Hostile, 30.0f, 0.5f, 6.0f, 16.0f, kMobSwims, 10, {{{"prismarine_shard", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"cod", 1, 1, 0.4f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"prismarine_crystals", 1, 1, 0.4f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"elder_guardian", MobKind::Hostile, 80.0f, 0.3f, 8.0f, 16.0f, kMobSwims, 10,
-         {{{"prismarine_shard", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"cod", 1, 1, 0.5f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"prismarine_crystals", 1, 1, 0.33f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"wet_sponge", 1, 1, 1.0f, true}}}},
-        {"shulker", MobKind::Hostile, 30.0f, 0.0f, 4.0f, 16.0f, kMobRooted | kMobFireImmune, 5, {{{"shulker_shell", 1, 1, 0.5f, false, 0.0f, 0.0f, 0.5625f, 0.0625f}}}},
-        {"vex", MobKind::Hostile, 14.0f, 0.3f, 4.0f, 16.0f, kMobFlies | kMobNoClip | kMobNoFallDamage | kMobFireImmune, 3, {{}}},
-        {"wither", MobKind::Hostile, 300.0f, 0.6f, 8.0f, 40.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage, 50, {{{"nether_star", 1, 1, 1.0f}}}},
-        {"skeleton_horse", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"bone", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"zombie_horse", MobKind::Passive, 25.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"rotten_flesh", 2, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"ravager", MobKind::Hostile, 100.0f, 0.3f, 12.0f, 32.0f, 0, 20, {{{"saddle", 1, 1, 1.0f}}}},
-        {"zoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, kMobFireImmune, 5, {{{"rotten_flesh", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"camel", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"camel_husk", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1, {{{"rotten_flesh", 2, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}, 48.0f},
-        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f, true, 1.0f, 2.0f, 0.0f, 0.0f}}}},
-        {"creaking", MobKind::Hostile, 1.0f, 0.4f, 3.0f, 32.0f, 0, 0, {{}}},
-        {"tadpole", MobKind::Passive, 6.0f, 1.0f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{}}},
-        {"turtle", MobKind::Passive, 30.0f, 0.25f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"parrot", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"bee", MobKind::Neutral, 10.0f, 0.3f, 2.0f, 16.0f, kMobFlies | kMobNoFallDamage | kMobAngryWhenHurt, 1, {{}}, 48.0f},
-        {"strider", MobKind::Passive, 20.0f, 0.175f, 0.0f, 16.0f, kMobFireImmune | kMobHurtByWater, 1, {{{"string", 2, 5, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"phantom", MobKind::Hostile, 20.0f, 0.3f, 2.0f, 35.0f, kMobFlies | kMobNoFallDamage | kMobBurnsInDaylight, 5, {{{"phantom_membrane", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"warden", MobKind::Hostile, 500.0f, 0.3f, 30.0f, 24.0f, kMobFireImmune, 5, {{{"sculk_catalyst", 1, 1, 1.0f}}}},
-        {"enderman", MobKind::Neutral, 40.0f, 0.3f, 7.0f, 64.0f, kMobTeleports | kMobAngryWhenLookedAt | kMobHurtByWater, 5, {{{"ender_pearl", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"zombified_piglin", MobKind::Neutral, 20.0f, 0.23f, 5.0f, 35.0f, kMobAngryWhenHurt | kMobFireImmune, 5, {{{"rotten_flesh", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"gold_nugget", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"gold_ingot", 1, 1, 0.025f, true, 0.0f, 0.0f, 0.035f, 0.01f}}}},
-        {"blaze", MobKind::Hostile, 20.0f, 0.23f, 6.0f, 48.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage | kMobHurtByWater, 10, {{{"blaze_rod", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"ender_dragon", MobKind::Hostile, 200.0f, 0.4f, 10.0f, 150.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage | kMobDragon, 0, {{}}},  // (its experience and their timing are EnderDragon.tickDeath's: EnderDragon has no loot table)
-        {"end_crystal", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, kMobCrystal | kMobFireImmune | kMobNoFallDamage, 0, {{}}},
-        {"ghast", MobKind::Hostile, 10.0f, 0.1f, 0.0f, 100.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage, 5, {{{"ghast_tear", 0, 1, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"gunpowder", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"happy_ghast", MobKind::Passive, 20.0f, 0.05f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{}}},
+        {"nautilus", MobKind::Passive, 15.0f, 1.0f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1},
+        {"zombie_nautilus", MobKind::Passive, 15.0f, 1.1f, 3.0f, 16.0f, kMobSwims | kMobAngryWhenHurt, 5},
+        {"dolphin", MobKind::Neutral, 10.0f, 1.2f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1},
+        {"axolotl", MobKind::Passive, 14.0f, 1.0f, 2.0f, 16.0f, kMobSwims, 1},
+        {"frog", MobKind::Passive, 10.0f, 1.0f, 0.0f, 16.0f, kMobSwims | kMobNoFallDamage, 1},
+        {"guardian", MobKind::Hostile, 30.0f, 0.5f, 6.0f, 16.0f, kMobSwims, 10},
+        {"elder_guardian", MobKind::Hostile, 80.0f, 0.3f, 8.0f, 16.0f, kMobSwims, 10},
+        {"shulker", MobKind::Hostile, 30.0f, 0.0f, 4.0f, 16.0f, kMobRooted | kMobFireImmune, 5},
+        {"vex", MobKind::Hostile, 14.0f, 0.3f, 4.0f, 16.0f, kMobFlies | kMobNoClip | kMobNoFallDamage | kMobFireImmune, 3},
+        {"wither", MobKind::Hostile, 300.0f, 0.6f, 8.0f, 40.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage, 50},
+        {"skeleton_horse", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"zombie_horse", MobKind::Passive, 25.0f, 0.2f, 0.0f, 16.0f, 0, 1},
+        {"ravager", MobKind::Hostile, 100.0f, 0.3f, 12.0f, 32.0f, 0, 20},
+        {"zoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, kMobFireImmune, 5},
+        {"camel", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1},
+        {"camel_husk", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1},
+        {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1},
+        {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1},
+        {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, 48.0f},
+        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10},
+        {"creaking", MobKind::Hostile, 1.0f, 0.4f, 3.0f, 32.0f, 0, 0},
+        {"tadpole", MobKind::Passive, 6.0f, 1.0f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
+        {"turtle", MobKind::Passive, 30.0f, 0.25f, 0.0f, 16.0f, 0, 1},
+        {"parrot", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1},
+        {"bee", MobKind::Neutral, 10.0f, 0.3f, 2.0f, 16.0f, kMobFlies | kMobNoFallDamage | kMobAngryWhenHurt, 1, 48.0f},
+        {"strider", MobKind::Passive, 20.0f, 0.175f, 0.0f, 16.0f, kMobFireImmune | kMobHurtByWater, 1},
+        {"phantom", MobKind::Hostile, 20.0f, 0.3f, 2.0f, 35.0f, kMobFlies | kMobNoFallDamage | kMobBurnsInDaylight, 5},
+        {"warden", MobKind::Hostile, 500.0f, 0.3f, 30.0f, 24.0f, kMobFireImmune, 5},
+        {"enderman", MobKind::Neutral, 40.0f, 0.3f, 7.0f, 64.0f, kMobTeleports | kMobAngryWhenLookedAt | kMobHurtByWater, 5},
+        {"zombified_piglin", MobKind::Neutral, 20.0f, 0.23f, 5.0f, 35.0f, kMobAngryWhenHurt | kMobFireImmune, 5},
+        {"blaze", MobKind::Hostile, 20.0f, 0.23f, 6.0f, 48.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage | kMobHurtByWater, 10},
+        {"ender_dragon", MobKind::Hostile, 200.0f, 0.4f, 10.0f, 150.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage | kMobDragon, 0},  // (its experience and their timing are EnderDragon.tickDeath's: EnderDragon has no loot table)
+        {"end_crystal", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, kMobCrystal | kMobFireImmune | kMobNoFallDamage, 0},
+        {"ghast", MobKind::Hostile, 10.0f, 0.1f, 0.0f, 100.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage, 5},
+        {"happy_ghast", MobKind::Passive, 20.0f, 0.05f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1},
         // The four fish a bucket carries (MobBucketItem). They are fish: no attack, no brain worth the name, and what a catch gives.
-        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"cod", 1, 1, 1.0f}, {"bone_meal", 1, 1, 0.05f}}}},
-        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"salmon", 1, 1, 1.0f}, {"bone_meal", 1, 1, 0.05f}}}},
-        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"pufferfish", 1, 1, 1.0f}, {"bone_meal", 1, 1, 0.05f}}}},
-        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"tropical_fish", 1, 1, 1.0f}, {"bone_meal", 1, 1, 0.05f}}}},
+        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
+        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
+        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
+        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1},
     };
 
     // 26.4.1 species path profiles, taken from the client's constructors, class hierarchy and createNavigation:
@@ -1471,6 +1471,36 @@ void Mobs::hearVibration(double x, double y, double z, bool byPlayer, bool playe
     }
 }
 
+// What a death's loot tables are rolled against (LootContext, as MobLoot): the dying mob's own state and the blow that killed it. A player's blow is
+// the attacker "player"; a mob's arrow or a lightning bolt is the blow the projectile code recorded (killAttacker, killDirect, killedByLightning).
+MobLoot mobLootOf(const Mob& m, bool byPlayer, const Mob* vehicle) {
+    MobLoot loot;
+    loot.entity = m.species->id;
+    loot.baby = m.baby();
+    loot.onFire = m.burn > 0;
+    loot.killedByPlayer = byPlayer;
+    loot.looting = byPlayer ? m.killLooting : 0;
+    if (std::string_view(m.species->id) == "sheep") {  // the dye's name: white, light_gray ... (sheep.json's colour conditions)
+        std::string wool = woolItemName(m.woolColor);
+        if (wool.size() > 5 && wool.compare(wool.size() - 5, 5, "_wool") == 0) wool.erase(wool.size() - 5);
+        loot.sheepColour = wool;
+    }
+    loot.sheared = m.sheared;
+    loot.size = (m.species->traits & kMobCube) != 0 ? m.size : 0;
+    loot.captain = m.captain;
+    if (std::string_view(m.species->id) == "frog") loot.frogVariant = m.variant == 1 ? "warm" : m.variant == 2 ? "cold" : "temperate";
+    if (std::string_view(m.species->id) == "mooshroom") loot.mooshroomVariant = m.variant == 1 ? "brown" : "red";  // (MushroomCow: red is the usual)
+    if (vehicle != nullptr) loot.vehicle = vehicle->species->id;
+    loot.attacker = !m.killAttacker.empty() ? m.killAttacker : byPlayer ? "player" : "";
+    loot.attackerVariant = m.killAttackerVariant;
+    if (m.killedByFireball) loot.directAttacker = "fireball";
+    else if (!m.killDirect.empty()) loot.directAttacker = m.killDirect;
+    else if (byPlayer) loot.directAttacker = "player";
+    if (m.killedByLightning) loot.damageTags.push_back("is_lightning");
+    if (!loot.directAttacker.empty() && loot.directAttacker != "player") loot.damageTags.push_back("is_projectile");
+    return loot;
+}
+
 void Mobs::die(Mob& m) {
     m.health = 0.0f;
     m.deathTime = 0;
@@ -1503,23 +1533,19 @@ void Mobs::die(Mob& m) {
             if (!stack.isEmpty()) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
         }
     }
-    if (chargedBlast_ && host_.dropItem) {  // (the game's charged_creeper loot: one head a blast)
-        const std::string_view id = m.species->id;
-        const char* head = id == "zombie" ? "zombie_head" : id == "skeleton" ? "skeleton_skull" : id == "wither_skeleton" ? "wither_skeleton_skull" : id == "creeper" ? "creeper_head" : id == "piglin" ? "piglin_head" : nullptr;
-        if (const auto item = head != nullptr ? itemRegistry().find(head) : std::nullopt) {
-            host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
-            chargedBlast_ = false;
-        }
+    // What the death's tables are rolled against (the same for the charged creeper's head and the mob's own table).
+    const MobLoot loot = mobLootOf(m, byPlayer, m.vehicle != 0 ? find(m.vehicle) : nullptr);
+    if (chargedBlast_ && host_.rollTable && host_.dropItem) {  // Creeper.killedEntity: the charged_creeper table gives this one's head, once a blast
+        const std::vector<ItemStack> heads = host_.rollTable("charged_creeper/root", loot);
+        for (const ItemStack& stack : heads) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
+        if (!heads.empty()) chargedBlast_ = false;
     }
     // An animal that has not grown up drops no loot and pays no experience; a baby monster pays 12 (Zombie.getBaseExperienceReward, two and a half times).
     if (m.baby() && m.species->kind != MobKind::Hostile && std::string_view(m.species->id) != "piglin" && std::string_view(m.species->id) != "zombified_piglin") return;
-    bool loot = true;
     if ((m.species->traits & kMobCube) != 0) {
-        // AbstractCubeMob.remove: a big one breaks into two to four of half its size. Their loot tables: a slime's ball only from the smallest, a magma
-        // cube's cream only from the bigger ones.
-        const bool magma = std::string_view(m.species->id) == "magma_cube";
+        // AbstractCubeMob.remove: a big one breaks into two to four of half its size (its loot is its table's: a slime's ball only from the smallest, a magma
+        // cube's cream only from the bigger ones, as their size conditions say).
         const bool sulfur = std::string_view(m.species->id) == "sulfur_cube";
-        loot = magma ? m.size > 1 : m.size == 1;
         // (SulfurCube.getSplitCount: always two babies, and none from one that was about to explode)
         for (int i = 0, n = m.size <= 1 || (sulfur && m.ignited) ? 0 : sulfur ? 2 : 2 + randomInt(3); i < n; ++i) {
             const double half = static_cast<double>(m.width) * 0.25;
@@ -1536,79 +1562,18 @@ void Mobs::die(Mob& m) {
         // is set to 2 when it is taken up (Mob.setGuaranteedDrop), so it always drops.
         for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
             if (m.equipment[slot].isEmpty()) continue;
+            // Mob.dropCustomDeathLoot: it drops only when a player killed the mob, or when the piece was kept (picked up: chance 2).
+            if (!byPlayer && m.equipmentDropChance[slot] <= 1.0f) continue;
             // EnchantmentHelper.processEquipmentDropChance: the killer's looting adds equipment_drops (0.01 a level) to the chance, when it is a player.
             const float chance = m.equipmentDropChance[slot] + (byPlayer ? 0.01f * static_cast<float>(m.killLooting) : 0.0f);
             if (chance < 1.0f && random() >= chance) continue;
             host_.dropItem(m.equipment[slot], m.x, m.y + 0.3, m.z);
             if (mobLogEnabled()) falcon::log::line("mob: %s #%d dropped its %s (chance %.3f)\n", m.species->id, m.id, m.equipment[slot].type().name.c_str(), static_cast<double>(chance));
         }
-        for (const MobDrop& drop : m.species->drops) {
-            if (drop.item == nullptr || !loot) break;
-            if (m.killedByFrog) break;  // (the tables' inverted frog conditions: a frog's tongue kill has no rows, only what the frog's own entry gives)
-            std::string_view name = drop.item;
-            // killed_by_player in the tables: a blaze's rod, a spider's eye and the undead's rare iron only come of the player's own kill.
-            if (!byPlayer && (drop.playerOnly || name == "blaze_rod" || name == "spider_eye")) continue;
-            // random_chance_with_enchanted_bonus: a looting level rolls its own chance.
-            const int looting = byPlayer ? m.killLooting : 0;  // (a mob killed by something else has no looting to roll with)
-            const float chance = looting > 0 && drop.lootChance > 0.0f ? drop.lootChance + drop.lootChanceStep * static_cast<float>(looting - 1) : drop.chance;
-            if (random() >= chance) continue;
-            if (name == "cod" && std::string_view(m.species->id) == "polar_bear" && randomInt(4) == 0) name = "salmon";  // (one pool, weighted 3 to 1)
-            // Sheep's loot goes by its colour, and a shorn one has none to leave.
-            std::string wool;
-            if (name == "white_wool") {
-                if (m.sheared) continue;
-                wool = woolItemName(m.woolColor);
-                name = wool;
-            }
-            // furnace_smelt on a burning kill: it comes already cooked.
-            if (m.burn > 0) {
-                name = name == "porkchop" ? "cooked_porkchop" : name == "beef" ? "cooked_beef" : name == "mutton" ? "cooked_mutton" : name == "chicken" ? "cooked_chicken" :
-                       name == "rabbit" ? "cooked_rabbit" : name == "cod" ? "cooked_cod" : name == "salmon" ? "cooked_salmon" : name;
-            }
-            int n = drop.min + (drop.max > drop.min ? randomInt(drop.max - drop.min + 1) : 0);
-            // enchanted_count_increase: Math.round(uniform(lootMin, lootMax) * level) more, when the killer has looting (Math.round is floor(x + 0.5)).
-            if (looting > 0 && drop.lootMax > 0.0f) n += static_cast<int>(std::floor(static_cast<float>(looting) * (drop.lootMin + random() * (drop.lootMax - drop.lootMin)) + 0.5f));
-            const auto item = itemRegistry().find(name);
-            if (n <= 0 || !item) continue;
-            host_.dropItem(ItemStack(*item, n), m.x, m.y + 0.3, m.z);
-        }
-        // zombie.json's music_disc_lava_chicken: a baby zombie riding a chicken, killed by the player, always drops the disc (its pool's one entry, chance 1).
-        if (byPlayer && std::string_view(m.species->id) == "zombie" && m.baby() && m.vehicle != 0) {
-            const Mob* mount = find(m.vehicle);
-            if (mount != nullptr && std::string_view(mount->species->id) == "chicken") {
-                if (const auto disc = itemRegistry().find("music_disc_lava_chicken")) host_.dropItem(ItemStack(*disc, 1), m.x, m.y + 0.3, m.z);
-            }
-        }
-        // slime.json's second entry: a frog's tongue kill of a small slime leaves one slime ball (the first entry is for every other kill).
-        if (m.killedByFrog && loot && std::string_view(m.species->id) == "slime") {
-            if (const auto ball = itemRegistry().find("slime_ball")) host_.dropItem(ItemStack(*ball, 1), m.x, m.y + 0.3, m.z);
-        }
-        // ghast.json's music_disc_tears: a ghast a player's reflected large fireball kills (the fireball is the direct entity, the player the killer).
-        if (byPlayer && m.killedByFireball && std::string_view(m.species->id) == "ghast") {
-            if (const auto disc = itemRegistry().find("music_disc_tears")) host_.dropItem(ItemStack(*disc, 1), m.x, m.y + 0.3, m.z);
-        }
-        // turtle.json's bowl: the blow that kills it is a lightning bolt's (the damage source tagged is_lightning), one bowl.
-        if (m.killedByLightning && loot && std::string_view(m.species->id) == "turtle") {
-            if (const auto bowl = itemRegistry().find("bowl")) host_.dropItem(ItemStack(*bowl, 1), m.x, m.y + 0.3, m.z);
-        }
-        // entities/pillager (and the other raiders): a patrol captain that is not in a raid leaves an ominous bottle, of any strength.
-        if (m.captain && m.raidWave == 0 && byPlayer && loot) {
-            if (const auto bottle = itemRegistry().find("ominous_bottle")) {
-                ItemStack stack(*bottle, 1);
-                stack.components = "{minecraft:ominous_bottle_amplifier:" + std::to_string(randomInt(5)) + "}";
-                host_.dropItem(stack, m.x, m.y + 0.3, m.z);
-            }
-        }
-        if (std::string_view(m.species->id) == "witch" && loot) {  // entities/witch: the ingredient pool (sticks twice as likely), then the redstone
-            constexpr std::array<const char*, 7> kPool = {"glowstone_dust", "sugar", "spider_eye", "glass_bottle", "gunpowder", "stick", "stick"};
-            // Each entry's count takes the killer's looting too: enchanted_count_increase, uniform 0 to 1 a level, rounded.
-            const int witchLooting = byPlayer ? m.killLooting : 0;
-            const auto bonus = [&](int n) { return witchLooting > 0 ? n + static_cast<int>(std::floor(static_cast<float>(witchLooting) * random() + 0.5f)) : n; };
-            const auto spill = [&](const char* name, int n) {
-                if (const auto item = itemRegistry().find(name); item && n > 0) host_.dropItem(ItemStack(*item, n), m.x, m.y + 0.3, m.z);
-            };
-            for (int roll = 1 + randomInt(3); roll > 0; --roll) spill(kPool[static_cast<std::size_t>(randomInt(7))], bonus(randomInt(3)));
-            spill("redstone", bonus(4 + randomInt(5)));
+        // The death's loot: the species' entity table, rolled against the dying mob and its blow (LivingEntity.dropFromLootTable). Each stack
+        // is dropped where the mob fell.
+        if (host_.rollTable) {
+            for (const ItemStack& stack : host_.rollTable("entities/" + std::string(m.species->id), loot)) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
         }
     }
     bodyDied(m.x, m.y, m.z, m.height, effectIdsOf(m.effects), mobGriefing_);
@@ -1885,15 +1850,16 @@ void Mobs::setSitting(int id, bool sitting) {
     falcon::log::line("animal: %s #%d %s\n", m->species->id, m->id, sitting ? "sits down" : "comes along");
 }
 
-// Sheep.shear: one to three wool of its colour (Sheep.shear's 1 + random(3)), and it is left shorn until it has eaten some grass.
-int Mobs::shear(int id) {
+// Sheep.shear: the shearing table gives its colour's wool, and it is left shorn until it has eaten some grass.
+std::vector<ItemStack> Mobs::shear(int id) {
     Mob* m = find(id);
-    if (m == nullptr || m->dead() || std::string_view(m->species->id) != "sheep") return 0;
-    if (m->sheared || m->baby()) return 0;
+    if (m == nullptr || m->dead() || std::string_view(m->species->id) != "sheep") return {};
+    if (m->sheared || m->baby() || !host_.rollTable) return {};
+    // The table's own condition is sheared: false, so the sheep is rolled before it is shorn (Sheep.shear: dropFromShearingLootTable, then setSheared).
+    std::vector<ItemStack> wool = host_.rollTable("shearing/sheep", mobLootOf(*m, false, nullptr));
     m->sheared = true;
-    const int count = 1 + randomInt(3);
-    falcon::log::line("animal: sheep #%d shorn (%d wool)\n", m->id, count);
-    return count;
+    falcon::log::line("animal: sheep #%d shorn (%zu stacks of wool)\n", m->id, wool.size());
+    return wool;
 }
 
 bool Mobs::dye(int id, int color) {
@@ -3567,24 +3533,57 @@ struct MobBrain final : MobActs {
                 m.yaw = yawTo(-dx, -dz);
             }
         }
-        if (m.shootCooldown > 0) --m.shootCooldown;
-        if (sees && dist < 15.0 && m.shootCooldown <= 0) {
-            m.shootCooldown = 20;  // (RangedBowAttackGoal: one arrow a second at every difficulty; the difficulty only spoils the aim)
-            const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
-            const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
-            const double horizontal = std::sqrt(ax * ax + az * az);
-            const double inaccuracy = static_cast<double>(14 - in.difficulty * 4);
-            const double dirY = ay + horizontal * 0.2;
-            const double len = std::sqrt(ax * ax + dirY * dirY + az * az);
-            const auto gauss = [&] { return static_cast<double>(mobs.random() + mobs.random() + mobs.random() - 1.5f) * 1.15; };
-            const double speed = 1.6;
-            mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
-                       (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
-            // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
-            if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
-            if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
-            if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
+        // A pillager has a crossbow, not a bow, and keeps its own timing: an arrow a second.
+        if (std::string_view(sp().id) == "pillager") {
+            if (m.shootCooldown > 0) --m.shootCooldown;
+            if (sees && dist < 15.0 && m.shootCooldown <= 0) {
+                m.shootCooldown = 20;
+                loose();
+            }
+            return;
         }
+        // RangedBowAttackGoal.tick: the bow is drawn while the target is in sight and the interval has run out, and the arrow leaves once the draw has taken
+        // twenty ticks (BowItem.getPowerForTime(20) is full power). The interval runs down only while the bow is not drawn.
+        if (m.bowDraw >= 0) {
+            if (sees && ++m.bowDraw >= 20) {
+                m.bowDraw = -1;
+                m.shootCooldown = bowInterval();
+                loose();
+            }
+        } else if (m.shootCooldown > 0) {
+            --m.shootCooldown;
+        } else if (sees && dist < 15.0) {
+            m.bowDraw = 0;  // (LivingEntity.startUsingItem)
+        }
+    }
+
+    // RangedBowAttackGoal's attackIntervalMin, as each archer sets it: AbstractSkeleton 40 (20 on hard), Bogged and Parched 70 (50 on hard), and an
+    // Illusioner 20 on every difficulty.
+    [[nodiscard]] int bowInterval() const {
+        const bool hard = in.difficulty == 3;
+        const std::string_view id = sp().id;
+        if (id == "illusioner") return 20;
+        if (id == "bogged" || id == "parched") return hard ? 50 : 70;
+        return hard ? 20 : 40;
+    }
+
+    // The arrow of an archer's shot (AbstractSkeleton.performRangedAttack: 1.6 blocks a tick, the game's inaccuracy for the difficulty, aimed a fifth of the
+    // horizontal distance high).
+    void loose() {
+        const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
+        const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
+        const double horizontal = std::sqrt(ax * ax + az * az);
+        const double inaccuracy = static_cast<double>(14 - in.difficulty * 4);
+        const double dirY = ay + horizontal * 0.2;
+        const double len = std::sqrt(ax * ax + dirY * dirY + az * az);
+        const auto gauss = [&] { return static_cast<double>(mobs.random() + mobs.random() + mobs.random() - 1.5f) * 1.15; };
+        const double speed = 1.6;
+        mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
+                   (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
+        // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
+        if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
+        if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
+        if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
     }
 
     // Evoker's attack spell (Evoker.EvokerAttackSpellGoal and Evoker.createSpellEntity): a line of sixteen fangs raised out of the ground from its
@@ -3848,6 +3847,24 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (in.biomeAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)), biome)) m.variant = villagerTypeOf(biome);
     }
     if (m.hurtTime > 0) --m.hurtTime;
+    // Illusioner.aiStep (client side, while invisible): the four mirror images move three ticks at a time. They move when the illusioner is hit (hurtTime 1) or
+    // every 1200 ticks, each to a new place within six blocks up to four blocks out, and fold back onto it at the red's end (hurtTime 9, hurtDuration - 1).
+    if (std::string_view(m.species->id) == "illusioner" && hasEffectId(m.effects, "invisibility")) {
+        if (m.illusionTicks > 0) --m.illusionTicks;
+        if (m.hurtTime == 1 || m.age % 1200 == 0) {
+            m.illusionTicks = 3;
+            for (std::size_t i = 0; i < 4; ++i) {
+                m.illusionFrom[i] = m.illusionTo[i];
+                m.illusionTo[i] = {(-6.0 + randomInt(13)) * 0.5, static_cast<double>(std::max(0, randomInt(6) - 4)), (-6.0 + randomInt(13)) * 0.5};
+            }
+        } else if (m.hurtTime == 9) {
+            m.illusionTicks = 3;
+            for (std::size_t i = 0; i < 4; ++i) {
+                m.illusionFrom[i] = m.illusionTo[i];
+                m.illusionTo[i] = {0.0, 0.0, 0.0};
+            }
+        }
+    }
     // Warden.tick (client side): the heart beats every heartbeat delay, 40 ticks calm and 10 at the angriest (getHeartBeatDelay), and both
     // animations run down from 10. The anger is the warden's own (its suspects' anger, as getActiveAnger gives it).
     if (std::string_view(m.species->id) == "warden") {
@@ -3951,6 +3968,18 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
         else if (std::string_view(sp.id) == "happy_ghast" && brain.happyGhastStill() && !m.baby()) {}
         else if (std::string_view(sp.id) == "happy_ghast" && (brain.happyGhastTempted() || brain.happyGhastFollow())) {}
+        else if (std::string_view(sp.id) == "copper_golem") {  // (CopperGolem.customServerAiStep: its weathering, then the idle walk; the item transport is not made yet)
+            copperGolemWeather(m, in.gameTime, [this](int bound) { return randomInt(bound); });
+            if (!m.errand || m.panic > 0) {
+                brain.passive();
+            } else if (m.errandThere) {
+                brain.stop();
+            } else {
+                if (m.pathIndex >= m.path.size() && m.age % 10 == 0) brain.walkTo((*m.errand)[0] + 0.5, (*m.errand)[1], (*m.errand)[2] + 0.5, 1.0f);
+                brain.follow();
+                brain.lookAhead();
+            }
+        }
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) tickDragon(m, in);
         else if (flies) brain.flyer();
@@ -4818,7 +4847,13 @@ void Mobs::tickShots(const MobTick& in) {
                 // LivingEntity.hurt's own 0.4 knockback, then AbstractArrow.doKnockback's punch once the hit counted: a push along the arrow's horizontal
                 // motion of level * 0.6 * (1 - knockback resistance), and a lift of 0.1. It goes straight into the velocity (Entity.push), not through LivingEntity.knockback.
                 m.killedByFireball = p.kind == Projectile::Kind::LargeFireball && p.ownerId < 0;
+                // The blow as the death's tables see it: a mob's arrow is its shooter's (attacker: skeleton), and the projectile is the direct attacker.
+                const Mob* shooter = p.ownerId > 0 ? find(p.ownerId) : nullptr;
+                m.killAttacker = shooter != nullptr ? std::string(shooter->species->id) : std::string();
+                m.killDirect = p.kind == Projectile::Kind::Arrow ? "arrow" : (p.kind == Projectile::Kind::SmallFireball || p.kind == Projectile::Kind::LargeFireball || p.kind == Projectile::Kind::DragonFireball) ? "fireball" : "projectile";
                 const bool landed = hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f, /*byPlayer=*/p.ownerId < 0);
+                m.killAttacker.clear();
+                m.killDirect.clear();
                 if (landed && m.dead() && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.arrowKill) host_.arrowKill(std::string(m.species->id), p.fromCrossbow);
                 if (landed && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.playerArrowHurt) host_.playerArrowHurt(amount, p.spectral);
                 // SpectralArrow.doPostHurtEffects: a spectral arrow that hurt a living thing gives it the glowing effect for its 200 ticks (the outline).
@@ -4836,14 +4871,6 @@ void Mobs::tickShots(const MobTick& in) {
                 }
                 if (p.flame || fireball) m.burn = std::max(m.burn, 100);
                 if (dragonFire && host_.dragonBreath) host_.dragonBreath(p.x, p.y, p.z);  // (flame: four seconds alight, as fire aspect's own)
-                // #creeper_drop_music_discs: a creeper a skeleton shoots dead leaves a disc.
-                if (mobArrow && m.dead() && std::string_view(m.species->id) == "creeper" && host_.dropItem) {
-                    if (const Mob* shooter = find(p.ownerId); shooter != nullptr && (shooter->species->traits & kMobArcher) != 0 && std::string_view(shooter->species->id) != "pillager") {
-                        static constexpr const char* kDiscs[] = {"music_disc_13", "music_disc_cat", "music_disc_blocks", "music_disc_chirp", "music_disc_far", "music_disc_mall",
-                                                                 "music_disc_mellohi", "music_disc_stal", "music_disc_strad", "music_disc_ward", "music_disc_11", "music_disc_wait"};
-                        if (const auto disc = itemRegistry().find(kDiscs[randomInt(12)])) host_.dropItem(ItemStack(*disc, 1), m.x, m.y + 0.3, m.z);
-                    }
-                }
                 for (const MobEffectSpec& spec : p.effects) addEffect(m.id, spec.id, spec.duration, spec.amplifier);
                 if (host_.sound) host_.sound("entity.arrow.hit_player", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
                 if (p.pierce > 0) {
