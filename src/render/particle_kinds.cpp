@@ -274,7 +274,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.color = {0.51171875f, 0.03125f, 0.890625f};
         if (name.starts_with("dripping")) {  // DripHangParticle: lasts 100 ticks, then falls
             p.motion = Motion::DripHang;
-            p.gameGravity = 1.5f * 0.01f;
+            p.gameGravity = 0.0003f;  // (DripHangParticle's gravity 0.06 * 0.02, then the provider's * 0.01: 0.000012 a tick, 0.0003 of 0.04)
             p.lifetime = 100.0;
         } else if (name.starts_with("falling")) {  // FallAndLandParticle: 64 ticks at most, then lands
             p.motion = Motion::DripFall;
