@@ -122,6 +122,57 @@ std::optional<MessageSignature> readPackedSignature(Reader& r, const MessageSign
     return whole;
 }
 
+// An Identifier without its namespace when it is the game's own ("minecraft:story/root" is "story/root").
+std::string withoutMinecraft(std::string id) {
+    if (id.rfind("minecraft:", 0) == 0) id.erase(0, 10);
+    return id;
+}
+
+// ItemStackTemplate (the icon of an advancement): the item, its count, then the components it changes, which readItemStack reads the same way
+// after the count. Its bytes are read through a copy that starts with the count, so the components are read by the one reader.
+ItemStack readItemTemplate(Reader& r, const ComponentIds& ids, bool& known) {
+    const int item = r.varint();
+    const int count = r.varint();
+    Writer head;
+    head.varint(count);
+    head.varint(item);
+    Bytes joined = head.data;
+    joined.insert(joined.end(), r.here(), r.here() + r.left());
+    Reader sub(joined);
+    ItemStack stack = readItemStack(sub, ids, known);
+    r.skip(sub.pos() - head.data.size());
+    if (!sub.ok) r.ok = false;
+    return stack;
+}
+
+// Advancement.STREAM_CODEC with its display (DisplayInfo.STREAM_CODEC): the flags say whether there is a background and show a toast, and
+// whether the advancement is hidden (bits 0, 1 and 2).
+RemoteAdvancement readAdvancement(Reader& r, const ComponentIds& ids, bool& known) {
+    RemoteAdvancement a;
+    if (r.boolean()) a.parent = withoutMinecraft(r.string());
+    if (r.boolean()) {
+        AdvancementDisplay d;
+        d.title = readComponent(r);
+        d.description = readComponent(r);
+        d.icon = readItemTemplate(r, ids, known);
+        d.frame = r.varint();
+        const int flags = r.i32();
+        if ((flags & 1) != 0) d.background = withoutMinecraft(r.string());
+        d.showToast = (flags & 2) != 0;
+        d.hidden = (flags & 4) != 0;
+        a.display = std::move(d);
+    }
+    const int groups = r.varint();
+    for (int i = 0; i < groups && r.ok && i < 4096; ++i) {  // (AdvancementRequirements: a list of lists of criteria names)
+        std::vector<std::string> group;
+        const int names = r.varint();
+        for (int j = 0; j < names && r.ok && j < 4096; ++j) group.push_back(r.string());
+        a.requirements.push_back(std::move(group));
+    }
+    a.sendsTelemetry = r.boolean();
+    return a;
+}
+
 }  // namespace
 
 #include "mount_seats.inc"
@@ -1675,6 +1726,40 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                     h.chat(line, false);
                 }
             }
+            break;
+        }
+        case 133: {  // update_advancements (ClientboundUpdateAdvancementsPacket): a reset, the advancements added (with their place), the ones removed, and the
+                     // criteria the player has met of each (what is done is decided by the client from them, as ClientAdvancements.update does)
+            AdvancementUpdate update;
+            update.reset = r.boolean();
+            bool known = true;
+            const int added = r.varint();
+            for (int i = 0; i < added && r.ok && known && i < 65536; ++i) {
+                const std::string holder = withoutMinecraft(r.string());  // AdvancementHolder: its id, then the advancement
+                PositionedAdvancement placed;
+                placed.advancement = readAdvancement(r, componentIds_, known);
+                placed.advancement.id = holder;
+                placed.x = r.f32();
+                placed.y = r.f32();
+                update.added.push_back(std::move(placed));
+            }
+            const int removed = r.varint();
+            for (int i = 0; i < removed && r.ok && i < 65536; ++i) update.removed.push_back(withoutMinecraft(r.string()));
+            const int progressCount = r.varint();
+            for (int i = 0; i < progressCount && r.ok && known && i < 65536; ++i) {
+                const std::string id = withoutMinecraft(r.string());
+                std::map<std::string, std::optional<long long>> criteria;
+                const int n = r.varint();
+                for (int j = 0; j < n && r.ok && j < 65536; ++j) {
+                    std::string name = r.string();
+                    std::optional<long long> when;  // (AdvancementProgress: a criterion has a time when it is met, and none when it is not)
+                    if (r.boolean()) when = static_cast<long long>(r.i64());
+                    criteria[name] = when;
+                }
+                update.progress[id] = std::move(criteria);
+            }
+            update.showAdvancements = r.boolean();
+            if (r.ok && known && h.advancements) h.advancements(update);
             break;
         }
         case 31: {  // delete_chat (ClientboundDeleteChatPacket): the message with that signature, by its place in the cache or whole

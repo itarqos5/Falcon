@@ -638,6 +638,44 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         }
         if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(plainText(text), std::string());
     };
+    // ClientboundUpdateAdvancementsPacket (133): ClientAdvancements.update. What is done is kept as Falcon's progress, so the advancements screen shows
+    // it; an advancement that Falcon's own tree does not know is not shown (the server has it, and the screen cannot draw it).
+    h.advancements = [this](const net::AdvancementUpdate& update) {
+        if (update.reset) {  // (the game's own progress is not the server's: the recipes the player has are kept, as they are not advancements)
+            for (auto it = advancements_.begin(); it != advancements_.end();) it = it->rfind("recipe:", 0) == 0 ? std::next(it) : advancements_.erase(it);
+        }
+        for (const auto& [id, criteria] : update.progress) {
+            const int index = advancementTree_ ? advancementTree_->indexOf(id) : -1;
+            if (index < 0) continue;
+            const AdvancementDef& def = advancementTree_->all()[static_cast<std::size_t>(index)];
+            const bool wasDone = advancements_.count(id) != 0;
+            for (auto it = advancements_.begin(); it != advancements_.end();) {
+                const bool mine = *it == id || it->rfind(id + "#", 0) == 0;
+                it = mine ? advancements_.erase(it) : std::next(it);
+            }
+            for (const auto& [criterion, when] : criteria) {
+                if (when) advancements_.insert(id + "#" + criterion);
+            }
+            // AdvancementProgress.update: done when every group of criteria has one of its criteria met.
+            const bool isDone = std::all_of(def.requirements.begin(), def.requirements.end(), [&criteria](const std::vector<std::string>& group) {
+                return std::any_of(group.begin(), group.end(), [&criteria](const std::string& name) {
+                    const auto c = criteria.find(name);
+                    return c != criteria.end() && c->second.has_value();
+                });
+            });
+            if (!isDone) continue;
+            advancements_.insert(id);
+            // ClientAdvancements.update: a card comes up for what is newly done, not after a reset, when the server says so and the display shows one.
+            if (wasDone || update.reset || !update.showAdvancements || !def.showToast) continue;
+            const std::size_t slash = id.find('/');
+            const std::string key = slash == std::string::npos ? id : id.substr(0, slash) + "." + id.substr(slash + 1);
+            const bool challenge = def.frame == "challenge";
+            const std::string typeName = services_.language.get(challenge ? "advancements.toast.challenge" : def.frame == "goal" ? "advancements.toast.goal" : "advancements.toast.task");
+            ItemStack icon;
+            if (const auto item = itemRegistry().find(def.icon)) icon = ItemStack(*item, 1);
+            advancementToasts_.add(typeName, services_.language.get("advancements." + key + ".title"), icon, challenge);
+        }
+    };
     // ClientboundDeleteChatPacket (31): ChatComponent.deleteMessage, which leaves the deleted marker in the log's place of that message.
     h.deleteChat = [this](const net::MessageSignature& signature) {
         if (chatFont_ == nullptr) return;

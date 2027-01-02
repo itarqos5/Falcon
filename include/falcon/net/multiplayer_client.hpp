@@ -265,6 +265,37 @@ struct MapIcon {
 };
 
 // What the world has to do for the packets the server sends. Called from pump(), on the thread that calls it.
+// ClientboundUpdateAdvancementsPacket (133): the advancements the server adds or removes, and what the player has done of them. The ids have no
+// "minecraft:" in front of them, as Falcon's advancements are named ("story/mine_stone").
+struct AdvancementDisplay {  // DisplayInfo: the title and the description shown on the card, its icon, and its flags
+    StyledText title;
+    StyledText description;
+    ItemStack icon;
+    int frame = 0;  // AdvancementType: 0 task, 1 challenge, 2 goal
+    bool showToast = true;
+    bool hidden = false;
+    std::string background;  // "" for none
+};
+struct RemoteAdvancement {  // Advancement: its parent, its display (nothing for a hidden one), the groups of criteria it asks for
+    std::string id;
+    std::optional<std::string> parent;
+    std::optional<AdvancementDisplay> display;
+    std::vector<std::vector<std::string>> requirements;  // every group must have one of its criteria done
+    bool sendsTelemetry = false;
+};
+struct PositionedAdvancement {  // an added advancement, with its place in its tab
+    RemoteAdvancement advancement;
+    float x = 0.0f, y = 0.0f;
+};
+struct AdvancementUpdate {
+    bool reset = false;                          // everything the player had is forgotten first
+    std::vector<PositionedAdvancement> added;
+    std::vector<std::string> removed;
+    // Per advancement, each of its criteria the server sent, with when the player met it (epoch milliseconds), or nothing while it is not met.
+    std::map<std::string, std::map<std::string, std::optional<long long>>> progress;
+    bool showAdvancements = false;  // whether a card comes up for what is done now (the server's announcements setting)
+};
+
 struct RemoteHandler {
     std::function<MoveState()> self;  // where the player is now (to confirm a teleport with)
     // The server turns the player (ClientboundPlayerRotationPacket): the angles are already absolute, a relative one having been added to the player's own.
@@ -289,6 +320,7 @@ struct RemoteHandler {
     // A player's message that was signed: the line and the signature it was sent with (a delete_chat names that signature).
     std::function<void(const StyledText&, const MessageSignature& signature)> signedChat;
     std::function<void(const MessageSignature& signature)> deleteChat;  // ClientboundDeleteChatPacket (31): the server removed that message
+    std::function<void(const AdvancementUpdate& update)> advancements;   // ClientboundUpdateAdvancementsPacket (133)
     std::function<void(float health, int food, float saturation)> health;
     // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
     std::function<void(float yaw)> selfHurt;
