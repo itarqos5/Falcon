@@ -48,6 +48,13 @@ int faceOfVector(const std::array<int, 3>& v) {
     }
     return -1;
 }
+// The Face a block's "facing" names: a bell with no side struck swings away from its own FACING (BellBlock.attemptToRing reads it).
+int faceNamed(std::string_view name) {
+    for (int d = 0; d < 6; ++d) {
+        if (name == kFaceName[d]) return d;
+    }
+    return kE;
+}
 
 bool startsWith(const std::string& s, const char* prefix) { return s.rfind(prefix, 0) == 0; }
 bool endsWith(const std::string& s, const char* suffix) {
@@ -1778,6 +1785,7 @@ void Redstone::evaluate(int x, int y, int z) {
             host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
             if (on) {
                 snd("block.bell.use", 2.0f, 1.0f, x, y, z);
+                if (host_.ringBell) host_.ringBell(x, y, z, faceNamed(registry_.get(b, "facing")));
                 vibrate(x, y, z, vibration::blockChange);
             }
             return;
@@ -2134,6 +2142,7 @@ bool Redstone::windCharge(int x, int y, int z) {
         case kBell:
             // BellBlock.attemptToRing(level, pos, null): the bell swings, without touching its powered state.
             snd("block.bell.use", 2.0f, 1.0f, x, y, z);
+            if (host_.ringBell) host_.ringBell(x, y, z, faceNamed(registry_.get(b, "facing")));
             return true;
         default: break;
     }

@@ -109,6 +109,7 @@ public:
     struct Host {
         std::function<bool(int, int, int, Block)> setBlock;
         std::function<void(const std::string&, float, float, double, double, double)> sound;  // event, volume, pitch, where
+        std::function<void(int x, int y, int z, int face)> ringBell;  // BellBlock.attemptToRing with no side: the bell swings away from `face` (its FACING)
         std::function<void(const ItemStack&, double, double, double)> drop;                    // an item thrown out at a place
         std::function<void(int, int, int)> primeTnt;                                           // the TNT block there has been taken away: light it
         // The entities in the way of a piston move, before any of its blocks are written (the world still stands as it was). May be null.

@@ -633,6 +633,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);
                     if (event == "block.sculk_sensor.clicking") sculkClicked(at);
                 };
+                // BellBlock.neighborChanged and the wind charge's explosion: the bell swings as it is rung (a server's bell swings on the server).
+                redstone.ringBell = [this](int x, int y, int z, int face) {
+                    if (!remote_) ringBell(x, y, z, face);
+                };
                 redstone.drop = [this](const ItemStack& stack, double x, double y, double z) { itemEntities_.spawn(stack, x, y, z, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f); };
                 redstone.primeTnt = [this](int x, int y, int z) {
                     if (physics_) physics_->primeTnt(x, y, z);
