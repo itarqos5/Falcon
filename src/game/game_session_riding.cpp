@@ -173,6 +173,11 @@ void GameSession::dismountMob() {
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     if (mob == nullptr) return;
+    // Entity.removeVehicle: GameEvent.ENTITY_DISMOUNT at the animal's position (frequency 5), which a sculk sensor in range hears.
+    if (redstone_ && !remote_) {
+        redstone_->vibrate(static_cast<int>(std::floor(mob->x)), static_cast<int>(std::floor(mob->y)), static_cast<int>(std::floor(mob->z)),
+                           vibration::entityDismount);
+    }
     if (std::string_view(mob->species->id) == "cushion") {
         const std::array<double, 3> at = {mob->x, mob->y, mob->z};
         playWorldSound("entity.cushion.get_up", SoundSource::Blocks, 1.0f, 1.0f, &at);

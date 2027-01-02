@@ -214,6 +214,11 @@ void GameSession::dismountLocalMinecart() {
     LocalMinecart* cart = localMinecart(ridingMinecartId_);
     ridingMinecartId_ = -1;
     if (cart != nullptr) {
+        // Entity.removeVehicle: GameEvent.ENTITY_DISMOUNT at the cart's position (frequency 5), which a sculk sensor in range hears.
+        if (redstone_ && !remote_) {
+            redstone_->vibrate(static_cast<int>(std::floor(cart->body.x)), static_cast<int>(std::floor(cart->body.y)), static_cast<int>(std::floor(cart->body.z)),
+                               vibration::entityDismount);
+        }
         // Entity.stopRiding puts the rider out where the cart is (a little above its floor).
         player_.setPosition(cart->body.x, cart->body.y + MinecartBody::kHeight, cart->body.z);
         player_.xo = player_.x;

@@ -163,6 +163,11 @@ void GameSession::dismountLocalBoat() {
     ridingBoatId_ = -1;
     handsBusy_ = false;
     if (boat != nullptr) {
+        // Entity.removeVehicle: GameEvent.ENTITY_DISMOUNT at the boat's position (frequency 5), which a sculk sensor in range hears.
+        if (redstone_ && !remote_) {
+            redstone_->vibrate(static_cast<int>(std::floor(boat->body.x)), static_cast<int>(std::floor(boat->body.y)), static_cast<int>(std::floor(boat->body.z)),
+                               vibration::entityDismount);
+        }
         // AbstractBoat.getDismountLocationForPassenger: beside the boat, the way the rider faces, where there is a floor out of the water;
         // else on top of the boat.
         std::array<double, 3> out = {boat->body.x, boat->body.y + static_cast<double>(BoatBody::kHeight), boat->body.z};
