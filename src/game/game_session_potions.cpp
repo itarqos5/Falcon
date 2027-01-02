@@ -380,7 +380,7 @@ void GameSession::dragonFireballBreath(double x, double y, double z) {
     }
     PotionContents breath;
     breath.effects.push_back(MobEffectSpec{"instant_damage", 1, 1});  // (MobEffectInstance(INSTANT_DAMAGE, 1, 1): one tick of it, level II)
-    clouds_.push_back({breath, cx, cy, cz, 3.0f, 0, dimension_, {}, 4.0f / 600.0f, true});
+    clouds_.push_back({breath, cx, cy, cz, 3.0f, 0, dimension_, {}, 4.0f / 600.0f, true, 620});  // (its 20-tick wait and its 600-tick duration)
     // LevelEvent.PARTICLES_DRAGON_FIREBALL_SPLASH (2006), made from the block the fireball went off in (BlockPos, so whole-block origin): 200 breath
     // particles, each at a random angle and a random distance out to 4, thrown up 0.01 to 0.51. The distance is the PowerParticleOption's power
     // (DragonBreathParticle.Provider: Particle.setPower), which scales the speed the particle starts with. (The game's sound is not played here.)
@@ -400,7 +400,10 @@ void GameSession::tickPotionClouds() {
     for (PotionCloud& cloud : clouds_) {
         if (cloud.dimension != dimension_) continue;
         ++cloud.age;
-        const bool waiting = cloud.age < 10;
+        // AreaEffectCloud.waitTime: 20 ticks by default (a dragon's breath, the perched dragon's flame, a /summon), 10 for a thrown lingering potion's
+        // cloud (ThrownLingeringPotion) and a creeper's. While it waits it puts its particles out small and still and gives no effect.
+        const bool potionCloud = !cloud.dragonBreath && !cloud.flame && !cloud.contents.effects.empty();
+        const bool waiting = cloud.age < (potionCloud ? 10 : 20);
         cloud.radius += cloud.radiusPerTick;
         const std::uint32_t colour = cloud.contents.color;
         const std::array<float, 3> rgb = {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f,
