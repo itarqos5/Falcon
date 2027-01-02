@@ -30,6 +30,12 @@ template <typename Test> Mob* nearest(MobActs& a, double range, Test test, doubl
     return found;
 }
 
+// The same search for an AvoidEntityGoal, whose targeting is TargetingConditions.forCombat() without ignoreLineOfSight: a creature the mob cannot
+// see is no threat to it, so the nearest one it picks is the nearest one in sight (TargetingConditions.test, the Sensing check).
+template <typename Test> Mob* nearestSeen(MobActs& a, double range, Test test, double reachY = 4.0) {
+    return nearest(a, range, [&](const Mob& other) { return test(other) && a.canSeeMob(other); }, reachY);
+}
+
 // AvoidEntityGoal: a path to a place eight blocks further from what frightens it. Within seven blocks of it the game runs at the sprint
 // speed (AvoidEntityGoal.tick: distanceToSqr < 49), further off at the walk speed; `sprint` 0 keeps the walk speed throughout.
 void fleeFrom(MobActs& a, double fromX, double fromZ, float speed, float sprint = 0.0f) {
@@ -477,7 +483,7 @@ static bool pandaGoals(MobActs& a) {
             fleeFrom(a, a.in.player[0], a.in.player[2], 2.0f);
             return true;
         }
-        if (Mob* monster = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; })) {
+        if (Mob* monster = nearestSeen(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; })) {
             fleeFrom(a, monster->x, monster->z, 2.0f);
             return true;
         }
@@ -670,7 +676,7 @@ bool tickGoals(MobActs& a) {
     }
     // AbstractSkeleton.registerGoals: the skeleton family keeps away from wolves.
     if (id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton" || id == "parched") {
-        if (const Mob* wolf = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; }, 3.0)) {
+        if (const Mob* wolf = nearestSeen(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; }, 3.0)) {
             fleeFrom(a, wolf->x, wolf->z, 1.0f, 1.2f);  // (AbstractSkeleton: AvoidEntityGoal on Wolf, 6 blocks, walk 1.0, sprint 1.2)
             return true;
         }
@@ -678,14 +684,14 @@ bool tickGoals(MobActs& a) {
     // Spider.registerGoals (priority 2): an AvoidEntityGoal on an Armadillo within six blocks that is not scared (isScared is a state other than idle),
     // at 1.0 walking and 1.2 sprinting within seven. CaveSpider inherits it. A spider keeps clear of it even when it is hunting.
     if (id == "spider" || id == "cave_spider") {
-        if (const Mob* armadillo = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "armadillo" && o.armadilloState == 0; }, 3.0)) {
+        if (const Mob* armadillo = nearestSeen(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "armadillo" && o.armadilloState == 0; }, 3.0)) {
             fleeFrom(a, armadillo->x, armadillo->z, 1.0f, 1.2f);
             return true;
         }
     }
     // Pillager and Vindicator.registerGoals: an AvoidEntityGoal on a Creaking within eight blocks, at 1.0 walking and 1.2 sprinting.
     if (id == "pillager" || id == "vindicator") {
-        if (const Mob* creaking = nearest(a, 8.0, [](const Mob& o) { return std::string_view(o.species->id) == "creaking"; }, 3.0)) {
+        if (const Mob* creaking = nearestSeen(a, 8.0, [](const Mob& o) { return std::string_view(o.species->id) == "creaking"; }, 3.0)) {
             fleeFrom(a, creaking->x, creaking->z, 1.0f, 1.2f);
             return true;
         }
@@ -693,11 +699,11 @@ bool tickGoals(MobActs& a) {
     // Evoker.registerGoals: an AvoidEntityGoal on a Player within eight blocks (priority 2, 0.6 walking, 1.0 sprinting within seven), and on a
     // Creaking (priority 3, the same speeds).
     if (id == "evoker") {
-        if (a.in.playerTargetable && a.distSq < 64.0) {
+        if (a.in.playerTargetable && a.distSq < 64.0 && a.canSeePlayer()) {
             fleeFrom(a, a.in.player[0], a.in.player[2], 0.6f, 1.0f);
             return true;
         }
-        if (const Mob* creaking = nearest(a, 8.0, [](const Mob& o) { return std::string_view(o.species->id) == "creaking"; }, 3.0)) {
+        if (const Mob* creaking = nearestSeen(a, 8.0, [](const Mob& o) { return std::string_view(o.species->id) == "creaking"; }, 3.0)) {
             fleeFrom(a, creaking->x, creaking->z, 0.6f, 1.0f);
             return true;
         }
@@ -861,7 +867,7 @@ bool tickGoals(MobActs& a) {
     // scares it, a strength 1 one one time in five), and the goal drops the wolf's target when it starts. The roll is made when the wolf is not
     // already on its run (canUse is polled only while the goal is not running); a run ends when its path does.
     if (id == "wolf" && !m.tamed && m.pathIndex >= m.path.size()) {
-        if (const Mob* llama = nearest(a, 24.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "llama" || s == "trader_llama"; }, 3.0)) {
+        if (const Mob* llama = nearestSeen(a, 24.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "llama" || s == "trader_llama"; }, 3.0)) {
             if (llama->mount.strength >= a.randomInt(5)) {
                 m.target = 0;
                 fleeFrom(a, llama->x, llama->z, 1.5f, 1.5f);
@@ -882,7 +888,7 @@ bool tickGoals(MobActs& a) {
     }
     // Cat.reassessTameGoals: an untamed cat keeps from a player within sixteen blocks (CatAvoidEntityGoal at 0.8, sprinting at 1.33 within seven
     // blocks), unless the player holds out the fish it would be tempted by (its TemptGoal comes first).
-    if (id == "cat" && !m.tamed && a.in.playerTargetable && a.distSq < 256.0) {
+    if (id == "cat" && !m.tamed && a.in.playerTargetable && a.distSq < 256.0 && a.canSeePlayer()) {
         const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
         if (!offered) {
             fleeFrom(a, a.in.player[0], a.in.player[2], a.distSq < 49.0 ? 1.33f : 0.8f);
@@ -904,18 +910,18 @@ bool tickGoals(MobActs& a) {
         // Ocelot 0.8 and 1.33.
         const float walk = id == "rabbit" ? 2.2f : id == "fox" ? 1.6f : 0.8f;
         const float sprint = id == "rabbit" ? 2.2f : id == "fox" ? 1.4f : 1.33f;
-        if (!m.tamed && !offered && !trusted && !sneaking && a.in.playerTargetable && a.distSq < wary * wary) {
+        if (!m.tamed && !offered && !trusted && !sneaking && a.in.playerTargetable && a.distSq < wary * wary && a.canSeePlayer()) {
             fleeFrom(a, a.in.player[0], a.in.player[2], walk, sprint);
             return true;
         }
         // Fox.registerGoals: an AvoidEntityGoal on an untamed Wolf and on a PolarBear, eight blocks. Rabbit: a wolf at ten (not the ocelot's).
-        const Mob* threat = nearest(a, id == "fox" ? 8.0 : 10.0, [&](const Mob& o) {
+        const Mob* threat = nearestSeen(a, id == "fox" ? 8.0 : 10.0, [&](const Mob& o) {
             const std::string_view s = o.species->id;
             if (id == "fox") return (s == "wolf" && !o.tamed) || s == "polar_bear";
             return s == "wolf" && id != "ocelot";
         }, 3.0);
         // Rabbit.registerGoals: RabbitAvoidEntityGoal on a Monster within four blocks.
-        if (threat == nullptr && id == "rabbit") threat = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; }, 3.0);
+        if (threat == nullptr && id == "rabbit") threat = nearestSeen(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; }, 3.0);
         if (threat != nullptr) {
             fleeFrom(a, threat->x, threat->z, walk, sprint);
             return true;
