@@ -1942,6 +1942,7 @@ private:
     std::map<std::string, std::optional<Image>, std::less<>> mapSprites_;  // the decoration sprites, by file name (null: no such file)
     struct CreakingHeart {
         int mob = 0, ticker = 0, emitter = 0;  // the creaking it keeps (0: none), the ticks to its next look, how long it still hurts
+        int signal = 0;                       // what a comparator reads: 15 less how far the creaking has gone (computeAnalogOutputSignal)
     };
     std::map<std::array<int, 3>, CreakingHeart> creakingHearts_;  // the hearts found about the player
     std::size_t creakingScan_ = 0;

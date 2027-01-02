@@ -140,6 +140,16 @@ void GameSession::tickCreakingHearts() {
         if (heart.emitter > 0 && heart.emitter-- % 10 == 0) {
             playWorldSound("block.creaking_heart.hurt", SoundSource::Blocks, static_cast<float>(heart.emitter) / 200.0f + 0.5f, 1.0f, &centre);
         }
+        // computeAnalogOutputSignal, every tick: 15 beside the heart, one less each 32/15 blocks the creaking is from its bottom centre, 0 with none.
+        int signal = 0;
+        if (creaking != nullptr) {
+            const double dx = creaking->x - (x + 0.5), dy = creaking->y - y, dz = creaking->z - (z + 0.5);
+            signal = 15 - static_cast<int>(std::floor(std::min(std::sqrt(dx * dx + dy * dy + dz * dz), 32.0) / 32.0 * 15.0));
+        }
+        if (signal != heart.signal) {
+            heart.signal = signal;
+            if (redstone_) redstone_->blockChanged(x, y, z);
+        }
         if (heart.ticker-- > 0) {
             ++it;
             continue;

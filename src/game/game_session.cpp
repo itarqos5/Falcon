@@ -723,6 +723,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const Block block = renderer_.level().block(x, y, z);
                     const BlockStorage* storage = storages_.find({x, y, z});
                     if (const int own = stateAnalogSignal(*registry_, block); own >= 0) return own;
+                    if (const auto heart = creakingHearts_.find({x, y, z}); heart != creakingHearts_.end() && registry_->type(block).name == "creaking_heart") return heart->second.signal;
                     // DetectorRailBlock.getAnalogOutputSignal: how full the container cart standing on a powered detector rail is.
                     if (registry_->type(block).name.find("detector_rail") != std::string::npos) {
                         if (registry_->get(block, "powered") != "true") return 0;
