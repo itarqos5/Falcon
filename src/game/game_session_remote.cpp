@@ -874,6 +874,10 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             spawnBlockBreakParticles(static_cast<Block>(data), x, y, z);
             return;
         }
+        if (type == 3007 && registry_->get(renderer_.level().block(x, y, z), "waterlogged") != "true") {  // LevelEventHandler 3007: the shriek's sound, left out
+            const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};                               // when the shrieker is waterlogged (its particles stay)
+            playWorldSound("block.sculk_shrieker.shriek", SoundSource::Blocks, 2.0f, 0.6f + randomFloat() * 0.4f, &at);
+        }
         if (type != 2001) {
             levelEventParticles(type, x, y, z, data);
             return;
