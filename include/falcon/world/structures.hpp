@@ -42,7 +42,7 @@ namespace falcon {
 // land variants), woodland mansion, jungle pyramid, trail ruins, abandoned camp, mineshaft, monster room (dungeon), ocean monument,
 // shipwreck (and the beached one), the ocean ruins and buried treasure (the Overworld); the stronghold (the Overworld, on its rings);
 // the nether fortress (the Nether); the end city and its ship (the End); the trial chambers and the ancient cities from their data.
-// What is NOT: bastions, nether fossils, and the Nether's and the End's ruins. The desert well is no longer a structure at all:
+// Bastions (the game's jigsaw pieces) and nether fossils (its templates) stand in the Nether. The desert well is no longer a structure at all:
 // in 26.3 it is the `desert_well` placed feature (world/feature_structure.cpp), as the fossils of the stone are.
 // The cavern an ancient city sits in is not carved by the building: it is the density function's `beardifier` term
 // (worldgen/beardifier.cpp), which this client now computes from the pieces of the structures it builds - the same for the

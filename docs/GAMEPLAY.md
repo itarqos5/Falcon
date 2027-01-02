@@ -110,8 +110,8 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   `crimson_fungi` / `warped_fungi`, `crimson_forest_vegetation` / `warped_forest_vegetation`, `delta`, `small_basalt_columns`, `large_basalt_columns`, `basalt_pillar`, `basalt_blobs`,
   `blackstone_blobs` and the ores; the feature classes behind them (`random_neighbor_spread`, `overlay`, `single_block_pillar`, `projected_random_patchy_square`,
   `stepped_column_cluster`, `huge_fungus`, `delta_feature`, `netherrack_replace_blobs`, plus the shared `spring_feature`, `simple_block` and `block_column`) are ported in
-  `src/world/feature_nether.cpp` and named by their 26.3 class. The hand-written pass this file used to run is gone, so a block the data places is placed once. Not done: bastions,
-  nether fossils, and `end_podium` / `bonus_chest` (the other feature types no Nether or End list names).
+  `src/world/feature_nether.cpp` and named by their 26.3 class. The hand-written pass this file used to run is gone, so a block the data places is placed once. Bastions and nether fossils are structures (the game's own
+  pieces and templates), not features. Not done: `end_podium` / `bonus_chest` (the other feature types no Nether or End list names).
 - The dimensions' structures (`world/structure_nether_end.cpp`, placed by the game's own `structure_set` grids, `world/structures.cpp`):
   - **The nether fortress** on `nether_complexes` (spacing 27, separation 4, salt 30084232; the fortress takes the 2/5 of a place that its weight in the set gives it, bastions the rest) is a
     port of NetherFortressStructure and NetherFortressPieces (`world/structure_fortress.cpp`): the same random walk of bridges, corridors, stalk rooms and blaze thrones, box for box, with its
