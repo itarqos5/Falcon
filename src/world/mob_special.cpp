@@ -421,11 +421,23 @@ void guardian(MobActs& a) {
 // ShulkerAttackGoal); hurt, it may move to another place (Shulker.hurtServer's teleport).
 void shulker(MobActs& a) {
     Mob& m = a.m;
-    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.canSeePlayer();
+    // ShulkerNearestAttackGoal: a player it can see within its follow range (16 blocks) becomes its target. ShulkerAttackGoal keeps that target
+    // while it is under 20 blocks off (distanceToSqr below 400), and drops it beyond.
+    const bool wasTargeting = m.target != 0;
+    const bool inRange = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 400.0;
+    const bool hunting = inRange && (wasTargeting || (a.distSq < 16.0 * 16.0 && a.canSeePlayer()));
     m.target = hunting ? 1 : 0;
+    if (hunting && !wasTargeting) {  // ShulkerAttackGoal.start: the first bullet comes 20 ticks on, and the shell opens all the way (the open sound)
+        m.shootCooldown = 20;
+        a.sound("entity.shulker.open", 1.0f, 1.0f);
+    }
     if (m.stateTicks > 0) --m.stateTicks;
-    if (m.stateTicks == 0 && a.randomInt(hunting ? 20 : 340) == 0) {
-        m.stateTicks = hunting ? 80 + a.randomInt(40) : 20 + a.randomInt(40);
+    if (hunting) {
+        m.stateTicks = 2;  // (open while it attacks: ShulkerAttackGoal sets the peek to 100)
+    } else if (wasTargeting) {
+        m.stateTicks = 0;  // ShulkerAttackGoal.stop: it shuts at once
+    } else if (m.stateTicks == 0 && a.randomInt(340) == 0) {
+        m.stateTicks = 20 + a.randomInt(40);
         a.sound("entity.shulker.open", 1.0f, 1.0f);
     }
     const float want = m.stateTicks > 0 ? (hunting ? 1.0f : 0.3f) : 0.0f;
@@ -433,9 +445,11 @@ void shulker(MobActs& a) {
     m.action += std::clamp(want - m.action, -0.05f, 0.05f);
     if (m.action < 0.001f) m.action = 0.0f;
     if (m.hurtTime == 9 && m.health < m.healthValue() * 0.5f && a.randomInt(4) == 0) a.teleportRandom();
-    if (hunting && m.stateTicks > 0 && --m.shootCooldown <= 0) {
+    // ShulkerAttackGoal.tick: the attack time goes down each tick; at zero a bullet leaves from the middle of the shell and the time is set to 20 to
+    // 110 ticks (20 + nextInt(10) * 10).
+    if (hunting && --m.shootCooldown <= 0) {
         m.shootCooldown = 20 + a.randomInt(10) * 10;
-        a.mobs.shoot(Projectile::Kind::ShulkerBullet, m.x, m.y + 0.8, m.z, 0.0, 0.15, 0.0, 4.0f, m.id);
+        a.mobs.shoot(Projectile::Kind::ShulkerBullet, m.x, m.y + m.height * 0.5, m.z, 0.0, 0.0, 0.0, 4.0f, m.id);
         a.sound("entity.shulker.shoot", 2.0f, (a.random() - a.random()) * 0.2f + 1.0f);
     }
 }

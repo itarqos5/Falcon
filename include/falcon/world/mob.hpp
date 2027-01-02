@@ -624,6 +624,12 @@ struct Projectile {
     ItemStack pickup;                    // what the player gets back by walking into it once it is stuck (empty: nothing)
     int portalCooldown = 0;              // Entity.portalCooldown: 300 after it went through a portal, kept while it stands in one (not saved: a shot is the moment's)
     bool portalArrival = false;          // it came through a portal into this dimension: it is put at the matching portal once the dimension is entered
+    // A shulker's bullet (ShulkerBullet): the block-grid step it is flying (all zero for none), the ticks left on that step, the velocity it steers
+    // to (targetDeltaX/Y/Z), and whether its first way has been picked (the constructor's selectNextMoveDirection, done on its first tick).
+    std::array<int, 3> shulkerStep{};
+    int shulkerSteps = 0;
+    std::array<double, 3> shulkerDelta{};
+    bool shulkerAimed = false;
 };
 
 // What the world gives and takes: the session sets it up once.

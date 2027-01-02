@@ -4823,8 +4823,59 @@ bool Mobs::shotArrived(const Projectile& p, const MobTick& in) {
     return false;
 }
 
+// ShulkerBullet.selectNextMoveDirection: the bullet picks the way it flies next, on the block grid, towards the player's block (the block of their
+// feet, with their height half again up). Two blocks or more from that block's centre, it takes a free neighbour on an axis that leads it nearer,
+// other than the axis it came along (avoidAxis, -1 for none); with none, a random free one (Direction.getRandom, five tries). Close to the target it
+// flies straight at it. The steering velocity is 0.15 a tick towards the next point, kept for 10 to 50 ticks (flightSteps).
+void shulkerBulletSelect(const Level& level, Projectile& p, const MobTick& in, int avoidAxis, const std::function<int(int)>& roll) {
+    // Direction.values(): down, up, north, south, west, east
+    static constexpr int kSteps[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+    const int tx = fl(in.player[0]), tz = fl(in.player[2]);
+    const double yOffset = static_cast<double>(in.playerHeight) * 0.5;
+    const int ty = fl(in.player[1] + yOffset);
+    double targetX = tx + 0.5, targetY = ty + yOffset, targetZ = tz + 0.5;
+    int step = -1;  // the direction it takes (-1: none, when it is close to the target)
+    const double cx = tx + 0.5 - p.x, cy = ty + 0.5 - p.y, cz = tz + 0.5 - p.z;
+    if (cx * cx + cy * cy + cz * cz >= 4.0) {  // (BlockPos.closerToCenterThan two blocks)
+        const int cur[3] = {fl(p.x), fl(p.y), fl(p.z)};
+        const auto empty = [&](int dir) { return level.block(cur[0] + kSteps[dir][0], cur[1] + kSteps[dir][1], cur[2] + kSteps[dir][2]) == Block::Air; };
+        std::vector<int> options;
+        if (avoidAxis != 0) {
+            if (cur[0] < tx && empty(5)) options.push_back(5);
+            else if (cur[0] > tx && empty(4)) options.push_back(4);
+        }
+        if (avoidAxis != 1) {
+            if (cur[1] < ty && empty(1)) options.push_back(1);
+            else if (cur[1] > ty && empty(0)) options.push_back(0);
+        }
+        if (avoidAxis != 2) {
+            if (cur[2] < tz && empty(3)) options.push_back(3);
+            else if (cur[2] > tz && empty(2)) options.push_back(2);
+        }
+        step = roll(6);
+        if (options.empty()) {
+            for (int attempts = 5; !empty(step) && attempts > 0; --attempts) step = roll(6);
+        } else {
+            step = options[static_cast<std::size_t>(roll(static_cast<int>(options.size())))];
+        }
+        targetX = p.x + kSteps[step][0];
+        targetY = p.y + kSteps[step][1];
+        targetZ = p.z + kSteps[step][2];
+    }
+    p.shulkerStep = step < 0 ? std::array<int, 3>{0, 0, 0} : std::array<int, 3>{kSteps[step][0], kSteps[step][1], kSteps[step][2]};
+    const double xa = targetX - p.x, ya = targetY - p.y, za = targetZ - p.z;
+    const double distance = std::sqrt(xa * xa + ya * ya + za * za);
+    if (distance == 0.0) {
+        p.shulkerDelta = {0.0, 0.0, 0.0};
+    } else {
+        p.shulkerDelta = {xa / distance * 0.15, ya / distance * 0.15, za / distance * 0.15};
+    }
+    p.shulkerSteps = 10 + roll(5) * 10;
+}
+
 void Mobs::tickShots(const MobTick& in) {
     const Level& level = *in.level;
+    const std::function<int(int)> roll = [this](int bound) { return randomInt(bound); };
     for (Projectile& p : shots_) {
         const int pcx = chunkOf(fl(p.x));
         const int pcz = chunkOf(fl(p.z));
@@ -4852,15 +4903,26 @@ void Mobs::tickShots(const MobTick& in) {
             continue;
         }
         if (p.kind == Projectile::Kind::ShulkerBullet) {
-            // ShulkerBullet.tick: it steers after its target; a hit is four damage and ten seconds of Levitation.
-            const double tx = in.player[0] - p.x, ty = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - p.y, tz = in.player[2] - p.z;
-            const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
-            p.vx += (tx / length * 0.15 - p.vx) * 0.1;
-            p.vy += (ty / length * 0.15 - p.vy) * 0.1;
-            p.vz += (tz / length * 0.15 - p.vz) * 0.1;
+            // ShulkerBullet.tick: while its target lives it steers its velocity towards its way (the delta, grown by 2.5% and kept within one) at a fifth
+            // of the difference each tick; with none it falls (gravity 0.04). A hit is four damage and ten seconds of Levitation, and a block destroys it.
+            if (!p.shulkerAimed) {  // (the constructor's selectNextMoveDirection, with the shulker's own attach axis unknown: none avoided)
+                p.shulkerAimed = true;
+                shulkerBulletSelect(level, p, in, -1, roll);
+            }
+            const bool alive = in.playerTargetable;
+            if (alive) {
+                for (double& d : p.shulkerDelta) d = std::clamp(d * 1.025, -1.0, 1.0);
+                p.vx += (p.shulkerDelta[0] - p.vx) * 0.2;
+                p.vy += (p.shulkerDelta[1] - p.vy) * 0.2;
+                p.vz += (p.shulkerDelta[2] - p.vz) * 0.2;
+            } else {
+                p.vy -= 0.04;
+            }
             p.x += p.vx;
             p.y += p.vy;
             p.z += p.vz;
+            const double tx = in.player[0] - p.x, ty = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - p.y, tz = in.player[2] - p.z;
+            const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
             if (in.playerTargetable && length < 0.8) {
                 const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
@@ -4871,6 +4933,25 @@ void Mobs::tickShots(const MobTick& in) {
             } else if (mobBlocks(level.block(fl(p.x), fl(p.y), fl(p.z)))) {
                 if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
                 p.age = 100000;
+            } else if (alive) {
+                // The server's grid steering (ShulkerBullet.tick, after the move): a step that runs out picks the next way, as does a step into a
+                // cell with a solid floor, or one that leaves the target's block line on its axis.
+                if (p.shulkerSteps > 0 && --p.shulkerSteps == 0) {
+                    const int axis = p.shulkerStep[0] != 0 ? 0 : p.shulkerStep[1] != 0 ? 1 : p.shulkerStep[2] != 0 ? 2 : -1;
+                    shulkerBulletSelect(level, p, in, axis, roll);
+                }
+                const int cur[3] = {fl(p.x), fl(p.y), fl(p.z)};
+                if (p.shulkerStep[0] != 0 || p.shulkerStep[1] != 0 || p.shulkerStep[2] != 0) {
+                    const int axis = p.shulkerStep[0] != 0 ? 0 : p.shulkerStep[1] != 0 ? 1 : 2;
+                    const int next[3] = {cur[0] + p.shulkerStep[0], cur[1] + p.shulkerStep[1], cur[2] + p.shulkerStep[2]};
+                    // (Level.loadedAndEntityCanStandOn: the block under the next cell is solid)
+                    if (mobBlocks(level.block(next[0], next[1] - 1, next[2]))) {
+                        shulkerBulletSelect(level, p, in, axis, roll);
+                    } else {
+                        const int feet[3] = {fl(in.player[0]), fl(in.player[1]), fl(in.player[2])};
+                        if (cur[axis] == feet[axis]) shulkerBulletSelect(level, p, in, axis, roll);
+                    }
+                }
             }
             continue;
         }
