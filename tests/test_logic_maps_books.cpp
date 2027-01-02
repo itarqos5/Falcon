@@ -60,9 +60,10 @@ void testMapsAndBooks() {
         const std::uint32_t grey = blockRegistry().state(stone).mapColor;
         LCHECK(grey == 7368816u);
         LCHECK(map->colourAt(kMapPixels / 2, kMapPixels / 2) == mapShaded(grey, 1));
-        // Water keeps its own, darker colour (the game's MapColor.WATER: 0x4040FF), shaded the same way.
+        // Water keeps its own, darker colour (the game's MapColor.WATER: 0x4040FF). Its shade is its depth, not its height: this lake goes down
+        // to the bottom of the world, far past the 0.9 step, so it is in the dark shade.
         LCHECK(blockRegistry().state(water).mapColor == 4210943u);
-        LCHECK(map->colourAt(10, 64) == mapShaded(4210943u, 1));
+        LCHECK(map->colourAt(10, 64) == mapShaded(4210943u, 0));
         // The column with nothing in it (world z = 40, so pixel row 64 + 40) was left as it was: not explored.
         LCHECK(map->at(kMapPixels / 2, kMapPixels / 2 + 40) == 0);
     }

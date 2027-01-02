@@ -29,6 +29,16 @@ int shadeFor(double height, double previous, int step, int px, int pz) {
     return diff > 0.6 ? 2 : diff < -0.6 ? 0 : 1;
 }
 
+// MapItem.update's brightness for water (MapColor.WATER): the depth, a tenth of a step for each block of it, with the parity of the pixel as a
+// fifth of a step. Shallow water is the light shade (255), deep water the dark one (180), and the middle is 220.
+int waterShadeFor(int depth, int px, int pz) {
+    const double diff = depth * 0.1 + ((px + pz) & 1) * 0.2;
+    return diff < 0.5 ? 2 : diff > 0.9 ? 0 : 1;
+}
+
+// MapColor.WATER's colour (0x4040FF), which a column's surface is water by.
+constexpr std::uint32_t kWaterMapColour = 4210943u;
+
 }  // namespace
 
 std::uint32_t mapShaded(std::uint32_t rgb, int shade) {
@@ -143,6 +153,8 @@ struct MapSample {
     bool made = false;
     double height = 0.0;
     std::uint32_t colour = 0;
+    bool water = false;  // the surface is water (MapColor.WATER): it is shaded by its depth, not its height
+    int depth = 0;       // the water under the surface, the solid floor below it counted (MapItem.update's waterDepth, per column)
 };
 
 MapSample sampleMapPixel(MapData& map, const MapView& view, int wx, int wz, int step) {
@@ -151,12 +163,29 @@ MapSample sampleMapPixel(MapData& map, const MapView& view, int wx, int wz, int 
     s.made = true;
     checkBanners(map, view, wx, wz);
     double total = 0.0;
+    int depth = 0;
     for (int dz = 0; dz < step; ++dz) {
-        for (int dx = 0; dx < step; ++dx) total += view.surfaceY(wx + dx, wz + dz);
+        for (int dx = 0; dx < step; ++dx) {
+            const int x = wx + dx, z = wz + dz;
+            const int top = view.surfaceY(x, z);
+            total += top;
+            if (top <= kMinY || view.mapColor(view.blockAt(x, top, z)) != kWaterMapColour) continue;
+            // MapItem.update: counts down from the water's surface, one block at a time, through the water and then the first block that is not
+            // water (that one is counted too), stopping at the bottom of the world.
+            int solidY = top - 1;
+            bool wet = false;
+            do {
+                const int y = solidY--;
+                wet = view.mapColor(view.blockAt(x, y, z)) == kWaterMapColour;
+                ++depth;
+            } while (solidY > kMinY && wet);
+        }
     }
     s.height = total / (static_cast<double>(step) * step);
+    s.depth = depth / (step * step);
     const int y = view.surfaceY(wx, wz);
     if (y >= kMinY) s.colour = view.mapColor(view.blockAt(wx, y, wz));  // (a void column keeps 0: the void the map does not draw)
+    s.water = s.colour == kWaterMapColour;
     return s;
 }
 
@@ -175,7 +204,7 @@ int updateMap(MapData& map, const MapView& view) {
             const int wz = map.centerZ + (pz - kMapPixels / 2) * step;
             const MapSample s = sampleMapPixel(map, view, wx, wz, step);
             if (!s.made) continue;
-            const int shade = shadeFor(s.height, previous, step, px, pz);
+            const int shade = s.water ? waterShadeFor(s.depth, px, pz) : shadeFor(s.height, previous, step, px, pz);
             previous = s.height;
             if (pz < 0 || s.colour == 0) continue;
             const std::uint8_t value = map.paletteIndex(mapShaded(s.colour, shade));
@@ -214,7 +243,7 @@ int updateMapHeld(MapData& map, const MapView& view, double playerX, double play
             const int wz = (map.centerZ / scale + imgY - kMapPixels / 2) * scale;
             const MapSample s = sampleMapPixel(map, view, wx, wz, scale);
             if (!s.made) continue;  // (a column whose chunk is not made does not move the height the next row is shaded against)
-            const int shade = shadeFor(s.height, previous, scale, imgX, imgY);
+            const int shade = s.water ? waterShadeFor(s.depth, imgX, imgY) : shadeFor(s.height, previous, scale, imgX, imgY);
             previous = s.height;
             if (imgY < 0 || s.colour == 0) continue;
             const int dx = imgX - playerImgX, dz = imgY - playerImgY;
