@@ -478,6 +478,8 @@ struct MobsHost {
     std::function<void(int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning, const Projectile& shot)> projectileHitBlock;
     // A mob the player's arrow killed: its species, and whether the arrow came from a crossbow (KilledByArrowTrigger).
     std::function<void(const std::string& species, bool crossbow)> arrowKill;
+    // An arrow that came to rest in a block (any shooter): the block, for a wooden button there (ButtonBlock.entityInside).
+    std::function<void(int x, int y, int z)> arrowInBlock;
 };
 
 // What a tick knows about the world and the player.

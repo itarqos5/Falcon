@@ -819,6 +819,9 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 if (byPlayer) advancementEvent("bred_animals", child);
             };
             mobHost.arrowKill = [this](const std::string& species, bool crossbow) { advancementEvent("killed_by_arrow", species, crossbow ? "crossbow" : "bow"); };
+            mobHost.arrowInBlock = [this](int x, int y, int z) {
+                if (redstone_) redstone_->arrowPress(x, y, z);
+            };
             mobHost.heroGift = [this](const std::string& table, double x, double y, double z) {  // (gameplay/hero_of_the_village/<profession>_gift)
                 if (!loot_) return;
                 for (ItemStack& stack : loot_->roll(table, rng_)) itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);

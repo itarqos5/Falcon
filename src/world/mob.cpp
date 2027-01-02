@@ -3946,6 +3946,8 @@ void Mobs::tickShots(const MobTick& in) {
                 p.flight = {p.vx, p.vy, p.vz};
                 p.vx = p.vy = p.vz = 0.0;
                 p.xo = p.x, p.yo = p.y, p.zo = p.z;
+                // An arrow that stays in a block presses a wooden button there (ButtonBlock.entityInside), whoever shot it.
+                if (host_.arrowInBlock) host_.arrowInBlock(hitX, hitY, hitZ);
                 if (host_.sound) host_.sound("entity.arrow.hit", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
             } else if (p.kind == Projectile::Kind::LargeFireball) {
                 if (host_.explode) host_.explode(p.x, p.y, p.z, 1.0f);
