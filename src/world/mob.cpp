@@ -1436,7 +1436,8 @@ void Mobs::die(Mob& m) {
         // is set to 2 when it is taken up (Mob.setGuaranteedDrop), so it always drops.
         for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
             if (m.equipment[slot].isEmpty()) continue;
-            const float chance = m.equipmentDropChance[slot];
+            // EnchantmentHelper.processEquipmentDropChance: the killer's looting adds equipment_drops (0.01 a level) to the chance, when it is a player.
+            const float chance = m.equipmentDropChance[slot] + (byPlayer ? 0.01f * static_cast<float>(m.killLooting) : 0.0f);
             if (chance < 1.0f && random() >= chance) continue;
             host_.dropItem(m.equipment[slot], m.x, m.y + 0.3, m.z);
             if (mobLogEnabled()) falcon::log::line("mob: %s #%d dropped its %s (chance %.3f)\n", m.species->id, m.id, m.equipment[slot].type().name.c_str(), static_cast<double>(chance));
