@@ -37,11 +37,14 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("tail0", 1, swing);
         turn("tail1", 1, swing);
         turn("tail2", 1, swing);
-    } else if (type == "shulker") {  // ShulkerModel.setupAnim: the lid rises and turns as it peeks
-        const float f = (0.5f + pose.action) * 3.1415927f;
+    } else if (type == "shulker") {  // ShulkerModel.setupAnim: the lid's pivot rises and falls with the peek (16 plus 8 times the sine, and a wobble
+        // once it is fully open), and the lid turns from a peek of 0.3 on, by the fourth power of the sine's distance from -1
+        const float bs = (0.5f + pose.action) * 3.1415927f;
+        const float extra = bs > 3.1415927f ? std::sin(age * 0.1f) * 0.7f : 0.0f;
         if (EntityPart* lid = model.find("lid")) {
-            lid->offset[1] += (std::sin(f) - 1.0f) * 8.0f;
-            if (f > 3.1415927f) lid->rotation[1] = std::pow(-1.0f + std::sin(f), 4.0f) * 3.1415927f * 0.125f;
+            lid->offset[1] = 16.0f + std::sin(bs) * 8.0f + extra;
+            const float q = -1.0f + std::sin(bs);
+            lid->rotation[1] = pose.action > 0.3f ? q * q * q * q * 3.1415927f * 0.125f : 0.0f;
         }
     } else if (type == "vex") {  // VexModel: the wings beat
         const float flap = std::cos(age * 1.2f) * 0.35f;
