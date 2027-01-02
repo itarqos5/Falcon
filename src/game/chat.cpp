@@ -356,9 +356,9 @@ void ChatComponent::addMessageJson(std::string_view json, const TextMeasure& mea
     addParsed(styled, withExtras(styled, extras), measure, options);
 }
 
-void ChatComponent::addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure,
+bool ChatComponent::addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure,
                               const GameOptions& options) {
-    if (flagged.empty()) return;
+    if (flagged.empty()) return false;
     std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, styled, width(options), kMaxWrappedLines), flagged);
 
     // Message order and de-duplication: the same text again inside a minute is the message that is already there with a
@@ -369,7 +369,7 @@ void ChatComponent::addParsed(const StyledText& styled, std::vector<ChatSpan> fl
         Message& last = messages_.back();
         last.repeats = count;
         last.addedClock = clock_;
-        return;
+        return false;
     }
 
     Message message;
@@ -387,6 +387,81 @@ void ChatComponent::addParsed(const StyledText& styled, std::vector<ChatSpan> fl
         scrollPos_ += added;
         const int page = linesPerPage(options, true);
         scrollPos_ = std::clamp(scrollPos_, 0, std::max(0, static_cast<int>(lineCount()) - page));
+    }
+    return true;
+}
+
+void ChatComponent::addSignedMessage(const StyledText& styled, const net::MessageSignature& signature, const TextMeasure& measure,
+                                     const GameOptions& options) {
+    std::vector<ChatSpan> flagged;
+    flagged.reserve(styled.size());
+    for (const TextSpan& span : styled) {
+        if (!span.text.empty()) flagged.push_back(ChatSpan{span, false, {}, {}});
+    }
+    // (a repeat of the newest message is counted on it, and keeps the signature it has)
+    if (addParsed(styled, std::move(flagged), measure, options)) messages_.back().signature = signature;
+}
+
+// The lines a text takes in the log at this width (what addParsed does before it adds them).
+std::vector<ChatComponent::Line> ChatComponent::wrapLines(const StyledText& styled, const TextMeasure& measure, const GameOptions& options) const {
+    std::vector<ChatSpan> flagged;
+    flagged.reserve(styled.size());
+    for (const TextSpan& span : styled) {
+        if (!span.text.empty()) flagged.push_back(ChatSpan{span, false, {}, {}});
+    }
+    std::vector<ChatLine> wrapped = applyWrap(wrapStyledText(measure, styled, width(options), kMaxWrappedLines), flagged);
+    std::vector<Line> lines;
+    lines.reserve(wrapped.size());
+    for (ChatLine& line : wrapped) lines.push_back(Line{std::move(line), 0});
+    return lines;
+}
+
+// ChatComponent.deleteMessageOrDelay: the first message with that signature (oldest first) is replaced by the marker at once when it
+// has been shown for three seconds (60 ticks), else when it has been.
+void ChatComponent::deleteMessage(const net::MessageSignature& signature, const std::string& markerText, const TextMeasure& measure,
+                                  const GameOptions& options) {
+    for (Message& message : messages_) {
+        if (!message.signature || *message.signature != signature) continue;
+        StyledText marker;
+        TextSpan text;
+        text.text = markerText;
+        text.rgb = 0xAAAAAA;  // ChatFormatting.GRAY
+        text.hasColor = true;
+        text.italic = true;  // ChatFormatting.ITALIC
+        marker.push_back(std::move(text));
+        std::vector<Line> lines = wrapLines(marker, measure, options);
+        const int due = message.addedClock + 60;
+        if (clock_ >= due) {
+            replaceWithMarker(message, lines, markerText);
+        } else {
+            pendingDeletions_.push_back(PendingDeletion{signature, due, std::move(lines), markerText});
+        }
+        return;
+    }
+}
+
+// ChatComponent.createDeletedMarker: the message keeps its place and its time, and says it was deleted; it is no longer a signed one.
+void ChatComponent::replaceWithMarker(Message& message, const std::vector<Line>& lines, const std::string& key) {
+    message.signature.reset();
+    message.repeats = 1;
+    message.key = key;
+    message.lines.clear();
+    for (const Line& line : lines) message.lines.push_back(Line{line.spans, message.addedClock});
+}
+
+void ChatComponent::applyDueDeletions() {
+    for (auto it = pendingDeletions_.begin(); it != pendingDeletions_.end();) {
+        if (clock_ < it->due) {
+            ++it;
+            continue;
+        }
+        for (Message& message : messages_) {
+            if (message.signature && *message.signature == it->signature) {
+                replaceWithMarker(message, it->lines, it->key);
+                break;
+            }
+        }
+        it = pendingDeletions_.erase(it);
     }
 }
 
@@ -409,6 +484,7 @@ int ChatComponent::countRepeat(const std::string& key) {
 
 void ChatComponent::tick() {
     ++clock_;
+    applyDueDeletions();
     bool dropped = false;
     // A message older than MINIMUM_DISPLAY_TIME has faded to nothing, and the game drops it, so the scrollback reaches back
     // 20 seconds and no further.
@@ -423,6 +499,7 @@ void ChatComponent::tick() {
 
 void ChatComponent::clear() {
     messages_.clear();
+    pendingDeletions_.clear();
     recent_.clear();
     scrollPos_ = 0;
 }

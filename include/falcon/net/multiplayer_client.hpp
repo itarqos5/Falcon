@@ -286,6 +286,9 @@ struct RemoteHandler {
     // `relative` has a bit for every part that is added to what the player has (x 1, y 2, z 4, yaw 8, pitch 16, dx 32, dy 64, dz 128).
     std::function<void(double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative)> teleport;
     std::function<void(const StyledText&, bool overlay)> chat;
+    // A player's message that was signed: the line and the signature it was sent with (a delete_chat names that signature).
+    std::function<void(const StyledText&, const MessageSignature& signature)> signedChat;
+    std::function<void(const MessageSignature& signature)> deleteChat;  // ClientboundDeleteChatPacket (31): the server removed that message
     std::function<void(float health, int food, float saturation)> health;
     // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
     std::function<void(float yaw)> selfHurt;
@@ -642,6 +645,7 @@ private:
     int chatIndex_ = 0;  // the number of the next signed message in the chain
     ServerCommands commands_;  // the server's command tree: which arguments of a command are messages that must be signed
     LastSeenTracker lastSeen_;  // the signed messages of others that were seen (every message of ours says which)
+    MessageSignatureCache chatCache_;  // the signatures a chat packet can name by their place (reset at each login, as the game does)
     std::map<int, int> containerStates_;  // the state of each menu as the server last said it (a click must carry it)
     std::vector<std::string> soundNames_;
     std::vector<std::string> damageTypeEffects_;

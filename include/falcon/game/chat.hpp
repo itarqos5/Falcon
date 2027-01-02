@@ -1,11 +1,13 @@
 #pragma once
 
 #include "falcon/game/game_options.hpp"
+#include "falcon/net/last_seen.hpp"
 #include "falcon/text/styled_text.hpp"
 
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,6 +75,11 @@ public:
     // the obfuscated flag of its runs are kept, which is what makes the log clickable.
     void addMessageJson(std::string_view json, const Font& font, const GameOptions& options);
     void addMessageJson(std::string_view json, const TextMeasure& measure, const GameOptions& options);
+    // A player's signed message, kept with the signature it was sent with, so that a delete_chat can find it (GuiMessage.signature).
+    void addSignedMessage(const StyledText& styled, const net::MessageSignature& signature, const TextMeasure& measure, const GameOptions& options);
+    // ChatComponent.deleteMessage: the message with that signature says it was deleted by the server, in `markerText` (gray and italic).
+    // It is replaced at once when it has been shown for three seconds, else when it has (ChatComponent.deleteMessageOrDelay).
+    void deleteMessage(const net::MessageSignature& signature, const std::string& markerText, const TextMeasure& measure, const GameOptions& options);
 
     // One game tick: ages the messages for the fade, and drops the ones that are gone.
     void tick();
@@ -129,7 +136,18 @@ private:
         int addedClock = 0;
         int repeats = 1;   // how many times the same text arrived inside kRepeatTicks
         std::string key;   // the plain text, which is what a repeat is judged by
+        std::optional<net::MessageSignature> signature;  // a player's signed message (what a delete_chat names); empty for the rest
     };
+    // A delete_chat that waits: the message is replaced by `lines` (the deleted marker) once the clock reaches `due`.
+    struct PendingDeletion {
+        net::MessageSignature signature;
+        int due = 0;
+        std::vector<Line> lines;
+        std::string key;
+    };
+    void replaceWithMarker(Message& message, const std::vector<Line>& lines, const std::string& key);
+    void applyDueDeletions();
+    [[nodiscard]] std::vector<Line> wrapLines(const StyledText& styled, const TextMeasure& measure, const GameOptions& options) const;
 
     struct Visible {
         const Message* message;
@@ -142,7 +160,8 @@ private:
         return guiHeight - kBottomMargin - kLineHeight * (fromBottom + 1);
     }
 
-    void addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure, const GameOptions& options);
+    // Adds the message (or counts it as a repeat of the newest one: false then). True when a new message was put in the log.
+    bool addParsed(const StyledText& styled, std::vector<ChatSpan> flagged, const TextMeasure& measure, const GameOptions& options);
     // How many times this text has arrived inside kRepeatTicks, counting the one being added now.
     [[nodiscard]] int countRepeat(const std::string& key);
 
@@ -152,6 +171,7 @@ private:
         int count = 1;
     };
     std::deque<Message> messages_;       // oldest first, the newest at the back
+    std::vector<PendingDeletion> pendingDeletions_;  // delete_chat requests that wait for the three seconds
     std::deque<Recent> recent_;          // the texts of the last minute, for the repeat counter
     std::vector<std::string> sentHistory_;
     std::filesystem::path historyFile_;   // empty: the history is not kept

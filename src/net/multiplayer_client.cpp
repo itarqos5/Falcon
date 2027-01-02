@@ -112,6 +112,16 @@ bool readBlockEntities(Reader& r, int cx, int cz, std::vector<ChunkBlockEntity>&
     return r.ok;
 }
 
+// MessageSignature.Packed: a varint that is the signature's place in the cache plus one, or 0 and then the whole 256 bytes when it is not
+// in the cache. Nothing when the place is empty (the game then drops the packet).
+std::optional<MessageSignature> readPackedSignature(Reader& r, const MessageSignatureCache& cache) {
+    const int id = r.varint() - 1;
+    if (id != -1) return cache.unpack(id);
+    MessageSignature whole{};
+    for (std::uint8_t& b : whole) b = static_cast<std::uint8_t>(r.u8());
+    return whole;
+}
+
 }  // namespace
 
 #include "mount_seats.inc"
@@ -1076,6 +1086,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
     switch (p.id) {
         case 50: {  // login: our entity and the world we are in. A login after the first (a proxy that moves the player to another server) is a new world.
             selfEntity_ = r.i32();
+            chatCache_ = MessageSignatureCache();  // (ClientPacketListener.handleLogin: a new chain of signed messages)
             cameraEntity_ = -1;  // (the view is the player's until the server says otherwise)
             r.boolean();  // hardcore
             const int levels = r.varint();
@@ -1615,10 +1626,12 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             r.varint();  // globalIndex: the count of chat messages since joining, which the game checks in order
             const Uuid sender = r.uuid();
             r.varint();  // index: where this message sits in its sender's chain (the signature covers that position)
+            std::optional<MessageSignature> signature;
             if (r.boolean()) {  // a signed message: it counts as seen, and the server hears of it in the next message or, after sixty-four, on its own (ServerboundChatAckPacket)
-                MessageSignature signature{};
-                for (std::uint8_t& b : signature) b = static_cast<std::uint8_t>(r.u8());
-                if (r.ok && lastSeen_.addPending(signature) && lastSeen_.offset() > LastSeenTracker::kReportAfter) {
+                MessageSignature own{};
+                for (std::uint8_t& b : own) b = static_cast<std::uint8_t>(r.u8());
+                signature = own;
+                if (r.ok && lastSeen_.addPending(own) && lastSeen_.offset() > LastSeenTracker::kReportAfter) {
                     Writer ack;
                     ack.varint(lastSeen_.takeOffset());
                     connection_.send(6, ack.data);
@@ -1629,9 +1642,19 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             r.i64();  // the time it was sent (epoch milliseconds)
             r.i64();  // the salt
             const int seen = r.varint();
+            std::vector<MessageSignature> seenSignatures;
+            bool known = true;  // (a signature that is not in the cache: the game disconnects, and this drops the message)
             for (int i = 0; i < seen && r.ok; ++i) {
-                if (r.varint() == -1) r.skip(256);  // (id -1: the whole signature follows instead of a number in the cache)
+                if (const std::optional<MessageSignature> one = readPackedSignature(r, chatCache_)) {
+                    seenSignatures.push_back(*one);
+                } else {
+                    known = false;
+                }
             }
+            if (!known || !r.ok) break;
+            // ClientPacketListener.handlePlayerChat: the message's signatures go into the cache once its body is read, so that a later packet
+            // can name them by their place (MessageSignatureCache.push)
+            chatCache_.push(seenSignatures, signature);
             StyledText line;
             if (r.boolean() && r.ok) {  // unsignedContent: the server rewrote the message (a plugin's chat format); that is the line
                 line = readComponent(r);
@@ -1645,7 +1668,20 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 }
                 line.push_back(TextSpan{"> " + content});
             }
-            if (r.ok && h.chat && !chatHidden(sender)) h.chat(line, false);
+            if (r.ok && !chatHidden(sender)) {
+                if (signature && h.signedChat) {
+                    h.signedChat(line, *signature);  // (kept with its signature, so that a delete_chat can take it out)
+                } else if (h.chat) {
+                    h.chat(line, false);
+                }
+            }
+            break;
+        }
+        case 31: {  // delete_chat (ClientboundDeleteChatPacket): the message with that signature, by its place in the cache or whole
+            const std::optional<MessageSignature> signature = readPackedSignature(r, chatCache_);
+            if (!r.ok || !signature) break;  // (the game disconnects for a place that is empty; a message that is not known is nothing here)
+            lastSeen_.ignorePending(*signature);  // ClientPacketListener.handleDeleteChat: it is no longer waited for in an acknowledgement
+            if (h.deleteChat) h.deleteChat(*signature);
             break;
         }
         case 106: {  // set_health

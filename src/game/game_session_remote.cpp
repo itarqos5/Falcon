@@ -630,6 +630,21 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         addChatMessage(text);
         if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(plainText(text), std::string());  // (who said it is not in the packet this reads)
     };
+    // A player's signed message: the same line, kept with the signature it was sent with, so that a delete_chat can take it out (GuiMessage.signature).
+    h.signedChat = [this](const StyledText& text, const net::MessageSignature& signature) {
+        if (chatFont_ != nullptr) {
+            const Font& font = *chatFont_;
+            chat_.addSignedMessage(text, signature, TextMeasure([&font](std::string_view t, bool bold) { return font.width(t, bold); }), services_.options);
+        }
+        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(plainText(text), std::string());
+    };
+    // ClientboundDeleteChatPacket (31): ChatComponent.deleteMessage, which leaves the deleted marker in the log's place of that message.
+    h.deleteChat = [this](const net::MessageSignature& signature) {
+        if (chatFont_ == nullptr) return;
+        const Font& font = *chatFont_;
+        chat_.deleteMessage(signature, services_.language.get("chat.deleted_marker"),
+                            TextMeasure([&font](std::string_view t, bool bold) { return font.width(t, bold); }), services_.options);
+    };
     h.health = [this](float health, int food, float saturation) {
         if (health < vitals_.health && hurtTime_ == 0) {  // fallback tilt if the server only sent set_health
             invulnerableTime_ = 20;

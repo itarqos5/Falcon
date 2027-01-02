@@ -1,5 +1,8 @@
 #include "falcon/net/last_seen.hpp"
 
+#include <algorithm>
+#include <deque>
+
 namespace falcon::net {
 
 std::int32_t signatureChecksum(const MessageSignature& signature) {
@@ -22,6 +25,42 @@ int LastSeenTracker::takeOffset() {
     const int offset = offset_;
     offset_ = 0;
     return offset;
+}
+
+// LastSeenMessagesTracker.ignorePending: the first entry still pending with that signature is dropped (from the first place on).
+void LastSeenTracker::ignorePending(const MessageSignature& signature) {
+    for (std::optional<Entry>& entry : ring_) {
+        if (entry && entry->pending && entry->signature == signature) {
+            entry.reset();
+            return;
+        }
+    }
+}
+
+int MessageSignatureCache::pack(const MessageSignature& signature) const {
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        if (entries_[i] && *entries_[i] == signature) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+std::optional<MessageSignature> MessageSignatureCache::unpack(int index) const {
+    if (index < 0 || static_cast<std::size_t>(index) >= entries_.size()) return std::nullopt;
+    return entries_[static_cast<std::size_t>(index)];
+}
+
+// MessageSignatureCache.push: the new signatures (those seen, then the message's own) are put in front, and each place they
+// take pushes the signature that was there to the back of the queue unless the new ones already hold it.
+void MessageSignatureCache::push(const std::vector<MessageSignature>& seen, const std::optional<MessageSignature>& signature) {
+    std::deque<MessageSignature> queue(seen.begin(), seen.end());
+    if (signature) queue.push_back(*signature);
+    const std::vector<MessageSignature> incoming(queue.begin(), queue.end());
+    for (std::size_t i = 0; !queue.empty() && i < entries_.size(); ++i) {
+        const std::optional<MessageSignature> old = entries_[i];
+        entries_[i] = queue.back();
+        queue.pop_back();
+        if (old && std::find(incoming.begin(), incoming.end(), *old) == incoming.end()) queue.push_front(*old);
+    }
 }
 
 LastSeenTracker::Update LastSeenTracker::generateAndApplyUpdate() {
