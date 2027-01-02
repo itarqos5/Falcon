@@ -29,6 +29,9 @@ enum ModelAnim : std::size_t {
     kAnimCreakingInvulnerable,  // Creaking: invulnerabilityAnimationState, 8 ticks from a blow it takes while heart-bound (entity event 66)
     kAnimBatRest,  // Bat: restAnimationState, the hanging wings, while it rests (Bat.FLAG_RESTING)
     kAnimBatFly,   // Bat: flyAnimationState, the beating wings, while it flies
+    kAnimBreezeIdle,   // Breeze: idle, always running from its first tick (Breeze.tick: idle.startIfStopped)
+    kAnimBreezeShoot,  // Breeze: the pose SHOOTING, for the wind charge (about 23 ticks, the shoot animation's length)
+    kAnimBreezeJump,   // Breeze: the pose LONG_JUMPING, from the leap until it lands
     kModelAnimCount
 };
 

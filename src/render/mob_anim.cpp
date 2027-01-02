@@ -157,7 +157,10 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         playKeyed(anim::bat::BAT_RESTING(), pose, kAnimBatRest, model);
     } else if (type == "breeze") {  // BreezeModel: the rods turn about it (the wind is a layer of its own)
         std::erase_if(model.children, [](const EntityPart& part) { return part.name == "wind_body"; });
-        turn("rods", 1, age * 0.35f);
+        // BreezeModel.setupAnim: the idle turns the rods, and the shoot, the leap (jump) and the rest play over it from their own starts
+        playKeyed(anim::breeze::IDLE(), pose, kAnimBreezeIdle, model);
+        playKeyed(anim::breeze::SHOOT(), pose, kAnimBreezeShoot, model);
+        playKeyed(anim::breeze::JUMP(), pose, kAnimBreezeJump, model);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     } else if (type == "warden") {  // WardenModel.setupAnim (the idle sway, the walk and the tendrils; the keyed attack, roar, dig and emerge are not drawn)

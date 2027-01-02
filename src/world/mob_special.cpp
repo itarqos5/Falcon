@@ -743,6 +743,10 @@ void allay(MobActs& a) {
 // Breeze: never stays put - long leaps round the player (LongJump), and a wind charge between them (Shoot).
 void breeze(MobActs& a) {
     Mob& m = a.m;
+    // Breeze.tick: the idle runs from the first tick on; the shot's pose lasts about 23 ticks; the leap's pose ends when it lands (LongJump.stop)
+    if (m.animStart[kAnimBreezeIdle] == kAnimNotStarted) m.animStart[kAnimBreezeIdle] = m.age;
+    if (m.animStart[kAnimBreezeShoot] != kAnimNotStarted && m.age - m.animStart[kAnimBreezeShoot] >= 23) m.animStart[kAnimBreezeShoot] = kAnimNotStarted;
+    if (m.onGround) m.animStart[kAnimBreezeJump] = kAnimNotStarted;
     const double range = static_cast<double>(m.species->follow);
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
     m.target = hunting ? 1 : 0;
@@ -759,10 +763,13 @@ void breeze(MobActs& a) {
         m.vx = std::clamp(x / 20.0, -0.6, 0.6);
         m.vz = std::clamp(z / 20.0, -0.6, 0.6);
         m.vy = 0.8;
+        m.animStart[kAnimBreezeJump] = m.age;  // Breeze.setPose(LONG_JUMPING): the leap's pose starts
         a.sound("entity.breeze.jump", 1.0f, 1.0f);
     }
     if (--m.shootCooldown <= 0 && a.canSeePlayer()) {
         m.shootCooldown = 40 + a.randomInt(20);
+        m.animStart[kAnimBreezeShoot] = m.age;  // Breeze.setPose(SHOOTING): the shot's pose starts
+
         const double y = m.y + static_cast<double>(m.height) * 0.6;
         const double tx = a.dx, ty = a.in.player[1] + 0.6 - y, tz = a.dz;
         const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
