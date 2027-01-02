@@ -3333,7 +3333,13 @@ struct MobBrain final : MobActs {
             const float cubeBlow = static_cast<float>(m.size) + (std::string_view(sp().id) == "magma_cube" ? 2.0f : 0.0f);
             // Hoglin.ageBoundaryReached: a baby's ATTACK_DAMAGE is 0.5 (an adult's is 6).
             const float blow = cube ? cubeBlow : (std::string_view(sp().id) == "hoglin" && m.baby()) ? 0.5f : sp().attack;
-            if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon, in.difficulty), m.x, m.z, shove);
+            // MobEffects.STRENGTH on a mob: its attack damage gets 3 for each level (effectAttackDamageBonus, as a player's does). A spider that
+            // came with the effect from Hard's roll (Spider.finalizeSpawn) hits harder for as long as it lives.
+            float strength = 0.0f;
+            for (const Mob::Effect& e : m.effects) {
+                if (e.id == "strength") strength += 3.0f * static_cast<float>(e.amplifier + 1);
+            }
+            if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon + strength, in.difficulty), m.x, m.z, shove);
             // Warden.doHurtTarget broadcasts entity event 4, which starts the attack animation (handleEntityEvent: the roar stops)
             if (std::string_view(sp().id) == "warden") m.animStart[kAnimWardenAttack] = m.age;
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
