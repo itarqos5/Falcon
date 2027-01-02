@@ -26,6 +26,16 @@ struct LodestoneTracker {
     int x = 0, y = 0, z = 0;
 };
 
+// The game's custom_model_data component: four lists of values a resource pack's item model can read ("floats", "flags", "strings",
+// "colors"), by index. Empty when the stack has none.
+struct CustomModelValues {
+    std::vector<float> floats;
+    std::vector<bool> flags;
+    std::vector<std::string> strings;
+    std::vector<int> colors;
+    bool operator==(const CustomModelValues&) const = default;
+};
+
 // A pile of one kind of item, like the game's ItemStack: the item, how many, its wear, and the few "components" Falcon
 // keeps (a custom name, the lodestone a compass tracks, and the raw text of any other components, which only decides whether
 // two stacks are alike). An empty stack is Air or a count of 0 or less; any operation may leave one behind, like the game's.
@@ -76,6 +86,7 @@ struct ItemStack {
     // The item definition it is drawn with: its own item_model component (a server pack's custom item), else its type's.
     std::string itemModel;
     [[nodiscard]] const std::string& modelName() const { return itemModel.empty() ? type().itemModel : itemModel; }
+    CustomModelValues customModelData;  // the custom_model_data component: what an item model's select or range can read
     // The consumable component's consume_seconds (empty: the item's own). How long eating or drinking it takes.
     std::optional<float> consumeSecondsComponent;
     [[nodiscard]] float consumeSeconds() const { return consumeSecondsComponent.value_or(type().consumeSeconds); }
@@ -150,7 +161,7 @@ struct ItemStack {
         a.enchantabilityComponent != b.enchantabilityComponent || a.glider != b.glider)
         return false;
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
-    if (a.consumeSecondsComponent != b.consumeSecondsComponent) return false;
+    if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))

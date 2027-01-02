@@ -487,6 +487,31 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (stack.glider) t.put("glider", NbtTag::ofBool(true));
     if (stack.useRemainderComponent) t.put("useRemainder", NbtTag::ofString(itemRegistry().item(*stack.useRemainderComponent).name));
     if (stack.consumeSecondsComponent) t.put("consumeSeconds", flt(*stack.consumeSecondsComponent));
+    if (!(stack.customModelData == CustomModelValues{})) {  // the four lists of custom_model_data, each written only when it has values
+        const CustomModelValues& values = stack.customModelData;
+        NbtTag model = NbtTag::compound();
+        if (!values.floats.empty()) {
+            std::vector<NbtTag> items;
+            for (const float f : values.floats) items.push_back(flt(f));
+            model.put("floats", NbtTag::ofList(std::move(items)));
+        }
+        if (!values.flags.empty()) {
+            std::vector<NbtTag> items;
+            for (const bool b : values.flags) items.push_back(NbtTag::ofBool(b));
+            model.put("flags", NbtTag::ofList(std::move(items)));
+        }
+        if (!values.strings.empty()) {
+            std::vector<NbtTag> items;
+            for (const std::string& s : values.strings) items.push_back(NbtTag::ofString(s));
+            model.put("strings", NbtTag::ofList(std::move(items)));
+        }
+        if (!values.colors.empty()) {
+            std::vector<NbtTag> items;
+            for (const int c : values.colors) items.push_back(integer(c));
+            model.put("colors", NbtTag::ofList(std::move(items)));
+        }
+        t.put("customModel", std::move(model));
+    }
     if (stack.useCooldownSeconds) {
         NbtTag cooldown = NbtTag::compound();
         cooldown.put("seconds", flt(*stack.useCooldownSeconds));
@@ -547,6 +572,21 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         if (const auto item = itemRegistry().find(left)) stack.useRemainderComponent = *item;
     }
     if (tag.contains("consumeSeconds")) stack.consumeSecondsComponent = static_cast<float>(tag.getDouble("consumeSeconds", 0.0));
+    if (const NbtTag* model = tag.get("customModel"); model != nullptr && model->type == NbtTag::Type::Compound) {
+        CustomModelValues& values = stack.customModelData;
+        if (const NbtTag* list = model->get("floats")) {
+            for (const NbtTag& v : list->items) values.floats.push_back(static_cast<float>(v.isInteger() ? static_cast<double>(v.integer) : v.real));
+        }
+        if (const NbtTag* list = model->get("flags")) {
+            for (const NbtTag& v : list->items) values.flags.push_back(v.integer != 0);
+        }
+        if (const NbtTag* list = model->get("strings")) {
+            for (const NbtTag& v : list->items) values.strings.push_back(v.text);
+        }
+        if (const NbtTag* list = model->get("colors")) {
+            for (const NbtTag& v : list->items) values.colors.push_back(static_cast<int>(v.integer));
+        }
+    }
     if (const NbtTag* cooldown = tag.get("useCooldown"); cooldown != nullptr && cooldown->type == NbtTag::Type::Compound) {
         stack.useCooldownSeconds = static_cast<float>(cooldown->getDouble("seconds", 0.0));
         stack.cooldownGroup = cooldown->getString("group");

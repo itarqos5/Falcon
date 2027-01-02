@@ -65,6 +65,20 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             info.saturation = static_cast<float>(value->getDouble("saturation", 0.0));
             info.canAlwaysEat = value->getBool("can_always_eat", false);
             stack.foodComponent = info;
+        } else if (name == "custom_model_data" && value->type == NbtTag::Type::Compound) {  // the four lists, as the game's codec names them
+            CustomModelValues& values = stack.customModelData;
+            if (const NbtTag* list = value->get("floats")) {
+                for (const NbtTag& v : list->items) values.floats.push_back(static_cast<float>(v.isInteger() ? static_cast<double>(v.integer) : v.real));
+            }
+            if (const NbtTag* list = value->get("flags")) {
+                for (const NbtTag& v : list->items) values.flags.push_back(v.integer != 0);
+            }
+            if (const NbtTag* list = value->get("strings")) {
+                for (const NbtTag& v : list->items) values.strings.push_back(v.text);
+            }
+            if (const NbtTag* list = value->get("colors")) {
+                for (const NbtTag& v : list->items) values.colors.push_back(static_cast<int>(v.integer));
+            }
         } else if (name == "consumable" && value->type == NbtTag::Type::Compound) {  // Consumable: consume_seconds is what this falls back to
             if (value->contains("consume_seconds")) stack.consumeSecondsComponent = static_cast<float>(value->getDouble("consume_seconds", 0.0));
         } else if (name == "use_cooldown" && value->type == NbtTag::Type::Compound) {  // UseCooldown: seconds, and cooldown_group when there is one

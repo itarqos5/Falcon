@@ -74,6 +74,8 @@ struct ItemModelProperties {
     // Charge.get: the crossbow holds something, and it is an arrow ("arrow"; Falcon's crossbow loads nothing else — a
     // rocket-fired crossbow from a server would be "rocket", which its charged_projectiles is not read for).
     bool charged = false;
+    // The stack's custom_model_data (CustomModelDataProperty.get): the select of a model reads the string at its index, the range the float.
+    CustomModelValues customModel;
     // FishingRodCast.get: the owner has a bobber out and this stack is the rod in the hand that holds it (the holding hand is the
     // one with the rod in it, the main hand first: FishingHookRenderer.getHoldingArm). The rod's cast model is drawn then.
     bool fishingCast = false;

@@ -665,16 +665,18 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
                 else if (display != 0 && display != 1) return false;
             }
             return r.ok;
-        case ComponentKind::CustomModelData: {
+        case ComponentKind::CustomModelData: {  // the four lists, in the order the game writes them: floats, flags, strings, colors
+            CustomModelValues values;
             for (int part = 0; part < 4; ++part) {
                 if (!readCount(r, 4096, n)) return false;
                 for (int i = 0; i < n && r.ok; ++i) {
-                    if (part == 0) r.f32();
-                    else if (part == 1) r.boolean();
-                    else if (part == 2) (void)r.string();
-                    else r.i32();
+                    if (part == 0) values.floats.push_back(r.f32());
+                    else if (part == 1) values.flags.push_back(r.boolean());
+                    else if (part == 2) values.strings.push_back(r.string());
+                    else values.colors.push_back(r.i32());
                 }
             }
+            if (stack != nullptr && r.ok) stack->customModelData = std::move(values);
             return r.ok;
         }
         case ComponentKind::Food: {  // FoodProperties: the nutrition, the saturation, and whether it can be eaten when full (can_always_eat)

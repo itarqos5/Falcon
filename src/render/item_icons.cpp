@@ -162,6 +162,19 @@ void resolveNode(const json& node, const BlockModels* colors, ResolvedItemModel&
                     break;
                 }
             }
+        } else if (property == "custom_model_data" && cases != node.end() && cases->is_array()) {
+            // CustomModelDataProperty.get: the string at the select's index, matched against each case's "when"; a stack with no
+            // string there takes the fallback.
+            const auto index = static_cast<std::size_t>(std::max(0, node.value("index", 0)));
+            if (index < properties.customModel.strings.size()) {
+                const std::string& text = properties.customModel.strings[index];
+                for (const json& c : *cases) {
+                    if (c.contains("when") && c.contains("model") && contextMatches(c["when"], text)) {
+                        chosen = &c["model"];
+                        break;
+                    }
+                }
+            }
         } else if (property == "charge_type" && properties.charged && cases != node.end() && cases->is_array()) {
             // CrossbowItem.ChargeType (Charge.get): what a loaded crossbow holds picks the case. Falcon's crossbow loads arrows
             // (CrossbowItem.tryLoadProjectile into `charged`), so that is the case it takes; the empty crossbow falls through to
@@ -213,6 +226,12 @@ void resolveNode(const json& node, const BlockModels* colors, ResolvedItemModel&
         } else if (property == "crossbow/pull") {
             // CrossbowPull.get: the wind-up over the charge it takes, 0..1.
             value = static_cast<double>(properties.crossbowPull) * scale;
+            known = true;
+        } else if (property == "custom_model_data") {
+            // CustomModelDataProperty.get: the float at the index. A stack with none there reads 0 (an approximation: the game may
+            // take the fallback instead).
+            const auto index = static_cast<std::size_t>(std::max(0, node.value("index", 0)));
+            value = (index < properties.customModel.floats.size() ? static_cast<double>(properties.customModel.floats[index]) : 0.0) * scale;
             known = true;
         }
         if (known && haveEntries) {
@@ -1103,6 +1122,9 @@ std::string ItemModelProperties::keySuffix() const {
     if (broken) out += "|B";
     if (damaged) out += "|D";
     if (!trimMaterial.empty()) out += "|T" + trimMaterial;  // (a trimmed armour is another model: its own key)
+    // The strings and floats of custom_model_data pick a model when a pack reads them, so they are part of the picture's key.
+    for (const std::string& s : customModel.strings) out += "|M" + s;
+    for (const float f : customModel.floats) out += "|m" + std::to_string(f);
     return out;
 }
 
@@ -1160,6 +1182,7 @@ ItemModelProperties ItemIcons::stackProperties(const ItemStack& stack) {
     properties.broken = stack.isDamageable() && stack.damage >= stack.maxDamage() - 1;
     properties.damaged = stack.isDamaged();
     properties.charged = stack.charged;
+    properties.customModel = stack.customModelData;
     {
         // ArmorTrim.getTrim: the trim component ({trim:{material:"minecraft:quartz",pattern:...}}), its material without the namespace.
         std::string_view material = compoundField(componentValue(stack.components, "trim"), "material");
