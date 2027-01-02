@@ -54,7 +54,13 @@ int GameSession::weatherTopAt(int x, int z) const {
 }
 
 void GameSession::tickWeather() {
-    const bool strikeDue = weather::tick(weather_, rng_, gameRuleOn("advance_weather"), dimension_ == 0);
+    bool strikeDue = weather::tick(weather_, rng_, gameRuleOn("advance_weather"), dimension_ == 0);
+    // ServerLevel.tickThunder rolls nextInt(100000) once for every chunk it ticks, each tick: so the bolts that come down in the seven by
+    // seven chunks round the player (kStrikeRadius) are forty-nine rolls a tick, not one. weather::tick made the first of them; the other
+    // forty-eight are made here. (Two bolts in one tick is rare enough that it is one bolt.)
+    if (weather_.raining && weather_.thundering) {
+        for (int chunk = 1; chunk < 49 && !strikeDue; ++chunk) strikeDue = randomInt(weather::kStrikeOdds) == 0;
+    }
     // FALCON_TEST_LIGHTNING=<seconds>: a bolt near the player that often, for a screenshot of one (the real roll is one tick in a hundred
     // thousand, which no scripted run would ever see).
     static const char* const testStrike = std::getenv("FALCON_TEST_LIGHTNING");
