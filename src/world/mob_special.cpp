@@ -1391,6 +1391,14 @@ void breeze(MobActs& a) {
         m.animStart[kAnimBreezeSlideBack] = m.age;
         m.animStart[kAnimBreezeSlide] = kAnimNotStarted;
     }
+    // Breeze.tick: the whirl is drawn from one to eighty ticks, and when the count comes to nothing it plays (playWhirlSound: the pitch is 0.7 to 1.1,
+    // the volume 0.8 to 1.0, both drawn from the breeze's random, the pitch first).
+    b.whirlTicks = b.whirlTicks == 0 ? 1 + a.randomInt(80) : b.whirlTicks - 1;
+    if (b.whirlTicks == 0) {
+        const float pitch = 0.7f + 0.4f * a.random();
+        const float volume = 0.8f + 0.2f * a.random();
+        a.sound("entity.breeze.whirl", volume, pitch);
+    }
     const double range = static_cast<double>(m.species->follow);
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
     m.target = hunting ? 1 : 0;
@@ -1463,7 +1471,12 @@ void breeze(MobActs& a) {
             const double y = m.y + static_cast<double>(m.height) / 2.0 + 0.3;
             const double tx = a.dx, ty = a.in.player[1] + 0.3 * static_cast<double>(a.in.playerHeight) - y, tz = a.dz;
             const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
-            a.mobs.shoot(Projectile::Kind::WindCharge, m.x, y, m.z, tx / length * 0.7, ty / length * 0.7, tz / length * 0.7, 1.0f, m.id);
+            // Shoot.tick: the charge is sent with an uncertainty of 5 - 4 * difficulty (Projectile.shoot: the direction is scattered by a triangle of
+            // 0.0172275 times that), at a speed of 0.7 (PROJECTILE_MOVEMENT_SCALE).
+            const double spread = 0.0172275 * static_cast<double>(5 - 4 * a.in.difficulty);
+            const auto scatter = [&a, spread] { return (static_cast<double>(a.random()) - static_cast<double>(a.random())) * spread; };
+            const double sx = tx / length + scatter(), sy = ty / length + scatter(), sz = tz / length + scatter();
+            a.mobs.shoot(Projectile::Kind::WindCharge, m.x, y, m.z, sx * 0.7, sy * 0.7, sz * 0.7, 1.0f, m.id);
             a.sound("entity.breeze.shoot", 1.5f, 1.0f);
         }
         if (b.poseAge >= 20 || b.shootMemory <= 0) {  // Shoot.stop

@@ -226,6 +226,7 @@ struct BreezeMind {
     std::array<double, 3> slideTarget{}; // WALK_TARGET of its slide: the block it slides to (Slide.start)
     int slideLimit = 0;                  // how many ticks the slide may take (MoveToTargetSink: 20 to 40)
     int jumpTrailTicks = 0;              // Breeze.jumpTrailStartedTick: the ticks of this leap that have left a trail (3 bits each, 5 ticks at most)
+    int whirlTicks = 0;                  // Breeze.soundTick: the ticks to its next whirl, drawn from 1 to 80 each time it comes round (0: to be drawn)
 };
 
 // A sniffer's brain (Sniffer and SnifferAi): its state (Sniffer.State) and how long it has been in it, the digging clock (the seed's tick, the

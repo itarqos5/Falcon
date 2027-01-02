@@ -5009,9 +5009,16 @@ void Mobs::tickShots(const MobTick& in) {
             // the player's, with the breeze_wind_charge as its direct entity (the blowback advancement).
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             bool metCreature = false;
+            // Breeze.isInvulnerableTo: a breeze takes no harm from another breeze, and a breeze's charge is one (the source's entity is its owner).
+            // The charge still bursts on it, with no blow and no push.
+            bool ownerIsBreeze = false;
+            for (const Mob& o : mobs_) {
+                if (o.id == p.ownerId) ownerIsBreeze = std::string_view(o.species->id) == "breeze";
+            }
             for (Mob& m : mobs_) {
                 if (m.dead() || m.id == p.ownerId || !shotMeets(m, point)) continue;
-                const bool landed = hurt(m.id, 1.0f, p.x - p.vx, p.z - p.vz, 0.4f, /*byPlayer=*/p.ownerId < 0);
+                const bool invulnerable = ownerIsBreeze && std::string_view(m.species->id) == "breeze";
+                const bool landed = !invulnerable && hurt(m.id, 1.0f, p.x - p.vx, p.z - p.vz, 0.4f, /*byPlayer=*/p.ownerId < 0);
                 if (landed && m.dead() && p.ownerId < 0 && host_.playerProjectileKill) {
                     const double reach = std::hypot(m.x - in.player[0], m.z - in.player[2]);  // (the player's position at the kill)
                     host_.playerProjectileKill(std::string(m.species->id), "breeze_wind_charge", reach);
@@ -5147,7 +5154,9 @@ void Mobs::tickShots(const MobTick& in) {
                     p.vz *= -0.1;
                     break;
                 }
-                if (p.kind == Projectile::Kind::Arrow && std::string_view(m.species->id) == "breeze") {  // (Breeze.deflection: arrows bounce off its wind)
+                // Breeze.deflection: every projectile but its own wind charge bounces off the breeze (the deflects_projectiles tag is the breeze
+                // alone), the way ProjectileDeflection.REVERSE sends it: its motion is multiplied by -0.5.
+                if (p.kind != Projectile::Kind::WindCharge && std::string_view(m.species->id) == "breeze") {
                     p.vx *= -0.5;
                     p.vy *= -0.5;
                     p.vz *= -0.5;
