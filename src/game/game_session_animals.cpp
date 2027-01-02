@@ -194,7 +194,13 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (mob->baby() || mob->stateTicks > 0 || mob->angry > 0) return false;
         mob->stateTicks = 120;
         if (!creative()) held.shrink(1);
-        advancementEvent("player_interacted_with_entity", "piglin", "gold_ingot");
+        // (the trigger is not counted while the player wears gold armour: a piglin-safe piece, as the advancement's player condition says)
+        bool goldWorn = false;
+        for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+            const ItemStack& worn = inventory_.item(slot);
+            goldWorn = goldWorn || (!worn.isEmpty() && worn.type().name.starts_with("golden_"));
+        }
+        if (!goldWorn) advancementEvent("player_interacted_with_entity", "piglin", "gold_ingot");
         if (held.isEmpty()) held = ItemStack();
         const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
         playWorldSound("entity.piglin.admiring_item", SoundSource::Neutral, 1.0f, 1.0f, &at);
