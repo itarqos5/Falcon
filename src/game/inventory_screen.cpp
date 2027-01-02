@@ -267,8 +267,23 @@ std::vector<TooltipLine> CreativeScreen::tooltipLines(const SlotView& view) {
                 for (const CreativeEntry& e : search->entries) {
                     if (e.stack.item != stack.item || e.stack.components != stack.components) continue;
                     const std::string word = logic_->searchText().substr(1);
+                    // CreativeModeInventoryScreen.updateVisibleTags: a word with no colon is looked for in the tag's path alone; a word with one is
+                    // a namespace and a path, each trimmed, and both must be found.
+                    const auto trimmed = [](std::string s) {
+                        const std::size_t first = s.find_first_not_of(' ');
+                        if (first == std::string::npos) return std::string();
+                        return s.substr(first, s.find_last_not_of(' ') - first + 1);
+                    };
+                    const std::size_t colon = word.find(':');
                     for (const std::string& tag : e.tags) {
-                        if (word.empty() || tag.find(word) != std::string::npos) extra.push_back({"#" + tag, kTooltipDarkPurple});
+                        const std::size_t split = tag.find(':');
+                        const std::string ns = split == std::string::npos ? std::string() : tag.substr(0, split);
+                        const std::string path = split == std::string::npos ? tag : tag.substr(split + 1);
+                        const bool matches = colon == std::string::npos
+                                                 ? path.find(word) != std::string::npos
+                                                 : ns.find(trimmed(word.substr(0, colon))) != std::string::npos &&
+                                                       path.find(trimmed(word.substr(colon + 1))) != std::string::npos;
+                        if (matches) extra.push_back({"#" + tag, kTooltipDarkPurple});
                     }
                     break;
                 }
