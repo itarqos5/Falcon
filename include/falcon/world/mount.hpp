@@ -63,6 +63,8 @@ bool startBoost(MountState& mount, float draw);
 [[nodiscard]] int inheritCoat(std::string_view species, int first, int second, const std::function<float()>& random);
 // The folder name of a horse armour's picture (entity/equipment/horse_body): "gold" for golden_horse_armor, "" for anything that is no horse armour.
 [[nodiscard]] std::string horseArmorMaterial(std::string_view item);
+// The folder name of a nautilus armour's picture (entity/equipment/nautilus_body): "gold" for golden_nautilus_armor, "" for anything else.
+[[nodiscard]] std::string nautilusArmorMaterial(std::string_view item);
 // A dye carpet ("white_carpet" -> "white") that a llama or trader llama wears in its body slot; "" for any other item.
 [[nodiscard]] std::string llamaCarpetMaterial(std::string_view item);
 // AbstractChestedHorse: the animals a chest goes on, and the width of the chest it has now (getInventoryColumns: five, or a llama's strength).

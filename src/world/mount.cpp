@@ -96,6 +96,14 @@ std::string horseArmorMaterial(std::string_view item) {
     return material == "golden" ? std::string("gold") : std::string(material);
 }
 
+std::string nautilusArmorMaterial(std::string_view item) {
+    // The five nautilus armours (copper, iron, golden, diamond, netherite): the picture folders are named by the material, golden as gold.
+    constexpr std::string_view kSuffix = "_nautilus_armor";
+    if (item.size() <= kSuffix.size() || item.substr(item.size() - kSuffix.size()) != kSuffix) return {};
+    const std::string_view material = item.substr(0, item.size() - kSuffix.size());
+    return material == "golden" ? std::string("gold") : std::string(material);
+}
+
 std::string llamaCarpetMaterial(std::string_view item) {
     // Only the sixteen dye carpets have an Equippable for a llama (allowed entities llama and trader_llama); moss carpets do not.
     constexpr std::string_view kSuffix = "_carpet";
