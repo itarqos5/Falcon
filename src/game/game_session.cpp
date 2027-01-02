@@ -1533,7 +1533,10 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
         if (const auto dry = registry_->find("sponge")) {
             const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
             playWorldSound("block.wet_sponge.dries", SoundSource::Blocks, 1.0f, (1.0f + randomFloat() * 0.2f) * 0.7f, &at);
-            return setBlock(x, y, z, *dry);
+            const bool dried = setBlock(x, y, z, *dry);
+            // LevelEventHandler case 2009 (PARTICLES_WATER_EVAPORATING): eight clouds of steam over the block, the way the game's event sends them.
+            for (int i = 0; i < 8; ++i) particles_.spawnNamed("cloud", x + static_cast<double>(randomFloat()), y + 1.2, z + static_cast<double>(randomFloat()), 0.0, 0.0, 0.0);
+            return dried;
         }
     }
     fluids_.blockChanged(renderer_.level(), x, y, z);  // water next to it looks round again (flows into a hole, or loses its source)
