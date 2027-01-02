@@ -272,6 +272,8 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
         const auto recipes = currentRecipeManager();
         awardExperienceOrbs(collectFurnaceExperience(storage->furnace, recipes.get(), randomFloat()), x + 0.5, y + 0.5, z + 0.5);
     }
+    // BrushableBlock: a suspicious block broken or fallen keeps its secret; only brushing gives it up.
+    if (kind == StorageKind::Brushable) return;
     // A shulker box does not spill: what it holds goes with the box (packBrokenShulkers, once the box's own drop is in the world).
     if (kind == StorageKind::Shulker) {
         std::vector<ItemStack> held;

@@ -142,6 +142,9 @@ TemplateProcessors::Step readProcessor(const nlohmann::json& processor, const Bl
         } else {
             rule.output = registry.parse(output.get<std::string>()).value_or(Block::Air);
         }
+        if (const auto modifier = ruleJson.find("block_entity_modifier"); modifier != ruleJson.end() && modifier->is_object() && withoutNamespace(modifier->value("type", std::string{})) == "append_loot") {
+            rule.appendLoot = withoutNamespace(modifier->value("loot_table", std::string{}));
+        }
         step.rules.push_back(std::move(rule));
     }
     return step;
@@ -241,6 +244,14 @@ Block mirrorBlockState(const BlockRegistry& registry, Block state, bool leftRigh
     return out;
 }
 
+namespace {
+NbtTag lootTag(const std::string& table) {
+    NbtTag tag = NbtTag::compound();
+    tag.put("LootTable", NbtTag::ofString(table));
+    return tag;
+}
+}  // namespace
+
 PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProcessors& processors, const BlockRegistry& registry, const BlockTags* tags, int zeroX,
                              int zeroY, int zeroZ, int rotation, const PlacementTarget& target, int mirror, int palette) {
     PlacementStats stats;
@@ -277,6 +288,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
             }
         }
         bool dropped = false;
+        const std::string* appended = nullptr;  // the loot table a rule gave the block (RuleBlockEntityModifier)
         JavaRandom positionDice;  // (made when a rule first needs it: RuleProcessor's RandomSource.create(Mth.getSeed(pos)))
         bool haveDice = false;
         for (const TemplateProcessors::Step& step : processors.steps) {
@@ -304,6 +316,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
                     if (rule.input == TemplateProcessors::Rule::Input::RandomBlockMatch && !(positionDice.nextFloat() < rule.probability)) continue;
                     if (!rule.locationBlock.empty() && target.existing && rule.locationBlock != registry.type(target.existing(x, y, z)).name) continue;
                     state = rule.output;
+                    if (!rule.appendLoot.empty()) appended = &rule.appendLoot;
                     break;
                 }
             }
@@ -316,6 +329,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
         if (mirror != 0) state = mirrorBlockState(registry, state, mirror == 1);
         const Block placedState = rotateBlockState(registry, state, quarter);
         target.set(x, y, z, placedState);
+        if (appended != nullptr && target.setBlockEntity) target.setBlockEntity(x, y, z, lootTag(*appended));
         // A block entity's NBT travels with the block it was written on; a jigsaw connector's NBT belongs to the connector.
         if (block.tag >= 0 && target.setBlockEntity && paletteText.rfind("minecraft:jigsaw", 0) != 0 && !registry.isAir(placedState)) {
             target.setBlockEntity(x, y, z, templ.tags[static_cast<std::size_t>(block.tag)]);
@@ -355,6 +369,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
                 if (rule.input == TemplateProcessors::Rule::Input::RandomBlockMatch && !(dice.nextFloat() < rule.probability)) continue;
                 if (rule.output != block.state) {
                     target.set(block.x, block.y, block.z, rule.output);
+                    if (!rule.appendLoot.empty() && target.setBlockEntity) target.setBlockEntity(block.x, block.y, block.z, lootTag(rule.appendLoot));
                     ++changed;
                 }
                 break;

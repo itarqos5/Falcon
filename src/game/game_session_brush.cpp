@@ -99,7 +99,8 @@ void GameSession::tickBrush(ItemStack& brush) {
         brushed.brushRolled = true;
         brushed.brushFace = target_->face;
         if (loot_) {
-            const std::vector<ItemStack> rolled = loot_->roll(archaeologyTable(at, sand), rng_);
+            // (what a structure put on it; one from before that was kept, or a well's, is told by its surroundings)
+            const std::vector<ItemStack> rolled = loot_->roll(brushed.lootTable.empty() ? archaeologyTable(at, sand) : brushed.lootTable, rng_);
             if (!rolled.empty()) brushed.items.item(0) = rolled.front();
         }
     }

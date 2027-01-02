@@ -304,6 +304,8 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
         if (registry_.type(entry.second).name != fromName) continue;
         entry.second = piece.to;
         at.put(entry.first[0] - at.ox, entry.first[1], entry.first[2] - at.oz, entry.second);
+        // (the same processor's append_loot: an ocean ruin's suspicious sand or gravel)
+        at.lootAtWorld(entry.first[0], entry.first[1], entry.first[2], fromName == "sand" ? "archaeology/ocean_ruin_warm" : "archaeology/ocean_ruin_cold");
     }
     return placed;
 }

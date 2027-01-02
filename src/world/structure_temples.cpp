@@ -252,12 +252,14 @@ void Structures::pyramid(Placer& at) const {
     // DesertPyramidStructure.afterPlace: five to seven of the cellar's sands are suspicious, the rest plain.
     const Block suspicious = p.named("suspicious_sand");
     p.setWorld(p.worldX(roofX, roofZ), p.worldY(cy + 4), p.worldZ(roofX, roofZ), suspicious);
+    at.lootAtWorld(p.worldX(roofX, roofZ), p.worldY(cy + 4), p.worldZ(roofX, roofZ), "archaeology/desert_pyramid");
     std::vector<Cell> order(sands.begin(), sands.end());
     worldgen::JavaRandom random = positional((p.minX + p.maxX + 1) / 2, p.minY + (p.maxY - p.minY + 1) / 2, (p.minZ + p.maxZ + 1) / 2);
     for (std::size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[static_cast<std::size_t>(random.nextInt(static_cast<std::int32_t>(i)))]);
     int left = std::min(static_cast<int>(order.size()), random.nextInt(3) + 5);
     for (const auto& [y, z, x] : order) {
         p.setWorld(x, y, z, left > 0 ? suspicious : sand);
+        if (left > 0) at.lootAtWorld(x, y, z, "archaeology/desert_pyramid");
         --left;
     }
 }

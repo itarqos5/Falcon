@@ -56,6 +56,7 @@ struct TemplateProcessors {
         float probability = 1.0f;
         std::string locationBlock;  // a block_match on the world position; empty means always_true
         Block output = Block::Air;
+        std::string appendLoot;  // an append_loot modifier's table, without the namespace (trail ruins' suspicious gravel)
     };
     struct Step {
         enum class Kind : std::uint8_t { BlockRot, ProtectedBlocks, RuleList, Capped };
