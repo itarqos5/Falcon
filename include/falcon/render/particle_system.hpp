@@ -261,6 +261,8 @@ public:
     void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer, bool unscaled = false);
     // TerrainParticle with a speed: one bit of a block's picture, as kicked up by a sprinting foot or a hard landing.
     void spawnTerrainBit(double x, double y, double z, double xs, double ys, double zs, int layer, std::uint32_t blockTint);
+    // TerrainParticle.CrumblingProvider (BLOCK_CRUMBLE): a bit of a block's picture that stays where it is, with no speed, for 1 to 10 ticks.
+    void spawnCrumbleBit(double x, double y, double z, int layer, std::uint32_t blockTint);
     // BlockMarker (the BLOCK_MARKER particle a creative player's held barrier or light sends to every one of its blocks): a still, untinted picture of
     // the block, 0.5 half-width, for 80 ticks, which no gravity or physics moves. `layer` is the block's picture.
     void spawnBlockMarker(double x, double y, double z, int layer);

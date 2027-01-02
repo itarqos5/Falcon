@@ -1152,6 +1152,26 @@ void ParticleSystem::spawnTerrainBit(double x, double y, double z, double xs, do
     push(p);
 }
 
+void ParticleSystem::spawnCrumbleBit(double x, double y, double z, int layer, std::uint32_t blockTint) {
+    quiesce();
+    if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;
+    Particle p;
+    p.x = p.px = x;
+    p.y = p.py = y;
+    p.z = p.pz = z;
+    p.vx = p.vy = p.vz = 0.0;  // (CrumblingProvider: setParticleSpeed(0, 0, 0) after the TerrainParticle is made)
+    p.lifetime = static_cast<double>(randomInt(10) + 1);  // (setLifetime(random.nextInt(10) + 1))
+    p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f / 2.0f;
+    p.gameGravity = 1.0f;
+    p.collide = true;
+    p.color = {0.6f * static_cast<float>((blockTint >> 16) & 0xFFu) / 255.0f, 0.6f * static_cast<float>((blockTint >> 8) & 0xFFu) / 255.0f,
+               0.6f * static_cast<float>(blockTint & 0xFFu) / 255.0f};
+    p.texU = random() * 3.0f;
+    p.texV = random() * 3.0f;
+    p.layer = layer;
+    push(p);
+}
+
 void ParticleSystem::spawnGeyser(double x, double y, double z, int waterBlocks, int age) {
     quiesce();
     if (spawnPolicy_ && !spawnPolicy_(x, y, z)) return;

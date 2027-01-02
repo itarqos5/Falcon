@@ -20,10 +20,22 @@ bool paleLog(const BlockRegistry& registry, Block block, std::string_view axis) 
 void GameSession::tearDownCreaking(int mobId) {
     const Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr) return;
-    if (const auto wood = registry_->find("pale_oak_wood")) {
-        for (int dy = 0; dy < 3; ++dy) {
-            spawnBlockBreakParticles(*wood, static_cast<int>(std::floor(mob->x)), static_cast<int>(std::floor(mob->y)) + dy, static_cast<int>(std::floor(mob->z)));
-        }
+    // Creaking.tearDown: sendParticles of BLOCK_CRUMBLE from the middle of its box, spread over 30% of each side each way (a gaussian spread): 100 bits of
+    // pale oak wood, then 10 of the creaking heart in its awake state (the two blocks of the body it is made of).
+    const Aabb box = mob->box();
+    const double cx = (box.minX + box.maxX) / 2.0, cy = (box.minY + box.maxY) / 2.0, cz = (box.minZ + box.maxZ) / 2.0;
+    const double sx = (box.maxX - box.minX) * 0.3, sy = (box.maxY - box.minY) * 0.3, sz = (box.maxZ - box.minZ) * 0.3;
+    const auto crumble = [&](const std::string& name, int count) {
+        const auto block = registry_->find(name);
+        if (!block) return;
+        const int layer = static_cast<int>(models_.render(*block).particleLayer);
+        for (int i = 0; i < count; ++i) particles_.spawnCrumbleBit(cx + gaussian() * sx, cy + gaussian() * sy, cz + gaussian() * sz, layer, 0xFFFFFFu);
+    };
+    crumble("pale_oak_wood", 100);
+    if (const auto heart = registry_->find("creaking_heart")) {
+        const auto awake = registry_->with(*heart, "creaking_heart_state", "awake");
+        const int layer = static_cast<int>(models_.render(awake).particleLayer);
+        for (int i = 0; i < 10; ++i) particles_.spawnCrumbleBit(cx + gaussian() * sx, cy + gaussian() * sy, cz + gaussian() * sz, layer, 0xFFFFFFu);
     }
     const std::array<double, 3> where = {mob->x, mob->y + 1.0, mob->z};
     playWorldSound("entity.creaking.death", SoundSource::Hostile, 1.0f, 1.0f, &where);
