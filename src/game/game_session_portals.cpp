@@ -197,8 +197,11 @@ void GameSession::tickPortal() {
         portalTicks_ = std::max(0, portalTicks_ - 4);
     }
     portalOverlayO_ = portalOverlay_;
-    const float target = inNether && !portalLocked_ ? std::min(1.0f, static_cast<float>(portalTicks_) / 80.0f) : 0.0f;
-    portalOverlay_ = target > portalOverlay_ ? target : std::max(target, portalOverlay_ - 0.05f);
+    // LocalPlayer.handlePortalTransitionEffect: inside a portal this tick the purple grows by 0.0125 a tick (so 80 ticks to full, whatever
+    // the delay is; a creative player's overlay still takes that long), and outside it drains by 0.05 a tick, both clamped to 0..1.
+    const bool insideNow = inNether && !portalLocked_;
+    const float step = insideNow ? 0.0125f : (portalOverlay_ > 0.0f ? -0.05f : 0.0f);
+    portalOverlay_ = std::clamp(portalOverlay_ + step, 0.0f, 1.0f);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
