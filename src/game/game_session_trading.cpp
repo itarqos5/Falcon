@@ -221,6 +221,10 @@ void GameSession::takeVillagerTrade() {
     }
     if (trader.level > before) playWorldSound("entity.player.levelup", SoundSource::Neutral, 1.0f, 1.0f, &where);
     playWorldSound("entity.villager.trade", SoundSource::Neutral, 1.0f, 0.9f + randomFloat() * 0.2f, &where);
+    // Villager.customServerAiStep's TRADE event (ReputationEventType.TRADE, a tick after the trade): the villager remembers the trade as a
+    // TRADING gossip of 2 about the player, and its prices for this player are worked out again (Villager.onReputationEventFrom).
+    addVillagerGossip(mob->id, gameTime_, kPlayerGossipTarget, GossipType::Trading, 2);
+    updateSpecialPrices(trader, villagerReputation(mob->id, kPlayerGossipTarget, gameTime_), effectAmplifier("hero_of_the_village"));
     remoteMenu_->traderLevel = trader.level;
     remoteMenu_->traderXp = trader.xp;
     remoteMenu_->offers.clear();
