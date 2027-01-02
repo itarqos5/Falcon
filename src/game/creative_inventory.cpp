@@ -47,6 +47,10 @@ ItemStack CreativePickerMenu::quickMoveStack(int index) {
     return ItemStack();
 }
 
+// ItemPickerMenu.canTakeItemForPickAll and canDragTo: a double click picks up nothing from the grid, and a drag does not go over it.
+bool CreativePickerMenu::canTakeItemForPickAll(const ItemStack&, const Slot& target) const { return target.container != &palette_; }
+bool CreativePickerMenu::canDragTo(const Slot& slot) const { return slot.container != &palette_; }
+
 // ---------------------------------------------------------------------------------------------------------------
 // The creative inventory
 

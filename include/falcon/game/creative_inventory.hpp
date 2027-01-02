@@ -39,6 +39,9 @@ public:
     [[nodiscard]] float subtractInputFromScroll(float offs, double scrollY) const;
     // Shift-click on a hotbar slot destroys what it holds; the grid is never a source or target of a shift-click.
     ItemStack quickMoveStack(int index) override;
+    // ItemPickerMenu.canTakeItemForPickAll and canDragTo: the grid is not a source of a double-click pick-up nor a place a drag goes over.
+    [[nodiscard]] bool canTakeItemForPickAll(const ItemStack&, const Slot& target) const override;
+    [[nodiscard]] bool canDragTo(const Slot& slot) const override;
 
 private:
     SimpleContainer palette_{kPaletteSlots};
