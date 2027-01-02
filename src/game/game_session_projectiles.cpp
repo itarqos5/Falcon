@@ -252,7 +252,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         const std::array<double, 3> eye = player_.eyePosition(partialTick_);
         addStat("used/trident");  // TridentItem.releaseUsing: Stats.ITEM_USED for the trident, spinning or thrown
         // TridentItem.releaseUsing: a thrown trident wears a point before it leaves (hurtWithoutBreaking), and that wear goes with it.
-        if (!wearSkipped(trident)) wearTool(trident, 1);
+        wearTool(trident, 1);
         LocalTrident shot;
         shot.stack = trident.copyWithCount(1);  // (the trident itself: its wear and its enchantments come back with it)
         shot.dimension = dimension_;
@@ -281,7 +281,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         }
         return true;
     }
-    if (!wearSkipped(trident)) wearTool(trident, 1);  // (a riptide trident stays in the hand and wears)
+    wearTool(trident, 1);  // (a riptide trident stays in the hand and wears)
     return true;
 }
 

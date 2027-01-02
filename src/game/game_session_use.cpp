@@ -300,7 +300,7 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
     if (!affected) return;
     spearStabbed_.insert(id);  // (KineticWeapon.damageEntities: SpearMobsTrigger with LivingEntity.stabbedEntities)
     if (!remote_) advancementEvent("spear_mobs", {}, {}, {}, {}, {}, {}, static_cast<int>(spearStabbed_.size()));
-    if (!creative() && !wearSkipped(spear)) wearTool(spear, 1);  // (weaponItem.hurtEnemy: the spear wears on every stab that counts)
+    wearTool(spear, 1);  // (weaponItem.hurtEnemy: the spear wears on every stab that counts)
 }
 
 // The last bite, the food (and the sound of it), the burp, and one of the stack is gone (a potion leaves its bottle, a stew its

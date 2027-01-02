@@ -53,7 +53,12 @@ void GameSession::useUpOne(ItemStack& stack) {
 
 void GameSession::wearTool(ItemStack& tool, int amount) {
     if (creative() || tool.maxDamage() <= 0) return;
-    tool.damage += amount;
+    // ItemStack.hurtAndBreak: every point of wear is first run through unbreaking (EnchantmentHelper.processDurabilityChange, the
+    // item_damage remove_binomial), so a point it saves is not taken. Armour, shields and the tools used on blocks all wear this way.
+    int points = 0;
+    for (int i = 0; i < amount; ++i) points += wearSkipped(tool) ? 0 : 1;
+    if (points == 0) return;
+    tool.damage += points;
     if (tool.damage < tool.maxDamage()) return;
     breakItem(tool.type());
     tool = ItemStack();
