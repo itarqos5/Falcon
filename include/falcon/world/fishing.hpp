@@ -232,7 +232,7 @@ struct FishingBobber {
             step = weather::fishingStep(rainRoll, level.rainsHere(bx, by + 1, bz), skyRoll, level.seeSky(bx, by + 1, bz));
         }
         if (biteTicks > 0) {  // the bite: a right click within it catches, otherwise the fish is away and the wait starts again
-            biteTicks -= step;
+            biteTicks -= 1;  // (FishingHook.catchingFish: the nibble counts down a tick at a time, whatever the rain and the sky say)
             if (biteTicks <= 0) {
                 lureTicks = 0;
                 approachTicks = 0;
