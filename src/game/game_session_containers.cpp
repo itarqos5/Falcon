@@ -315,6 +315,7 @@ void GameSession::packBrokenShulkers() {
 // does: a villager trade (MerchantResultSlot.onTake), a furnace's stored experience, a fishing catch, the enchanting table, /experience.
 void GameSession::addExperience(int points) {
     if (points <= 0) return;
+    xpGainedAt_ = playerAgeTicks_;  // (Player.giveExperiencePoints: the experience bar is shown for the next five seconds, over the locator)
     repairWithMending(points);  // (Player.giveExperiencePoints repairs what has mending with some of the experience first)
     if (points <= 0) return;
     const auto needed = [](int level) { return level >= 30 ? 112 + (level - 30) * 9 : level >= 15 ? 37 + (level - 15) * 5 : 7 + level * 2; };

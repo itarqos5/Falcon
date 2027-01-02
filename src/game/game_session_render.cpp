@@ -1236,7 +1236,7 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
     const bool jumpPrioritized = jumpRidingScale_ > 0.0f || jumpRidingTicks_ < 0;  // (LocalPlayer.getJumpRidingScale, and the mount's cooldown)
     if (showsJumpBar() && (!waypointsNear || jumpPrioritized)) {
         drawJumpBar(g, guiWidth, guiHeight);
-    } else if (waypointsNear) {
+    } else if (waypointsNear && playerAgeTicks_ >= xpGainedAt_ + 100.0) {  // (Gui.willPrioritizeExperienceInfo: a gain is shown for 100 ticks, over the locator)
         drawLocatorBar(g, guiWidth, l.xpLeft, l.xpTop);
     } else {
         g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);

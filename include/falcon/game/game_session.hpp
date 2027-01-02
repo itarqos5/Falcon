@@ -1766,6 +1766,7 @@ private:
     std::shared_ptr<const BlockSupport> support_;  // what plants and double blocks need to stay (null: the game files are missing)
     std::unique_ptr<PlayerPreview> playerPreview_;  // the player model drawn in the inventory screens (null if the game files lack it)
     double playerAgeTicks_ = 0.0;                    // game ticks since the world opened (the arms of the player in the inventory sway with it)
+    double xpGainedAt_ = 0.0;                        // playerAgeTicks_ at the last experience gain: the experience bar shows over the locator for 100 ticks after it (Player.experienceDisplayStartTick)
     BlockModels models_;
     ItemIcons itemIcons_;
     HandRenderer hand_;
