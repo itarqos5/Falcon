@@ -29,11 +29,13 @@ template <typename Test> Mob* nearest(MobActs& a, double range, Test test) {
     return found;
 }
 
-// AvoidEntityGoal: a path to a place eight blocks further from what frightens it.
-void fleeFrom(MobActs& a, double fromX, double fromZ, float speed) {
+// AvoidEntityGoal: a path to a place eight blocks further from what frightens it. Within seven blocks of it the game runs at the sprint
+// speed (AvoidEntityGoal.tick: distanceToSqr < 49), further off at the walk speed; `sprint` 0 keeps the walk speed throughout.
+void fleeFrom(MobActs& a, double fromX, double fromZ, float speed, float sprint = 0.0f) {
     Mob& m = a.m;
     double x = m.x - fromX, z = m.z - fromZ;
     const double length = std::sqrt(x * x + z * z);
+    if (sprint > 0.0f && length < 7.0) speed = sprint;
     if (length < 1.0e-3) x = 1.0, z = 0.0;
     else x /= length, z /= length;
     a.walkTo(m.x + x * 8.0, m.y, m.z + z * 8.0, speed);
@@ -822,15 +824,16 @@ bool tickGoals(MobActs& a) {
         const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
         // Fox.registerGoals' AvoidEntityGoal on Player: not from a player it trusts (Fox.trusts).
         const bool trusted = id == "fox" && m.trustsPlayer;
+        // Rabbit.registerGoals: its flight from the player (8 blocks), from a wolf (10) and from a monster within four blocks is at 2.2, both ways.
+        const float walk = id == "rabbit" ? 2.2f : 1.6f;
         if (!m.tamed && !offered && !trusted && a.in.playerTargetable && a.distSq < wary * wary) {
-            fleeFrom(a, a.in.player[0], a.in.player[2], 1.6f);
+            fleeFrom(a, a.in.player[0], a.in.player[2], walk, walk);
             return true;
         }
-        if (const Mob* threat = nearest(a, 10.0, [&](const Mob& o) {
-                const std::string_view s = o.species->id;
-                return s == "wolf" ? id != "ocelot" : id == "rabbit" && o.species->kind == MobKind::Hostile;
-            })) {
-            fleeFrom(a, threat->x, threat->z, 1.6f);
+        const Mob* threat = nearest(a, 10.0, [&](const Mob& o) { return std::string_view(o.species->id) == "wolf" && id != "ocelot"; });
+        if (threat == nullptr && id == "rabbit") threat = nearest(a, 4.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile; });
+        if (threat != nullptr) {
+            fleeFrom(a, threat->x, threat->z, walk, walk);
             return true;
         }
     }
