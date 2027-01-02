@@ -234,9 +234,9 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.vx *= 0.1;
         p.vy *= 0.1;
         p.vz *= 0.1;
+        // DustParticleBase.randomizeColor: one base factor for the particle, then a fresh random for each channel (times the dust's colour).
         const float shade = r() * 0.4f + 0.6f;
-        const float grain = (r() * 0.2f + 0.8f) * shade;
-        p.color = {grain, grain, grain};
+        p.color = {(r() * 0.2f + 0.8f) * shade, (r() * 0.2f + 0.8f) * shade, (r() * 0.2f + 0.8f) * shade};
         p.size *= 0.75f;
         p.lifetime = std::max(1.0, lifeOf(8.0));
         p.drag = 0.96f;
