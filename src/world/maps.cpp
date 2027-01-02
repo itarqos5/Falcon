@@ -277,6 +277,7 @@ CartographyResult cartographyResult(const ItemStack& map, const ItemStack& addit
         return out;
     }
     if (what == "glass_pane") {  // the map itself is locked (by the caller, when the result is taken)
+        if (data->locked) return out;  // (CartographyTableMenu.setupResultSlot: a glass pane makes a result only for a map not yet locked)
         out.operation = CartographyOperation::Lock;
         out.result = map.copyWithCount(1);
         // CartographyTableMenu.updateResult: the locked copy carries MapPostProcessing.LOCK, which its tooltip reads ("Locked").
