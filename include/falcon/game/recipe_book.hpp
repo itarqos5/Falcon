@@ -3,6 +3,7 @@
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/recipes.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -22,8 +23,12 @@ enum class RecipeBookKind : std::uint8_t { Crafting, Furnace, BlastFurnace, Smok
 // What the recipe book keeps from one opening to the next (the game's RecipeBookSettings and the player's unlocked recipes). The session
 // holds one; nothing of it is saved.
 struct RecipeBookState {
-    bool open = false;
+    bool open = false;             // the crafting book (RecipeBookKind::Crafting)
     bool filterCraftable = false;
+    // The furnace, blast furnace and smoker books keep their own open flag and filter (the game's RecipeBookSettings has one pair per book type),
+    // by the kind less one: Furnace, BlastFurnace, Smoker.
+    std::array<bool, 3> furnaceOpen{};
+    std::array<bool, 3> furnaceFilterCraftable{};
     std::set<std::string> known;  // ids of the recipes unlocked so far
     // The recipes unlocked since the book last showed them (ClientRecipeBook.highlight): their button pulses once when its page is shown, and
     // the recipe stops being new then (RecipeButton.init calls RecipeBookPage.recipeShown).
@@ -79,7 +84,16 @@ public:
     void bind(RecipeBookState* state) { bound_ = state; }
     [[nodiscard]] RecipeBookState& state() { return bound_ != nullptr ? *bound_ : own_; }
     [[nodiscard]] const RecipeBookState& state() const { return bound_ != nullptr ? *bound_ : own_; }
-    [[nodiscard]] bool open() const { return state().open; }
+    // Whether this kind's book is open, and its filter (hiding what cannot be made): the crafting book's are the state's own.
+    [[nodiscard]] bool& openSetting() { return kind_ == RecipeBookKind::Crafting ? state().open : state().furnaceOpen[furnaceIndex()]; }
+    [[nodiscard]] bool openSetting() const { return kind_ == RecipeBookKind::Crafting ? state().open : state().furnaceOpen[furnaceIndex()]; }
+    [[nodiscard]] bool& filterSetting() {
+        return kind_ == RecipeBookKind::Crafting ? state().filterCraftable : state().furnaceFilterCraftable[furnaceIndex()];
+    }
+    [[nodiscard]] bool filterSetting() const {
+        return kind_ == RecipeBookKind::Crafting ? state().filterCraftable : state().furnaceFilterCraftable[furnaceIndex()];
+    }
+    [[nodiscard]] bool open() const { return openSetting(); }
     [[nodiscard]] int gridWidth() const { return gridWidth_; }
     [[nodiscard]] int gridHeight() const { return gridHeight_; }
     // How many slots of the screen's menu, from the grid's first, count towards what can be made (the grid's cells; the furnace's three slots).
@@ -127,6 +141,7 @@ private:
     void applyView();
     [[nodiscard]] bool fits(const Entry& entry) const;
     [[nodiscard]] bool inTab(const Entry& entry, int tab) const;  // whether the entry is listed under the tab (0 is the search tab: every one)
+    [[nodiscard]] std::size_t furnaceIndex() const { return static_cast<std::size_t>(kind_) - 1; }  // (not for the crafting book)
     [[nodiscard]] static std::vector<Item> chooseItems(const Entry& entry, const Stock& stock, int times);
 
     RecipeBookState* bound_ = nullptr;

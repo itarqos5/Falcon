@@ -179,7 +179,7 @@ bool RecipeBook::tabVisible(int tab) const {
 bool RecipeBook::tabHighlighted(int tab) const {
     for (std::size_t i = 0; i < all_.size(); ++i) {
         if (!inTab(all_[i], tab)) continue;
-        if (state().filterCraftable && (i >= craftable_.size() || craftable_[i] == 0)) continue;
+        if (filterSetting() && (i >= craftable_.size() || craftable_[i] == 0)) continue;
         if (state().highlight.count(all_[i].id) != 0) return true;
     }
     return false;
@@ -214,7 +214,7 @@ void RecipeBook::applyView() {
         Button button;
         std::stable_partition(recipes.begin(), recipes.end(), [&](int i) { return craftable(i); });
         button.craftable = static_cast<int>(std::count_if(recipes.begin(), recipes.end(), [&](int i) { return craftable(i); }));
-        if (state().filterCraftable) {
+        if (filterSetting()) {
             if (button.craftable == 0) continue;
             recipes.resize(static_cast<std::size_t>(button.craftable));
         }
@@ -239,7 +239,7 @@ void RecipeBook::setSearch(const std::string& text) {
 }
 
 void RecipeBook::toggleFilter() {
-    state().filterCraftable = !state().filterCraftable;
+    filterSetting() = !filterSetting();
     applyView();
 }
 

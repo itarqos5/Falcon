@@ -142,7 +142,7 @@ void RecipeBookPanel::showNewRecipes() {
         bool fresh = false;
         for (const int recipe : buttons[static_cast<std::size_t>(first + i)].recipes) {
             if (!book_.highlighted(recipe)) continue;
-            if (book_.state().filterCraftable && !book_.craftable(recipe)) continue;
+            if (book_.filterSetting() && !book_.craftable(recipe)) continue;
             book_.unhighlight(recipe);  // (RecipeBookPage.recipeShown: the player's own highlight is taken off)
             fresh = true;
         }
@@ -155,7 +155,7 @@ void RecipeBookPanel::showNewRecipes() {
 static float pulseScale(float ticks) { return 1.0f + 0.1f * std::sin(ticks / 15.0f * 3.1415927f); }
 
 void RecipeBookPanel::setVisible(bool visible) {
-    book_.state().open = visible;
+    book_.openSetting() = visible;
     overlay_.clear();
     if (search_) search_->focused = false;
     stale_ = true;
@@ -258,7 +258,7 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
         top += kTabHeight;
     }
 
-    const bool filtering = book_.state().filterCraftable;
+    const bool filtering = book_.filterSetting();
     const bool onFilter = over(mouseX, mouseY, px + kFilterX, py + kFilterY, kFilterWidth, kFilterHeight);
     // The furnace's filter has pictures of its own (FurnaceRecipeBookComponent.FILTER_SPRITES).
     const std::string filterSprite = std::string(book_.kind() == RecipeBookKind::Crafting ? "recipe_book/filter_" : "recipe_book/furnace_filter_") +
