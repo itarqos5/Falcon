@@ -89,6 +89,7 @@ bool GameSession::useFishingRod(ItemStack& stack) {
     cast.bobber.vz = look[2] * fishing::kCastSpeed + (static_cast<double>(randomFloat()) - 0.5) * 0.01;
     fishing_ = cast;
     playWorldSound("entity.fishing_bobber.throw", SoundSource::Neutral, 0.5f, bobberSoundPitch(randomFloat()));
+    addStat("used/fishing_rod");  // FishingRodItem.use: Stats.ITEM_USED for a cast (a reel in does not count)
     falcon::log::line("cast a fishing bobber at %.2f %.2f %.2f\n", cast.bobber.x, cast.bobber.y, cast.bobber.z);
     return true;
 }
