@@ -454,7 +454,15 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
     openStoragePos_.reset();
     remoteMenu_ = std::make_unique<RemoteMenu>(inventoryMenu_->player(), kind, rows, 1, storage, local);
     if (kind == RemoteMenuKind::BrewingStand) remoteMenu_->onBottleTaken = [this](const std::string& potion) { advancementEvent("brewed_potion", {}, {}, {}, potion); };
-    const std::string soundBase = storageKind == StorageKind::Chest      ? "block.chest"
+    // CopperChestBlock.getHingeSound: a copper chest has its own hinge sounds, by its weathering (the unaffected and exposed ones share copper_chest).
+    std::string copperChestSound = "block.chest";
+    if (storageKind == StorageKind::Chest && at != nullptr) {
+        const std::string& name = registry_->type(renderer_.level().block((*at)[0], (*at)[1], (*at)[2])).name;
+        if (name.ends_with("oxidized_copper_chest")) copperChestSound = "block.copper_chest_oxidized";
+        else if (name.ends_with("weathered_copper_chest")) copperChestSound = "block.copper_chest_weathered";
+        else if (name.ends_with("copper_chest")) copperChestSound = "block.copper_chest";
+    }
+    const std::string soundBase = storageKind == StorageKind::Chest      ? copperChestSound
                                   : storageKind == StorageKind::EnderChest ? "block.ender_chest"
                                   : storageKind == StorageKind::Barrel    ? "block.barrel"
                                   : storageKind == StorageKind::Shulker   ? "block.shulker_box"
