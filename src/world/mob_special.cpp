@@ -2050,8 +2050,10 @@ void wardenBrain(MobActs& a) {
     WardenMind& w = m.warden;
     const bool canTarget = a.in.playerTargetable;
     std::vector<WardenSound> sounds;
-    // Warden.customServerAiStep: the darkness, every six seconds, for the players within twenty blocks (applyDarknessAround: 260 ticks)
-    if ((m.age + m.id) % 120 == 0 && canTarget && a.distSq < 400.0) a.effectPlayer("darkness", 260, 0);
+    // Warden.customServerAiStep: the darkness, every six seconds, for the survival players within twenty blocks (applyDarknessAround: 260 ticks). The
+    // player is given it only with none, or with 199 ticks or fewer left (MobEffectUtil.addEffectToPlayersAround's endsWithin(199)).
+    const bool darknessDue = a.in.playerDarknessLeft < 0 || a.in.playerDarknessLeft <= 199;
+    if ((m.age + m.id) % 120 == 0 && canTarget && a.distSq < 400.0 && darknessDue) a.effectPlayer("darkness", 260, 0);
     // AngerManagement.tick, every 20 ticks: a suspect that cannot be targeted is forgotten; the others lose a point of anger each (a suspect at one
     // or less is forgotten)
     if (m.age % 20 == 0) {

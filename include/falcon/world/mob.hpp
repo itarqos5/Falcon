@@ -746,6 +746,9 @@ struct MobTick {
     float playerHealth = 20.0f;
     bool playerSlowed = false, playerPoisoned = false, playerWeakened = false;
     double playerVx = 0.0, playerVz = 0.0;
+    // The ticks the player's darkness effect has left (-1: none): a warden's darkness only goes on a player with none, or with 199 or fewer left
+    // (MobEffectUtil.addEffectToPlayersAround).
+    int playerDarknessLeft = -1;
     bool thundering = false;         // Level.isThundering: a fox that is asleep wakes, and one that is awake seeks cover
     bool playerHasHero = false;        // the hero of the village effect (GiveGiftToHero's target; the villagers' prices)
     bool playerWokeLongSleep = false;  // the player got up this tick after a full night's sleep (Player.isSleepingLongEnough)

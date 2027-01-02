@@ -717,6 +717,10 @@ void GameSession::tickMobs() {
     in.playerWeakened = hasEffect("weakness");
     in.playerVx = player_.vx;
     in.playerVz = player_.vz;
+    in.playerDarknessLeft = -1;  // (the darkness a warden gave: its ticks left, which decide whether it is given again)
+    for (const ActiveEffect& effect : activeEffects()) {
+        if (effect.id == "darkness") in.playerDarknessLeft = effect.duration;
+    }
     in.foods = animalFoods_.get();  // what an animal eats (Animal.isFood, from the game's item tags)
     in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };
