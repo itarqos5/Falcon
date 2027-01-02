@@ -1415,7 +1415,7 @@ void phantom(MobActs& a) {
         }
         if (met || m.hurtTime > 0 || m.horizontalCollision) {
             m.variant = 0;
-            m.stateTicks = 160 + a.randomInt(160);
+            m.stateTicks = (8 + a.randomInt(4)) * 20;  // Phantom.PhantomSweepAttackGoal: the next swoop comes in 8 to 11 seconds (nextSweepTick)
         }
     } else {
         m.flyAngle += 0.05f;
