@@ -513,6 +513,18 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const long long hour = dayTime_ % 24000;
                     return dimension_ == 0 && hour >= 12600 && hour < 23401;
                 };
+                // EyeblossomBlock.Type.spawnTransformParticle: a mote of the new state's colour (orange open, grey shut) flies from the middle of the
+                // flower to a point up to two blocks off, and lives 20 ticks for every half second of its flight.
+                host.eyeblossomTurned = [this](int x, int y, int z, bool open) {
+                    const double lifetime = 0.5 + static_cast<double>(randomFloat());
+                    const double vx = static_cast<double>(randomFloat()) - 0.5, vy = static_cast<double>(randomFloat()) + 1.0, vz = static_cast<double>(randomFloat()) - 0.5;
+                    const double sx = x + 0.5, sy = y + 0.5, sz = z + 0.5;
+                    ParticleOptions mote;
+                    mote.colour = open ? std::array<float, 3>{252.0f / 255.0f, 120.0f / 255.0f, 18.0f / 255.0f} : std::array<float, 3>{95.0f / 255.0f, 95.0f / 255.0f, 95.0f / 255.0f};
+                    mote.target = {sx + vx * lifetime, sy + vy * lifetime, sz + vz * lifetime};
+                    mote.duration = static_cast<int>(20.0 * lifetime);
+                    particles_.spawnWithOptions("trail", sx, sy, sz, 0.0, 0.0, 0.0, mote);
+                };
                 // A chest is open while its lid is wanted up (openChestLids); a closing lid has no viewer any more.
                 host.chestOpen = [this](int x, int y, int z) {
                     const auto lid = chestLids_.find({x, y, z});
@@ -593,6 +605,14 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };
                 redstone.beginBatch = [this] { renderer_.beginBatch(); };  // (one remesh per section for a whole propagation, not one per wire that changes)
                 redstone.endBatch = [this] { renderer_.endBatch(); };
+                // VibrationSystem: the vibration a sensor takes goes out as a particle from where it happened to the sensor, at the block centres and for the
+                // ticks it travels (VibrationParticleOption, sent when the vibration is chosen).
+                redstone.vibrationSignal = [this](int x, int y, int z, int tx, int ty, int tz, int ticks) {
+                    ParticleOptions signal;
+                    signal.target = {tx + 0.5, ty + 0.5, tz + 0.5};
+                    signal.duration = ticks;
+                    particles_.spawnWithOptions("vibration", x + 0.5, y + 0.5, z + 0.5, 0.0, 0.0, 0.0, signal);
+                };
                 redstone.sound = [this](const std::string& event, float volume, float pitch, double x, double y, double z) {
                     const std::array<double, 3> at = {x, y, z};
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);

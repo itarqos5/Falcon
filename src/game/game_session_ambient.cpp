@@ -21,7 +21,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kEndPortal, kPotentSulfur, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor, kLightningRod,
-    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast, kEndGateway,
+    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast, kEndGateway, kSculkSensor,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -43,6 +43,7 @@ Ambient ambientOf(const std::string& n) {
     if (n == "nether_portal") return kPortal;
     if (n == "end_portal") return kEndPortal;
     if (n == "end_gateway") return kEndGateway;
+    if (n == "sculk_sensor" || n == "calibrated_sculk_sensor") return kSculkSensor;
     if (n == "potent_sulfur") return kPotentSulfur;
     if (n == "fire" || n == "soul_fire") return kFire;
     if (n == "end_rod") return kEndRod;
@@ -279,6 +280,22 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
                 }
                 put("portal", px, py, pz, vx, vy, vz);
             }
+            break;
+        }
+        case kSculkSensor: {  // SculkSensorBlock.animateTick: while it is active, a mote comes out of one of its four sides, from sculk blue to redstone red
+            if (registry_->get(block, "sculk_sensor_phase") != "active") break;
+            if (randomInt(6) < 2) break;  // (Direction.getRandom drew up or down, and nothing is put out)
+            const int side = randomInt(4);
+            const int sx = side == 2 ? -1 : side == 3 ? 1 : 0;
+            const int sz = side == 0 ? -1 : side == 1 ? 1 : 0;
+            const double px = x + 0.5 + (sx == 0 ? 0.5 - r() : sx * 0.6);
+            const double pz = z + 0.5 + (sz == 0 ? 0.5 - r() : sz * 0.6);
+            const double ya = r() * 0.04;
+            // DustColorTransitionOptions.SCULK_TO_REDSTONE: 0x39D6E0 fading to 0xFF0000, at scale 1.
+            ParticleOptions sculk;
+            sculk.colour = {57.0f / 255.0f, 214.0f / 255.0f, 224.0f / 255.0f};
+            sculk.toColour = {1.0f, 0.0f, 0.0f};
+            particles_.spawnWithOptions("dust_color_transition", px, y + 0.25, pz, 0.0, ya, 0.0, sculk);
             break;
         }
         case kEndGateway: {  // EndGatewayBlock.animateTick: as many portal motes as it has open faces, each shot out of a side

@@ -62,6 +62,7 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         if (const auto turned = registry_.find(other)) {
             put(x, y, z, *turned);
             if (host_.sound) host_.sound(night ? "block.eyeblossom.open_long" : "block.eyeblossom.close_long", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+            if (host_.eyeblossomTurned) host_.eyeblossomTurned(x, y, z, night);  // (tryChangingState: the transform's mote, after the block is set)
         }
         return;
     }

@@ -528,6 +528,10 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
             i = comma;
         }
         if (colours.empty()) colours.push_back({1.0f, 1.0f, 1.0f});
+        // FireworkParticles.Starter: the star's first colour is flashed where it bursts (the FLASH particle, a ColorParticleOption).
+        ParticleOptions flash;
+        flash.colour = colours.front();
+        particles_.spawnWithOptions("flash", x, y, z, 0.0, 0.0, 0.0, flash);
         const int radius = large ? 4 : 2;
         const double speed = large ? 0.5 : 0.25;
         for (int i = -radius; i <= radius; ++i) {

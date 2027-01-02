@@ -491,7 +491,15 @@ std::size_t ParticleSystem::spawnNamed(std::string_view name, double x, double y
 }
 
 std::size_t ParticleSystem::spawnTinted(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const std::array<float, 3>& colour, bool force) {
+    ParticleOptions options;
+    options.colour = colour;
+    return spawnWithOptions(name, x, y, z, xs, ys, zs, options, force);
+}
+
+std::size_t ParticleSystem::spawnWithOptions(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const ParticleOptions& options,
+                                             bool force) {
     quiesce();
+    const std::array<float, 3>& colour = options.colour;
     // A gust and its emitters exist even when this run has no sprites to draw them with: the gust keeps its tick maths, the emitter keeps
     // putting gusts out, and the renderer simply has nothing to draw (its `sheet` stays -1). Their ParticleType flags decide the spawn policy:
     // GUST, GUST_EMITTER_LARGE and GUST_EMITTER_SMALL override the limiter, SMALL_GUST does not (ParticleTypes).
@@ -522,7 +530,7 @@ std::size_t ParticleSystem::spawnTinted(std::string_view name, double x, double 
         push(p);
         return 1;
     }
-    if (!makeKind(name, p, xs, ys, zs)) {
+    if (!makeKind(name, p, xs, ys, zs, options)) {
         if (pictureless) return 0;  // (only gust and small_gust have the pictureless fallback above; makeKind handles them)
         // SingleQuadParticle's own constructor, as a named particle that asks for nothing more behaves: base lifetime, Particle's scatter of the speed
         // asked for, and a quad of random size.
@@ -534,7 +542,10 @@ std::size_t ParticleSystem::spawnTinted(std::string_view name, double x, double 
         p.collide = true;      // (Particle.hasPhysics is true by default)
         p.lifeFrames = frames > 1;  // (SingleQuadParticle.setSpriteFromAge: the frames of the set over its life)
     }
-    for (std::size_t i = 0; i < 3; ++i) p.color[i] *= colour[i];
+    // A colour that fades (DustColorTransitionParticle) carries both of its colours from makeKind; every other particle is tinted by the colour given.
+    if (!p.tintLerp) {
+        for (std::size_t i = 0; i < 3; ++i) p.color[i] *= colour[i];
+    }
     push(p);
     return 1;
 }
@@ -608,6 +619,11 @@ void ParticleSystem::tick(const Level* level) {
             continue;
         }
         if (p.motion == Particle::Motion::Lava || p.motion == Particle::Motion::Plume || p.motion == Particle::Motion::Geyser) tickKind(p, level);  // (the smoke a lava pop leaves, or a dust plume's decay: then it flies as any particle does)
+        // DustColorTransitionParticle.lerpColors: the colour goes from its start to its end over the life, by (age) / (lifetime + 1).
+        if (p.tintLerp) {
+            const float a = static_cast<float>(p.age / (p.lifetime + 1.0));
+            for (std::size_t i = 0; i < 3; ++i) p.color[i] = p.tintStart[i] + (p.tintEnd[i] - p.tintStart[i]) * a;
+        }
         // Particle.tick: gravity, then the move, then what is left of the speed (friction on all three axes, then the ground's own damping across it).
         p.vy -= std::isnan(p.gameGravity) ? static_cast<double>(p.gravity) : 0.04 * static_cast<double>(p.gameGravity);
         // A pull towards a point: the one thing that turns a straight flight into an orbit (an emitter's ring, a vortex). A particle made without one skips

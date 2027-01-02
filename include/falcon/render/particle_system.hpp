@@ -50,7 +50,7 @@ struct Particle {
     // and goes out).
     enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise, Grow, Ramp, LateFade };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
-    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur, Straight, Geyser };
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur, Straight, Geyser, Trail, Flash };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
     enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 
@@ -164,6 +164,18 @@ struct ParticlePlace {
     std::array<float, 3> colour{1.0f, 1.0f, 1.0f};
 };
 
+// What a particle's options say beyond its name (the game's ParticleOptions, as the packets and the providers read them). Every field has the value the game's
+// own particle has when the options do not say otherwise, so a name given with nothing else behaves as it always did.
+struct ParticleOptions {
+    // The colour the picture is multiplied by (dust's colour, an entity effect's tint, a trail's, a flash's). For dust_color_transition it is the colour it starts
+    // from, and the particle carries both of its colours itself (its tint is not multiplied again).
+    std::array<float, 3> colour{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> toColour{1.0f, 1.0f, 1.0f};  // dust_color_transition: the colour it ends on
+    float scale = 1.0f;                               // dust and dust_color_transition: DustParticleOptions' scale (0.01 to 4)
+    std::array<double, 3> target{0.0, 0.0, 0.0};      // trail: where it goes; vibration: its destination (a block's centre)
+    int duration = 0;                                 // trail: ticks it lives; vibration: ticks it takes to arrive
+};
+
 // The sprite ids a particles/<name>.json lists ("minecraft:flame", ...), in the order it lists them; empty for a file that is not a particle definition. Free so a
 // test can read one without any assets or OpenGL.
 [[nodiscard]] std::vector<std::string> parseParticleTextureList(std::string_view json);
@@ -224,6 +236,8 @@ public:
     std::size_t spawnNamed(std::string_view name, double x, double y, double z, double xs, double ys, double zs, bool force = false);
     // The same for a particle whose options carry a colour: redstone dust, a potion's swirls, tinted leaves.
     std::size_t spawnTinted(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const std::array<float, 3>& colour, bool force = false);
+    // The same for a particle whose options say more than a colour (ParticleOptions): the scale and the two colours of a dust, where a trail or a vibration goes.
+    std::size_t spawnWithOptions(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const ParticleOptions& options, bool force = false);
     // BreakingItemParticle: a bit of an item's picture (`layer` of the block pictures): a thrown thing shattering, food being eaten.
     [[nodiscard]] const Texture2D& atlas() const { return atlas_; }
     void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer);
@@ -279,7 +293,7 @@ private:
     // Particle(ClientLevel, x, y, z, xSpeed, ySpeed, zSpeed)'s scatter: turns the speed asked for into the velocity the particle really gets.
     void scatterVelocity(double xs, double ys, double zs, double& vx, double& vy, double& vz);
     // The named particle as the game's provider makes it; false for a name that has no behaviour of its own here.
-    bool makeKind(std::string_view name, Particle& p, double xs, double ys, double zs);
+    bool makeKind(std::string_view name, Particle& p, double xs, double ys, double zs, const ParticleOptions& options);
     // One tick of a particle whose motion is not Particle.tick's. What it puts out in turn goes into `children_`.
     void tickKind(Particle& p, const Level* level);
     struct Child { std::string name; double x, y, z, vx, vy, vz; bool force = false; };

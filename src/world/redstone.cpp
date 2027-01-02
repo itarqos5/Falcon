@@ -1175,6 +1175,7 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
         const int power = std::max(1, 15 - static_cast<int>(std::floor(15.0 / radius * distance)));
         const long long travel = std::max<long long>(1, static_cast<long long>(std::floor(distance)));
         sensorFlight_[p] = Vibration{time_ + travel, power, frequency};
+        if (host_.vibrationSignal) host_.vibrationSignal(x, y, z, p[0], p[1], p[2], static_cast<int>(travel));
     }
 }
 

@@ -98,6 +98,9 @@ public:
         // Many block changes at once: between the two, the world only records the sections it touched and remeshes and relights them once, at the end
         // (a wire that changes sixty times in one propagation used to remesh its section sixty times). Counted, so they may nest. May be null.
         std::function<void()> beginBatch, endBatch;
+        // A sculk sensor takes a vibration from (x, y, z) and it travels to the sensor at (tx, ty, tz) in `ticks` (VibrationSystem's VibrationParticleOption,
+        // which the game sends out as the vibration is chosen). May be null.
+        std::function<void(int x, int y, int z, int tx, int ty, int tz, int ticks)> vibrationSignal;
     };
 
     Redstone(const Level& level, Host host, std::uint32_t seed, std::shared_ptr<const BlockBehaviours> behaviours = nullptr);

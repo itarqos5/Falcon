@@ -16,7 +16,7 @@ namespace {
 constexpr double kHalfTurn = 3.14159265358979323846;
 }
 
-bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, double ys, double zs) {
+bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, double ys, double zs, const ParticleOptions& options) {
     using Motion = Particle::Motion;
     using Curve = Particle::Curve;
     const auto r = [this] { return random(); };
@@ -268,16 +268,28 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.motion = Motion::EndRod;
         return true;
     }
-    if (name == "dust") {  // DustParticle
+    if (name == "dust" || name == "dust_color_transition") {  // DustParticle, and DustColorTransitionParticle: the same, with a second colour it fades to
         scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
         p.vx *= 0.1;
         p.vy *= 0.1;
         p.vz *= 0.1;
-        // DustParticleBase.randomizeColor: one base factor for the particle, then a fresh random for each channel (times the dust's colour).
+        // DustParticleBase.randomizeColor: one base factor for the particle, then a fresh random for each channel (times the colour it is given: the
+        // dust's own colour is multiplied in by spawnWithOptions, a transition carries its two colours here).
         const float shade = r() * 0.4f + 0.6f;
-        p.color = {(r() * 0.2f + 0.8f) * shade, (r() * 0.2f + 0.8f) * shade, (r() * 0.2f + 0.8f) * shade};
-        p.size *= 0.75f;
-        p.lifetime = std::max(1.0, lifeOf(8.0));
+        const auto shaded = [&](const std::array<float, 3>& c) {
+            return std::array<float, 3>{(r() * 0.2f + 0.8f) * c[0] * shade, (r() * 0.2f + 0.8f) * c[1] * shade, (r() * 0.2f + 0.8f) * c[2] * shade};
+        };
+        if (name == "dust_color_transition") {
+            p.tintStart = shaded(options.colour);
+            p.tintEnd = shaded(options.toColour);
+            p.tintLerp = true;
+            p.color = p.tintStart;
+        } else {
+            p.color = shaded({1.0f, 1.0f, 1.0f});
+        }
+        // DustParticleBase: the quad is 0.75 of its size times the scale, and the life is the base life times the scale, at least one tick.
+        p.size *= 0.75f * options.scale;
+        p.lifetime = std::floor(std::max(1.0, lifeOf(8.0) * static_cast<double>(options.scale)));
         p.drag = 0.96f;
         p.speedUpWhenYMotionIsBlocked = true;
         p.sizeCurve = Curve::Snap;
@@ -821,6 +833,44 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "trail" || name == "vibration") {  // TrailParticle, and VibrationSignalParticle (which is the same flight, with its picture turned to the way it goes)
+        // Both glide from where they are to their target, so that each tick they are 1 / (ticks left) of the way to it (lerp). The trail is a 0.26 quad of
+        // its colour, shaded by 0.875 to 1.125 a channel, and full bright; the vibration is a 0.3 quad lit from within (block light 15), and it has no
+        // speed of its own.
+        const bool trail = name == "trail";
+        p.ox = options.target[0];
+        p.oy = options.target[1];
+        p.oz = options.target[2];
+        p.vx = p.vy = p.vz = 0.0;
+        p.lifetime = static_cast<double>(std::max(1, options.duration));  // (TrailParticle.setLifetime(duration), VibrationSignalParticle's lifetime is the arrival)
+        p.size = trail ? 0.26f : 0.3f;
+        p.gameGravity = 0.0f;
+        p.collide = false;
+        p.motion = Motion::Trail;
+        p.lifeFrames = false;
+        if (trail) {
+            // TrailParticle: ARGB.scaleRGB of the colour by three factors of 0.875 to 1.125, which spawnWithOptions then multiplies in.
+            p.color = {0.875f + r() * 0.25f, 0.875f + r() * 0.25f, 0.875f + r() * 0.25f};
+            p.fullBright = true;
+        } else {
+            p.blockLit = true;
+            p.block = 15;
+        }
+        return true;
+    }
+    if (name == "flash") {  // FireworkParticles.OverlayParticle: a still flash of the star's colour, four ticks, lit by the world, drawn translucent
+        p.vx = p.vy = p.vz = 0.0;
+        p.lifetime = 4.0;
+        p.gameGravity = 0.0f;
+        p.drag = 1.0f;
+        p.restDrag = 1.0f;
+        p.collide = false;
+        p.size = 5.0205f;  // (7.1 * |sin(-pi / 4)|, the size at its first tick: getQuadSize's sine is negative there, which draws the same quad)
+        p.alpha = 0.725f;  // (0.6 - (0 - 1) * 0.25 * 0.5)
+        p.motion = Motion::Flash;
+        p.lifeFrames = false;
+        return true;
+    }
     return false;
 }
 
@@ -839,6 +889,19 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             p.x = p.ox + p.vx * f;
             p.y = p.oy + p.vy * f + (1.0 - t);
             p.z = p.oz + p.vz * f;
+            break;
+        }
+        case Motion::Trail: {  // TrailParticle.tick and VibrationSignalParticle.tick: each tick it moves 1 / (ticks left) of the way to its target (Mth.lerp)
+            const double alpha = 1.0 / std::max(1.0, p.lifetime - p.age);
+            p.x += (p.ox - p.x) * alpha;
+            p.y += (p.oy - p.y) * alpha;
+            p.z += (p.oz - p.z) * alpha;
+            break;
+        }
+        case Motion::Flash: {  // FireworkParticles.OverlayParticle: its width is 7.1 * sin((age - 1) * pi / 4) and it is 0.6 - (age - 1) / 8 opaque (here stepped per tick)
+            const double a = p.age - 1.0;
+            p.size = static_cast<float>(std::fabs(7.1 * std::sin(a * 0.25 * kHalfTurn)));
+            p.alpha = static_cast<float>(0.6 - a * 0.25 * 0.5);
             break;
         }
         case Motion::Straight: {  // FlyStraightTowardsParticle.tick: a straight line from where it starts (offset by its velocity) back to its spawn point, and its colour fades on the way

@@ -89,15 +89,41 @@ void GameSession::tickCreakingHearts() {
             heart.mob = 0;
             creaking = nullptr;
         }
+        // CreakingHeartBlockEntity.emitParticles: `count` motes go from a point in the creaking's box to one in the heart's block (or back, when
+        // towardsCreaking), each a TrailParticle of that way's colour, for 10 to 49 ticks. Sent with the override, so the spawn policy does not stop them.
+        const auto emitTrails = [&](int count, bool towardsCreaking) {
+            if (creaking == nullptr) return;
+            const double half = static_cast<double>(creaking->width) / 2.0;
+            for (int i = 0; i < count; ++i) {
+                const double sx = creaking->x - half + static_cast<double>(randomFloat()) * 2.0 * half;
+                const double sy = creaking->y + static_cast<double>(randomFloat()) * static_cast<double>(creaking->height);
+                const double sz = creaking->z - half + static_cast<double>(randomFloat()) * 2.0 * half;
+                const double dx = x + static_cast<double>(randomFloat()), dy = y + static_cast<double>(randomFloat()), dz = z + static_cast<double>(randomFloat());
+                // (the heart's block is the destination; when the trail goes towards the creaking, the two swap places)
+                const std::array<double, 3> from = towardsCreaking ? std::array<double, 3>{dx, dy, dz} : std::array<double, 3>{sx, sy, sz};
+                const std::array<double, 3> to = towardsCreaking ? std::array<double, 3>{sx, sy, sz} : std::array<double, 3>{dx, dy, dz};
+                ParticleOptions trail;
+                // 16545810 (0xFC7812) towards the creaking, 6250335 (0x5F5F5F) away from it.
+                trail.colour = towardsCreaking ? std::array<float, 3>{252.0f / 255.0f, 120.0f / 255.0f, 18.0f / 255.0f} : std::array<float, 3>{95.0f / 255.0f, 95.0f / 255.0f, 95.0f / 255.0f};
+                trail.target = to;
+                trail.duration = randomInt(40) + 10;
+                particles_.spawnWithOptions("trail", from[0], from[1], from[2], 0.0, 0.0, 0.0, trail, true);
+            }
+        };
         // creakingHurt: a blow on the creaking is heard from the heart, which weeps resin onto its tree.
         if (creaking != nullptr && creaking->heartHurt) {
             creaking->heartHurt = false;
             if (heart.emitter <= 0) {
+                emitTrails(20, false);
                 heart.emitter = 100;
                 if (registry_->get(block, "creaking_heart_state") == "awake") {
                     for (int i = 0, clumps = 2 + static_cast<int>(randomFloat() * 2.0f); i < clumps; ++i) spreadResin(x, y, z);
                 }
             }
+        }
+        if (heart.emitter > 50) {  // (serverTick: one mote each way while the blow is fresh)
+            emitTrails(1, true);
+            emitTrails(1, false);
         }
         if (heart.emitter > 0 && heart.emitter-- % 10 == 0) {
             playWorldSound("block.creaking_heart.hurt", SoundSource::Blocks, static_cast<float>(heart.emitter) / 200.0f + 0.5f, 1.0f, &centre);
