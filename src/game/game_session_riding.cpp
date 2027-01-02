@@ -433,6 +433,13 @@ bool GameSession::showsJumpBar() const {
 void GameSession::drawJumpBar(GuiGraphics& g, int guiWidth, int guiHeight) {
     const int left = (guiWidth - 182) / 2, top = guiHeight - 24 - 5;
     g.blitSprite("hud/jump_bar_background", left, top, 182, 5);
+    // JumpableVehicleBar.extractBackground: while a camel's dash or a nautilus's dash cools down (getJumpCooldown above zero: 55 and 40 ticks, in mount.boostTime),
+    // the bar is the cooldown sprite and shows no charge.
+    const Mob* rider = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    if (rider != nullptr && rider->mount.boostTime > 0 && (std::string_view(rider->species->id).starts_with("camel") || std::string_view(rider->species->id).ends_with("nautilus"))) {
+        g.blitSprite("hud/jump_bar_cooldown", left, top, 182, 5);
+        return;
+    }
     // JumpableVehicleBar: the fill is Mth.lerpDiscrete(scale, 0, 182), which is floor(scale * 181) pixels.
     if (const int filled = static_cast<int>(std::floor(jumpRidingScale_ * 181.0f)); filled > 0) {
         g.pushScissor(left, top, left + std::min(filled, 182), top + 5);
