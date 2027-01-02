@@ -232,7 +232,10 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             const ItemStack& armor = m.equipment[static_cast<std::size_t>(kMobHead) + piece];
             pose.armor[piece] = armor.isEmpty() ? std::string() : armor.type().name;
             pose.armorTrim[piece] = armor.isEmpty() ? std::string() : ItemIcons::armorTrimKey(armor);  // (HumanoidArmorLayer: the trim over the piece)
+            pose.armorGlint[piece] = !armor.isEmpty() && (!armor.enchantments.empty() || armor.type().glint);  // (ItemStack.hasFoil: enchanted, or a glint override)
         }
+        pose.glintStrength = static_cast<float>(services_.options.glintStrength);
+        pose.glintSpeed = services_.options.glintSpeed;
         pose.hurt = m.hurtTime > 0 || (m.dead() && !dragon) ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead() && !dragon) pose.hurt = 1.0f;
         if (std::string_view(m.species->id) == "wolf") {  // Wolf.getShakeAnim, and getWetShade (a wet wolf's body goes grey, down to 0.75 at the start of a shake)
@@ -700,8 +703,11 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                 if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) {
                     pose.armor[i] = worn.type().name;
                     pose.armorTrim[i] = ItemIcons::armorTrimKey(worn);
+                    pose.armorGlint[i] = !worn.enchantments.empty() || worn.type().glint;  // (ItemStack.hasFoil)
                 }
             }
+            pose.glintStrength = static_cast<float>(services_.options.glintStrength);
+            pose.glintSpeed = services_.options.glintSpeed;
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());

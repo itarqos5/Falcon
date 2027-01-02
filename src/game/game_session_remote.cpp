@@ -1525,8 +1525,11 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) {
                 pose.armor[i] = worn.type().name;
                 pose.armorTrim[i] = ItemIcons::armorTrimKey(worn);  // (the trim over a remote player's piece, as the local player's)
+                pose.armorGlint[i] = !worn.enchantments.empty() || worn.type().glint;  // (ItemStack.hasFoil, as the local player's)
             }
         }
+        pose.glintStrength = static_cast<float>(services_.options.glintStrength);
+        pose.glintSpeed = services_.options.glintSpeed;
         pose.elytra = !p.equipment[4].isEmpty() && p.equipment[4].type().name == "elytra";
         pose.elytraX = p.elytraXO + (p.elytraX - p.elytraXO) * t;
         pose.elytraY = p.elytraYO + (p.elytraY - p.elytraYO) * t;

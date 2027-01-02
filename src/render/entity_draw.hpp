@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -66,6 +67,29 @@ void main() {
 struct Vertex {
     float x, y, z, u, v, shade;
 };
+
+// The enchantment glint of a worn piece (ItemFeatureRenderer / RenderTypes.ARMOR_CUTOUT_NO_CULL_GLINT, TextureTransform.ARMOR_ENTITY_GLINT_TEXTURING):
+// the piece's own vertices again, with their picture coordinates moved the way setupGlintTexturing(0.16) moves them: scaled 0.16, turned 10 degrees,
+// then slid by the two layer offsets of the glint speed. The shade is 1, since the glint is added after the light (entity.fsh, GLINT).
+inline std::vector<Vertex> glintVertices(const std::vector<Vertex>& list, double glintSpeed) {
+    static const auto start = std::chrono::steady_clock::now();
+    const long long elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    // (long) (Util.getMillis() * glintSpeed * 8.0), then the two offsets of the layers: 110 s and 30 s wide.
+    const long long millis = static_cast<long long>(static_cast<double>(elapsed) * glintSpeed * 8.0);
+    const float offsetU = static_cast<float>(millis % 110000LL) / 110000.0f;
+    const float offsetV = static_cast<float>(millis % 30000LL) / 30000.0f;
+    const float cosine = std::cos(kPi / 18.0f), sine = std::sin(kPi / 18.0f);
+    std::vector<Vertex> out;
+    out.reserve(list.size());
+    for (Vertex vertex : list) {
+        const float x = vertex.u * 0.16f, y = vertex.v * 0.16f;  // scale(0.16), then rotateZ(10 degrees), then the translation
+        vertex.u = cosine * x - sine * y - offsetU;
+        vertex.v = sine * x + cosine * y + offsetV;
+        vertex.shade = 1.0f;
+        out.push_back(vertex);
+    }
+    return out;
+}
 
 // An affine map p -> M p + t in doubles (the same arithmetic as the inventory preview; mul(a, b) applies b first).
 struct V3 {

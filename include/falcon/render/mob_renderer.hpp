@@ -114,6 +114,10 @@ struct MobPose {
     std::array<std::string, 4> armor;
     // The trim of each worn piece as "<material>/<pattern>" (ItemIcons::armorTrimKey), "" for a plain piece: the trim is drawn over the piece.
     std::array<std::string, 4> armorTrim;
+    // Which worn pieces have an enchantment glint (ItemStack.hasFoil: enchanted, or a glint override), and the options that move it.
+    std::array<bool, 4> armorGlint{};
+    float glintStrength = 0.75f;  // the glintStrength option (GlobalSettings GlintAlpha)
+    double glintSpeed = 0.5;      // the glintSpeed option (TextureTransform.setupGlintTexturing)
     // What it holds in its main hand (the item's name, "" for nothing): a skeleton's bow, a zombie's sword, an armored stand's item. The renderer
     // reports where the main arm is (MobHands) and the caller draws the item there with HandRenderer::renderItemInHand.
     std::string mainHand;
@@ -301,6 +305,8 @@ private:
     std::unique_ptr<Texture2D> hookTexture_;  // a white pixel, for the bobber's and the line's faces (they are coloured by uTint, not by a picture)
     std::unique_ptr<Texture2D> orbTexture_;   // the game's textures/entity/experience/experience_orb.png: sixteen pictures of one orb
     bool orbTried_ = false;
+    std::unique_ptr<Texture2D> glintTexture_;  // enchanted_glint_armor.png, repeated: the glint on an enchanted piece (null until it is read)
+    bool glintTried_ = false;
     std::map<std::string, std::unique_ptr<Texture2D>> armorTextures_;  // "humanoid/iron" ...: the pictures of the armour pieces, by file
     ShaderProgram shader_;
     gl::GLint uProj_ = -1, uLight_ = -1, uSkin_ = -1, uTint_ = -1, uHurt_ = -1;

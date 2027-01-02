@@ -549,6 +549,36 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::Disable(gl::BLEND);
     }
+    // The enchantment glint of a worn piece (HumanoidArmorLayer with an enchanted item: RenderTypes.ARMOR_CUTOUT_NO_CULL_GLINT): added to the lit colour
+    // as (GlintAlpha * glint)^2 (entity.fsh), which the blend does with source colour times source colour, added to what is there. Not lit.
+    const auto drawGlint = [&](const std::vector<Vertex>& list) {
+        if (list.empty()) return;
+        if (!glintTried_) {
+            glintTried_ = true;
+            if (resources_ != nullptr) {
+                const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/misc/enchanted_glint_armor.png"));
+                if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) {
+                    glintTexture_ = std::make_unique<Texture2D>(*image, FilterMode::Linear);
+                    glintTexture_->bind(0);  // (the glint slides round: it has to repeat)
+                    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
+                    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
+                }
+            }
+        }
+        if (!glintTexture_) return;
+        const std::vector<Vertex> glint = glintVertices(list, pose.glintSpeed);
+        bindShader();
+        gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+        gl::Uniform1f(uHurt_, 0.0f);  // (the red of a hit is not on the glint)
+        gl::Uniform3f(uTint_, pose.glintStrength, pose.glintStrength, pose.glintStrength);  // GlintAlpha
+        glintTexture_->bind(0);
+        gl::Enable(gl::BLEND);
+        gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE, gl::ZERO, gl::ONE);
+        gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(glint.size() * sizeof(Vertex)), glint.data(), gl::STREAM_DRAW);
+        gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(glint.size()));
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+        gl::Disable(gl::BLEND);
+    };
     // The armor worn: each layer of the model in the posed body's pose, with its own picture (leather is brown unless dyed, with a plain overlay on top).
     for (std::size_t slot = 0; slot < 4; ++slot) {
         const std::string& item = pose.armor[slot];
@@ -569,6 +599,7 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         if (leather) {
             if (const Texture2D* overlay = armorTexture(slot == 2 ? "humanoid_leggings" : "humanoid", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
         }
+        if (pose.armorGlint[slot]) drawGlint(list);
         // EquipmentLayerRenderer: a trimmed piece has its trim drawn over it, on the same model.
         const std::size_t slash = pose.armorTrim[slot].find('/');
         if (slash != std::string::npos) {

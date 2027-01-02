@@ -63,6 +63,10 @@ struct BodyPose {
     std::array<std::string, 4> armor;
     // The trim of each worn piece as "<material>/<pattern>" (ItemIcons::armorTrimKey), "" for a plain piece: the trim is drawn over it.
     std::array<std::string, 4> armorTrim;
+    // Which worn pieces have an enchantment glint (ItemStack.hasFoil), and the options that move it.
+    std::array<bool, 4> armorGlint{};
+    float glintStrength = 0.75f;  // the glintStrength option (GlobalSettings GlintAlpha)
+    double glintSpeed = 0.5;      // the glintSpeed option (TextureTransform.setupGlintTexturing)
     // How the right and the left arm are held (the arm that holds the main hand's item is the main arm: the left one for a left-handed player).
     ArmPose rightArmPose = ArmPose::Empty;
     ArmPose leftArmPose = ArmPose::Empty;
@@ -144,6 +148,8 @@ private:
     std::array<EntityPart, 4> armorModels_;  // helmet, chestplate, leggings, boots (the armor layers of the player model)
     std::array<bool, 4> haveArmorModel_{};
     std::map<std::string, std::unique_ptr<Texture2D>> armorTextures_;  // by "humanoid/iron"; null for one that cannot be read
+    std::unique_ptr<Texture2D> glintTexture_;  // enchanted_glint_armor.png, repeated (null until it is read)
+    bool glintTried_ = false;
     const ResourceManager* resources_ = nullptr;
     IrisPipeline* pack_ = nullptr;  // (a pack's gbuffers_entities program draws the body instead of shader_)
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
