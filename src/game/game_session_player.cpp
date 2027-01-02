@@ -378,7 +378,12 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 };
                 if (!wasOnGround && player_.onGround && !remote_) {  // (the block under the feet: floor(y - 0.500001), as a mob's)
                     const Block under = renderer_.level().block(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y - 0.500001)), static_cast<int>(std::floor(player_.z)));
-                    if (const auto honey = registry_->find("honey_block"); honey && under == *honey) honeyBits(10);
+                    if (const auto honey = registry_->find("honey_block"); honey && under == *honey) {
+                        honeyBits(10);
+                        // HoneyBlock.fallOn: the slide sound plays first, for any landing that had a fall behind it (Entity.checkFallDamage calls fallOn
+                        // when fallDistance is above 0), whether or not the fall hurts.
+                        if (fallBefore > 0.0) playWorldSound("block.honey_block.slide", SoundSource::Players, 1.0f, 1.0f);
+                    }
                 }
                 // HoneyBlock.maybeDoSlideAchievement: a player who slides down honey is told every twenty ticks.
                 // ServerPlayer.trackStartFallingPosition and resetFallDistance: a fall begins where the fall distance first counts, and when it is
