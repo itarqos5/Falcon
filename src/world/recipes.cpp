@@ -271,6 +271,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         ++index;
     }
     for (const TransmuteRecipe& r : transmute_) {
+        const int here = index++;  // (every recipe of the list takes its place, matched or not, so the later ones keep theirs)
         int materials = 0;
         if (!r.matches(input, &materials)) continue;
         // The result item takes over the components (and name) of the item that was transmuted.
@@ -289,21 +290,23 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         out.components = source->components;
         out.contents = source->contents;  // (a dyed shulker box or bundle keeps what is in it)
         out.mapId = source->mapId;  // (a copied map is the same map: the map_id goes with the components)
-        return CraftingMatch{out, index};
+        return CraftingMatch{out, here};
     }
     for (const ImbueRecipe& r : imbue_) {
+        const int here = index++;
         if (!r.matches(input)) continue;
         ItemStack out = r.result;
         out.potion = potionOfStack(input.at(1, 1));  // (ImbueRecipe.assemble: the source's potion_contents)
         if (!out.potion.isEmpty()) out.tintColor = out.potion.color;
-        return CraftingMatch{out, index};
+        return CraftingMatch{out, here};
     }
     for (const SpecialRecipe& r : special_) {
         CraftingMatch match;
-        match.recipeIndex = index;
+        match.recipeIndex = index++;
         if (r.assemble(input, match.result, match.kept)) return match;
     }
     for (const RocketRecipe& r : rockets_) {
+        const int here = index++;
         int fuel = 0;
         if (!r.matches(input, fuel)) continue;
         ItemStack out = r.result;
@@ -320,7 +323,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         } else if (fuel > 1) {
             out.components = "{minecraft:fireworks:{flight_duration:" + std::to_string(fuel) + "}}";  // (1 is the item's own)
         }
-        return CraftingMatch{out, index};
+        return CraftingMatch{out, here};
     }
     return std::nullopt;
 }
