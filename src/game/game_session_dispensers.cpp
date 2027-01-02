@@ -250,6 +250,11 @@ void GameSession::dispenseFrom(int x, int y, int z) {
         case DispenseKind::PrimeTnt: {
             // The TNT behaviour spawns a PrimedTnt at the middle of the cell in front, whatever block is there, and plays
             // entity.tnt.primed where it appears (TntBlock's behaviour); the block in front is not changed.
+            // With the tnt_explodes rule off the behaviour does nothing at all (setSuccess(false) and the stack stays): the fail click.
+            if (physics_ != nullptr && !physics_->tntExplodes()) {
+                thrownOut = true;  // (the optional behaviour's fail click, below; the TNT stays in the dispenser)
+                break;
+            }
             if (physics_ != nullptr) physics_->primeTnt(plan.cell[0], plan.cell[1], plan.cell[2]);
             const std::array<double, 3> where = {plan.cell[0] + 0.5, static_cast<double>(plan.cell[1]), plan.cell[2] + 0.5};
             playWorldSound("entity.tnt.primed", SoundSource::Blocks, 1.0f, 1.0f, &where);
