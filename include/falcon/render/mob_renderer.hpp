@@ -58,6 +58,7 @@ struct MobPose {
     bool onGround = true;     // the mob stands on something (a flier's wings and legs change when it is in the air)
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
     bool charged = false;  // a creeper lightning struck: the blue charge runs over it
+    bool shooting = false;  // a ghast charging its fireball (Ghast.isCharging): it wears its shooting picture
     // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
     bool baby = false;
     int variant = 0;  // which of the type's pictures (an axolotl's colour, a frog's climate)
@@ -217,6 +218,7 @@ private:
         std::unique_ptr<Texture2D> texture, woolTexture, collarTexture, undercoatTexture;
         std::unique_ptr<Texture2D> angryTexture;  // an angry wolf's
         std::unique_ptr<Texture2D> tameTexture;  // a tamed wolf's own picture (its variant's tame asset)
+        std::unique_ptr<Texture2D> shootingTexture;  // a ghast charging its fireball (GhastRenderer.GHAST_SHOOTING_LOCATION)
         std::optional<EntityPart> pattern;  // a tropical fish's pattern layer (TropicalFishPatternLayer), drawn over its body in the pattern colour
         std::unique_ptr<Texture2D> patternTexture;
         char kind = 's';

@@ -632,6 +632,9 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
         const std::string tamePath = std::string("textures/entity/") + (variant != 0 ? picture + "_tame" : std::string("wolf/wolf_tame")) + (baby ? "_baby" : "") + ".png";
         if (auto tameImage = readPicture(tamePath); tameImage && !tameImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*tameImage, FilterMode::Nearest);
     }
+    if (type == "ghast") {  // GhastRenderer.getTextureLocation: ghast_shooting.png while isCharging, else ghast.png
+        if (auto shootingImage = readPicture("textures/entity/ghast/ghast_shooting.png"); shootingImage && !shootingImage->empty()) entry.shootingTexture = std::make_unique<Texture2D>(*shootingImage, FilterMode::Nearest);
+    }
     if (type == "strider") {  // StriderRenderer.getTextureLocation: the cold one
         const std::string coldPath = std::string("textures/entity/strider/strider_cold") + (baby ? "_baby" : "") + ".png";
         if (auto coldImage = readPicture(coldPath); coldImage && !coldImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*coldImage, FilterMode::Nearest);
@@ -1253,7 +1256,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     };
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
     const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
-    const Texture2D& skin = coat != nullptr ? *coat : pose.skin != nullptr ? *pose.skin : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : pose.angry && loaded.angryTexture ? *loaded.angryTexture : *loaded.texture;
+    const Texture2D& skin = coat != nullptr ? *coat : pose.skin != nullptr ? *pose.skin : pose.shooting && loaded.shootingTexture ? *loaded.shootingTexture : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : pose.angry && loaded.angryTexture ? *loaded.angryTexture : *loaded.texture;
     // TropicalFishRenderer.getModelTint: the whole body takes the base colour (the game's TEXTURE_TINT_COLORS, which are kAnimalDyes' colours).
     const std::uint32_t tint = type == "tropical_fish" ? kAnimalDyes[(pose.variant >> 16) & 0xF].color : 0xFFFFFFu;
     const Texture2D* body = &skin;

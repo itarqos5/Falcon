@@ -202,6 +202,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.lieDownTail = m.lieDownTailO + (m.lieDownTail - m.lieDownTailO) * partial;
         pose.relaxOne = m.relaxOneO + (m.relaxOne - m.relaxOneO) * partial;
         pose.charged = m.charged;
+        // Ghast.isCharging: the fireball's wind-up, which the goal sets while its charge is past 10 ticks (Falcon's shootCooldown counts it).
+        pose.shooting = std::string_view(m.species->id) == "ghast" && m.shootCooldown > 10 && !m.dead();
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
