@@ -654,6 +654,20 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
     if (kind == StorageKind::None) return false;  // (every block that opens a window of its own is answered above; the rest is a plain right click)
     const std::array<int, 3> pos = {x, y, z};
     const auto blockedAbove = [this](int bx, int by, int bz) { return registry_->state(renderer_.level().block(bx, by + 1, bz)).has(kStateOpaqueCube); };
+    // ChestBlock.isCatSittingOnChest: a sitting cat whose box reaches into the cell above the chest keeps it shut (the ender chest has no such rule).
+    const auto catSittingOn = [this](int bx, int by, int bz) {
+        if (!mobSim_) return false;
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.sitting || m.species == nullptr || std::string_view(m.species->id) != "cat") continue;
+            const double half = m.width / 2.0;
+            const bool overX = m.x + half > bx && m.x - half < bx + 1.0;
+            const bool overZ = m.z + half > bz && m.z - half < bz + 1.0;
+            const bool overY = m.y < by + 2.0 && m.y + m.height > by + 1.0;
+            if (overX && overZ && overY) return true;
+        }
+        return false;
+    };
+    const auto chestBlocked = [&](int bx, int by, int bz) { return blockedAbove(bx, by, bz) || catSittingOn(bx, by, bz); };
     switch (kind) {
         case StorageKind::EnderChest:
             if (blockedAbove(x, y, z)) return true;
@@ -661,7 +675,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             openLocalMenu(RemoteMenuKind::Chest, 3, &enderChest_, false, text("container.enderchest"), kind, &pos);
             return true;
         case StorageKind::Chest: {
-            if (blockedAbove(x, y, z)) return true;  // ChestBlock.isChestBlockedAt: a solid block on top keeps it shut
+            if (chestBlocked(x, y, z)) return true;  // ChestBlock.isChestBlockedAt: a solid block on top, or a cat sitting there, keeps it shut
             BlockStorage& self = containerStorage(pos, kind);
             addStat(name == "trapped_chest" ? "custom/trigger_trapped_chest" : "custom/open_chest");
             const std::string_view type = registry_->get(block, "type");
@@ -671,7 +685,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
                 const int px = x + kStepX[side], pz = z + kStepZ[side];
                 const Block other = renderer_.level().block(px, y, pz);
                 if (registry_->state(other).block == registry_->state(block).block && registry_->get(other, "type") != "single") {
-                    if (blockedAbove(px, y, pz)) return true;
+                    if (chestBlocked(px, y, pz)) return true;
                     BlockStorage& partner = containerStorage({px, y, pz}, kind);
                     // The right half is the first of the two (DoubleBlockCombiner: the "first" block of a double chest is the right one).
                     openCompound_ = type == "right" ? std::make_unique<CompoundContainer>(self.items, partner.items) : std::make_unique<CompoundContainer>(partner.items, self.items);
