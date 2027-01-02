@@ -325,7 +325,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'B'};  // (B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'C'};  // (C: map extending is a recipe now; B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -924,6 +924,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.rocket(id, *doc);
         } else if (type == "crafting_dye") {
             builder.special(id, SpecialKind::Dye, *doc, {"target", "dye"});
+        } else if (type == "crafting_special_mapextending") {
+            builder.special(id, SpecialKind::MapExtend, *doc, {"map", "material"});
         } else if (type == "crafting_decorated_pot") {
             builder.special(id, SpecialKind::Pot, *doc, {"back", "left", "right", "front"});
         } else if (type == "crafting_special_bannerduplicate") {

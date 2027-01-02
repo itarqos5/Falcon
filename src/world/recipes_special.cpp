@@ -243,6 +243,21 @@ bool pot(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
     return true;
 }
 
+// MapExtendingRecipe: a filled map with paper on all eight sides. The result is marked, and the map itself is made one scale further out
+// once it is in the player's inventory (MapItem.onCraftedPostProcess; game_session_stations.cpp).
+bool extendMap(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
+    if (input.width != 3 || input.height != 3 || input.ingredientCount != 9) return false;
+    for (int cell = 0; cell < 9; ++cell) {
+        const ItemStack& s = cellOf(input, cell);
+        if (s.isEmpty() || !r.slots[cell == 4 ? 0 : 1].test(s.item)) return false;
+    }
+    const ItemStack& map = cellOf(input, 4);
+    out = map;
+    out.count = 1;
+    out.components = withComponent(map.components, "map_post_processing", "1");
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -256,6 +271,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
         case SpecialKind::BookCloning: return slots.size() == 2 && cloneBook(*this, input, out, kept);
         case SpecialKind::BannerCopy: return slots.size() == 1 && copyBanner(*this, input, out, kept);
         case SpecialKind::Pot: return slots.size() == 4 && pot(*this, input, out);
+        case SpecialKind::MapExtend: return slots.size() == 2 && extendMap(*this, input, out);
     }
     return false;
 }

@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/components.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/item_names.hpp"
@@ -788,6 +789,20 @@ void GameSession::tickMaps() {
     view.loaded = [this](int x, int z) { return renderer_.level().isLoaded(x, z); };
     view.mapColor = [this](Block b) { return registry_->state(b).mapColor; };
     view.ceiling = dimension_ == 1;  // (the Nether has a ceiling: MapItem.update shows half as far)
+    // MapItem.onCraftedPostProcess: a map extended at the crafting table becomes a new map one scale further out. One that cannot be
+    // (already the widest) is left as it was and its paper comes back.
+    for (int slot = 0; slot < inventory_.size(); ++slot) {
+        ItemStack& stack = inventory_.item(slot);
+        if (stack.isEmpty() || stack.components.empty() || componentValue(stack.components, "map_post_processing").empty()) continue;
+        stack.components = withoutComponent(stack.components, "map_post_processing");
+        const MapData* source = maps_.find(stack.mapId);
+        if (const MapData* wider = source != nullptr ? maps_.zoomed(*source) : nullptr) {
+            stack.mapId = wider->id;
+        } else if (const auto paper = itemRegistry().find("paper")) {
+            ItemStack back(*paper, 8);
+            if (!inventory_.add(back)) dropFromPlayer(back);
+        }
+    }
     const ItemStack* hands[2] = {&inventory_.selectedItem(), &inventory_.offhand()};
     for (int hand = 0; hand < 2; ++hand) {
         const ItemStack& stack = *hands[hand];
