@@ -157,6 +157,34 @@ public:
     }
 };
 
+// The smithing table's three inputs, and what each takes (SmithingMenu's withSlot tests, which are RecipeManager's RECIPE_PROPERTY_SETS: every
+// smithing recipe's template, base or addition ingredient). Without the game's recipes any item goes in.
+enum class SmithingRole { Template, Base, Addition };
+
+bool smithingTakes(SmithingRole role, const ItemStack& stack) {
+    if (stack.isEmpty()) return false;
+    const std::shared_ptr<const StationData> data = currentStationData();
+    if (!data || !data->isFromGameData()) return true;
+    for (const SmithingTransformRecipe& recipe : data->smithingTransform()) {
+        const Ingredient& ingredient = role == SmithingRole::Template ? recipe.templateItem : role == SmithingRole::Base ? recipe.base : recipe.addition;
+        if (ingredient.test(stack.item)) return true;
+    }
+    for (const SmithingTrimRecipe& recipe : data->smithingTrim()) {
+        const Ingredient& ingredient = role == SmithingRole::Template ? recipe.templateItem : role == SmithingRole::Base ? recipe.base : recipe.addition;
+        if (ingredient.test(stack.item)) return true;
+    }
+    return false;
+}
+
+class SmithingInputSlot final : public Slot {
+public:
+    SmithingInputSlot(Container& owner, int slotNumber, int px, int py, SmithingRole role) : Slot(owner, slotNumber, px, py), role_(role) {}
+    [[nodiscard]] bool mayPlace(const ItemStack& stack) const override { return smithingTakes(role_, stack); }
+
+private:
+    SmithingRole role_;
+};
+
 // StonecutterMenu.acceptsInput: an item that some stonecutting recipe takes. The one input slot takes anything (the game's plain slot); only a
 // shift-click asks this.
 bool stonecutterAccepts(const ItemStack& stack) {
@@ -419,9 +447,9 @@ RemoteMenu::RemoteMenu(MenuPlayer player, RemoteMenuKind kind, int rows, int con
                 localSmithing_ = true;
                 owned_.onChanged = [this] { slotsChanged(); };
             }
-            addSlot(std::make_unique<Slot>(*store_, 0, 8, 48));
-            addSlot(std::make_unique<Slot>(*store_, 1, 26, 48));
-            addSlot(std::make_unique<Slot>(*store_, 2, 44, 48));
+            addSlot(std::make_unique<SmithingInputSlot>(*store_, 0, 8, 48, SmithingRole::Template));
+            addSlot(std::make_unique<SmithingInputSlot>(*store_, 1, 26, 48, SmithingRole::Base));
+            addSlot(std::make_unique<SmithingInputSlot>(*store_, 2, 44, 48, SmithingRole::Addition));
             if (local) {
                 auto result = std::make_unique<HookResultSlot>(resultSlots_, 0, 98, 48);
                 result->onTaken = [this] {
