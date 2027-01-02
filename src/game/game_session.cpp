@@ -903,7 +903,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 const bool byPlayer = loveCause_.count(parentA) != 0 || loveCause_.count(parentB) != 0;
                 loveCause_.erase(parentA);
                 loveCause_.erase(parentB);
-                if (byPlayer) advancementEvent("bred_animals", child);
+                if (byPlayer) {
+                    advancementEvent("bred_animals", child);
+                    addStat("custom/animals_bred");  // Animal.spawnChildFromBreeding: cause.awardStat(Stats.ANIMALS_BRED), once for the pair
+                }
             };
             mobHost.arrowKill = [this](const std::string& species, bool crossbow) { advancementEvent("killed_by_arrow", species, crossbow ? "crossbow" : "bow"); };
             mobHost.arrowInBlock = [this](int x, int y, int z) {
