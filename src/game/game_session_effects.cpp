@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 // GameSession: the status effects on the player. Eating a golden apple or drinking a potion gives them (the consumable component's on_consume_effects, read into the
 // item's data), a hand-made one can be given with --effect, and each tick they count down and do what they do.
@@ -65,6 +66,9 @@ void GameSession::addEffect(const std::string& id, int durationTicks, int amplif
         }
     } else {
         effects_.push_back(ActiveEffect{id, durationTicks, amplifier, showIcon, ambient});
+        // LivingEntity.onEffectAdded -> MobEffect.onEffectAdded: an omen has a sound of its own when it is newly given (withSoundOnAdded, at the
+        // player's place, full volume). An effect that is only lengthened or strengthened makes none (onEffectUpdated).
+        if (id == "bad_omen" || id == "raid_omen" || id == "trial_omen") playWorldSound("event.mob_effect." + id, SoundSource::Players, 1.0f, 1.0f);
     }
     applyEffectAttributes();
 }
