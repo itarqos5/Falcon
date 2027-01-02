@@ -1364,14 +1364,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         // A breeze's eyes are a model of their own (BreezeModel.createEyesLayer keeps only the head's "eyes" part): the head's eyes alone,
         // in the head's place in the body.
         std::vector<Vertex> eyeVertices;
-        if (type == "breeze") {
+        if (type == "breeze") {  // the chain body -> head -> eyes is kept, so the eyes keep their place; the rest goes
+            const auto keepChild = [](EntityPart& part, const char* name) {
+                part.children.erase(std::remove_if(part.children.begin(), part.children.end(), [name](const EntityPart& c) { return c.name != name; }),
+                                    part.children.end());
+            };
             EntityPart eyesOnly = model;
-            eyesOnly.children.erase(std::remove_if(eyesOnly.children.begin(), eyesOnly.children.end(), [](const EntityPart& c) { return c.name != "head"; }),
-                                    eyesOnly.children.end());
-            if (EntityPart* head = eyesOnly.find("head")) {
-                head->children.erase(std::remove_if(head->children.begin(), head->children.end(), [](const EntityPart& c) { return c.name != "eyes"; }),
-                                     head->children.end());
-            }
+            keepChild(eyesOnly, "body");
+            if (EntityPart* body = eyesOnly.find("body")) keepChild(*body, "head");
+            if (EntityPart* head = eyesOnly.find("head")) keepChild(*head, "eyes");
             collect(eyesOnly, Xf{}, entity, all, eyeVertices);
         }
         const std::vector<Vertex>& eyeList = type == "breeze" ? eyeVertices : vertices;
