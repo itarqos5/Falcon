@@ -58,17 +58,39 @@ constexpr int entityDie = 15;
 constexpr int explode = 15;
 }  // namespace vibration
 
+// What a piston move does to the entities in its way (PistonMovingBlockEntity.moveCollidedEntities and moveStuckEntities). Each mover is a block that moves one
+// block along `unit` from its cell `from` -- the game's moving block, which starts on its cell and goes to the next one over two ticks -- and `block` is the state
+// it moves as. A piston head that is moving has a shape that depends on progress (PistonMovingBlockEntity.getCollisionRelatedBlockState), which the host works out.
+struct PistonMover {
+    enum class Head : std::uint8_t {
+        None,        // an ordinary block of the structure
+        Extending,   // the head a piston makes as it extends: always the whole head
+        Retracting,  // the piston base as it draws back: a head that is short once its progress passes a quarter
+    };
+    std::array<int, 3> from{};
+    Block block = Block::Air;
+    Head head = Head::None;
+};
+struct PistonPush {
+    std::array<int, 3> unit{};    // the direction the structure moves in: one of the six unit vectors
+    std::array<int, 3> piston{};  // the piston's own cell
+    // PistonMovingBlockEntity.fixEntityWithinPistonBase applies: the piston base itself is the moving block that draws back.
+    bool retracting = false;
+    // In the order the game makes their moving blocks: an extending piston moves the structure and then its head, a retracting one its base (the head) and then
+    // the structure it pulls back.
+    std::vector<PistonMover> movers;
+};
+
 // Redstone, as the game works it out: what gives power (blocks of redstone, levers, buttons, pressure plates, torches, repeaters, observers, a daylight detector,
 // a target block, a tripwire hook, a sculk sensor and its calibrated kind, a lightning rod, an open trapped chest, a jukebox), how it travels (dust, solid blocks
 // that are powered strongly or weakly) and what takes it (lamps, doors, trapdoors, fence gates, TNT, copper bulbs, and the parts that pass it on). It works
 // through the same Host as the other physics: every change goes through setBlock, which tells the neighbours, which comes back here.
 //
 // Not here: the moving-piston block the game slides a pushed block through over two ticks. This moves a structure in one tick -- the cells the game is left with
-// either way -- and the `short` head is only ever a shape PistonMovingBlockEntity.getCollisionRelatedBlockState draws, never a state the game writes. The one
-// thing the two ticks do that a single move cannot is move an entity out of the way: PistonMovingBlockEntity.moveCollidedEntities shoves what stands in a cell
-// a block is moving into out of that block's own collision shape (a piston head is a four-pixel slab, a slime block a whole cube), by half a block a tick at
-// most, without clipping -- so where the entity comes to rest depends on both progress values and on shapes this has no moving block to carry (see the note by
-// the piston case). A custom head with a note_block_sound of its own is not played either: that sound is the skull block entity's, and Falcon keeps no skull data.
+// either way -- and the `short` head is only ever a shape PistonMovingBlockEntity.getCollisionRelatedBlockState draws, never a state the game writes. What
+// the two ticks do to entities is still done: `pushEntities` gets the moving blocks and runs the game's two half-block steps for them (see PistonPush). A
+// custom head with a note_block_sound of its own is not played either: that sound is the skull block entity's, and Falcon keeps no skull data.
+
 class Redstone {
 public:
     [[nodiscard]] bool hasNeighborSignal(int x, int y, int z) const;
@@ -84,6 +106,8 @@ public:
         std::function<void(const std::string&, float, float, double, double, double)> sound;  // event, volume, pitch, where
         std::function<void(const ItemStack&, double, double, double)> drop;                    // an item thrown out at a place
         std::function<void(int, int, int)> primeTnt;                                           // the TNT block there has been taken away: light it
+        // The entities in the way of a piston move, before any of its blocks are written (the world still stands as it was). May be null.
+        std::function<void(const PistonPush&)> pushEntities;
         std::function<bool(const Aabb&, bool)> entityInside;                                   // anything in the box (the second flag: items count too)
         // How many entities stand in the box, the way BasePressurePlateBlock counts them (everything but a spectator; an item counts): a weighted pressure plate's
         // signal is that count against its own weight.

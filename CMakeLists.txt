@@ -820,6 +820,7 @@ add_library(falcon_core
     src/game/game_session_player.cpp
     src/game/game_session_hoppers.cpp
     src/game/game_session_contact.cpp
+    src/game/game_session_pistons.cpp
     src/game/game_session_conduits.cpp
     src/game/game_session_trials.cpp
     src/game/game_session_raids.cpp

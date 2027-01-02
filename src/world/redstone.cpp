@@ -1850,8 +1850,7 @@ void Redstone::runScheduled(int x, int y, int z) {
             // The `short` state is never set by the game either: PistonHeadBlock's default has it false and PistonBaseBlock.moveBlocks sets only
             // facing and type. A short head is only a shape PistonMovingBlockEntity.getCollisionRelatedBlockState draws for a retracting moving
             // block, which this Redstone does not have (it moves a structure in one tick), so a head here is a full one. What a moving block would
-            // also have done is shove a body standing where a block arrives: nothing here does that, so a body is left inside the block that moved
-            // onto it (see the class comment for why the two-tick shove is not ported).
+            // also have done is shove a body standing where a block arrives: that is the pushEntities host call made before the blocks are written.
             head = registry_.with(head, "short", "false");
             PushStructure plan;
             // PistonBaseBlock.moveBlocks: every block of the structure goes one cell along, and every cell it leaves behind is cleared --
@@ -1895,6 +1894,15 @@ void Redstone::runScheduled(int x, int y, int z) {
                     const Item item = itemRegistry().itemOfBlock(registry_.state(gone).block);
                     if (item != Item::Air && host_.drop) host_.drop(ItemStack(item, 1), at[0] + 0.5, at[1] + 0.5, at[2] + 0.5);
                 }
+                // PistonBaseBlock.moveBlocks makes the structure's moving blocks first, then the head's (the source piston's moving block).
+                if (host_.pushEntities) {
+                    PistonPush push;
+                    push.unit = unit(facing);
+                    push.piston = {x, y, z};
+                    for (const std::array<int, 3>& at : plan.move) push.movers.push_back({at, block(at[0], at[1], at[2]), PistonMover::Head::None});
+                    push.movers.push_back({{x, y, z}, head, PistonMover::Head::Extending});
+                    host_.pushEntities(push);
+                }
                 moveStructure(plan);
                 host_.setBlock(fx, fy, fz, head);
                 host_.setBlock(x, y, z, registry_.with(b, "extended", "true"));
@@ -1905,11 +1913,23 @@ void Redstone::runScheduled(int x, int y, int z) {
                 // PistonBaseBlock.moveBlocks takes the head away before the structure is resolved: the piston's own body must not be part of
                 // the run in front of it (a sticky piston pulling its block back would otherwise stop at its own head).
                 if (hasHead) host_.setBlock(fx, fy, fz, Block::Air);
-                if (hasHead) {
-                    // A sticky piston pulls back the structure its head holds (the block in front of the head and whatever is stuck to
-                    // the slime and honey blocks in it); a plain one, and one whose structure cannot come, just lets go of the head.
-                    if (sticky && resolvePush(x, y, z, facing, false, plan) && !plan.move.empty()) moveStructure(plan);
+                // A sticky piston pulls back the structure its head holds (the block in front of the head and whatever is stuck to
+                // the slime and honey blocks in it); a plain one, and one whose structure cannot come, just lets go of the head.
+                const bool pulls = hasHead && sticky && resolvePush(x, y, z, facing, false, plan) && !plan.move.empty();
+                if (host_.pushEntities) {
+                    // PistonBaseBlock.checkIfExtend makes the piston base's moving block (drawing the head back) before moveBlocks makes the
+                    // structure's, and it is made whether or not there is a head or anything to pull.
+                    PistonPush push;
+                    push.unit = unit(opp(facing));
+                    push.piston = {x, y, z};
+                    push.retracting = true;
+                    push.movers.push_back({{fx, fy, fz}, head, PistonMover::Head::Retracting});
+                    if (pulls) {
+                        for (const std::array<int, 3>& at : plan.move) push.movers.push_back({at, block(at[0], at[1], at[2]), PistonMover::Head::None});
+                    }
+                    host_.pushEntities(push);
                 }
+                if (pulls) moveStructure(plan);
                 host_.setBlock(x, y, z, registry_.with(b, "extended", "false"));
                 sound("block.piston.contract", 0.5f);
             }

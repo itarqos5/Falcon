@@ -772,6 +772,9 @@ private:
     void prepareLootStorage(BlockStorage& storage);
     BlockStorage& containerStorage(const std::array<int, 3>& pos, StorageKind kind);
     [[nodiscard]] std::string defaultSpawnerMob(int x, int y, int z) const;
+    // ---- pistons: what a move does to the entities in its way (game_session_pistons.cpp) ----
+    // PistonMovingBlockEntity.moveCollidedEntities and moveStuckEntities for one piston move, run before the blocks are written.
+    void pushEntitiesForPiston(const PistonPush& push);
     // ---- dispensers and droppers (game_session_dispensers.cpp) ----
     // DispenserBlock.tick -> DispenserBlockEntity.dispenseFrom: the firing that a rising redstone edge scheduled four ticks
     // ago. The slot is the game's random one and what it holds is world/dispenser.hpp's plan; carrying it out (an item entity,

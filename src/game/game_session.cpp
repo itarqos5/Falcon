@@ -622,6 +622,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.primeTnt = [this](int x, int y, int z) {
                     if (physics_) physics_->primeTnt(x, y, z);
                 };
+                redstone.pushEntities = [this](const PistonPush& push) { pushEntitiesForPiston(push); };
                 // TrappedChestBlock.ownSignal: a trapped chest gives the number of things that have its window open, and this world's own
                 // windows are the only ones it knows of (a server sends the count with the block entity's data, which is not read here).
                 redstone.containerOpeners = [this](int x, int y, int z) {
