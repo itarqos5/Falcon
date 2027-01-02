@@ -272,7 +272,7 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
     if (type == "pig") return pick("pig/pig_", {"temperate", "warm", "cold"});
     if (type == "cow") return pick("cow/cow_", {"temperate", "warm", "cold"});
     if (type == "chicken") return pick("chicken/chicken_", {"temperate", "warm", "cold"});
-    if (type == "rabbit") return pick("rabbit/rabbit_", {"brown", "white", "white_splotched", "gold", "salt", "black"});
+    if (type == "rabbit") return pick("rabbit/rabbit_", {"brown", "white", "white_splotched", "gold", "salt", "black", "caerbannog"});  // (7: the killer bunny)
     if (type == "cat") return pick("cat/cat_", {"tabby", "black", "red", "siamese", "british_shorthair", "calico", "persian", "ragdoll", "white", "jellie", "all_black"});
     if (type == "parrot") return pick("parrot/parrot_", {"red_blue", "blue", "green", "yellow_blue", "grey"});
     if (type == "fox") return pick("fox/fox_", {"snow"});

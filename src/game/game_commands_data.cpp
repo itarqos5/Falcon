@@ -6,7 +6,9 @@
 #include "falcon/world/block_containers.hpp"
 #include "falcon/world/world_save.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <string_view>
 
 namespace falcon {
 
@@ -163,6 +165,16 @@ bool CommandRunner::setData(const DataTarget& target, const NbtTag& data) {
     }
     mob->customName = data.getString("CustomName");
     if (!mob->customName.empty()) mob->persistent = true;
+    // Rabbit.readAdditionalSaveData: RabbitType (brown 0 to black 5 as variants 1 to 6, the killer bunny 99 as variant 7), so a summon with
+    // {RabbitType:99} makes the killer bunny. Its species is the hostile copy; any other type puts the passive rabbit back.
+    if (std::string_view(mob->species->id) == "rabbit" && data.get("RabbitType") != nullptr) {
+        const int type = static_cast<int>(data.getInt("RabbitType", -1));
+        if (type >= 0) {
+            mob->variant = type == 99 ? 7 : std::min(type, 5) + 1;
+            mob->species = mob->variant == 7 ? killerRabbitSpecies() : mobSpecies("rabbit");
+        }
+    }
+    applyKillerRabbit(*mob);
     return true;
 }
 

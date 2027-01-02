@@ -439,6 +439,16 @@ std::vector<MobSpecies> buildSpeciesTable() {
     for (const char* id : {"guardian", "elder_guardian", "squid", "glow_squid", "dolphin", "cod", "salmon", "pufferfish", "tropical_fish", "tadpole", "nautilus", "zombie_nautilus"}) {
         set(id, malus(MobPathKind::Water, 0.0f));
     }
+    // Rabbit.setVariant(EVIL): the killer bunny is a rabbit that hunts, with the melee of 3 + EVIL_ATTACK_POWER_INCREMENT 5 = 8. It is a copy of the
+    // passive rabbit made after every path rule above, under the same id (so each rabbit rule still applies); killerRabbitSpecies() finds it.
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        if (std::string_view(table[i].id) != "rabbit") continue;
+        MobSpecies killer = table[i];
+        killer.kind = MobKind::Hostile;
+        killer.attack = 8.0f;
+        table.push_back(killer);
+        break;
+    }
     return table;
 }
 
@@ -535,6 +545,21 @@ const MobSpecies* mobSpecies(const std::string& id) {
     return nullptr;
 }
 const std::vector<MobSpecies>& allMobSpecies() { return makeSpecies(); }
+
+const MobSpecies* killerRabbitSpecies() {
+    const std::vector<MobSpecies>& table = makeSpecies();
+    for (std::size_t i = table.size(); i-- > 0;) {  // (the copy is the last rabbit in the table; mobSpecies("rabbit") finds the passive one)
+        if (std::string_view(table[i].id) == "rabbit") return &table[i];
+    }
+    return nullptr;
+}
+
+// Rabbit.setVariant(EVIL): the killer bunny (RabbitType 99, variant 7) is hostile and has its name when it has none. Its armour of 8 is counted in hurt().
+void applyKillerRabbit(Mob& m) {
+    if (std::string_view(m.species->id) != "rabbit" || m.variant != 7) return;
+    if (const MobSpecies* killer = killerRabbitSpecies()) m.species = killer;
+    if (m.customName.empty()) m.customName = "The Killer Bunny";  // (entity.minecraft.killer_bunny, the name the game gives it)
+}
 
 MobPathOptions mobSpeciesPathOptions(const MobSpecies& species, bool onFireOrInWater) {
     MobPathOptions o;
@@ -1327,6 +1352,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     const std::string_view wornKind = m->species->id;
     if (wornKind == "zombie" || wornKind == "husk" || wornKind == "drowned" || wornKind == "zombie_villager" || wornKind == "zombified_piglin") worn.points += 2.0f;
     if (wornKind == "magma_cube") worn.points += 3.0f * static_cast<float>(m->size);
+    if (wornKind == "rabbit" && m->variant == 7) worn.points += 8.0f;  // (Rabbit.setVariant: the killer bunny's ARMOR base is 8)
     if ((m->species->traits & kMobRooted) != 0 && m->action <= 0.0f) worn.points += 20.0f;  // (a closed shulker: Shulker's covered armour modifier)
     if (std::string_view(m->species->id) == "wither") {
         if (m->stateTicks > 0) return false;  // (WitherBoss: nothing hurts it while it forms)
@@ -5494,6 +5520,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);
             }
             m->customName = t.getString("CustomName");
+            applyKillerRabbit(*m);  // (a killer bunny: its hostile species and its name, after the CustomName it was saved with)
             if (std::string_view(m->species->id) == "cushion") {
                 m->immovable = true;
                 for (std::size_t i = 0; i < kAnimalDyes.size(); ++i) {

@@ -983,6 +983,10 @@ struct MobPathOptions {
 // onPathfindingStart/onPathfindingDone WATER toggle (`onFireOrInWater`: isOnFire() || isInWater() when a search begins).
 [[nodiscard]] MobPathOptions mobSpeciesPathOptions(const MobSpecies& species, bool onFireOrInWater = false);
 
+// The killer bunny's species: a hostile copy of the rabbit (same id), and the call that gives a rabbit of variant 7 that species and its name.
+[[nodiscard]] const MobSpecies* killerRabbitSpecies();
+void applyKillerRabbit(Mob& m);
+
 struct MobPathResult {
     std::vector<std::array<int, 3>> cells;  // Path nodes from the start cell to the target's best node (PathFinder.reconstructPath keeps the start node)
     std::vector<MobPathKind> kinds;         // the block path type of each cell, same order
