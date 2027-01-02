@@ -53,7 +53,11 @@ void striderFloat(const Level& level, Mob& m) {
 
 bool isHorseKind(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "llama"; }
 
-bool takesSaddle(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "pig" || species == "strider" || species.ends_with("nautilus"); }
+// (Camel and CamelHusk are AbstractHorses in the game: the saddle is their equippable SADDLE slot, and a camel is always tamed.)
+bool takesSaddle(std::string_view species) {
+    return species == "horse" || species == "donkey" || species == "mule" || species == "pig" || species == "strider" || species == "camel" || species == "camel_husk" ||
+           species.ends_with("nautilus");
+}
 
 bool canSaddle(const Mob& m) {
     return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() &&

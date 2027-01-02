@@ -722,7 +722,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
             entry.undercoatTexture = std::make_unique<Texture2D>(*undercoatImage, FilterMode::Nearest);
         }
     }
-    if (!baby && (type == "horse" || type == "donkey" || type == "mule" || type == "pig" || type == "strider" || type == "nautilus" || type == "zombie_nautilus")) {  // SimpleEquipmentLayer: the saddle
+    if (!baby && (type == "horse" || type == "donkey" || type == "mule" || type == "pig" || type == "strider" || type == "camel" || type == "camel_husk" || type == "nautilus" || type == "zombie_nautilus")) {  // SimpleEquipmentLayer: the saddle (CamelRenderer: camel#saddle)
         std::string saddleError;
         const std::string wears = type == "zombie_nautilus" ? std::string("nautilus") : type;
         const auto saddleImage = readPicture("textures/entity/equipment/" + wears + "_saddle/saddle.png");

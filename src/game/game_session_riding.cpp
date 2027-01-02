@@ -85,7 +85,7 @@ bool GameSession::saddleMob(int mobId, bool offhand) {
             if (held.isEmpty()) held = ItemStack();
         }
         const std::string species = mob->species->id;
-        playWorldSound(species == "pig" || species == "strider" ? "entity." + species + ".saddle" : std::string("entity.horse.saddle"), SoundSource::Neutral, 0.5f, 1.0f, &where);
+        playWorldSound(species == "pig" || species == "strider" || species == "camel" || species == "camel_husk" ? "entity." + species + ".saddle" : std::string("entity.horse.saddle"), SoundSource::Neutral, 0.5f, 1.0f, &where);
         return true;
     }
     // Equippable's body slot, for a tamed, grown mob that wears nothing there yet: a horse's armour, a wolf armour (allowed entity: wolf), a dye carpet (allowed entities: llama and trader llama),
