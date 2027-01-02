@@ -3275,6 +3275,17 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (in.biomeAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)), biome)) m.variant = villagerTypeOf(biome);
     }
     if (m.hurtTime > 0) --m.hurtTime;
+    // Warden.tick (client side): the heart beats every heartbeat delay, 40 ticks calm and 10 at the angriest (getHeartBeatDelay), and both
+    // animations run down from 10. Falcon keeps no anger level, so the anger is the warden hunting the player: ANGRY's minimum of 80, else 0.
+    if (std::string_view(m.species->id) == "warden") {
+        const float anger = m.target != 0 ? 80.0f : 0.0f;
+        const int delay = 40 - static_cast<int>(std::floor(std::clamp(anger / 80.0f, 0.0f, 1.0f) * 30.0f));
+        if (m.age % delay == 0) m.heart = 10;
+        m.tendrilOld = m.tendril;
+        if (m.tendril > 0) --m.tendril;
+        m.heartOld = m.heart;
+        if (m.heart > 0) --m.heart;
+    }
     if (m.invulnerable > 0) --m.invulnerable;
     if (!m.effects.empty() && !m.dead()) {
         for (std::size_t i = 0; i < m.effects.size(); ++i) {
@@ -4210,6 +4221,58 @@ void Mobs::forgiveDeadPlayers() {
     }
 }
 
+// Allay.JukeboxListener and LevelEventHandler.notifyNearbyEntities: a jukebox that starts to play is heard by an allay within ten blocks of it (the
+// JUKEBOX_PLAY event's radius, from its eye), and by a parrot whose box is within three blocks of the jukebox's box. Each dances until its jukebox
+// stops. An allay looks every twenty ticks that the jukebox is still ten blocks off (Allay.shouldStopDancing); a parrot looks every tick that it is
+// within 3.46 blocks (Parrot.aiStep). A panicking allay does not dance (Allay.setDancing).
+void Mobs::hearJukeboxes(const MobTick& in) {
+    const std::set<std::array<int, 3>> now(in.playingJukeboxes.begin(), in.playingJukeboxes.end());
+    for (const std::array<int, 3>& box : now) {
+        if (jukeboxesPlaying_.count(box) != 0) continue;  // (it was playing before: nothing new to hear)
+        const double cx = box[0] + 0.5, cy = box[1] + 0.5, cz = box[2] + 0.5;
+        for (Mob& m : mobs_) {
+            if (m.dead() || m.species == nullptr) continue;
+            const std::string_view id = m.species->id;
+            if (id == "allay") {
+                if (m.panic > 0) continue;
+                const double dx = cx - m.x, dy = cy - m.eyeY(), dz = cz - m.z;
+                if (dx * dx + dy * dy + dz * dz > 10.0 * 10.0) continue;
+                m.dancing = true;
+                m.jukebox = box;
+            } else if (id == "parrot") {
+                const double half = static_cast<double>(m.width) * 0.5;
+                const bool near = m.x + half > box[0] - 3.0 && m.x - half < box[0] + 4.0 && m.z + half > box[2] - 3.0 && m.z - half < box[2] + 4.0 &&
+                                  m.y < box[1] + 4.0 && m.y + static_cast<double>(m.height) > box[1] - 3.0;
+                if (!near) continue;
+                m.dancing = true;
+                m.jukebox = box;
+            }
+        }
+    }
+    // A jukebox that stopped: the ones dancing to it stop (Allay.JukeboxListener and Parrot.setRecordPlayingNearby with false).
+    for (const std::array<int, 3>& box : jukeboxesPlaying_) {
+        if (now.count(box) != 0) continue;
+        for (Mob& m : mobs_) {
+            if (m.dancing && m.jukebox == box) m.dancing = false;
+        }
+    }
+    // The periodic checks: the jukebox must still play and be near (the allay's every twenty ticks, the parrot's every tick).
+    for (Mob& m : mobs_) {
+        if (!m.dancing || m.dead() || m.species == nullptr) continue;
+        const std::string_view id = m.species->id;
+        const double dx = m.jukebox[0] + 0.5 - m.x, dy = m.jukebox[1] + 0.5 - m.y, dz = m.jukebox[2] + 0.5 - m.z;
+        const double reach = dx * dx + dy * dy + dz * dz;
+        if (now.count(m.jukebox) == 0) {
+            m.dancing = false;
+        } else if (id == "allay" && m.age % 20 == 0 && reach >= 10.0 * 10.0) {
+            m.dancing = false;
+        } else if (id == "parrot" && reach >= 3.46 * 3.46) {
+            m.dancing = false;
+        }
+    }
+    jukeboxesPlaying_ = now;
+}
+
 void Mobs::tick(const MobTick& in) {
     universalAnger_ = in.universalAnger;
     if (in.level == nullptr) return;
@@ -4228,6 +4291,7 @@ void Mobs::tick(const MobTick& in) {
     playerSpeed_ = std::hypot(in.player[0] - playerAt_[0], in.player[2] - playerAt_[1]);
     playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
+    hearJukeboxes(in);
     for (Mob& m : mobs_) m.jockeyed = false;
     for (const Mob& rider : mobs_) {
         if (rider.vehicle == 0 || rider.dead()) continue;

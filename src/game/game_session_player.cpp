@@ -603,6 +603,10 @@ void GameSession::tickMobs() {
     in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };
     in.isChunkRendered = [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); };
+    // A jukebox plays while a record is in it (its has_record state, which useJukebox and the hoppers set together with the storage's slot).
+    for (const auto& [pos, storage] : storages_.all()) {
+        if (storage && storage->kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) in.playingJukeboxes.push_back(pos);
+    }
     mobSim_->tick(in);
     // GlowSquid.aiStep: every tick a glow squid puts one glow particle out of its box, from a random point in the box's middle 60% across
     // and anywhere up its height (Entity.getRandomX(0.6), getRandomY, getRandomZ); the particle is at rest.

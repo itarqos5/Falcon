@@ -228,6 +228,7 @@ struct Mob {
     double fallDistance = 0.0;
     int age = 0;
     int hurtTime = 0, invulnerable = 0, deathTime = 0;
+    int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     struct Effect {
         std::string id;
         int duration = 0, amplifier = 0;
@@ -360,6 +361,11 @@ struct Mob {
     int scuteTime = 0;      // an armadillo's ticks to its next scute (Armadillo.scuteTime); 0 until the first is picked
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
+    // An allay or a parrot beside a jukebox that plays (Allay.setJukeboxPlaying, LivingEntity.setRecordPlayingNearby): the jukebox it dances to.
+    bool dancing = false;
+    std::array<int, 3> jukebox{};
+    // An allay's duplication cooldown (Allay.duplicationCooldown): ticks until it can be duplicated again, 0 when it can. Not saved.
+    int allayDuplicateCooldown = 0;
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
@@ -560,6 +566,8 @@ struct MobTick {
     const SpawnTables* spawns = nullptr;  // the biomes' spawn lists; null: a short list of the common ones
     std::function<bool(int x, int y, int z, std::string& name)> biomeAt;  // Level.getBiome
     std::function<bool(int x, int y, int z)> rainsAt;  // Level.isRainingAt
+    // The jukeboxes that hold a record now (the ones that play): the allays and parrots near them dance (Mobs::hearJukeboxes).
+    std::vector<std::array<int, 3>> playingJukeboxes;
 };
 
 struct DragonTick;
@@ -688,6 +696,9 @@ private:
     void rollEquipment(Mob& m);
     // A test aid: FALCON_TEST_MOB_PACK puts a row of real mobs in front of the player (world/mob.cpp says how they are placed).
     void openTestPack(const MobTick& in);
+    // The jukeboxes that started or stopped playing since the last tick: an allay within ten blocks dances to a new one (and keeps on until it stops
+    // or goes ten blocks off), a parrot within three blocks does, and each stops dancing when its jukebox stops.
+    void hearJukeboxes(const MobTick& in);
     // The job of a villager (Villager.customServerAiStep and the brain's "acquire job" behaviour): claim a free workstation within sixteen blocks
     // when it has none, give the job up when the block is gone, restock twice a day.
     void tickVillager(Mob& m, const MobTick& in);
@@ -743,6 +754,7 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     int nextId_ = 1;
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
+    std::set<std::array<int, 3>> jukeboxesPlaying_;  // the jukeboxes that played at the last tick (hearJukeboxes finds the ones that changed)
     bool playerSurvives_ = true;       // in survival or adventure at the last tick (a creative player's blow drops no cushion)
     std::vector<MobDeath> deaths_;
     double playerSpeed_ = 0.0;         // how far they walked in the last tick (what shoves a sulfur cube)
