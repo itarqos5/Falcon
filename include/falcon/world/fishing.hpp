@@ -52,16 +52,28 @@ enum class WaterCell : std::uint8_t {
     OpenSource,  // a source of water with no shape of its own (plain water, kelp, seagrass): INSIDE_WATER
 };
 
-// FishingHook.calculateOpenWater: the water is open when every block of the 5x5 area round the bobber, at four levels from one below
-// it to two above, is a source of water with nothing in it. `cellAt(x, y, z)` says what each of them is.
+// FishingHook.calculateOpenWater: the 5x5 area round the bobber, at four levels from one below it to two above. Each level must be all
+// one thing - sources of water with nothing in them, or open air (lily pads count as air) - with the water under the air and never the
+// other way about, and the lowest level water. `cellAt(x, y, z)` says what each block is.
 template <typename CellAt>
 [[nodiscard]] bool isOpenWater(int bx, int by, int bz, CellAt&& cellAt) {
+    bool below = false, air = false;  // a level has been judged; a level of air has been met
     for (int dy = -1; dy <= 2; ++dy) {
+        WaterCell layer = WaterCell::Water;
         for (int dx = -2; dx <= 2; ++dx) {
             for (int dz = -2; dz <= 2; ++dz) {
-                if (cellAt(bx + dx, by + dy, bz + dz) != WaterCell::OpenSource) return false;
+                const WaterCell cell = cellAt(bx + dx, by + dy, bz + dz);
+                if (dx == -2 && dz == -2) layer = cell;
+                if (cell == WaterCell::Water || cell != layer) return false;
             }
         }
+        if (layer == WaterCell::Air) {
+            if (!below) return false;
+            air = true;
+        } else if (air) {
+            return false;
+        }
+        below = true;
     }
     return true;
 }
@@ -194,6 +206,21 @@ struct FishingBobber {
         wake.push_back({"fishing", px, py, pz, -fz, 0.01, fx});
     }
 
+    // While the wait runs out a fish now and then splashes on the water a few blocks off, more often as the wait ends.
+    void tease(const FishingLevel& level, std::mt19937& random) {
+        double chance = 0.15;
+        if (lureTicks < 20) chance += (20 - lureTicks) * 0.05;
+        else if (lureTicks < 40) chance += (40 - lureTicks) * 0.02;
+        else if (lureTicks < 60) chance += (60 - lureTicks) * 0.01;
+        if (fishing::nextFloat(random) >= chance) return;
+        const double angle = fishing::nextFloat(random) * 360.0 * 0.017453292, reach = (25.0 + fishing::nextFloat(random) * 35.0) * 0.1;
+        const double px = x + std::sin(angle) * reach, pz = z + std::cos(angle) * reach, py = std::floor(y) + 1.0;
+        double top = 0.0;
+        if (!level.water || !level.water(px, py - 1.0, pz, top)) return;
+        std::normal_distribution<double> spread(0.0, 1.0);
+        for (int i = fishing::nextInt(random, 2, 3); i > 0; --i) wake.push_back({"splash", px + spread(random) * 0.1, py, pz + spread(random) * 0.1, 0.0, 0.0, 0.0});
+    }
+
     // The game's clock of the bite (FishingHook.catchingFish). a tick of the wait is a step of one, two when it rains on the bobber (a
     // quarter of them) and none while the sky is out of sight over it (half of them). True on the tick of the bite.
     bool catchingFish(const FishingLevel& level, std::mt19937& random) {
@@ -218,12 +245,24 @@ struct FishingBobber {
                 makeWake(level, random);
                 return false;
             }
+            // The bite: a burst of bubbles and wake at the bobber, and it is pulled under.
+            std::normal_distribution<double> spread(0.0, 1.0);
+            for (const char* name : {"bubble", "fishing"}) {
+                for (int i = 0; i < 6; ++i) {
+                    wake.push_back({name, x + spread(random) * 0.25, y - fishing::kMiddle + 0.5, z + spread(random) * 0.25, spread(random) * 0.2, spread(random) * 0.2, spread(random) * 0.2});
+                }
+            }
+            vy = -0.4 * (0.6 + 0.4 * fishing::nextFloat(random));
             biteTicks = fishing::nextInt(random, fishing::kMinBiteTicks, fishing::kMaxBiteTicks);
             return true;
         }
         if (lureTicks > 0) {
             lureTicks -= step;
-            if (lureTicks <= 0) approachTicks = fishing::nextInt(random, fishing::kMinApproachTicks, fishing::kMaxApproachTicks);
+            tease(level, random);
+            if (lureTicks <= 0) {
+                approachTicks = fishing::nextInt(random, fishing::kMinApproachTicks, fishing::kMaxApproachTicks);
+                fishAngle = fishing::nextFloat(random) * 360.0;
+            }
             return false;
         }
         lureTicks = std::max(0, fishing::nextInt(random, fishing::kMinLureTicks, fishing::kMaxLureTicks) - timeReductionTicks);

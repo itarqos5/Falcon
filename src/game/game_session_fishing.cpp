@@ -49,7 +49,7 @@ FishingLevel GameSession::fishingLevel() {
         // else (a waterlogged slab, a lily pad, the sea floor) is not open water.
         return fishing::isOpenWater(bx, by, bz, [this, &world](int x, int y, int z) {
             const Block block = world.block(x, y, z);
-            if (registry_->isAir(block)) return fishing::WaterCell::Air;
+            if (registry_->isAir(block) || registry_->type(block).name == "lily_pad") return fishing::WaterCell::Air;
             const FluidSimulator::Water water = FluidSimulator::waterAt(block);
             if (!water.water || !water.source) return fishing::WaterCell::Water;
             return collisionShapes().shape(block).empty() ? fishing::WaterCell::OpenSource : fishing::WaterCell::Water;
