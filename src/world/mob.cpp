@@ -1531,8 +1531,9 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
     if (items.empty()) return;
     for (Mob& m : mobs_) {
         if (!m.dead() && std::string_view(m.species->id) == "allay" && !m.equipment[kMobHand].isEmpty() && m.shootCooldown <= 0) {
-            // AllayAi: it looks for dropped items like the one it holds, and gathers them up to a stack.
-            double best = 16.0 * 16.0;
+            // AllayAi: it looks for dropped items like the one it holds, and gathers them up to a stack. It looks 32 blocks out
+            // (NearestItemSensor.MAX_DISTANCE_TO_WANTED_ITEM, and GoToWantedItem's 32 to walk).
+            double best = 32.0 * 32.0;
             const Aabb at = m.box();
             // Allay.ITEM_PICKUP_REACH: one block on every side (Mob.ITEM_PICKUP_REACH is the generic one, a block across and none up and down).
             const Aabb reach{at.minX - 1.0, at.minY - 1.0, at.minZ - 1.0, at.maxX + 1.0, at.maxY + 1.0, at.maxZ + 1.0};
