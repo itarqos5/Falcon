@@ -416,7 +416,8 @@ bool tickGoals(MobActs& a) {
                 return wild && (s == "rabbit" || s == "chicken") && (s != "chicken" || std::string_view(a.m.species->id) == "ocelot");
             });
             if (prey != nullptr) {
-                strike(a, *prey, wolf ? 4.0f : 2.0f);
+                // (the ATTACK_DAMAGE of each: wolf 4, fox 2, cat and ocelot 3, from their createAttributes)
+                strike(a, *prey, wolf ? 4.0f : fox ? 2.0f : 3.0f);
                 return true;
             }
         }
