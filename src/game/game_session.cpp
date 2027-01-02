@@ -543,6 +543,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const long long hour = dayTime_ % 24000;
                     return dimension_ == 0 && hour >= 12600 && hour < 23401;
                 };
+                host.skyDarken = [this] { return skyDarken(); };  // (Level.getSkyDarken: what the grass needs of the light above it)
                 // EyeblossomBlock.Type.spawnTransformParticle: a mote of the new state's colour (orange open, grey shut) flies from the middle of the
                 // flower to a point up to two blocks off, and lives 20 ticks for every half second of its flight.
                 host.eyeblossomTurned = [this](int x, int y, int z, bool open) {

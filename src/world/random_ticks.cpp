@@ -66,19 +66,32 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         }
         return;
     }
+    // SpreadingSnowyBlock.canStayAlive: a single snow layer over the block is fine; a full fluid or a block that dims the light is not.
+    const auto canStayAlive = [&](int ax, int ay, int az) {
+        const Block over = block(ax, ay, az);
+        if (registry_.type(static_cast<int>(registry_.state(over).block)).name == "snow" && registry_.get(over, "layers") == "1") return true;
+        const StateInfo& info = registry_.state(over);
+        if ((info.has(kStateWater) || info.has(kStateLava)) && info.fluidLevel == 0) return false;
+        return !opaque(over);
+    };
     if (name == "grass_block" || name == "mycelium") {  // SpreadingSnowyDirtBlock: under a roof it turns to dirt; in the light it spreads to the dirt round it
-        const Block above = block(x, y + 1, z);
-        if (opaque(above) || (registry_.state(above).has(kStateWater) && registry_.state(above).fluidLevel == 0)) {
+        if (!canStayAlive(x, y + 1, z)) {
             if (const auto dirt = registry_.find("dirt")) put(x, y, z, *dirt);
             return;
         }
-        if (sky(x, y + 1, z) < 9) return;
+        // SpreadingSnowyBlock.randomTick: Level.getMaxLocalRawBrightness above it, the block light or the sky light less the night's darkening.
+        int skyLight = 0, blockLight = 0;
+        if (host_.light) host_.light(x, y + 1, z, skyLight, blockLight);
+        else skyLight = 15;
+        const int darkening = host_.skyDarken ? host_.skyDarken() : 0;
+        if (std::max(blockLight, skyLight - darkening) < 9) return;
         for (int i = 0; i < 4; ++i) {
             const int bx = x + nextInt(3) - 1, by = y + nextInt(5) - 3, bz = z + nextInt(3) - 1;
             const Block target = block(bx, by, bz);
             if (registry_.type(static_cast<int>(registry_.state(target).block)).name != "dirt") continue;
             const Block over = block(bx, by + 1, bz);
-            if (opaque(over) || registry_.state(over).has(kStateWater) || sky(bx, by + 1, bz) < 4) continue;
+            // (canPropagate: the dirt can stay alive under its own top, and no water flows over it)
+            if (!canStayAlive(bx, by + 1, bz) || registry_.state(over).has(kStateWater)) continue;
             // SpreadingSnowyBlock.randomTick: the new block is snowy when the block above the target is in the snow tag (isSnowySetting).
             const std::string& snowOver = registry_.type(static_cast<int>(registry_.state(over).block)).name;
             const bool snowy = snowOver == "snow" || snowOver == "snow_block" || snowOver == "powder_snow";
