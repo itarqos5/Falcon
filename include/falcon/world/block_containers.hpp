@@ -115,6 +115,9 @@ struct TrialState {
     std::int64_t cooldownEndsAt = 0;
     bool detected = false;  // the player is registered, and owed a reward
     std::string ejecting;   // ejecting_loot_table
+    // The display mob's turn (TrialSpawnerStateData.spin and oSpin, degrees), advanced each tick while the spawner has one. Not saved, as the game keeps none.
+    double spin = 0.0;
+    double oSpin = 0.0;
 };
 
 // What a vault keeps (VaultServerData): what it is still to throw out, and whether it has already paid the player.

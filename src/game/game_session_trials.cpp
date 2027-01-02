@@ -142,6 +142,14 @@ Block GameSession::tickTrialSpawner(TrialState& trial, const std::array<int, 3>&
 
     // TrialSpawnerState's particles, and the hum of one that can still spawn.
     const bool spawning = state == "waiting_for_players" || state == "active";
+    // TrialSpawner.tickClient: a spawner with a spinning mob (TrialSpawnerState.hasSpinningMob: waiting for players at 200, active at 1000) turns it
+    // by that speed over the ticks until the next spawn plus 200.
+    if (spawning) {
+        const double speed = state == "active" ? 1000.0 : 200.0;
+        const double untilSpawn = std::max(0.0, static_cast<double>(trial.nextSpawnAt - gameTime_));
+        trial.oSpin = trial.spin;
+        trial.spin = std::fmod(trial.spin + speed / (untilSpawn + 200.0), 360.0);
+    }
     const char* flame = ominous ? "soul_fire_flame" : "small_flame";
     const auto about = [&](const char* name, double reach) {
         particles_.spawnNamed(name, at[0] + (randomFloat() - 0.5) * reach, at[1] + (randomFloat() - 0.5) * reach, at[2] + (randomFloat() - 0.5) * reach, 0.0, 0.0, 0.0);
@@ -292,6 +300,21 @@ Block GameSession::tickTrialSpawner(TrialState& trial, const std::array<int, 3>&
     trial.detected = false;
     trial.nextSpawnAt = trial.cooldownEndsAt = 0;
     return to("waiting_for_players");
+}
+
+// TrialSpawnerStateData.getOrCreateDisplayEntity: the mob the spinning display shows is the one the spawner will spawn next, which a spawn egg set
+// or a weighted potential of the config chose. The game picks it once at random; here `seed` (the spawner's place) makes the same pick each frame.
+std::string session::trialDisplayMob(const std::filesystem::path& dataRoot, const TrialState& trial, bool ominous, std::uint32_t seed) {
+    if (!trial.mob.empty()) return trial.mob;
+    const TrialConfig& config = trialConfig(dataRoot, trial.config, ominous);
+    int sum = 0;
+    for (const TrialPotential& p : config.potentials) sum += p.weight;
+    if (sum <= 0) return {};
+    int roll = static_cast<int>(seed % static_cast<std::uint32_t>(sum));
+    for (const TrialPotential& p : config.potentials) {
+        if ((roll -= p.weight) < 0) return p.mob;
+    }
+    return {};
 }
 
 // TrialSpawner.spawnMob: somewhere within reach that has room and can be seen from the spawner; light does not matter.

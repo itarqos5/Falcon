@@ -181,6 +181,9 @@ using SculkCatalystCursors = std::map<std::array<int, 3>, std::vector<SculkCharg
 NbtTag sculkCursorsToNbt(const SculkCatalystCursors& catalysts);
 void sculkCursorsFromNbt(const NbtTag& list, SculkCatalystCursors& catalysts);
 
+// The mob a trial spawner's spinning display shows (TrialSpawnerStateData.getOrCreateDisplayEntity); game_session_trials.cpp. "" for none.
+std::string trialDisplayMob(const std::filesystem::path& dataRoot, const TrialState& trial, bool ominous, std::uint32_t seed);
+
 }  // namespace session
 using namespace session;
 }  // namespace falcon

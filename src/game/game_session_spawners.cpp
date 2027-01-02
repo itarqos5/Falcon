@@ -74,17 +74,34 @@ void GameSession::renderSpawnerMobs(const std::array<double, 3>& camPos) {
     const std::array<float, 2> envFog = renderer_.envFog();
     const double partial = partialTick_;
     for (const auto& [pos, storage] : storages_.all()) {
-        if (storage->kind != StorageKind::Spawner || storage->spawner.mob.empty()) continue;
+        const bool trial = storage->kind == StorageKind::TrialSpawner;
+        if (!trial && storage->kind != StorageKind::Spawner) continue;
         if (!renderer_.isChunkVisible(chunkOf(pos[0]), chunkOf(pos[2]))) continue;
-        if (!isSpawnerBlock(*registry_, renderer_.level().block(pos[0], pos[1], pos[2]))) continue;
+        const Block spawnerBlock = renderer_.level().block(pos[0], pos[1], pos[2]);
+        if (registry_->type(spawnerBlock).name != (trial ? "trial_spawner" : "spawner")) continue;
+        // A spawner's own mob, or a trial spawner's display mob while it spins (TrialSpawnerRenderer.extractSpawnerData, submitted the same way).
+        std::string mob;
+        double oSpin = 0.0, spin = 0.0;
+        if (trial) {
+            const std::string_view state = registry_->get(spawnerBlock, "trial_spawner_state");
+            if (state != "waiting_for_players" && state != "active") continue;  // (TrialSpawnerState.hasSpinningMob)
+            mob = trialDisplayMob(dataRoot_, storage->trial, registry_->get(spawnerBlock, "ominous") == "true", hashPos(pos[0], pos[1], pos[2]));
+            oSpin = storage->trial.oSpin;
+            spin = storage->trial.spin;
+        } else {
+            if (storage->spawner.mob.empty()) continue;
+            mob = storage->spawner.mob;
+            oSpin = storage->spawner.oSpin;
+            spin = storage->spawner.spin;
+        }
+        if (mob.empty()) continue;
         const double dx = pos[0] + 0.5 - camPos[0], dy = pos[1] + 0.5 - camPos[1], dz = pos[2] + 0.5 - camPos[2];
         if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;  // (BlockEntityRenderer.getViewDistance)
         float width = 0.6f, height = 1.8f;
-        if (!MobRenderer::sizeOf(storage->spawner.mob, width, height)) continue;
+        if (!MobRenderer::sizeOf(mob, width, height)) continue;
         float scale = 0.53125f;
         if (const float biggest = std::max(width, height); biggest > 1.0f) scale /= biggest;
-        const SpawnerState& sp = storage->spawner;
-        const double turn = (sp.oSpin + (sp.spin - sp.oSpin) * partial) * 10.0 * 3.14159265358979 / 180.0;  // Mth.lerp * 10, in radians
+        const double turn = (oSpin + (spin - oSpin) * partial) * 10.0 * 3.14159265358979 / 180.0;  // Mth.lerp * 10, in radians
         const double tilt = -30.0 * 3.14159265358979 / 180.0;
         const double cy = std::cos(turn), sy = std::sin(turn), cx = std::cos(tilt), sx = std::sin(tilt);
         // Ry * Rx (Falcon's rotY and rotX), then the scale over the rotation, then the translation.
@@ -112,7 +129,7 @@ void GameSession::renderSpawnerMobs(const std::array<double, 3>& camPos) {
         pose.outside[3] = tx;
         pose.outside[7] = ty;
         pose.outside[11] = tz;
-        mobs_->render(viewProj, camPos, storage->spawner.mob, pose, fogColor, fogRange, envFog);
+        mobs_->render(viewProj, camPos, mob, pose, fogColor, fogRange, envFog);
     }
 }
 
