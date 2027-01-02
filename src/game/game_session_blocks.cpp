@@ -145,6 +145,17 @@ void GameSession::applyPostAttackEffects(const ItemStack& held, int mobId) {
                 victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
             }
         }
+        // bane_of_arthropods' post_attack (bane_of_arthropods.json, apply_mob_effect): an arthropod struck is slowed to slowness IV (amplifier 3)
+        // for 1.5 seconds, and half a second more for each level above the first, the length picked at random up to that (randomBetween).
+        const int bane = enchantmentLevel(held, "minecraft:bane_of_arthropods");
+        if (bane > 0) {
+            const Mob* victim = mobSim_->find(mobId);
+            if (victim != nullptr && victim->species != nullptr && registry->entityTag("sensitive_to_bane_of_arthropods", victim->species->id)) {
+                const float maxSeconds = 1.5f + 0.5f * static_cast<float>(bane - 1);
+                const float seconds = 1.5f + (maxSeconds - 1.5f) * randomFloat();
+                mobSim_->addEffect(mobId, "slowness", static_cast<int>(std::lround(seconds * 20.0f)), 3);
+            }
+        }
     }
     const std::optional<WindBurstEffect> windBurst = enchantmentWindBurst(held, *registry);
     if (!windBurst.has_value() || windBurst->explode == nullptr) return;
