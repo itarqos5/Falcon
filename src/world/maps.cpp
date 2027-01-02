@@ -262,9 +262,9 @@ CartographyResult cartographyResult(const ItemStack& map, const ItemStack& addit
     const MapData* data = store.find(map.mapId);
     if (data == nullptr || addition.isEmpty()) return out;
     const std::string& what = addition.type().name;
-    if (what == "map") {  // a copy of the same map: both copies show (and grow) the same picture
+    if (what == "map") {  // a copy of the same map: both copies show (and grow) the same picture (CartographyTableMenu: mapStack.copyWithCount(2))
         out.operation = CartographyOperation::Clone;
-        out.result = map.copyWithCount(1);
+        out.result = map.copyWithCount(2);
         return out;
     }
     if (what == "paper") {  // one scale further out, the old picture in the middle of the new one
