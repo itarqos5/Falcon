@@ -294,8 +294,9 @@ void GameSession::tryActivateEndPortal(int x, int y, int z) {
                 for (int dz = -1; dz <= 1; ++dz) setBlock(cx + dx, y, cz + dz, *portal);
             }
             portalEdit_ = false;
-            const std::array<double, 3> at = {cx + 0.5, y + 0.5, cz + 0.5};
-            playWorldSound("block.end_portal.spawn", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            // EnderEyeItem: the level event 1038 is global (ServerLevel.globalLevelEvent), so it is heard everywhere at full strength while
+            // global_sound_events is on; with the rule off nothing plays (LevelEventHandler.levelEvent has no case for 1038).
+            if (gameRuleOn("global_sound_events")) playWorldSound("block.end_portal.spawn", SoundSource::Blocks, 1.0f, 1.0f);
             return;
         }
     }
