@@ -231,6 +231,8 @@ bool GameSession::interactLocalStand(int id, bool offhand, double hitY) {
     }
     if (stand == nullptr) return false;
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    // ArmorStand.interact: a name tag is left to the entity's own interaction (NameTagItem names the stand), so the stand never takes it in a hand.
+    if (!held.isEmpty() && held.type().name == "name_tag") return false;
     if (held.isEmpty()) {
         const std::size_t clicked = standSlotClicked(*stand, hitY - stand->y);
         const std::size_t target = standSlotDisabled(*stand, clicked) ? kStandMain : clicked;
