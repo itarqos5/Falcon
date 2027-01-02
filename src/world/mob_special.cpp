@@ -1718,7 +1718,8 @@ void swimmer(MobActs& a) {
     if (id == "frog") return frog(a);
     if (id == "guardian" || id == "elder_guardian") return guardian(a);
     if (m.inWater && (id == "nautilus" || id == "zombie_nautilus")) return nautilus(a);
-    if (id == "tadpole" && ++m.stateTicks >= 24000) {  // Tadpole.ageUp: a frog after twenty minutes
+    // Tadpole.aiStep: its age runs on unless a golden dandelion has locked it (AgeableMob.isAgeLocked).
+    if (id == "tadpole" && !m.ageLocked && ++m.stateTicks >= 24000) {  // Tadpole.ageUp: a frog after twenty minutes
         a.mobs.queueSpawn("frog", m.x, m.y, m.z);
         a.sound("entity.tadpole.grow_up", 0.15f, 1.0f);
         m.health = 0.0f;

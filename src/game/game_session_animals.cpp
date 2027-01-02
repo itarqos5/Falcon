@@ -409,11 +409,20 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // Tadpole.mobInteract and Tadpole.feed: a slime ball (ItemTags.FROG_FOOD) speeds it up. It ages by AgeableMob.getSpeedUpSecondsWhenFeeding of
     // the ticks left to be a frog (the seconds left over 20, times 0.1, cut to a whole number), times 20 ticks. Tadpole.ageUp turns it into a frog
     // once its age reaches 24000 (the tadpole's own clock, stateTicks, in world/mob_special.cpp).
-    if (species == "tadpole" && !empty && itemName == "slime_ball") {
+    if (species == "tadpole" && !empty && itemName == "slime_ball" && !mob->ageLocked) {
         useOne();
         const int ticksLeft = std::max(0, 24000 - mob->stateTicks);
         const int secondsUp = static_cast<int>(static_cast<float>(ticksLeft / 20) * 0.1f);
         mob->stateTicks += secondsUp * 20;
+        return true;
+    }
+    // AgeableMob.canUseGoldenDandelion, setAgeLocked and Tadpole.setAgeLockedData: a golden dandelion on a baby toggles its age lock, sets its age
+    // back to 0 and is used up. The sound is the lock's or the unlock's (GOLDEN_DANDELION_USE, GOLDEN_DANDELION_UNUSE).
+    if (species == "tadpole" && !empty && itemName == "golden_dandelion") {
+        mob->ageLocked = !mob->ageLocked;
+        mob->stateTicks = 0;
+        useOne();
+        playWorldSound(mob->ageLocked ? "block.golden_dandelion.use" : "block.golden_dandelion.unuse", SoundSource::Players, 1.0f, 1.0f, &where);
         return true;
     }
     if (rule != nullptr && !empty && foods->isFood(species, held.item)) {
