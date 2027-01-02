@@ -4384,6 +4384,10 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.ambientTimer = -ambientSoundInterval(sp.id);
             std::string ambient = mobSoundEvent(m, "ambient");
             if (std::string_view(sp.id) == "warden") ambient = wardenAmbient(m);  // Warden.getAmbientSound: by its anger, and silent while it roars or digs
+            // Creaking.getAmbientSound: silent while it is active (it hunts a player)
+            if (std::string_view(sp.id) == "creaking" && m.target != 0) ambient = "";
+            // Breeze.playAmbientSound: only with no target or in the air, and then its ground or air idle (getAmbientSound)
+            if (std::string_view(sp.id) == "breeze") ambient = m.target == 0 || !m.onGround ? (m.onGround ? "entity.breeze.idle_ground" : "entity.breeze.idle_air") : "";
             // Parrot.getAmbient: off peaceful, one ambient in a thousand is a copy of some creature's sound (a happy ghast's copy is silent).
             if (std::string_view(sp.id) == "parrot" && in.difficulty != 0 && randomInt(1000) == 0) ambient = parrotMimicSound(randomInt(parrotMimicCount()));
             if (host_.sound && !ambient.empty()) host_.sound(ambient, m.x, m.y + 0.5, m.z, soundVolume(sp.id, m.size, m.baby()), voicePitch(sp.id, m.baby(), random() - random()), sp.kind != MobKind::Passive);
