@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -220,6 +221,64 @@ static bool foxPathClear(MobActs& a, const Mob& prey) {
             if (!registry.state(a.level.block(x, static_cast<int>(std::floor(m.y + j)), z)).has(kStateReplaceable)) return false;
         }
     }
+    return true;
+}
+
+// Fox.FoxEatBerriesGoal (priority 10): a fox looks for a ripe sweet berry bush (age 2 or more) within twelve blocks across and one up, and
+// retries every twenty ticks when it finds none (MoveToBlockGoal's nextStartTick). It walks to within two blocks, waits 40 ticks there and picks:
+// the bush goes back to age 1, and the berries are one or two, plus one from a bush at age 3. The first goes into its mouth when
+// it holds nothing; the rest are dropped (popResource, here where the fox stands). Picking needs mob griefing. Glow berries are not made.
+static bool foxEatBerries(MobActs& a) {
+    Mob& m = a.m;
+    const BlockRegistry& registry = blockRegistry();
+    const auto ageOf = [&](std::array<int, 3> p) { return std::atoi(std::string(registry.get(a.level.block(p[0], p[1], p[2]), "age")).c_str()); };
+    if (!m.berryBush) {
+        if (a.randomInt(20) != 0) return false;
+        const int fx = static_cast<int>(std::floor(m.x)), fy = static_cast<int>(std::floor(m.y)), fz = static_cast<int>(std::floor(m.z));
+        double best = -1.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -12; dx <= 12; ++dx) {
+                for (int dz = -12; dz <= 12; ++dz) {
+                    const int x = fx + dx, y = fy + dy, z = fz + dz;
+                    if (std::string_view(registry.type(a.level.block(x, y, z)).name) != "sweet_berry_bush" || ageOf({x, y, z}) < 2) continue;
+                    const double distSq = static_cast<double>(dx * dx + dy * dy + dz * dz);
+                    if (best < 0.0 || distSq < best) {
+                        best = distSq;
+                        m.berryBush = std::array<int, 3>{x, y, z};
+                    }
+                }
+            }
+        }
+        if (!m.berryBush) return false;
+        m.stateTicks = 0;
+    }
+    const std::array<int, 3> bush = *m.berryBush;
+    if (std::string_view(registry.type(a.level.block(bush[0], bush[1], bush[2])).name) != "sweet_berry_bush" || ageOf(bush) < 2) {
+        m.berryBush.reset();  // (isValidTarget no longer holds)
+        return false;
+    }
+    const double dx = bush[0] + 0.5 - m.x, dy = bush[1] - m.y, dz = bush[2] + 0.5 - m.z;
+    if (dx * dx + dy * dy + dz * dz > 4.0) {  // (acceptedDistance 2)
+        m.stateTicks = 0;
+        if (m.pathIndex >= m.path.size()) a.walkTo(bush[0] + 0.5, bush[1], bush[2] + 0.5, 1.2f);
+        return true;
+    }
+    if (m.stateTicks < 40) {  // (ticksWaited)
+        ++m.stateTicks;
+        a.stop();
+        return true;
+    }
+    m.berryBush.reset();
+    if (!a.in.mobGriefing) return true;
+    const int age = ageOf(bush);
+    a.setBlock(bush[0], bush[1], bush[2], registry.with(a.level.block(bush[0], bush[1], bush[2]), "age", "1"));
+    int count = 1 + a.randomInt(2) + (age == 3 ? 1 : 0);
+    if (m.equipment[kMobHand].isEmpty()) {
+        if (const auto berries = itemRegistry().find("sweet_berries")) m.equipment[kMobHand] = ItemStack(*berries, 1);
+        --count;
+    }
+    if (count > 0) a.drop("sweet_berries", count);
+    a.sound("block.sweet_berry_bush.pick_berries", 1.0f, 1.0f);
     return true;
 }
 
@@ -572,6 +631,7 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    if (id == "fox" && foxEatBerries(a)) return true;  // (Fox.FoxEatBerriesGoal, priority 10: after the hunting, before the rest)
     // Enderman.registerGoals: with nothing else to do it goes for endermites.
     if (id == "enderman" && m.target == 0) {
         if (Mob* mite = nearest(a, 16.0, [](const Mob& o) { return std::string_view(o.species->id) == "endermite"; })) {

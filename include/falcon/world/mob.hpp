@@ -228,6 +228,8 @@ struct Mob {
     double fallDistance = 0.0;
     int age = 0;
     int hurtTime = 0, invulnerable = 0, deathTime = 0;
+    bool wolfWet = false, wolfShaking = false;  // Wolf.isWet and isShaking: in water or rain it is wet, and it shakes the water off on the ground
+    float shakeAnim = 0.0f, shakeAnimO = 0.0f;  // Wolf.shakeAnim and shakeAnimO: 0 to 2 over one shake
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     struct Effect {
         std::string id;
@@ -388,6 +390,7 @@ struct Mob {
     bool foxCrouching = false;    // Fox.isCrouching: it creeps up on a chicken or rabbit it has come within six blocks of
     float foxCrouch = 0.0f;       // Fox.crouchAmount, 0..5: a fifth more a tick while crouching; fully crouched at 5 lets it pounce
     int foxPounce = 0;            // ticks since a pounce began (FoxPounceGoal): 0 when it is not pouncing
+    std::optional<std::array<int, 3>> berryBush;  // the ripe sweet berry bush a fox is walking to (FoxEatBerriesGoal's target); its stateTicks count the wait there
     bool gotFish = false;          // Dolphin.gotFish: it was given a fish and swims to the treasure it was sent to (DolphinSwimToTreasureGoal)
     std::array<int, 3> treasure{}; // the shipwreck or ocean ruin nearest the dolphin when the fish went in (its x and z; y unused)
     // TamableAnimal: tamed ones keep near the player, sit down when told to, and wear a collar; a sheep's wool is its dye and whether it was shorn.
