@@ -388,7 +388,7 @@ const std::vector<SpawnChoice>* Mobs::spawnList(const MobTick& in, SpawnCategory
 
 // PhantomSpawner.tick: once every 1200 to 2400 ticks, with the sky dark enough (in the overworld), a player above sea level who can see the sky and
 // has not slept for three days (a roll against the time since rest, the statistic TIME_SINCE_REST) gets one to difficulty + 1 phantoms 20 to 34
-// blocks over their head. Not ported: the regional difficulty (the chunk's inhabited time), so the plain difficulty stands in for it.
+// blocks over their head. The chance is the regional difficulty of the player's block (the time the chunk has been lived in counts).
 void Mobs::phantomSpawning(const MobTick& in) {
     if (!in.spawnPhantoms || !in.spawnMonsters || in.difficulty == 0 || in.level == nullptr) return;
     if (--phantomNextTick_ > 0) return;
@@ -403,8 +403,8 @@ void Mobs::phantomSpawning(const MobTick& in) {
         if (host_.light) host_.light(px, py, pz, sky, block);
         if (sky < 15) return;  // (ServerLevel.canSeeSky, taken as full sky light)
     }
-    // DifficultyInstance.isHarderThan(nextFloat * 3)
-    if (!(static_cast<float>(in.difficulty) > random() * 3.0f)) return;
+    // DifficultyInstance.isHarderThan(nextFloat * 3), the player's block's own difficulty
+    if (!(difficultyAt(in.player[0], in.player[2]).effectiveDifficulty() > random() * 3.0f)) return;
     // ServerStatsCounter TIME_SINCE_REST: a roll of nextInt(ticks) must reach 72000, so the longer the player has gone without sleep, the likelier.
     const int sinceRest = std::clamp(in.playerTimeSinceRest, 1, 2147483647);
     if (randomInt(sinceRest) < 72000) return;
@@ -474,7 +474,7 @@ void Mobs::wanderingTraderSpawning(const MobTick& in) {
 }
 
 // PatrolSpawner.tick: every 12000 to 13199 ticks, in the day (the sky not dark), one try in five for a player who is not in a village: a pack of
-// pillagers 24 to 47 blocks away, one to difficulty + 1 of them, each a few blocks from the last. Not ported: the village check (isCloseToVillage),
+// pillagers 24 to 47 blocks away, one to ceil(regional difficulty) + 1 of them, each a few blocks from the last. Not ported: the village check (isCloseToVillage),
 // and the patrol itself (the leader's walk to its targets and the followers that keep with it: these pillagers hunt as any pillager does).
 void Mobs::patrolSpawning(const MobTick& in) {
     if (!in.spawnPatrols || in.difficulty == 0 || in.level == nullptr || in.dimension != 0) return;
@@ -503,7 +503,9 @@ void Mobs::patrolSpawning(const MobTick& in) {
         if (placed != nullptr) last = placed;
         return placed != nullptr;
     };
-    for (int i = 0; i < in.difficulty + 1; ++i) {  // (the game's count: ceil of the effective difficulty, plus one; the plain difficulty stands in)
+    // (the game's count: ceil of the regional effective difficulty of the spot, plus one: PatrolSpawner.tick)
+    const int groupSize = static_cast<int>(std::ceil(difficultyAt(x, z).effectiveDifficulty())) + 1;
+    for (int i = 0; i < groupSize; ++i) {
         const int y = (host_.surfaceY ? host_.surfaceY(x, z) : 80) + 1;  // (the motion-blocking height: the air above the top block)
         if (i == 0) {
             if (!member(x, y, z)) break;  // (the leader; without one there is no patrol)
