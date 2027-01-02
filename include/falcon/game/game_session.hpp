@@ -603,6 +603,8 @@ private:
     void tickBubbleColumnSound();
     // LocalPlayer.updateIsUnderwater: the enter and exit sounds of the eyes going under water (game_session_music.cpp).
     void tickUnderwaterSounds();
+    // The underwater additions (UnderLiquidSubSound) stop as soon as the eyes are out of the water.
+    void stopUnderwaterAdditions();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1812,6 +1814,13 @@ private:
     float moodiness_ = 0.0f;  // BiomeAmbientSoundsHandler.moodiness: charged in the dark, a mood sound is due at 1 (not saved)
     bool inBubbleColumn_ = false, bubbleFirstTick_ = true;  // BubbleColumnAmbientSoundHandler's state (not saved)
     bool eyesWereInWater_ = false;                          // LocalPlayer.wasUnderwater (not saved)
+    // UnderLiquidAmbientSoundInstance: the underwater loop, one per time the eyes go under water. Its fade counter goes up a tick under water and down
+    // twice as fast out of it, out of 40 (not saved).
+    struct UnderwaterLoop {
+        std::uint64_t voice = 0;
+        int fade = 0;
+    };
+    std::vector<UnderwaterLoop> underwaterLoops_;
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;

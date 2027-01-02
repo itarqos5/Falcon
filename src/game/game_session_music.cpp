@@ -135,8 +135,7 @@ void GameSession::tickBubbleColumnSound() {
 void GameSession::tickUnderwaterSounds() {
     const bool now = player_.isUnderWater();
     // UnderwaterAmbientSoundHandler.tick (no spectator check there): under water each tick rolls once for an addition, a common one at 1 in
-    // 100, a rare one at 1 in 1000 and an ultra rare one at 1 in 10000 (the rarer ones are the same roll, lower). The game's sound stops when
-    // the player leaves the water; here it plays out.
+    // 100, a rare one at 1 in 1000 and an ultra rare one at 1 in 10000 (the rarer ones are the same roll, lower).
     if (now) {
         const float roll = randomFloat();
         if (roll < 1.0e-4f) {
@@ -146,11 +145,39 @@ void GameSession::tickUnderwaterSounds() {
         } else if (roll < 1.0e-2f) {
             playWorldSound("ambient.underwater.loop.additions", SoundSource::Ambient, 1.0f, 1.0f);
         }
+    } else {
+        stopUnderwaterAdditions();
     }
+    // UnderLiquidAmbientSoundInstance.tick: when the loop's count is below zero it stops; otherwise the count goes up by one under water and down
+    // by two out of it (capped at 40), and the volume is the count over 40.
+    std::erase_if(underwaterLoops_, [&](UnderwaterLoop& loop) {
+        if (loop.fade < 0) {
+            services_.sounds.fadeOutLoop(loop.voice, 0.0f);
+            return true;
+        }
+        loop.fade = std::min(loop.fade + (now ? 1 : -2), 40);
+        services_.sounds.setLoop(loop.voice, std::clamp(static_cast<float>(loop.fade) / 40.0f, 0.0f, 1.0f), 1.0f);
+        return false;
+    });
     if (player_.spectator) return;
-    if (now && !eyesWereInWater_) playWorldSound("ambient.underwater.enter", SoundSource::Ambient, 1.0f, 1.0f);
+    // LocalPlayer.updateIsUnderwater: the eyes going under water play the enter sound and start the loop (at full volume, until its first tick
+    // sets the fade); coming up, the exit sound. The loop is not stopped here: it fades out and ends itself above.
+    if (now && !eyesWereInWater_) {
+        playWorldSound("ambient.underwater.enter", SoundSource::Ambient, 1.0f, 1.0f);
+        if (const std::uint64_t voice = services_.sounds.startLoop("ambient.underwater.loop", SoundSource::Ambient, 1.0f, 1.0f, 0.0f); voice != 0) {
+            underwaterLoops_.push_back({voice, 0});
+        }
+    }
     if (!now && eyesWereInWater_) playWorldSound("ambient.underwater.exit", SoundSource::Ambient, 1.0f, 1.0f);
     eyesWereInWater_ = now;
+}
+
+// UnderLiquidSubSound.tick: an addition stops once the player is no longer under water. The additions are played as ambient sounds of their
+// names (playWorldSound), so they are stopped by name.
+void GameSession::stopUnderwaterAdditions() {
+    for (const char* event : {"ambient.underwater.loop.additions", "ambient.underwater.loop.additions.rare", "ambient.underwater.loop.additions.ultra_rare"}) {
+        services_.sounds.stopWhere(event, "ambient");
+    }
 }
 
 }  // namespace falcon

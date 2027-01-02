@@ -993,6 +993,9 @@ GameSession::~GameSession() {
     if (remote_) net::setComponentTranslator(nullptr);
     // PlayerList.remove: the player leaving the world is leave_game, and it is written with the rest of the statistics.
     if (ready_ && !remote_) addStat("custom/leave_game");
+    // The underwater loop and its additions end with the world (the sounds outlive the session, and a loop would go on for ever).
+    for (const UnderwaterLoop& loop : underwaterLoops_) services_.sounds.fadeOutLoop(loop.voice, 0.0f);
+    stopUnderwaterAdditions();
     save();
     finishSaving();  // (save() returns early in some cases: an autosave may still be writing)
 }
