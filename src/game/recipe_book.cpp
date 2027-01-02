@@ -85,7 +85,9 @@ void RecipeBook::load() {
         all_.push_back({r.id, r.group, r.category, false, 0, 0, r.ingredients, r.result});
     }
     for (const TransmuteRecipe& r : recipes->transmute()) {
-        all_.push_back({r.id, r.group, r.category, false, 0, 0, {r.input, r.material}, ItemStack(r.result, 1)});
+        // TransmuteRecipe.display: a result with no id is the input items themselves (resultDisplay's Composite), so map_cloning shows a filled map.
+        const Item shown = r.result == Item::Air && !r.input.items.empty() ? static_cast<Item>(r.input.items.front()) : r.result;
+        all_.push_back({r.id, r.group, r.category, false, 0, 0, {r.input, r.material}, ItemStack(shown, 1)});
     }
     // The game lists only the recipes that are not CustomRecipe.isSpecial (RecipeManager.learnableRecipes). Of the ones that work on
     // what a stack carries, the dye recipes (DyeRecipe extends NormalCraftingRecipe) are learnable, and so is the imbue recipe
