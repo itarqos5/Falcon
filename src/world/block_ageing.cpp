@@ -14,7 +14,8 @@ namespace {
 // WeatheringCopper.WeatherState of a block by its name: 0 bright to 3 oxidized, -1 for one that does not weather (waxed, or not copper).
 // (A copper chest is left out: its contents hang on its block here.)
 int copperStage(const std::string& name) {
-    if (name.starts_with("waxed_") || name.ends_with("copper_chest") || name.ends_with("golem_statue")) return -1;
+    // (A copper golem statue does weather: WeatheringCopperGolemStatueBlock.randomTick is changeOverTime, like the plain blocks.)
+    if (name.starts_with("waxed_") || name.ends_with("copper_chest")) return -1;
     if (name.find("copper") == std::string::npos && !name.ends_with("lightning_rod")) return -1;
     if (name.starts_with("oxidized_")) return 3;
     if (name.starts_with("weathered_")) return 2;
