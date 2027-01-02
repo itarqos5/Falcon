@@ -84,6 +84,7 @@ float Particle::lifeFactor(Curve curve, double t) {
         case Curve::Rise: return static_cast<float>(1.0 - (1.0 - u) * (1.0 - u));  // PortalParticle.getQuadSize
         case Curve::Grow: return static_cast<float>(std::min(1.0, u * 0.75));  // ShriekParticle.getQuadSize: three quarters of its size by the end
         case Curve::Ramp: return static_cast<float>(0.6 * std::clamp((u - 0.25) / 0.75, 0.0, 1.0));  // FlyTowardsPositionParticle.VaultConnection: none for the first quarter, then up to 60%
+        case Curve::LateFade: return static_cast<float>(std::min(1.0, 1.5 - u));  // NoxiousGasParticle.tick: full until half its life, then (lifetime - (age - lifetime / 2)) / lifetime
         case Curve::Constant: break;
     }
     return 1.0f;

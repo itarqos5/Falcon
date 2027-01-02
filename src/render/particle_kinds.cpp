@@ -388,6 +388,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "noxious_gas") {  // NoxiousGasParticle: a BaseAshSmokeParticle, white, 3 times the size and life, rising slowly, fading after half its life
+        scattered(0.1);
+        p.vx += xs;
+        p.vy += ys;
+        p.vz += zs;
+        p.color = {1.0f, 1.0f, 1.0f};
+        p.size *= 0.75f * 3.0f;
+        p.lifetime = static_cast<double>(static_cast<int>(6.0 / (static_cast<double>(r()) * 0.5 + 0.5) * 3.0));
+        p.gameGravity = -0.02f;
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.sizeCurve = Curve::Snap;
+        p.alphaCurve = Curve::LateFade;
+        p.lifeFrames = true;
+        return true;
+    }
     if (name == "pause_mob_growth" || name == "reset_mob_growth") {  // SimpleVerticalParticle: a still mote that drifts at its speed, drops (pause) or rises (reset) 0.03 a tick, for 8 ticks
         p.vx = xs;
         p.vz = zs;
