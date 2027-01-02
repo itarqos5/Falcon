@@ -614,6 +614,20 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "shriek") {  // ShriekParticle: a 0.85 ring rising at 0.1 a tick for 30 ticks, growing to three quarters and fading, lit from within
+        p.vx = 0.0;
+        p.vy = 0.1;
+        p.vz = 0.0;
+        p.size = 0.85f;
+        p.lifetime = 30.0;
+        p.gameGravity = 0.0f;
+        p.sizeCurve = Curve::Grow;
+        p.alphaCurve = Curve::Linear;
+        p.blockLit = true;
+        p.block = 15;
+        p.lifeFrames = true;
+        return true;
+    }
     return false;
 }
 

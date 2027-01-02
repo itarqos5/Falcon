@@ -47,7 +47,7 @@ struct Particle {
     // How its size or its opacity changes over the ticks it lives: the same the whole way through (the game's own SingleQuadParticle, and what every particle
     // did before the curves existed), down to nothing, down slowly and then all at once, or up over the first fifth and down over the rest (a puff that blooms
     // and goes out).
-    enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise };
+    enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise, Grow };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
     enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
