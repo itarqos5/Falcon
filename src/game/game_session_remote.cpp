@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -1742,8 +1743,15 @@ void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
     }
 }
 
+// String.CASE_INSENSITIVE_ORDER, which the sidebar uses to order the names that have the same score.
+static bool caseInsensitiveLess(const std::string& a, const std::string& b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) {
+        return std::tolower(static_cast<unsigned char>(x)) < std::tolower(static_cast<unsigned char>(y));
+    });
+}
+
 // Gui.renderScoreboardSidebar: the sidebar objective, its name over up to fifteen scores, right against the edge of the screen with a half-transparent
-// black panel behind. The scores are ordered the way PlayerScoreEntry does (the higher first, the name breaking a tie), and the lines a server keeps for
+// black panel behind, the title on a darker band above the rows. The scores are ordered the way PlayerScoreEntry does (the higher first, the name breaking a tie), and the lines a server keeps for
 // spacing (an owner that starts with '#') are not shown. The numbers are red, as Formatting.RED draws them.
 void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     static const bool testScoreboard = std::getenv("FALCON_TEST_SCOREBOARD") != nullptr;  // (made-up lines, no server needed: a test aid, as FALCON_TEST_TAB)
@@ -1764,8 +1772,16 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
         const auto found = objectives_.find(shown);
         if (shown.empty() || found == objectives_.end()) return;
         title.push_back(TextSpan{found->second.display});
-        std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
-        std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::vector<std::pair<std::string, int>> scores;
+        for (const auto& entry : found->second.scores) {
+            if (!entry.first.empty() && entry.first[0] == '#') continue;  // (PlayerScoreEntry.isHidden: a name with a # is not listed)
+            scores.push_back(entry);
+        }
+        // Gui.SCORE_DISPLAY_ORDER: the highest score first, then the names in case-insensitive order.
+        std::sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) {
+            if (a.second != b.second) return a.second > b.second;
+            return caseInsensitiveLess(a.first, b.first);
+        });
         if (scores.size() > 15) scores.resize(15);
         const Objective& objective = found->second;
         for (const auto& [owner, value] : scores) {
@@ -1788,7 +1804,7 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
         }
         std::sort(scores.begin(), scores.end(), [](const net::ScoreEntry* a, const net::ScoreEntry* b) {
             if (a->value != b->value) return a->value > b->value;
-            return a->owner < b->owner;
+            return caseInsensitiveLess(a->owner, b->owner);
         });
         if (scores.size() > 15) scores.resize(15);
         for (const net::ScoreEntry* score : scores) lines.push_back({remote_->decoratedName(score->owner), score->value});
@@ -1797,24 +1813,37 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
 
     std::vector<std::string> numbers;
     std::vector<int> numberWidth;
+    // Hud.displayScoreboardSidebar: the widest line sets the panel, a name, then ": " and the number, with the title as wide as it needs.
+    const int spacerWidth = g.textWidth(": ");
     int width = styledWidth(g, title);
     for (const auto& [name, value] : lines) {
         const std::size_t line = numbers.size();
         numbers.push_back(line < written.size() && written[line] ? *written[line] : std::to_string(value));
         numberWidth.push_back(g.textWidth(numbers.back()));
-        width = std::max(width, styledWidth(g, name) + 4 + numberWidth.back());
+        width = std::max(width, styledWidth(g, name) + spacerWidth + numberWidth.back());
     }
 
     const int lineCount = static_cast<int>(lines.size());
-    const int right = guiWidth - 3;
-    const int left = right - width;
-    const int top = guiHeight / 2 - lineCount * 9 / 2;  // (the panel is the title's line and the scores under it)
-    g.fill(left - 2, top - 1, guiWidth - 1, top + (lineCount + 1) * 9 + 1, 0x50000000u);
-    drawStyled(g, title, static_cast<float>(left + (width - styledWidth(g, title)) / 2), static_cast<float>(top), 0xFFFFFF, true);
+    // The panel ends one pixel short of the screen's right edge and starts 3 pixels left of the widest line (Hud.displayScoreboardSidebar).
+    const int right = guiWidth - 1;
+    const int left = guiWidth - width - 3;
+    const int bottom = guiHeight / 2 + lineCount * 9 / 3;  // (the rows' bottom edge, as the game's)
+    const int headerY = bottom - lineCount * 9;
+    // The backgrounds are the text background's colour at 0.4 for the header and 0.3 for the rows (Options.getBackgroundColor); with the option set
+    // to Everywhere they are the option's own opacity. ARGB.colorFromFloat floors the alpha times 255.
+    const bool chatOnly = services_.options.backgroundForChatOnly;
+    const auto alphaOf = [&](float defaultOpacity) {
+        const float opacity = chatOnly ? defaultOpacity : static_cast<float>(services_.options.textBackgroundOpacity);
+        return static_cast<std::uint32_t>(static_cast<int>(opacity * 255.0f)) << 24;
+    };
+    g.fill(left - 2, headerY - 10, right, headerY - 1, alphaOf(0.4f));
+    g.fill(left - 2, headerY - 1, right, bottom, alphaOf(0.3f));
+    // The title is centred over the lines, in white, with no shadow (Hud: graphics.text(..., -1, false)).
+    drawStyled(g, title, static_cast<float>(left + width / 2 - styledWidth(g, title) / 2), static_cast<float>(headerY - 9), 0xFFFFFF, false);
     for (int i = 0; i < lineCount; ++i) {
-        const int y = top + (i + 1) * 9;
-        drawStyled(g, lines[static_cast<std::size_t>(i)].first, static_cast<float>(left), static_cast<float>(y), 0xFFFFFF, true);
-        g.text(numbers[static_cast<std::size_t>(i)], static_cast<float>(right - numberWidth[static_cast<std::size_t>(i)]), static_cast<float>(y), 0xFFFF5555u, true);
+        const int y = bottom - (lineCount - i) * 9;
+        drawStyled(g, lines[static_cast<std::size_t>(i)].first, static_cast<float>(left), static_cast<float>(y), 0xFFFFFF, false);
+        g.text(numbers[static_cast<std::size_t>(i)], static_cast<float>(right - numberWidth[static_cast<std::size_t>(i)]), static_cast<float>(y), 0xFFFF5555u, false);
     }
 }
 
