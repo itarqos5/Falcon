@@ -1366,8 +1366,8 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
-        // BrushItem.useOn: a brush held against a suspicious block brushes it.
-        if (!usingItem_ && useStack.type().name == "brush" && brushable()) {
+        // BrushItem.useOn: a brush held against a suspicious block brushes it; BrushItem.use brushes any block it is held against (tickBrush).
+        if (!usingItem_ && useStack.type().name == "brush" && target_) {
             startUsingItem(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;

@@ -42,7 +42,9 @@ std::string GameSession::archaeologyTable(const std::array<int, 3>& at, bool san
 }
 
 void GameSession::tickBrush(ItemStack& brush) {
-    if (!brushable() || useTicksLeft_ <= 1) {
+    // BrushItem.onUseTick: a block that is not suspicious gets no stroke and is not changed; it only gets the dust and the brush's own sound.
+    const bool suspicious = brushable();
+    if (!target_ || useTicksLeft_ <= 1) {
         stopUsingItem();
         return;
     }
@@ -52,24 +54,10 @@ void GameSession::tickBrush(ItemStack& brush) {
     const Block block = renderer_.level().block(at[0], at[1], at[2]);
     const bool sand = registry_->type(registry_->state(block).block).name == "suspicious_sand";
     const std::array<double, 3> where = {at[0] + 0.5, at[1] + 0.5, at[2] + 0.5};
-    if (brushAt_ != at) brushStrokes_ = 0;  // (strokes on another block start the count again)
-    // BrushableBlockEntity.brush -> unpackLootTable: the first stroke rolls the block's loot once, and keeps its one item on the block (a table with more
-    // than one item gives the first, as the game does).
-    BlockStorage& brushed = storages_.ensure(at, StorageKind::Brushable, 1);
-    if (!brushed.brushRolled) {
-        brushed.brushRolled = true;
-        brushed.brushFace = target_->face;
-        if (loot_) {
-            const std::vector<ItemStack> rolled = loot_->roll(archaeologyTable(at, sand), rng_);
-            if (!rolled.empty()) brushed.items.item(0) = rolled.front();
-        }
-    }
-    brushAt_ = at;
-    ++brushStrokes_;
     // BrushItem.spawnDustParticles, on the backswing: 7 to 11 bits of the block's picture fly off the face the brush hit, along it (DustParticlesDelta
     // from the view direction and the face), three times the way the brush goes and the arm that brushes decides which way: the arm is the main one, or
     // the other when the brush is in the off hand.
-    {
+    const auto dust = [&]() {
         const std::array<double, 3> eye = player_.eye(), look = player_.lookVector();
         const double reach = target_->distance;
         const double hx = eye[0] + look[0] * reach, hy = eye[1] + look[1] * reach, hz = eye[2] + look[2] * reach;
@@ -96,7 +84,28 @@ void GameSession::tickBrush(ItemStack& brush) {
             const double px = hx - (face == kWest ? 1.0e-6 : 0.0), pz = hz - (face == kNorth ? 1.0e-6 : 0.0);
             particles_.spawnTerrainBit(px, hy, pz, xd * flip * 3.0 * static_cast<double>(randomFloat()), 0.0, zd * flip * 3.0 * static_cast<double>(randomFloat()), layer, 0xFFFFFFu);
         }
+    };
+    if (!suspicious) {
+        // BrushItem.onUseTick: the dust flies off a block that is not air (its shouldSpawnTerrainParticles), with the brush's own sound.
+        if (!registry_->isAir(block)) dust();
+        playWorldSound("item.brush.brushing.generic", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        return;
     }
+    if (brushAt_ != at) brushStrokes_ = 0;  // (strokes on another block start the count again)
+    // BrushableBlockEntity.brush -> unpackLootTable: the first stroke rolls the block's loot once, and keeps its one item on the block (a table with more
+    // than one item gives the first, as the game does).
+    BlockStorage& brushed = storages_.ensure(at, StorageKind::Brushable, 1);
+    if (!brushed.brushRolled) {
+        brushed.brushRolled = true;
+        brushed.brushFace = target_->face;
+        if (loot_) {
+            const std::vector<ItemStack> rolled = loot_->roll(archaeologyTable(at, sand), rng_);
+            if (!rolled.empty()) brushed.items.item(0) = rolled.front();
+        }
+    }
+    brushAt_ = at;
+    ++brushStrokes_;
+    dust();
     playWorldSound(sand ? "item.brush.brushing.sand" : "item.brush.brushing.gravel", SoundSource::Blocks, 1.0f, 1.0f, &where);
     if (brushStrokes_ < 10) {
         const int dusted = brushStrokes_ < 3 ? 1 : brushStrokes_ < 6 ? 2 : 3;
