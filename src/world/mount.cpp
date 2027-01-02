@@ -141,7 +141,17 @@ void steerMount(Mob& m) {
     }
 }
 
-double mountStepHeight(std::string_view species) { return isHorseKind(species) || species == "strider" ? 1.0 : 0.6; }
+// LivingEntity.maxUpStep: the STEP_HEIGHT attribute, which the species set in their createAttributes (the default is 0.6). Camel takes 1.5 over
+// AbstractHorse's 1.0; the horses, the llamas and the skeleton and zombie horses (AbstractHorse.createBaseHorseAttributes) take 1.0.
+double mountStepHeight(std::string_view species) {
+    if (species == "camel" || species == "camel_husk") return 1.5;
+    if (species == "creaking") return 1.0625;
+    for (const std::string_view taller : {"horse", "donkey", "mule", "llama", "trader_llama", "skeleton_horse", "zombie_horse", "axolotl", "turtle", "iron_golem",
+                                          "copper_golem", "enderman", "frog", "drowned", "ravager"}) {
+        if (species == taller) return 1.0;
+    }
+    return 0.6;
+}
 
 MountFood mountFood(std::string_view species, std::string_view item) {
     if (species == "llama") {
