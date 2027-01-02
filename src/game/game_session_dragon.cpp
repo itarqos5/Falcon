@@ -57,7 +57,8 @@ bool isBlockNamedIn(const BlockRegistry& registry, Block b, std::string_view nam
 void GameSession::startDragonFight() {
     if (!mobSim_ || dimension_ != 2) return;
     const Level& level = renderer_.level();
-    if (!level.isLoaded(0, 0)) return;  // (the arena's middle is made before its podium and the dragon: tickDragonFight asks again)
+    // The podium lies across the four chunks round the middle: all of them are there before it and the dragon are made (tickDragonFight asks again).
+    if (!level.isLoaded(-4, -4) || !level.isLoaded(4, -4) || !level.isLoaded(-4, 4) || !level.isLoaded(4, 4)) return;
     if (!exitPortalBuilt_) {
         // EnderDragonFight.scanState: no active exit portal and no portal found yet -> the inactive podium (the bedrock fountain that opens when the dragon dies).
         makeExitPortal(dragonDead_);
@@ -87,6 +88,15 @@ void GameSession::makeExitPortal(bool active) {
     const Level& level = renderer_.level();
     if (!level.isLoaded(0, 0)) return;
     if (exitPortalY_ < 0) {
+        // EnderDragonFight.findExitPortal: a podium already there is the one to use again (its height is not saved): the ring of bedrock round the middle.
+        for (int y = kMaxY - 1; y > kMinY && exitPortalY_ < 0; --y) {
+            if (isBlockNamed(level.block(3, y, 0), "bedrock") && isBlockNamed(level.block(-3, y, 0), "bedrock") && isBlockNamed(level.block(0, y, 3), "bedrock") &&
+                isBlockNamed(level.block(0, y, -3), "bedrock")) {
+                exitPortalY_ = y;
+            }
+        }
+    }
+    if (exitPortalY_ < 0) {
         // EnderDragonFight.spawnExitPortal: the heightmap at (0, 0), less one, down past any bedrock (but not below 63), at least minY + 1.
         int top = kMaxY - 1;
         while (top > kMinY && (level.block(0, top, 0) == Block::Air || registry_->isAir(level.block(0, top, 0)))) --top;
@@ -96,27 +106,26 @@ void GameSession::makeExitPortal(bool active) {
     }
     const int y0 = exitPortalY_;
     portalEdit_ = true;
+    // EndPodiumFeature.place: its distances are in all three directions (BlockPos.closerThan), so what is cleared above is a low dome, not a shaft. The
+    // podium lies across four chunks: one not loaded gets its part when it is made (writeEndBlock).
     for (int dx = -4; dx <= 4; ++dx) {
         for (int dz = -4; dz <= 4; ++dz) {
-            const double distance = std::sqrt(static_cast<double>(dx * dx + dz * dz));
-            const bool inside25 = distance <= 2.5;
-            const bool inside35 = distance <= 3.5;
-            if (!inside25 && !inside35) continue;
-            for (int dy = -1; dy <= 32; ++dy) {
+            for (int dy = -1; dy <= 3; ++dy) {
+                const int distanceSq = dx * dx + dy * dy + dz * dz;
+                const bool insideRim = distanceSq < 7;  // closerThan(origin, 2.5)
+                if (!insideRim && distanceSq >= 13) continue;  // closerThan(origin, 3.5)
                 Block put = Block::Air;
-                if (dy < 0) put = inside25 ? *bedrock : *endStone;
-                else if (dy > 0) put = Block::Air;
-                else if (!inside25) put = *bedrock;
-                else put = active ? *portal : Block::Air;
-                setBlock(dx, y0 + dy, dz, put);
+                if (dy < 0) put = insideRim ? *bedrock : *endStone;
+                else if (dy == 0) put = !insideRim ? *bedrock : active ? *portal : Block::Air;
+                writeEndBlock(dx, y0 + dy, dz, put);
             }
         }
     }
-    for (int i = 0; i < 4; ++i) setBlock(0, y0 + i, 0, *bedrock);  // the pillar in the middle (it overwrites the portal's centre at its level)
+    for (int i = 0; i < 4; ++i) writeEndBlock(0, y0 + i, 0, *bedrock);  // the pillar in the middle (it overwrites the portal's centre at its level)
     if (torch) {
         const char* facing[4] = {"north", "south", "west", "east"};
         const int offset[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
-        for (int i = 0; i < 4; ++i) setBlock(offset[i][0], y0 + 2, offset[i][1], registry_->with(*torch, "facing", facing[i]));
+        for (int i = 0; i < 4; ++i) writeEndBlock(offset[i][0], y0 + 2, offset[i][1], registry_->with(*torch, "facing", facing[i]));
     }
     portalEdit_ = false;
 }
