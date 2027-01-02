@@ -554,6 +554,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             pose.attackProgress = hand_.swingProgress(partialTick_, hand_.swingOffHand());
             pose.swingOffHand = hand_.swingOffHand();
             pose.crouching = player_.sneaking;
+            pose.autoSpin = spinTicks_ > 0;  // LivingEntity.isAutoSpinAttack: a riptide spin is on (spinTicks_ counts it down)
             if (sleeping_) {  // laid out along the bed, turned by the way it faces (LivingEntityRenderer.sleepDirectionToRotation)
                 int dx = 0, dz = 0;
                 float facingYaw = 0.0f;

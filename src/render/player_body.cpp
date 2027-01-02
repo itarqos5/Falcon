@@ -70,6 +70,13 @@ std::unique_ptr<PlayerBodyRenderer> PlayerBodyRenderer::create(const ResourceMan
             }
         }
     }
+    {  // the riptide's spin effect (SpinAttackEffectModel, ModelLayers.PLAYER_SPIN_ATTACK)
+        std::string spinError;
+        if (auto spin = loadEntityModel(dir, "minecraft:spin_attack#main", spinError)) {
+            out->spinModel_ = std::move(*spin);
+            out->haveSpin_ = true;
+        }
+    }
     {  // the cape
         std::string capeError;
         if (auto cape = loadEntityModel(dir, "minecraft:player#cape", capeError)) {
@@ -127,6 +134,18 @@ const Texture2D& PlayerBodyRenderer::skinTexture(int index) {
         it = skins_.emplace(index, std::move(texture)).first;
     }
     return it->second ? *it->second : skin_;
+}
+
+// The picture of the riptide's spin (SpinAttackEffectLayer.TEXTURE, textures/entity/trident/trident_riptide.png); null when the game has none.
+const Texture2D* PlayerBodyRenderer::riptideTexture() {
+    if (!riptideTried_) {
+        riptideTried_ = true;
+        if (resources_ != nullptr) {
+            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/trident/trident_riptide.png"));
+            if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) riptideTexture_ = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+        }
+    }
+    return riptideTexture_.get();
 }
 
 // The picture of the elytra (textures/entity/equipment/wings/elytra.png); null when the game has none.
@@ -362,6 +381,9 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         Xf lay = rotX(static_cast<double>(lie) * static_cast<double>(kDegrees));
         if (pose.visuallySwimming) lay = mul(lay, translation({0.0, -1.0, 0.3}));
         entity = mul(lay, entity);
+    } else if (pose.autoSpin) {  // LivingEntityRenderer.setupRotations (isAutoSpinAttack): spun about Y at ageInTicks * -75, then tipped over about X to -90 - the pitch
+        entity = mul(rotY(pose.ageTicks * -75.0 * static_cast<double>(kDegrees)), entity);
+        entity = mul(rotX((-90.0 - static_cast<double>(pose.headPitch)) * static_cast<double>(kDegrees)), entity);
     }
     if (pose.deathAngle > 0.0f) entity = mul(rotZ(static_cast<double>(pose.deathAngle) * static_cast<double>(kDegrees)), entity);  // (a dying body falls over on its side)
     if (!pose.sleeping) entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw)) * static_cast<double>(kDegrees)), entity);
@@ -458,6 +480,19 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: the colour of undyed leather)
         if (leather) {
             if (const Texture2D* overlay = armorTexture(slot == 2 ? "humanoid_leggings" : "humanoid", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+        }
+    }
+    if (pose.autoSpin && haveSpin_) {  // SpinAttackEffectLayer: two boxes of the trident's picture, each turned about Y at its own pace (SpinAttackEffectModel.setupAnim)
+        if (const Texture2D* spinTexture = riptideTexture()) {
+            EntityPart spin = spinModel_;
+            for (int i = 0; i < 2; ++i) {
+                if (EntityPart* box = spin.find("box" + std::to_string(i))) {
+                    box->rotation[1] = static_cast<float>(pose.ageTicks * -(45.0 + (i + 1) * 5.0) * static_cast<double>(kDegrees));
+                }
+            }
+            std::vector<Vertex> list;
+            collect(spin, Xf{}, entity, pose.parts, list);
+            draw(list, *spinTexture, 1.0f, 1.0f, 1.0f);
         }
     }
     if (pose.cape != nullptr && pose.parts[0] && !pose.elytra && haveCape_) {  // CapeLayer: not drawn over elytra; a little out from the body under armor; posed by PlayerCapeModel.setupAnim

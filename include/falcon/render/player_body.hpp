@@ -35,6 +35,8 @@ struct BodyPose {
     bool hasBed = false;
     int bedStepX = 0, bedStepZ = 0;
     bool crouching = false;
+    // A riptide spin (LivingEntity.isAutoSpinAttack): the body tips over and turns as it goes, and the spin's effect is drawn round it.
+    bool autoSpin = false;
     // The invisibility effect: the game draws no body at all for an invisible player, and the items in the hands are still drawn.
     bool invisible = false;
     // The skin: -1 is the plain Steve (wide arms); 0-8 are the nine default skins with slim arms and 9-17 the same with wide arms, in the order of the game's own
@@ -121,6 +123,11 @@ private:
     std::unique_ptr<Texture2D> elytraTexture_;
     bool elytraTextureTried_ = false;
     const Texture2D* elytraTexture();
+    EntityPart spinModel_;  // the riptide's spin effect (minecraft:spin_attack#main): two boxes of the trident's picture
+    bool haveSpin_ = false;
+    std::unique_ptr<Texture2D> riptideTexture_;
+    bool riptideTried_ = false;
+    const Texture2D* riptideTexture();
     gl::GLint uHurt_ = -1;
     std::array<EntityPart, 4> armorModels_;  // helmet, chestplate, leggings, boots (the armor layers of the player model)
     std::array<bool, 4> haveArmorModel_{};
