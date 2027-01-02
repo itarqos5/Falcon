@@ -1022,6 +1022,15 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (difficulty_ == 1) amount = std::min(amount / 2.0f + 1.0f, amount);
         if (difficulty_ == 3) amount = amount * 3.0f / 2.0f;
     }
+    // LivingEntity.hurtServer, DamageTypeTags.DAMAGES_HELMET (falling_anvil, falling_stalactite): a helmet worn takes the blow first (hurtHelmet,
+    // the wear for the damage before it is cut) and the blow is cut by a quarter. The armor then takes its wear as usual.
+    if (cause != nullptr && (std::string_view(cause) == "anvil" || std::string_view(cause) == "fallingStalactite")) {
+        ItemStack& helmet = inventory_.item(Inventory::kHead);
+        if (!helmet.isEmpty() && helmet.isDamageable()) {
+            wearTool(helmet, std::max(1, static_cast<int>(amount / 4.0f)));
+            amount *= 0.75f;
+        }
+    }
     // LivingEntity.actuallyHurt: the armor, Resistance and Protection take their share of a blow that gets past the invulnerability. They work
     // on the part of the blow that is new (damage - lastHurt), and the armor wears only for that part.
     const auto reduceBlow = [&](float blow) {
