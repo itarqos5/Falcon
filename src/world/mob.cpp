@@ -3141,8 +3141,9 @@ struct MobBrain final : MobActs {
     // ---- who it hunts ----
     bool wantsPlayer() {
         if (!in.playerTargetable || in.difficulty == 0) return false;
-        const float follow = sp().follow;
-        if (distSq > static_cast<double>(follow) * static_cast<double>(follow)) return false;
+        // TargetingConditions.test (testInvisible): the range is the follow range times the player's visibility, and at least two blocks.
+        const double reach = std::max(static_cast<double>(sp().follow) * in.playerVisibility, 2.0);
+        if (distSq > reach * reach) return false;
         if (m.angry > 0) return true;
         // PiglinAi.isWearingSafeArmor: a grown piglin goes for a player with no gold on them.
         if (std::string_view(sp().id) == "piglin") return !in.playerWearsGold && !m.baby() && distSq < 256.0 && (m.target != 0 || canSeePlayer());

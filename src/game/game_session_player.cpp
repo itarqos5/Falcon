@@ -595,6 +595,16 @@ void GameSession::tickMobs() {
         const ItemStack& piece = inventory_.item(slot);
         in.playerWearsGold = in.playerWearsGold || (!piece.isEmpty() && piece.type().name.starts_with("golden_"));
     }
+    // Player.getVisibilityPercent, the invisible part: 0.7 times the armour's cover (LivingEntity.getArmorCoverPercentage: the worn pieces of the four, at
+    // least a tenth), so the mobs notice an invisible player from a shorter distance. Only the invisibility effect changes it.
+    in.playerVisibility = 1.0;
+    if (hasEffect("invisibility")) {
+        int worn = 0;
+        for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+            if (!inventory_.item(slot).isEmpty()) ++worn;
+        }
+        in.playerVisibility = 0.7 * std::max(0.1, worn / 4.0);
+    }
     in.difficulty = difficulty_;
     in.dayTime = dayTime_;
     in.gameTime = gameTime_;
