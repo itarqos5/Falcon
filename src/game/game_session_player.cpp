@@ -595,6 +595,12 @@ void GameSession::tickMobs() {
         const ItemStack& piece = inventory_.item(slot);
         in.playerWearsGold = in.playerWearsGold || (!piece.isEmpty() && piece.type().name.starts_with("golden_"));
     }
+    // LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM: the helmet is not in the gaze_disguise_equipment tag (the carved pumpkin)
+    const ItemStack& helmet = inventory_.item(Inventory::kHead);
+    if (itemTags_ != nullptr && !helmet.isEmpty()) {
+        const std::vector<std::uint16_t>& disguises = itemTags_->items("minecraft:gaze_disguise_equipment");
+        in.playerWearsGazeDisguise = std::binary_search(disguises.begin(), disguises.end(), itemId(helmet.item));
+    }
     // Player.getVisibilityPercent, the invisible part: 0.7 times the armour's cover (LivingEntity.getArmorCoverPercentage: the worn pieces of the four, at
     // least a tenth), so the mobs notice an invisible player from a shorter distance. Only the invisibility effect changes it.
     in.playerVisibility = 1.0;
@@ -1092,6 +1098,7 @@ bool GameSession::useTotem() {
         if (held->isEmpty() || held->type().name != "totem_of_undying") continue;
         held->shrink(1);
         advancementEvent("used_totem", {}, "totem_of_undying");
+        addStat("used/totem_of_undying");  // LivingEntity.checkTotemDeathProtection: Stats.ITEM_USED for the totem, next to USED_TOTEM
         if (held->isEmpty()) *held = ItemStack();
         vitals_.health = 1.0f;
         while (!effects_.empty()) removeEffect(std::string(effects_.front().id));
