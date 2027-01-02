@@ -747,12 +747,18 @@ void GameSession::updateCartography() {
     }
 }
 
-// CartographyTableMenu's result slot onTake: one of what was put with the map is spent (the map itself stays in the first slot), and a lock
-// takes hold of the map's own data (a locked map can never be zoomed again, and a copy of it is locked too).
+// CartographyTableMenu's result slot onTake: one of the map and of what was put with it is spent (slots.get(0).remove(1) and
+// slots.get(1).remove(1)). A zoom or a lock has made its new map already, and the player who takes it now owns it.
 void GameSession::takeCartographyResult() {
     RemoteMenu* menu = remoteMenu_.get();
     if (menu == nullptr || !menu->localCartography()) return;
     const std::string operation = menu->cartographyOperation;
+    ItemStack& map = menu->slot(0).getItem();
+    if (!map.isEmpty()) {
+        map.shrink(1);
+        if (map.isEmpty()) map = ItemStack();
+        menu->slot(0).setChanged();
+    }
     ItemStack& addition = menu->slot(1).getItem();
     if (!addition.isEmpty()) {
         addition.shrink(1);

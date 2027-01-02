@@ -173,7 +173,7 @@ public:
 
     // ---- the cartography table (CartographyTableMenu): the map, what is put with it, and what it becomes ----
     [[nodiscard]] bool localCartography() const { return localCartography_; }
-    std::function<void()> onCartographyTaken;  // the result was taken: the empty map, the paper or the pane is spent (the map stays)
+    std::function<void()> onCartographyTaken;  // the result was taken: one of the map and of what was put with it is spent
     void setCartographyResult(const ItemStack& result);
     // What putting the second slot with the first would do (CartographyTableScreen's hint over the second slot): "clone", "zoom" or
     // "lock"; "" when the two slots make nothing.
