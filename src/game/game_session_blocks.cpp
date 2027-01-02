@@ -1611,6 +1611,17 @@ void GameSession::interact(double dt, bool active) {
             // A wall torch with nothing sturdy to hang on (a click on the side of a flower, say) falls back to the standing torch, as StandingAndWallBlockItem does.
             if (support_ && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light) && registry_->defaultState(heldBlock) != placed) placed = registry_->defaultState(heldBlock);
             if (!registry_->get(placed, "hinge").empty()) placed = doorHingedByNeighbours(*registry_, placed, place[0], place[1], place[2], at);
+            // HugeMushroomBlock.getStateForPlacement: a face is left out where the block beside it is the same kind (a cap or a stem joins up with it).
+            const std::string placedName = registry_->type(placed).name;
+            if (placedName.ends_with("mushroom_block") || placedName == "mushroom_stem") {
+                const auto sameKind = [&](int dx, int dy, int dz) { return registry_->type(at(place[0] + dx, place[1] + dy, place[2] + dz)).name == placedName ? "false" : "true"; };
+                placed = registry_->with(placed, "down", sameKind(0, -1, 0));
+                placed = registry_->with(placed, "up", sameKind(0, 1, 0));
+                placed = registry_->with(placed, "north", sameKind(0, 0, -1));
+                placed = registry_->with(placed, "east", sameKind(1, 0, 0));
+                placed = registry_->with(placed, "south", sameKind(0, 0, 1));
+                placed = registry_->with(placed, "west", sameKind(-1, 0, 0));
+            }
             if (support_ && registry_->type(placed).name == "scaffolding") {
                 placed = support_->scaffoldingShaped(placed, place[0], place[1], place[2], at);
                 if (registry_->get(placed, "distance") == "7") return false;  // (nothing to stand it on)
