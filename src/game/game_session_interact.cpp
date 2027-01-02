@@ -146,6 +146,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
     const std::string item = stack.isEmpty() ? std::string() : stack.type().name;
     const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
     const bool handFree = !(player_.sneaking && !stack.isEmpty());  // (sneaking with something in hand leaves the block alone)
+    const bool mayBuild = info_.gameType != 2;  // (ItemStack.useOn does nothing for an adventure player; the block's own answers still come)
     const auto sound = [&](const char* event) { playWorldSound(event, SoundSource::Blocks, 1.0f, 1.0f, &where); };
     const bool clearAbove = registry_->isAir(renderer_.level().block(x, y + 1, z));
     (void)handFree;
@@ -153,7 +154,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
     (void)clearAbove;
     if (handFree && block.ends_with("_fence") && useFenceKnot(x, y, z)) return true;
     // ShovelItem.useOn: grass and dirt with nothing on them are trodden into a path, and a lit campfire is put out.
-    if (item.ends_with("_shovel") && hit.face != kDown) {
+    if (mayBuild && item.ends_with("_shovel") && hit.face != kDown) {
         const bool soil = block == "grass_block" || block == "dirt" || block == "coarse_dirt" || block == "podzol" || block == "mycelium" || block == "rooted_dirt";
         if (soil && clearAbove) {
             if (const auto path = registry_->find("dirt_path")) {
@@ -171,7 +172,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         }
     }
     // HoeItem.useOn: farmland from grass and dirt, dirt from coarse dirt, and the hanging roots out of rooted dirt.
-    if (item.ends_with("_hoe")) {
+    if (mayBuild && item.ends_with("_hoe")) {
         const char* into = nullptr;
         if (hit.face != kDown && clearAbove) {
             if (block == "grass_block" || block == "dirt" || block == "dirt_path") into = "farmland";
@@ -189,7 +190,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         }
     }
     // PotionItem.useOn: a water bottle soaks dirt into mud (not from underneath), and the empty bottle stays.
-    if (item == "potion" && stack.potion.type == "water" && hit.face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt")) {
+    if (mayBuild && item == "potion" && stack.potion.type == "water" && hit.face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt")) {
         if (const auto mud = registry_->find("mud")) {
             setBlock(x, y, z, *mud);
             sound("entity.generic.splash");
@@ -222,13 +223,13 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         return true;
     }
     // HoneycombItem.useOn: waxing copper keeps it from weathering further.
-    if (item == "honeycomb" && waxCopper(x, y, z)) {
+    if (mayBuild && item == "honeycomb" && waxCopper(x, y, z)) {
         useUpOne(stack);
         return true;
     }
     // AxeItem.useOn on copper: the wax comes off first, then a stage of the weathering.
     // (the lightning rod is scraped like the copper: axe.json has exposed_lightning_rod -> lightning_rod and so on)
-    if (item.ends_with("_axe") && (block.find("copper") != std::string::npos || block.find("lightning_rod") != std::string::npos)) {
+    if (mayBuild && item.ends_with("_axe") && (block.find("copper") != std::string::npos || block.find("lightning_rod") != std::string::npos)) {
         std::string into;
         const bool waxed = block.starts_with("waxed_");
         if (waxed) {
@@ -385,21 +386,21 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         return true;
     }
     // AbstractCandleBlock.useItemOn: a free hand snuffs a lit candle.
-    if ((block.ends_with("candle") || block.ends_with("candle_cake")) && item.empty() && registry_->get(clicked, "lit") == "true") {
+    if (mayBuild && (block.ends_with("candle") || block.ends_with("candle_cake")) && item.empty() && registry_->get(clicked, "lit") == "true") {
         setBlock(x, y, z, registry_->with(clicked, "lit", "false"));
         particles_.spawnNamed("smoke", x + 0.5, y + 0.6, z + 0.5, 0.0, 0.1, 0.0);
         sound("block.candle.extinguish");
         return true;
     }
     // BoneMealItem.useOn: the same growth a dispenser gets, from the hand.
-    if (item == "bone_meal" && physics_ != nullptr && physics_->boneMeal(x, y, z)) {
+    if (mayBuild && item == "bone_meal" && physics_ != nullptr && physics_->boneMeal(x, y, z)) {
         growthParticles(x, y, z, 15);
         sound("item.bone_meal.use");
         useUpOne(stack);
         return true;
     }
     // BoneMealItem.growWaterPlant: against a sturdy face with a full water source beyond it, 128 tries scatter seagrass; in a warm ocean corals too.
-    if (item == "bone_meal" && support_ != nullptr && support_->isSupport(clicked) && growWaterPlant(hit)) {
+    if (mayBuild && item == "bone_meal" && support_ != nullptr && support_->isSupport(clicked) && growWaterPlant(hit)) {
         sound("item.bone_meal.use");
         useUpOne(stack);
         return true;

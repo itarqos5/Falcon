@@ -780,8 +780,9 @@ void GameSession::interact(double dt, bool active) {
         if (usingItem_) releaseUsingItem();
         return;
     }
-    // Adventure players cannot break or place blocks (on a server they can still hit). A spectator's clicks are handled below, once the use press is known.
-    if (info_.gameType == 2 && !remote_) return;
+    // Abilities.mayBuild: adventure mode refuses breaking, placing and every ItemStack.useOn. Hitting things, a block's own answer to a click (a
+    // chest, a door, a bed) and using the item in the air are as in survival. A spectator's clicks are handled below.
+    const bool mayBuild = info_.gameType != 2;
 
     if (!interactionWasActive_) {  // a screen has just closed: the button that closed it is not an attack or a use
         interactionWasActive_ = true;
@@ -1027,7 +1028,9 @@ void GameSession::interact(double dt, bool active) {
             }
         }
     }
-    if (info_.gameType >= 2 && !remote_) return;
+    if (info_.gameType == 3 && !remote_) return;
+    // (Minecraft.startAttack swings at a block it may not break)
+    if (!mayBuild && !remote_ && attackReady() && freshPress && target_ && !hitEntity) swingArm();
     if (!remote_ && use && placeCooldown_ <= 0.0 && ridingMobId_ >= 0 && boostMount(useOffHand)) {  // (the stick in the hand urges the mount on)
         placeCooldown_ = kPlaceDelay;
         swingArm(useOffHand);
@@ -1245,7 +1248,7 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         // EndCrystalItem.useOn: a crystal stands on obsidian or bedrock, with nothing above it and nothing standing there.
-        if (target_ && useStack.type().name == "end_crystal" && mobSim_) {
+        if (target_ && mayBuild && useStack.type().name == "end_crystal" && mobSim_) {
             const std::string& base = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
             const int x = target_->x, y = target_->y + 1, z = target_->z;
             if ((base == "obsidian" || base == "bedrock") && y < kMaxY && registry_->isAir(renderer_.level().block(x, y, z))) {
@@ -1289,7 +1292,7 @@ void GameSession::interact(double dt, bool active) {
         }
         // MapItem.useOn on a banner (a sneaking player's click does not reach a block's useItemOn): MapItemSavedData.toggleBanner marks the
         // banner on the map, or unmarks it. A banner the map cannot take (off the picture, or at the limit of icons) fails: no swing.
-        if (useStack.type().name == "filled_map" && useStack.mapId >= 0 && target_ && !player_.sneaking &&
+        if (useStack.type().name == "filled_map" && mayBuild && useStack.mapId >= 0 && target_ && !player_.sneaking &&
             !bannerIconOf(renderer_.level().block(target_->x, target_->y, target_->z)).empty()) {
             MapData* map = maps_.find(useStack.mapId);
             if (map != nullptr && map->dimension == dimension_ && toggleMapBanner(*map, target_->x, target_->y, target_->z)) {
@@ -1433,7 +1436,7 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         // CompassItem.useOn: a compass used on a lodestone is bound to it and becomes a lodestone compass.
-        if (heldName == "compass" && target_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "lodestone")) {
+        if (heldName == "compass" && mayBuild && target_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "lodestone")) {
             useCompassOnLodestone(useStack, target_->x, target_->y, target_->z);
             placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
@@ -1442,17 +1445,17 @@ void GameSession::interact(double dt, bool active) {
     }
     // BucketItem.use: an empty bucket scoops up a source of water or lava (or milks a cow, or takes the powder snow), a full one puts its source
     // down, and a bucket of a fish puts the fish back into the water: aimed at the air or at a block, in range.
-    if (use && placeCooldown_ <= 0.0 && !remote_ && !usingItem_ && info_.gameType < 2 && !useStack.isEmpty()) {
+    if (use && placeCooldown_ <= 0.0 && !remote_ && !usingItem_ && info_.gameType != 3 && !useStack.isEmpty()) {
         const std::string& bucketName = useStack.type().name;
         const bool bucketItem = bucketName == "bucket" || bucketName == "water_bucket" || bucketName == "lava_bucket" || bucketName == "powder_snow_bucket" ||
                                 bucketName == "sulfur_cube_bucket" || !fishSpeciesOfBucket(bucketName).empty();
         // (a dyed item or a coloured shulker box is washed in a water cauldron)
         const bool washable = bucketName.ends_with("_shulker_box") || useStack.components.find("dyed_color") != std::string::npos;
-        if ((bucketItem && useBucket(eye, look, useOffHand)) || (washable && useCauldron(eye, look, useOffHand))) {
+        if ((bucketItem && mayBuild && useBucket(eye, look, useOffHand)) || (washable && useCauldron(eye, look, useOffHand))) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
-        if (placeOnWater(useStack, eye, look, useOffHand)) {
+        if (mayBuild && placeOnWater(useStack, eye, look, useOffHand)) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
@@ -1479,7 +1482,7 @@ void GameSession::interact(double dt, bool active) {
         // MultiPlayerGameMode.useItemOn answered PASS (the block said nothing to the click): the press goes on to the item in the hand, as
         // Minecraft.startUseItem does. A chest, a lever or a door returns above and never reaches this; a trident, a bow or a bucket does.
         if (remote_ && use && !usingRemote_) startHeldItemUse();
-        if (info_.gameType >= 2) return;  // adventure players on a server do not predict local block placement
+        if (info_.gameType >= 2 && remote_) return;  // adventure players on a server do not predict local block placement
         // A lever, button, door, trapdoor or fence gate answers to the right click (sneaking with something in the hand puts the item down instead).
         if (redstone_ && !(player_.sneaking && !useStack.isEmpty()) && redstone_->use(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);
@@ -1513,7 +1516,7 @@ void GameSession::interact(double dt, bool active) {
             }
             // AxeItem strips a log, wood, stem or hyphae: the stripped block keeps its axis and the
             // axe loses a point of durability (not in creative).
-            if (!remote_) {
+            if (!remote_ && mayBuild) {
                 const ItemStack& held = useStack;
                 const std::string axeName = held.isEmpty() ? std::string() : held.type().name;
                 if (!held.isEmpty() && axeName.size() > 4 && axeName.compare(axeName.size() - 4, 4, "_axe") == 0) {
@@ -1565,7 +1568,7 @@ void GameSession::interact(double dt, bool active) {
         }
         // SpawnEggItem on a monster spawner sets the mob the spawner makes (SpawnerBlockEntity.setEntityId) instead of
         // spawning the egg's mob on top of the block.
-        if (!remote_ && !useStack.isEmpty() && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "spawner")) {
+        if (!remote_ && mayBuild && !useStack.isEmpty() && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "spawner")) {
             const std::string& egg = useStack.type().spawnEntityOrDerived();
             if (!egg.empty() && mobSpecies(egg) != nullptr) {
                 BlockStorage& storage = storages_.ensure({target_->x, target_->y, target_->z}, StorageKind::Spawner);
@@ -1584,7 +1587,7 @@ void GameSession::interact(double dt, bool active) {
             }
         }
         // SpawnEggItem.useOn: a spawn egg right-clicked on a block spawns its mob on top of that block.
-        if (!useStack.isEmpty() && mobSim_) {
+        if (mayBuild && !useStack.isEmpty() && mobSim_) {
             const std::string& egg = useStack.type().spawnEntityOrDerived();
             if (!egg.empty()) {
                 const std::array<double, 3> where = {target_->x + 0.5, static_cast<double>(target_->y) + 1.0, target_->z + 0.5};
@@ -1602,7 +1605,7 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
-        if (!useStack.isEmpty()) {
+        if (mayBuild && !useStack.isEmpty()) {
             const std::string& clickedWith = useStack.type().name;  // (a name of its own: two others are already in scope)
             if ((clickedWith == "flint_and_steel" || clickedWith == "fire_charge") && useFireStarter(clickedWith, *target_)) return;
             // FireworkRocketItem.useOn: a rocket used on a block goes off from the face that was clicked.
@@ -1623,7 +1626,7 @@ void GameSession::interact(double dt, bool active) {
         }
         // Block.canBeReplaced by more of itself: a slab's other half, snow layers, candles, sea pickles, turtle eggs, petals. The clicked
         // block is asked first, then whatever stands beside the clicked face.
-        if (!useStack.isEmpty() && useStack.type().blockIndex >= 0) {
+        if (mayBuild && !useStack.isEmpty() && useStack.type().blockIndex >= 0) {
             const int heldIndex = useStack.type().blockIndex;
             const double cursorY = eye[1] + look[1] * target_->distance - target_->y;
             std::array<int, 3> at{target_->x, target_->y, target_->z};
@@ -1681,7 +1684,7 @@ void GameSession::interact(double dt, bool active) {
         // that can be put there.
         const auto placeFrom = [&](ItemStack& placing, bool offhand) -> bool {
             const int heldBlock = placing.isEmpty() ? -1 : placing.type().blockIndex;
-            if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || (insidePlayer && !scaffolding)) return false;
+            if (!mayBuild || heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || (insidePlayer && !scaffolding)) return false;
             if (physics_ != nullptr && std::any_of(physics_->fallingBlocks().begin(), physics_->fallingBlocks().end(), [&](const FallingBlock& falling) { return cell.intersects(falling.box()); })) return false;
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};
             Block placed = blockStateForPlacement({*registry_, heldBlock, *target_, player_.yaw, player_.pitch, player_.sneaking, cursor,
