@@ -335,6 +335,18 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         mobSim_->spawn("cow", x, y, z);
         return true;
     }
+    // Bogged.mobInteract: shears take its mushrooms (the shearing table shearing/bogged, rolled before it is sheared, spawned at the height of its box)
+    // and wear the shears by one. Once sheared it is not sheared again.
+    if (species == "bogged" && !mob->sheared && itemName == "shears") {
+        const double x = mob->x, y = mob->y + static_cast<double>(mob->height), z = mob->z;
+        if (loot_) {
+            for (const ItemStack& stack : loot_->rollMob("shearing/bogged", mobLootOf(*mob, false, nullptr), rng_)) itemEntities_.spawn(stack, x, y, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        playWorldSound("entity.bogged.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (!creative()) damageHeldTool(1);
+        mob->sheared = true;
+        return true;
+    }
     // Cow.mobInteract's bucket is the bucket's own: left to useBucket, which fills one with milk.
     if ((species == "cow" || species == "mooshroom") && itemName == "bucket") return false;
 

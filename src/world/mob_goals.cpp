@@ -192,7 +192,11 @@ void pandaSneeze(MobActs& a) {
     const double radians = static_cast<double>(m.yaw) * 0.017453292;
     a.particle("sneeze", m.x - reach * std::sin(radians), m.eyeY() - 0.1, m.z + reach * std::cos(radians));
     a.sound("entity.panda.sneeze", 1.0f, 1.0f);
-    if (a.randomInt(700) == 0) a.drop("slime_ball", 1);
+    // Panda.afterSneeze: the gift table gameplay/panda_sneeze (a slime ball one time in 700). dropItem applies the mob_drops rule.
+    const MobsHost& host = a.mobs.host();
+    if (host.rollTable && host.dropItem) {
+        for (const ItemStack& stack : host.rollTable("gameplay/panda_sneeze", mobLootOf(m, false, nullptr))) host.dropItem(stack, m.x, m.y, m.z);
+    }
 }
 
 // GiveGiftToHero.getLootTableToThrow: a baby's gift, the unemployed's for a villager with no workstation (and a nitwit), else its profession's table.
@@ -397,6 +401,7 @@ static bool foxSleep(MobActs& a) {
     a.lookAhead();
     return true;
 }
+
 // The cell a coordinate lies in (the game's Mth.floor).
 static int floorCell(double v) { return static_cast<int>(std::floor(v)); }
 
