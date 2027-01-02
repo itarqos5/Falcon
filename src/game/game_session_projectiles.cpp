@@ -233,6 +233,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
     const bool wet = player_.inWater || rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
     if (riptide > 0) {
         if (!wet) return false;  // (TridentItem.use refuses a riptide trident outside water and rain)
+        addStat("used/trident");  // TridentItem.releaseUsing: Stats.ITEM_USED for the trident, spinning or thrown
         const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
         const double speed = projectiles::riptideSpeed(riptide);
         player_.vx += look[0] * speed;
@@ -249,6 +250,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
     } else {
         const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
         const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+        addStat("used/trident");  // TridentItem.releaseUsing: Stats.ITEM_USED for the trident, spinning or thrown
         // TridentItem.releaseUsing: a thrown trident wears a point before it leaves (hurtWithoutBreaking), and that wear goes with it.
         if (!wearSkipped(trident)) wearTool(trident, 1);
         LocalTrident shot;
