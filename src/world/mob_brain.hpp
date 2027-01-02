@@ -4,6 +4,9 @@
 
 #include "falcon/world/mob.hpp"
 
+#include <string>
+#include <string_view>
+
 namespace falcon {
 
 struct MobActs {
@@ -59,6 +62,12 @@ struct MobActs {
 protected:
     ~MobActs() = default;
 };
+
+// Parrot.MOB_SOUND_MAP (world/mob_special.cpp): how many creature kinds a parrot can copy, the sound of the kind at an index, and the sound a
+// parrot copies of a species (its own ambient when the map has no entry). A happy ghast's copy is "" (EMPTY: nothing is heard).
+int parrotMimicCount();
+std::string parrotMimicSound(int index);
+std::string parrotMimicOf(std::string_view species);
 
 // True when the species is one of those here, which has then thought for this tick.
 bool tickSpecialBrain(MobActs& a);

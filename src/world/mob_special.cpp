@@ -6,9 +6,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace falcon {
 namespace {
@@ -575,6 +578,23 @@ void bat(MobActs& a) {
     if (a.randomInt(100) == 0 && ceiling) m.stateTicks = 1;
 }
 
+// Parrot.aiStep and imitateNearbyMobs: one tick in 400, and then one time in two, a parrot copies the sound of a creature within twenty blocks
+// (never another parrot's), which is what parrotMimicOf gives for its kind. A parrot with nothing near to copy says nothing.
+void parrotImitate(MobActs& a) {
+    Mob& m = a.m;
+    if (a.randomInt(400) != 0 || a.randomInt(2) != 0) return;
+    std::vector<const Mob*> near;
+    for (const Mob& other : a.mobs.mobs()) {
+        if (&other == &m || other.dead() || std::string_view(other.species->id) == "parrot") continue;
+        if (std::abs(other.x - m.x) > 20.0 || std::abs(other.y - m.y) > 20.0 || std::abs(other.z - m.z) > 20.0) continue;
+        near.push_back(&other);
+    }
+    if (near.empty()) return;
+    const std::string event = parrotMimicOf(near[static_cast<std::size_t>(a.randomInt(static_cast<int>(near.size())))]->species->id);
+    if (event.empty()) return;  // (a happy ghast's copy is EMPTY: nothing is heard)
+    a.sound(event.c_str(), 0.7f, (a.random() - a.random()) * 0.2f + 1.0f);
+}
+
 // Sniffer: every few minutes it stops, noses into the ground and turns up an ancient seed (SnifferAi's sniffing and digging).
 bool sniffer(MobActs& a) {
     Mob& m = a.m;
@@ -950,6 +970,70 @@ void swimmer(MobActs& a) {
 
 }  // namespace
 
+// Parrot.MOB_SOUND_MAP: the creature kinds a parrot copies, and the sound it makes for each (PARROT_IMITATE_<KIND>; a cave spider copies the spider,
+// and a happy ghast's is EMPTY, so it is "" here). A kind not in the map gives the parrot's own ambient.
+namespace {
+struct ParrotMimic {
+    const char* kind;
+    const char* sound;
+};
+constexpr ParrotMimic kParrotMimics[] = {
+    {"blaze", "entity.parrot.imitate.blaze"},
+    {"bogged", "entity.parrot.imitate.bogged"},
+    {"breeze", "entity.parrot.imitate.breeze"},
+    {"camel_husk", "entity.parrot.imitate.camel_husk"},
+    {"cave_spider", "entity.parrot.imitate.spider"},
+    {"creaking", "entity.parrot.imitate.creaking"},
+    {"creeper", "entity.parrot.imitate.creeper"},
+    {"drowned", "entity.parrot.imitate.drowned"},
+    {"elder_guardian", "entity.parrot.imitate.elder_guardian"},
+    {"ender_dragon", "entity.parrot.imitate.ender_dragon"},
+    {"endermite", "entity.parrot.imitate.endermite"},
+    {"evoker", "entity.parrot.imitate.evoker"},
+    {"ghast", "entity.parrot.imitate.ghast"},
+    {"happy_ghast", ""},
+    {"guardian", "entity.parrot.imitate.guardian"},
+    {"hoglin", "entity.parrot.imitate.hoglin"},
+    {"husk", "entity.parrot.imitate.husk"},
+    {"illusioner", "entity.parrot.imitate.illusioner"},
+    {"magma_cube", "entity.parrot.imitate.magma_cube"},
+    {"parched", "entity.parrot.imitate.parched"},
+    {"phantom", "entity.parrot.imitate.phantom"},
+    {"piglin", "entity.parrot.imitate.piglin"},
+    {"piglin_brute", "entity.parrot.imitate.piglin_brute"},
+    {"pillager", "entity.parrot.imitate.pillager"},
+    {"ravager", "entity.parrot.imitate.ravager"},
+    {"shulker", "entity.parrot.imitate.shulker"},
+    {"silverfish", "entity.parrot.imitate.silverfish"},
+    {"skeleton", "entity.parrot.imitate.skeleton"},
+    {"slime", "entity.parrot.imitate.slime"},
+    {"spider", "entity.parrot.imitate.spider"},
+    {"stray", "entity.parrot.imitate.stray"},
+    {"vex", "entity.parrot.imitate.vex"},
+    {"vindicator", "entity.parrot.imitate.vindicator"},
+    {"warden", "entity.parrot.imitate.warden"},
+    {"witch", "entity.parrot.imitate.witch"},
+    {"wither", "entity.parrot.imitate.wither"},
+    {"wither_skeleton", "entity.parrot.imitate.wither_skeleton"},
+    {"zoglin", "entity.parrot.imitate.zoglin"},
+    {"zombie", "entity.parrot.imitate.zombie"},
+    {"zombie_horse", "entity.parrot.imitate.zombie_horse"},
+    {"zombie_nautilus", "entity.parrot.imitate.zombie_nautilus"},
+    {"zombie_villager", "entity.parrot.imitate.zombie_villager"},
+};
+}  // namespace
+
+int parrotMimicCount() { return static_cast<int>(std::size(kParrotMimics)); }
+
+std::string parrotMimicSound(int index) { return kParrotMimics[static_cast<std::size_t>(index)].sound; }
+
+std::string parrotMimicOf(std::string_view species) {
+    for (const ParrotMimic& mimic : kParrotMimics) {
+        if (species == mimic.kind) return mimic.sound;
+    }
+    return "entity.parrot.ambient";  // (Parrot.getImitatedSound's default: PARROT_AMBIENT)
+}
+
 bool tickSpecialBrain(MobActs& a) {
     if (std::string_view(a.m.species->id) == "creaking") {
         creaking(a);
@@ -979,6 +1063,7 @@ bool tickSpecialBrain(MobActs& a) {
         bat(a);
         return true;
     }
+    if (std::string_view(a.m.species->id) == "parrot") parrotImitate(a);  // (a parrot still has its ordinary brain after this)
     if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
     if (std::string_view(a.m.species->id) == "goat") return goat(a);
     if (std::string_view(a.m.species->id) == "silverfish") return silverfish(a);
