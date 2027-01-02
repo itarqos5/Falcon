@@ -1531,6 +1531,17 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
                                                            m->species->id == std::string_view("zombified_piglin"));
     if (m->dead()) {
         if (byPlayer) { m->lastHurt = -1.0f; m->killLooting = looting; }  // (marks who did it, for the drops and the experience)
+        // Villager.tellWitnessesThatIWasMurdered: the villagers that saw it take a MAJOR_NEGATIVE gossip of 25 about the player (VILLAGER_KILLED).
+        // (Falcon has no sight check here: the witnesses are the villagers within sixteen blocks.)
+        if (byPlayer && m->trader) {
+            const double x = m->x, y = m->y, z = m->z;
+            for (Mob& witness : mobs_) {
+                if (witness.id == struckId || witness.dead() || !witness.trader) continue;
+                const double dx = witness.x - x, dy = witness.y - y, dz = witness.z - z;
+                if (dx * dx + dy * dy + dz * dz > 16.0 * 16.0) continue;
+                addVillagerGossip(witness.trader->gossip, gameTime_, kPlayerGossipTarget, GossipType::MajorNegative, 25);
+            }
+        }
         die(*m);
     }
     if (callsHelp) callReinforcement(struckId, byPlayer || m->target != 0);
