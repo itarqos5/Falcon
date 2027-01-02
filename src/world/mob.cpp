@@ -999,15 +999,15 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.z = m.zo = z;
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
+    // Turtle.finalizeSpawn: the beach it was born on is its home, and it goes back there to lay.
+    if (std::string_view(type) == "turtle") m.turtleHome = {fl(x), fl(y), fl(z)};
+    if (std::string_view(type) == "fox") m.foxSleepCountdown = randomInt(70);  // Fox.SleepGoal's constructor: nextInt(reducedTickDelay(140))
     rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
     m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither";  // (the ones that never go away)
     if (type == "goat") m.screaming = random() < 0.02f;  // (Goat.finalizeSpawn: one goat in fifty screams)
     m.ambientTimer = 0;  // (LivingEntity.ambientSoundTime has no initialiser: it starts at 0, not at a random time)
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
-    // Turtle.finalizeSpawn: the beach it was born on is its home, and it goes back there to lay.
-    if (std::string_view(type) == "turtle") m.turtleHome = {fl(x), fl(y), fl(z)};
-    if (std::string_view(type) == "fox") m.foxSleepCountdown = randomInt(70);  // Fox.SleepGoal's constructor: nextInt(reducedTickDelay(140))
     if (type == "axolotl") m.variant = randomInt(4);  // (the four common colours; the blue one only comes of breeding)
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
@@ -1120,6 +1120,12 @@ void Mobs::convert(Mob& m, const char* into) {
     } else {
         m.trader.reset();
     }
+}
+
+void Mobs::lightningConvert(Mob& m, const char* into) {
+    convert(m, into);
+    m.persistent = true;  // (setPersistenceRequired)
+    if (std::string_view(into) == "zombified_piglin") rollEquipment(m);  // (ZombifiedPiglin.populateDefaultEquipmentSlots, from the place's difficulty)
 }
 
 Mob* Mobs::find(int id) {
@@ -1284,6 +1290,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (m->heartBound) {  // Creaking.hurtServer: only a blow or a shot shows, and it takes no harm
         if ((!byPlayer && knockback <= 0.0f) || m->invulnerable > 12) return false;
         m->invulnerable = 20;
+        m->animStart[kAnimCreakingInvulnerable] = m->age;  // Creaking.hurtServer broadcasts entity event 66: the flinch starts
         m->hurtTime = 10;
         m->heartHurt = m->heartHurt || byPlayer;
         if (knockback > 0.0f && m->action == 0.0f) push(id, knockback, fromX - m->x, fromZ - m->z);
@@ -1793,13 +1800,13 @@ Mobs::Fed Mobs::feed(int id) {
         return Fed::Grown;
     }
     if (!animalCanFallInLove(m->growingAge, m->love)) return Fed::Nothing;
+    if (m->turtleHasEgg) return Fed::Nothing;  // Turtle.canFallInLove: a turtle carrying an egg is not in love
     m->love = kAnimalLoveTicks;
     m->loveFromPlayer = true;  // (Animal.setInLove(player): the food came from a player, who is the love cause a baby trusts)
     emitAround(*m, "heart", 7);  // (Animal.setInLove: entity event 18)
     falcon::log::line("animal: %s #%d is in love\n", m->species->id, m->id);
     return Fed::InLove;
 }
-    if (m->turtleHasEgg) return Fed::Nothing;  // Turtle.canFallInLove: a turtle carrying an egg is not in love
 
 // TamableAnimal.tame, with the chance of the species (Wolf, Cat and Ocelot one in three, Parrot one in ten, the ridden horse family one in three). The
 // caller rolls nothing: the attempt has already cost it the bone, the cod or the seeds, as the game does.
@@ -1876,12 +1883,6 @@ bool Mobs::dye(int id, int color) {
 void Mobs::breed(Mob& a, Mob& b) {
     a.love = b.love = 0;
     a.growingAge = b.growingAge = kAnimalBreedCooldown;
-    if (a.trader && b.trader) {  // Villager.eatAndDigestFood: each child costs both twelve points
-        a.trader->food -= 12;
-        b.trader->food -= 12;
-    }
-    births_.push_back({a.id, b.id});
-}
     // Turtle.TurtleBreedGoal.breed: no baby. The female (either one here) carries an egg back to its beach, the stat is counted, and a blow of
     // experience (1 to 7) drops between them.
     if (std::string_view(a.species->id) == "turtle") {
@@ -1890,6 +1891,12 @@ void Mobs::breed(Mob& a, Mob& b) {
         if (host_.addExperience) host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), a.x, a.y + 0.5, a.z);
         return;
     }
+    if (a.trader && b.trader) {  // Villager.eatAndDigestFood: each child costs both twelve points
+        a.trader->food -= 12;
+        b.trader->food -= 12;
+    }
+    births_.push_back({a.id, b.id});
+}
 
 // And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
 // twentieth either way), and the player paid the one to seven points a new animal is worth.
@@ -2714,13 +2721,13 @@ struct MobBrain final : MobActs {
             } else if (other.species != m.species) {
                 continue;
             }
+            if (m.turtleHasEgg || other.turtleHasEgg) continue;  // (TurtleBreedGoal.canUse: not while it carries an egg)
             if (!animalCanMate(m.growingAge, m.love, other.growingAge, other.love)) continue;
             if (other.panic > 0) continue;  // (PathfinderMob.isPanicking)
             const double ddx = other.x - m.x, ddy = other.y - m.y, ddz = other.z - m.z;
             const double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
             if (d2 > reach || d2 >= best) continue;
             best = d2;
-            if (m.turtleHasEgg || other.turtleHasEgg) continue;  // (TurtleBreedGoal.canUse: not while it carries an egg)
             partner = &other;
         }
         return partner;
@@ -2796,12 +2803,6 @@ struct MobBrain final : MobActs {
         return false;
     }
 
-    // ---- passive ----
-    // The speed modifier of a passive creature's random stroll and of its panic. The animals' RandomStrollGoal walks at 1.0 and their PanicGoal at 1.4, but the two villagers
-    // do not use those goals: a villager's brain hands every package 0.5 (VillagerGoalPackages), so it strolls at 0.5 (VillageBoundRandomStroll.create(f)) and runs from
-    // danger at 0.75 (the panic package's f * 1.5); a wandering trader strolls at 0.35 (WaterAvoidingRandomStrollGoal(this, 0.35)) and runs at 0.5 (PanicGoal(this, 0.5)
-    // and its AvoidEntityGoals at 0.5). With the square of the movement speed attribute (Mob.setSpeed makes the forward input the speed too) the villager's rounds are
-    // 2.7 blocks a second and its panic 6.1, while the trader's are 2.6 and 5.3.
     // ---- the turtle (Turtle.registerGoals, in the game's priority order) ----
     // MoveToBlockGoal.findNearestBlock: rings of cells round the mob, nearest first, in the game's own order. The block tested is the one under
     // each cell (y - 1 from the feet), over the heights from `verticalStart` to `verticalRange` in the game's order (0, 1, -1 for the laying
@@ -3043,6 +3044,12 @@ struct MobBrain final : MobActs {
         return true;
     }
 
+    // ---- passive ----
+    // The speed modifier of a passive creature's random stroll and of its panic. The animals' RandomStrollGoal walks at 1.0 and their PanicGoal at 1.4, but the two villagers
+    // do not use those goals: a villager's brain hands every package 0.5 (VillagerGoalPackages), so it strolls at 0.5 (VillageBoundRandomStroll.create(f)) and runs from
+    // danger at 0.75 (the panic package's f * 1.5); a wandering trader strolls at 0.35 (WaterAvoidingRandomStrollGoal(this, 0.35)) and runs at 0.5 (PanicGoal(this, 0.5)
+    // and its AvoidEntityGoals at 0.5). With the square of the movement speed attribute (Mob.setSpeed makes the forward input the speed too) the villager's rounds are
+    // 2.7 blocks a second and its panic 6.1, while the trader's are 2.6 and 5.3.
     float strollSpeed() const {
         const std::string_view id = sp().id;
         return id == "villager" ? 0.5f : id == "wandering_trader" ? 0.35f : 1.0f;
@@ -3778,13 +3785,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             const Block under = level.block(fl(m.x), fl(m.y - 0.05), fl(m.z));
             if (m.age % 10 == 0 && (blockRegistry().isAir(under) || m.burn > 0 || m.inLava)) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
         }
+        else if (std::string_view(sp.id) == "turtle" && brain.turtleGoals()) {}
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) tickDragon(m, in);
         else if (flies) brain.flyer();
-        else if (std::string_view(sp.id) == "turtle" && brain.turtleGoals()) {}
         else brain.hostile();
         // Creeper: the fuse swells or calms; at 30 (a second and a half) it goes off. Creeper.explodeCreeper: power 3, and Explosion's hurt for the player and the mobs alike
         // ((impact² + impact) / 2 * 7 * power + 1 at the middle of the blast, nothing past six blocks); only the blocks themselves are held back by mobGriefing.
@@ -4558,6 +4565,8 @@ void Mobs::tickShots(const MobTick& in) {
                 const bool landed = hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f, /*byPlayer=*/p.ownerId < 0);
                 if (landed && m.dead() && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.arrowKill) host_.arrowKill(std::string(m.species->id), p.fromCrossbow);
                 if (landed && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.playerArrowHurt) host_.playerArrowHurt(amount, p.spectral);
+                // SpectralArrow.doPostHurtEffects: a spectral arrow that hurt a living thing gives it the glowing effect for its 200 ticks (the outline).
+                if (landed && p.spectral && !m.dead()) addEffect(m.id, "glowing", 200, 0);
                 m.killedByFireball = false;
                 if (landed && p.knockback > 0.0f) {
                     const double horizontal = std::sqrt(p.vx * p.vx + p.vz * p.vz);
@@ -4570,8 +4579,6 @@ void Mobs::tickShots(const MobTick& in) {
                     }
                 }
                 if (p.flame || fireball) m.burn = std::max(m.burn, 100);
-                // SpectralArrow.doPostHurtEffects: a spectral arrow that hurt a living thing gives it the glowing effect for its 200 ticks (the outline).
-                if (landed && p.spectral && !m.dead()) addEffect(m.id, "glowing", 200, 0);
                 if (dragonFire && host_.dragonBreath) host_.dragonBreath(p.x, p.y, p.z);  // (flame: four seconds alight, as fire aspect's own)
                 // #creeper_drop_music_discs: a creeper a skeleton shoots dead leaves a disc.
                 if (mobArrow && m.dead() && std::string_view(m.species->id) == "creeper" && host_.dropItem) {
@@ -4949,6 +4956,13 @@ NbtTag Mobs::toNbt() const {
         t.put("health", flt(static_cast<double>(m.health)));
         t.put("persistent", NbtTag::ofBool(m.persistent));
         if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+        if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
+        if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
+            t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
+            t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
+            t.put("HomeZ", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[2]));
+            t.put("HasEgg", NbtTag::ofBool(m.turtleHasEgg));
+        }
         if (std::string_view(m.species->id) == "panda") {
             t.put("MainGene", NbtTag::ofInteger(NbtTag::Type::Int, m.mainGene));
             t.put("HiddenGene", NbtTag::ofInteger(NbtTag::Type::Int, m.hiddenGene));
@@ -4958,13 +4972,6 @@ NbtTag Mobs::toNbt() const {
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         if (m.charged) t.put("powered", NbtTag::ofBool(true));
         if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
-        if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
-        if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
-            t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
-            t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
-            t.put("HomeZ", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[2]));
-            t.put("HasEgg", NbtTag::ofBool(m.turtleHasEgg));
-        }
         if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
         if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
         if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
@@ -5119,6 +5126,12 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));
+            if (std::string_view(m->species->id) == "turtle") {
+                // (a save without a home takes the place the turtle stands on, as the game's read does)
+                m->turtleHome = t.contains("HomeX") ? std::array<int, 3>{static_cast<int>(t.getInt("HomeX")), static_cast<int>(t.getInt("HomeY")), static_cast<int>(t.getInt("HomeZ"))}
+                                                    : std::array<int, 3>{fl(m->x), fl(m->y), fl(m->z)};
+                m->turtleHasEgg = t.getBool("HasEgg");
+            }
             if (std::string_view(m->species->id) == "fox") m->foxSleeping = t.getBool("Sleeping");  // (Fox.readAdditionalSaveData)
             if (std::string_view(m->species->id) == "panda") {
                 m->mainGene = static_cast<int>(t.getInt("MainGene"));
@@ -5129,12 +5142,6 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->stateTicks = static_cast<int>(t.getInt("StateTicks"));
             m->angry = static_cast<int>(t.getInt("angry"));
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
-            if (std::string_view(m->species->id) == "turtle") {
-                // (a save without a home takes the place the turtle stands on, as the game's read does)
-                m->turtleHome = t.contains("HomeX") ? std::array<int, 3>{static_cast<int>(t.getInt("HomeX")), static_cast<int>(t.getInt("HomeY")), static_cast<int>(t.getInt("HomeZ"))}
-                                                    : std::array<int, 3>{fl(m->x), fl(m->y), fl(m->z)};
-                m->turtleHasEgg = t.getBool("HasEgg");
-            }
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->captain = t.getBool("PatrolLeader", false);
             m->tamed = t.getBool("Tame");

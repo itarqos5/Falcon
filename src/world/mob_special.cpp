@@ -970,6 +970,9 @@ bool silverfish(MobActs& a) {
 void creaking(MobActs& a) {
     Mob& m = a.m;
     if (m.attackCooldown > 0) --m.attackCooldown;
+    // Creaking.customServerAiStep: the attack state runs 15 ticks from a strike, the flinch 8 ticks from a blow taken while heart-bound
+    if (m.animStart[kAnimCreakingAttack] != kAnimNotStarted && m.age - m.animStart[kAnimCreakingAttack] >= 15) m.animStart[kAnimCreakingAttack] = kAnimNotStarted;
+    if (m.animStart[kAnimCreakingInvulnerable] != kAnimNotStarted && m.age - m.animStart[kAnimCreakingInvulnerable] >= 8) m.animStart[kAnimCreakingInvulnerable] = kAnimNotStarted;
     const double range = static_cast<double>(m.species->follow);
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
     m.target = hunting ? 1 : 0;
@@ -995,6 +998,7 @@ void creaking(MobActs& a) {
     if (a.distSq < 4.0 && m.attackCooldown <= 0) {
         m.attackCooldown = 40;
         a.hurtPlayer(m.species->attack, 0.4f);
+        m.animStart[kAnimCreakingAttack] = m.age;  // Creaking.doHurtTarget: attackAnimationRemainingTicks = 15
         a.sound("entity.creaking.attack", 1.0f, 1.0f);
     }
 }

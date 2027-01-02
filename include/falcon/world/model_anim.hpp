@@ -25,6 +25,8 @@ enum ModelAnim : std::size_t {
     kAnimCamelSit,         // Camel: sitAnimationState, the sit down (CAMEL_SIT, 40 ticks), from the moment it starts to lie down
     kAnimCamelSitPose,     // Camel: sitPoseAnimationState, held while it sits (CAMEL_SIT_POSE), from the end of the sit down
     kAnimCamelStandUp,     // Camel: sitUpAnimationState, getting up (CAMEL_STANDUP, 52 ticks)
+    kAnimCreakingAttack,        // Creaking: attackAnimationState, 15 ticks from its strike (Creaking.doHurtTarget, entity event 4)
+    kAnimCreakingInvulnerable,  // Creaking: invulnerabilityAnimationState, 8 ticks from a blow it takes while heart-bound (entity event 66)
     kModelAnimCount
 };
 

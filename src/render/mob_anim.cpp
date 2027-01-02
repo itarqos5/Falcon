@@ -89,6 +89,10 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
                 part->rotation[0] = part->rotation[0] * (1.0f - t) - 1.5707964f * t;
             }
         }
+    } else if (type == "creaking") {  // CreakingModel.setupAnim: the walk while it can move (not while a player watches it), then the attack and the flinch
+        if (pose.action == 0.0f) anim::applyWalk(anim::creaking::CREAKING_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 1.0f, model);
+        playKeyed(anim::creaking::CREAKING_ATTACK(), pose, kAnimCreakingAttack, model);
+        playKeyed(anim::creaking::CREAKING_INVULNERABLE(), pose, kAnimCreakingInvulnerable, model);
     } else if (type == "armadillo") {  // ArmadilloModel: rolled up only the ball shows, otherwise everything but it
         const bool rolled = pose.action > 0.5f;
         std::erase_if(model.children, [rolled](const EntityPart& part) { return rolled ? part.name != "cube" : part.name == "cube"; });
