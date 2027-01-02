@@ -603,6 +603,17 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.block = 15;
         return true;
     }
+    if (name == "sonic_boom") {  // SonicBoomParticle: a HugeExplosionParticle puff, still and full bright, but 16 ticks at 1.5 size
+        const float grey = r() * 0.6f + 0.4f;
+        p.color = {grey, grey, grey};
+        p.size = 1.5f;
+        p.lifetime = 16.0;
+        p.vx = p.vy = p.vz = 0.0;
+        p.collide = false;
+        p.fullBright = true;
+        p.lifeFrames = true;
+        return true;
+    }
     return false;
 }
 
