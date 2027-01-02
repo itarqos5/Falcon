@@ -740,6 +740,8 @@ struct MobTick {
     const SpawnTables* spawns = nullptr;  // the biomes' spawn lists; null: a short list of the common ones
     std::function<bool(int x, int y, int z, std::string& name)> biomeAt;  // Level.getBiome
     std::function<bool(int x, int y, int z)> rainsAt;  // Level.isRainingAt
+    // The swamp hut nearest to the point (Structures::swampHutNear): {start X, start Z, box minX, minZ, maxX, maxZ, cat X, cat Z}. False with no hut near.
+    std::function<bool(int x, int z, std::array<int, 8>& out)> swampHut;
     std::function<bool(int x, int y, int z, std::string_view tag)> biomeInTag;  // the biome at the cell is a member of the biome tag (BiomeTags): a tag the game's files name
     // The jukeboxes that hold a record now (the ones that play): the allays and parrots near them dance (Mobs::hearJukeboxes).
     std::vector<std::array<int, 3>> playingJukeboxes;

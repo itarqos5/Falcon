@@ -752,6 +752,28 @@ bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ,
     return true;
 }
 
+bool Structures::swampHutNear(int blockX, int blockZ, std::array<int, 8>& out) const {
+    int startX = 0, startZ = 0;
+    if (!nearestStructure("swamp_hut", blockX, blockZ, &startX, &startZ)) return false;
+    // SwampHutPiece, placed by Structures::swampHut at the corner of the start's chunk with the facing startFacing draws from the start's seed (the
+    // facing numbers are the game's: North 0, East 1, South 2, West 3).
+    const int chunkX = floorDiv(startX, 16), chunkZ = floorDiv(startZ, 16);
+    worldgen::JavaRandom random;
+    random.setLargeFeatureSeed(seed_, chunkX, chunkZ);
+    const int facing = random.nextInt(4);
+    const bool alongZ = facing == 0 || facing == 2;
+    const int minX = chunkX * 16, minZ = chunkZ * 16;
+    const int maxX = minX + (alongZ ? 7 : 9) - 1, maxZ = minZ + (alongZ ? 9 : 7) - 1;
+    // The cat and the witch stand at the piece's (2, 2, 5): GamePiece.worldX and worldZ turn it by the facing.
+    int catX = minX + 2, catZ = minZ + 2;
+    if (facing == 3) catX = maxX - 5;
+    else if (facing == 1) catX = minX + 5;
+    if (facing == 0) catZ = maxZ - 5;
+    else if (facing == 2) catZ = minZ + 5;
+    out = {startX, startZ, minX, minZ, maxX, maxZ, catX, catZ};
+    return true;
+}
+
 void Structures::placeStructure(std::string_view name, Chunk& chunk, int chunkX, int chunkZ, int startX, int startZ) const {
     const Forced forced{name, startX, startZ};
     decorateImpl(chunk, chunkX, chunkZ, false, &forced);

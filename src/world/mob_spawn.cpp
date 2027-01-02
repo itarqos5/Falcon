@@ -683,8 +683,8 @@ namespace {
 // take a cat (SpawnPlacements.isSpawnPositionOk: ON_GROUND with Animal.checkAnimalSpawnRules, grass under it and light above 8), be close to a village
 // (ServerLevel.isCloseToVillage(spot, 2)), and have more than four homes within 48 blocks (PoiManager.getCountInRange(HOME, IS_OCCUPIED) > 4). Falcon has
 // no point-of-interest map, so each villager stands for one occupied home (a villager owns one bed). Then a cat comes if fewer than five cats are within
-// 48 blocks across and 8 up and down (CatSpawner.spawnInVillage, not persistent). Not ported: the swamp hut branch (spawnInHut), which needs the
-// structure records, and the cadence's own count (the ticks since the world began stand in for it: gameTime % 1200).
+// 48 blocks across and 8 up and down (CatSpawner.spawnInVillage, not persistent). Away from a village, a spot inside a swamp hut's pieces takes a
+// persistent cat (spawnInHut, see the end of the search). Not ported: the cadence's own count (the ticks since the world began stand in for it: gameTime % 1200).
 void catSpawning(Mobs& mobs, const MobTick& in) {
     if (!in.spawnMobs || in.level == nullptr || in.gameTime % 1200 != 0 || !in.playerAlive || in.playerSpectating) return;
     // (a generator of its own, seeded from the tick, so the mobs' own dice are not drawn on)
@@ -712,7 +712,19 @@ void catSpawning(Mobs& mobs, const MobTick& in) {
         const double dx = m.x - (x + 0.5), dy = m.y - y, dz = m.z - (z + 0.5);
         if (dx * dx + dy * dy + dz * dz <= 48.0 * 48.0) ++homes;
     }
-    if (!close || homes <= 4) return;
+    if (!close) {
+        // CatSpawner.spawnInHut: away from a village, a spot inside a swamp hut's pieces gets a persistent cat, unless a cat is within sixteen blocks
+        // across and eight up and down (the box inflated from the spot).
+        std::array<int, 8> hut{};
+        if (!in.swampHut || !in.swampHut(x, z, hut) || x < hut[2] || x > hut[4] || z < hut[3] || z > hut[5]) return;
+        for (const Mob& m : mobs.mobs()) {
+            if (m.dead() || std::string_view(m.species->id) != "cat") continue;
+            if (m.x >= x - 16.0 && m.x <= x + 17.0 && m.y >= y - 8.0 && m.y <= y + 9.0 && m.z >= z - 16.0 && m.z <= z + 17.0) return;
+        }
+        mobs.spawn("cat", x + 0.5, y, z + 0.5, true);  // (CatSpawner.spawnCat: setPersistenceRequired)
+        return;
+    }
+    if (homes <= 4) return;
     // (CatSpawner.spawnInVillage: the cats within the box, inflated 48 across and 8 up and down, must number fewer than five)
     int cats = 0;
     for (const Mob& m : mobs.mobs()) {
@@ -876,6 +888,30 @@ void Mobs::populateChunks(const MobTick& in) {
             }
             if (!ready) continue;
             populated_.emplace(cx, cz);
+            // SwampHutPiece.postProcess: a swamp hut's black cat (and its witch) is made when the chunk its cat's column lies in is generated, once per hut.
+            // The cat stands on the hut's floor: the first air block with ground under it that has a roof over it within three blocks.
+            // (huts stand only in swamps: the search runs only where a corner or the middle of the chunk is one, which keeps the first load quick)
+            const auto swampAt = [&](int x, int z) {
+                std::string name;
+                return in.biomeAt && in.biomeAt(x, 64, z, name) && name.find("swamp") != std::string::npos;
+            };
+            if (in.swampHut && in.dimension == 0 && (swampAt(cx * 16 + 8, cz * 16 + 8) || swampAt(cx * 16, cz * 16) || swampAt(cx * 16 + 15, cz * 16) ||
+                                                    swampAt(cx * 16, cz * 16 + 15) || swampAt(cx * 16 + 15, cz * 16 + 15))) {
+                std::array<int, 8> hut{};
+                if (in.swampHut(cx * 16 + 8, cz * 16 + 8, hut) && chunkOf(hut[6]) == cx && chunkOf(hut[7]) == cz &&
+                    std::find(witchHutCats_.begin(), witchHutCats_.end(), std::array<int, 2>{hut[0], hut[1]}) == witchHutCats_.end()) {
+                    witchHutCats_.push_back({hut[0], hut[1]});
+                    const int top = host_.surfaceY ? host_.surfaceY(hut[6], hut[7]) : 80;
+                    for (int y = top + 1; y > top - 12; --y) {
+                        if (mobBlocks(level.block(hut[6], y, hut[7])) || !mobBlocks(level.block(hut[6], y - 1, hut[7]))) continue;
+                        bool roofed = false;
+                        for (int up = 1; up <= 3 && !roofed; ++up) roofed = mobBlocks(level.block(hut[6], y + up, hut[7]));
+                        if (!roofed) continue;
+                        if (Mob* cat = spawn("cat", hut[6] + 0.5, y, hut[7] + 0.5, true)) cat->variant = 11;  // (all_black: pick's 11th, the witch's hut's coat)
+                        break;
+                    }
+                }
+            }
             if (in.dimension != 0 || random() >= 0.1f) continue;
             const int x = cx * 16 + randomInt(16), z = cz * 16 + randomInt(16);
             const int top = host_.surfaceY ? host_.surfaceY(x, z) : 80;

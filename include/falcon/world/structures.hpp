@@ -88,6 +88,10 @@ public:
     // same spread dice and biome gates as decoration.
     [[nodiscard]] bool nearestStructure(std::string_view name, int blockX, int blockZ, int* outX, int* outZ) const;
 
+    // The swamp hut nearest to the point: out = {start X, start Z, box minX, minZ, maxX, maxZ, cat X, cat Z}. The box is what its pieces cover at the
+    // ground (SwampHutPiece: seven by nine, turned by the start's facing); the cat is the column SwampHutPiece puts its cat and witch in, getWorldPos(2, 2, 5).
+    [[nodiscard]] bool swampHutNear(int blockX, int blockZ, std::array<int, 8>& out) const;
+
     // The kinds that were read from the data, for the log and the tests ("desert_pyramid", "village_plains", "stronghold").
     [[nodiscard]] const std::vector<std::string>& kinds() const { return kindNames_; }
 
