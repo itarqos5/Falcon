@@ -841,7 +841,8 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     drawBossBars(g, guiWidth, guiHeight);
 
     // F1 hides the crosshair and the hotbar (the debug screen stays, which is what people take screenshots with).
-    if (!hudHidden_ && !usingSpyglass_) {
+    // (the spyglass does not hide it: Hud.extractRenderState draws the crosshair and the hotbar over the scope's black, and only F1 hides them)
+    if (!hudHidden_) {
         // Crosshair: 15x15 in the middle (only in first person), with the attack indicator under it while the attack is still charging.
         if (perspective_ == 0) {
             g.blitSprite("hud/crosshair", (guiWidth - 15) / 2, (guiHeight - 15) / 2, 15, 15);
@@ -915,7 +916,8 @@ bool GameSession::crosshairLivingTarget() {
 void GameSession::drawSpyglassOverlay(GuiGraphics& g, int guiWidth, int guiHeight) {
     if (!usingSpyglass_ || perspective_ != 0 || info_.gameType == 3 || guiHeight <= 0 || guiWidth <= 0) return;
 
-    const int scopeSize = std::min(guiWidth, guiHeight);
+    // Hud.extractSpyglassOverlay: the picture is the short side times the scope scale (it grows past the screen's edges, so the borders drop out).
+    const int scopeSize = static_cast<int>(std::floor(static_cast<float>(std::min(guiWidth, guiHeight)) * scopeScale_));
     const int x0 = (guiWidth - scopeSize) / 2;
     const int y0 = (guiHeight - scopeSize) / 2;
     const int x1 = x0 + scopeSize;

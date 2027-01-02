@@ -798,6 +798,8 @@ void GameSession::tickHud(double seconds) {
     for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
         highlight_.tick(inventory_.selectedItem(), services_.options.notificationDisplayTime);
         chat_.tick();  // ages chat messages for the fade
+        // Hud.extractCameraOverlays: scopeScale moves half way to 1.125 each tick while the spyglass is up, and is 0.5 otherwise.
+        scopeScale_ = usingSpyglass_ ? scopeScale_ + (1.125f - scopeScale_) * 0.5f : 0.5f;
     }
 }
 
