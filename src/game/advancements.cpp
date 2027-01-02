@@ -315,6 +315,21 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
                 return;
             }
             c.hasLevel = true;
+        } else if (key == "victims" && c.trigger == "minecraft:killed_by_arrow") {  // KilledByArrowTrigger: each predicate needs a victim of its own
+            if (!value.is_array()) {
+                c.unchecked = true;
+            } else {
+                for (const auto& victim : value) {
+                    std::set<std::string> types;
+                    if (!entityTypeOnly(base, victim, types)) {
+                        c.unchecked = true;
+                        break;
+                    }
+                    c.victims.push_back(types);
+                }
+            }
+        } else if (key == "unique_entity_types" && c.trigger == "minecraft:killed_by_arrow" && value.is_number_integer()) {  // the victims' different types
+            c.uniqueTypes = value.get<int>();
         } else if (key == "victims") {  // (one victim, named by its type: a list of two needs two different ones, which an event does not say)
             if (!value.is_array() || value.size() != 1 || !entityTypeOnly(base, value[0], c.entities)) c.unchecked = true;
         } else if (key == "loot_tables") {  // ContainerLootTrigger: the loot tables named
@@ -526,6 +541,38 @@ void AdvancementTree::fell(std::set<std::string>& progress, double startY, doubl
             if (c.verticalMin > 0.0 && distance < c.verticalMin) continue;
             if (c.hasStartY && startY < c.startYMin) continue;
             if (c.hasY && (endY < c.yMin || endY > c.yMax)) continue;
+            changed = progress.insert(d.id + "#" + name).second || changed;
+        }
+        if (changed) complete(progress, d, onDone);
+    }
+}
+
+// Whether each of `wanted` (from `i` on) can be given a victim of its own: a depth-first search over the victims not yet taken.
+static bool victimsMatch(const std::vector<std::set<std::string>>& wanted, const std::vector<std::string>& victims, std::size_t i, std::vector<bool>& taken) {
+    if (i == wanted.size()) return true;
+    for (std::size_t v = 0; v < victims.size(); ++v) {
+        if (taken[v] || wanted[i].count(victims[v]) == 0) continue;
+        taken[v] = true;
+        const bool rest = victimsMatch(wanted, victims, i + 1, taken);
+        taken[v] = false;
+        if (rest) return true;
+    }
+    return false;
+}
+
+void AdvancementTree::killedByArrow(std::set<std::string>& progress, const std::vector<std::string>& victims, const std::string& weapon,
+                                    const std::function<void(const AdvancementDef&)>& onDone) const {
+    if (victims.empty()) return;
+    const std::size_t distinct = std::set<std::string>(victims.begin(), victims.end()).size();
+    for (const AdvancementDef& d : defs_) {
+        if (progress.count(d.id) != 0) continue;
+        bool changed = false;
+        for (const auto& [name, c] : d.criteria) {
+            if (c.trigger != "minecraft:killed_by_arrow" || c.unchecked) continue;
+            if (!c.items.empty() && c.items.count(weapon) == 0) continue;  // fired_from_weapon
+            if (c.uniqueTypes > 0 && distinct < static_cast<std::size_t>(c.uniqueTypes)) continue;
+            std::vector<bool> taken(victims.size(), false);
+            if (!victimsMatch(c.victims, victims, 0, taken)) continue;
             changed = progress.insert(d.id + "#" + name).second || changed;
         }
         if (changed) complete(progress, d, onDone);

@@ -563,6 +563,7 @@ struct Projectile {
     int age = 0;
     int stuck = 0;  // arrow: ticks since it hit a block (0: in flight)
     std::vector<int> pierced;  // piercing: the bodies it has gone through, which it does not meet again
+    std::vector<std::string> killed;  // the player's arrow: the species it has killed, in order (killed_by_arrow's victims)
     std::array<int, 3> inBlock{};  // arrow: the block it is stuck in
     std::array<double, 3> flight{};  // arrow: the way it was going when it stuck, which is how it stands there
     int warmup = 0;  // fangs: ticks before it rises out of the ground (it bites eight ticks after that, and is gone twelve ticks later)
@@ -643,8 +644,8 @@ struct MobsHost {
     // A shot of the world's own (an arrow, a fireball) came to a block: the block, the face it struck (the six directions, see
     // world/redstone.hpp), where it struck it, and whether it was an arrow. What a target block answers a hit with (TargetBlock.onProjectileHit).
     std::function<void(int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning, const Projectile& shot)> projectileHitBlock;
-    // A mob the player's arrow killed: its species, and whether the arrow came from a crossbow (KilledByArrowTrigger).
-    std::function<void(const std::string& species, bool crossbow)> arrowKill;
+    // A mob the player's arrow killed: its species, whether the arrow came from a crossbow, and every species that arrow has killed so far (KilledByArrowTrigger).
+    std::function<void(const std::string& species, bool crossbow, const std::vector<std::string>& victims)> arrowKill;
     // An arrow that came to rest in a block (any shooter): the block, for a wooden button there (ButtonBlock.entityInside).
     std::function<void(int x, int y, int z)> arrowInBlock;
     // The player's arrow hurt a mob for this much, and whether it was a spectral arrow (PlayerHurtEntityTrigger).

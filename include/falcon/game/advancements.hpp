@@ -47,6 +47,8 @@ struct AdvancementDef {
         double verticalMin = 0.0;          // levitation: how far up or down from where it began (at least this; 0: not asked)
         double horizontalMin = 0.0;        // target_hit: how far the shot is from where it was let go (at least this; 0: not asked)
         int levelMin = 0, levelMax = 0;  // recipe_crafted: the recipe ids it is about (a smithing trim's is its file's name; empty: any)
+        std::vector<std::set<std::string>> victims;  // killed_by_arrow: one victim of each of these types, all different victims (empty: none asked)
+        int uniqueTypes = 0;                         // killed_by_arrow: how many different types the victims are (0: not asked)
         bool unchecked = false;                         // it asks for something Falcon cannot tell, so no event meets it
     };
     std::map<std::string, Criterion> criteria;
@@ -87,6 +89,9 @@ public:
     // A pair was bred (BredAnimalsTrigger): the child's species, and the species of each parent. Criteria that name a parent or a partner are met here only.
     void bred(std::set<std::string>& progress, const std::string& child, const std::string& parent, const std::string& partner,
               const std::function<void(const AdvancementDef&)>& onDone) const;
+    // An arrow the player shot killed a mob: `victims` is every species its arrow has killed so far (a piercing arrow keeps counting), `weapon` what fired it.
+    void killedByArrow(std::set<std::string>& progress, const std::vector<std::string>& victims, const std::string& weapon,
+                       const std::function<void(const AdvancementDef&)>& onDone) const;
     // A bee nest or hive was taken down by a player (BeehiveBlock.playerDestroy): its block, the enchantments of the tool and how many bees were inside.
     void beeNestDestroyed(std::set<std::string>& progress, const std::string& block, const std::set<std::string>& enchantments, int bees,
                           const std::function<void(const AdvancementDef&)>& onDone) const;
