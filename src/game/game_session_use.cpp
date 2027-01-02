@@ -250,7 +250,8 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
     const bool damages = ticks <= numbers->damageTicks && closing >= 4.6;
     const bool knocks = ticks <= numbers->knockbackTicks && speed >= 5.1;
     if (!damages && !knocks) return;
-    float amount = 1.0f + spear.type().attackDamageBonus + static_cast<float>(std::floor(closing * numbers->multiplier));
+    // (KineticWeapon.damageEntities: the player's base attack damage, 1, without the spear's own modifier; then the closing speed times its multiplier)
+    float amount = 1.0f + static_cast<float>(std::floor(closing * numbers->multiplier));
     if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && !spear.enchantments.empty()) {
         amount += enchantmentAttackBonus(spear, mob->species != nullptr ? mob->species->id : std::string(), *registry);
     }
