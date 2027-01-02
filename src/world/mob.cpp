@@ -1432,8 +1432,11 @@ void Mobs::die(Mob& m) {
     bodyDied(m.x, m.y, m.z, m.height, effectIdsOf(m.effects), mobGriefing_);
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
     // ExperienceOrb.award); it is not added to the bar from here.
-    // (Hoglin.ageBoundaryReached: a baby hoglin is worth 3. The 2.5 times below is a baby zombie's, Zombie.getBaseExperienceReward.)
-    const int points = std::string_view(m.species->id) == "sulfur_cube" ? (m.size > 1 ? 1 + randomInt(2) : 0) : (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? (std::string_view(m.species->id) == "hoglin" ? 3 : m.species->xp * 5 / 2) : m.species->xp) : m.species->xp == 0 ? 0 : 1 + randomInt(3);  // (0 pays nothing: a bat, an allay, a creaking has no experience in the game)
+    // (Hoglin.ageBoundaryReached: a baby hoglin is worth 3. The 2.5 times below is a baby zombie's, Zombie.getBaseExperienceReward; a baby piglin's
+    // Piglin.getBaseExperienceReward is its plain xpReward.)
+    const std::string_view kind = m.species->id;
+    const bool zombieKind = kind == "zombie" || kind == "husk" || kind == "drowned" || kind == "zombie_villager" || kind == "zombified_piglin";
+    const int points = kind == "sulfur_cube" ? (m.size > 1 ? 1 + randomInt(2) : 0) : (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? (kind == "hoglin" ? 3 : zombieKind ? m.species->xp * 5 / 2 : m.species->xp) : m.species->xp) : m.species->xp == 0 ? 0 : 1 + randomInt(3);  // (0 pays nothing: a bat, an allay, a creaking has no experience in the game)
     if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
     if (byPlayer && host_.entityDied) host_.entityDied(m.x, m.y, m.z);
 }
