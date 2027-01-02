@@ -5,12 +5,19 @@
 // Gui.setOverlayMessage and Gui.renderOverlayMessage for the line above the hotbar, and BossHealthOverlay.render for the bars.
 #include "falcon/game/overlays.hpp"
 
+#include "falcon/assets/resource_location.hpp"
+#include "falcon/game/subtitles.hpp"
 #include "falcon/text/font.hpp"
+#include "falcon/text/language.hpp"
 #include "game_session_internal.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <utility>
+#include <vector>
 
 namespace falcon {
 namespace {
@@ -345,6 +352,94 @@ void GameSession::tickOverlays(double seconds) {
     const int due = static_cast<int>(overlayTickAccumulator_ / kTickSeconds);
     overlayTickAccumulator_ -= due * kTickSeconds;
     for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) overlays_.tick();
+}
+
+// ---- the closed captions ------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+double nowMilliseconds() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+}  // namespace
+
+// SubtitleOverlay.onPlaySound: a sound that has a caption in sounds.json is written down where it was heard, while the option is on (the game listens
+// only then). A sound with no place of its own (an interface click) is heard from the player's head, and from everywhere.
+void GameSession::noteSubtitle(const std::string& event, float volume, const std::array<double, 3>* at) {
+    if (!services_.options.showSubtitles) return;
+    if (!subtitleKeysLoaded_) {  // (read once: the event names and their keys are in the game's sounds.json)
+        subtitleKeysLoaded_ = true;
+        if (const auto bytes = resources_.readBytes(ResourceLocation("minecraft", "sounds.json")); bytes) {
+            subtitleKeys_ = parseSubtitleKeys(std::string(bytes->begin(), bytes->end()));
+        }
+    }
+    const auto key = subtitleKeys_.find(event);
+    if (key == subtitleKeys_.end()) return;
+    // The range is 16 blocks, more for a louder sound (as playWorldSound fades it).
+    const float range = at != nullptr ? 16.0f * std::max(1.0f, volume) : std::numeric_limits<float>::infinity();
+    const std::array<double, 3> where = at != nullptr ? *at : player_.eye();
+    subtitles_.played(services_.language.get(key->second), range, where, nowMilliseconds());
+}
+
+// SubtitleOverlay.extractRenderState: the captions audible from the player's head, in the order they were first heard, one row each from the bottom up
+// (nine high, one apart, 35 above the bottom). Each has a black box of the text background's opacity (0.8 while the option is "chat only"), and a "<" or ">"
+// at its edge when the sound is to the side or behind. The words and the box fade with the time since the sound was heard.
+void GameSession::drawSubtitles(GuiGraphics& g, int guiWidth, int guiHeight) {
+    if (!services_.options.showSubtitles) return;
+    const double now = nowMilliseconds();
+    const double multiplier = services_.options.notificationDisplayTime;
+    subtitles_.purge(now, 3000.0 * multiplier);
+    const std::array<double, 3> listener = player_.eye();
+    const auto forward = Look{player_.yaw, player_.pitch}.forward();
+    // The listener's right: the horizontal side of the view (the forward direction turned a quarter round).
+    std::array<double, 3> right{-forward[2], 0.0, forward[0]};
+    if (const double length = std::sqrt(right[0] * right[0] + right[2] * right[2]); length > 0.0) {
+        right[0] /= length;
+        right[2] /= length;
+    }
+
+    std::vector<const Subtitle*> audible;
+    int width = 0;
+    for (const Subtitle& subtitle : subtitles_.all()) {
+        if (!subtitles_.audibleFrom(subtitle, listener)) continue;
+        audible.push_back(&subtitle);
+        width = std::max(width, g.textWidth(subtitle.text));
+    }
+    if (audible.empty()) return;
+    width += g.textWidth("<") + g.textWidth(" ") + g.textWidth(">") + g.textWidth(" ");
+
+    const int halfWidth = width / 2;
+    const int halfHeight = 9 / 2;
+    const double opacity = services_.options.backgroundForChatOnly ? 0.8 : services_.options.textBackgroundOpacity;  // (getBackgroundColor(0.8))
+    const auto background = static_cast<std::uint32_t>(std::clamp(static_cast<int>(opacity * 255.0), 0, 255)) << 24;
+    int row = 0;
+    for (const Subtitle* subtitle : audible) {
+        const SoundPlayedAt* at = subtitles_.bestCandidate(*subtitle, listener);
+        if (at == nullptr) continue;  // (the game draws nothing for it and does not count its row)
+        // The direction to the sound, normalised (a zero vector when it is right on the head: Vec3.normalize's ZERO, which is neither side).
+        std::array<double, 3> delta{at->location[0] - listener[0], at->location[1] - listener[1], at->location[2] - listener[2]};
+        if (const double length = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]); length >= 1e-4) {
+            for (double& d : delta) d /= length;
+        } else {
+            delta = {0.0, 0.0, 0.0};
+        }
+        const double rightness = right[0] * delta[0] + right[2] * delta[2];
+        const double forwardness = forward[0] * delta[0] + forward[1] * delta[1] + forward[2] * delta[2];
+        const bool inView = forwardness > 0.5;
+        const int shade = SubtitleList::brightness(*at, now, multiplier);
+        const int x = guiWidth - halfWidth - 2;
+        const int y = guiHeight - 35 - row * (9 + 1);
+        g.fill(x - halfWidth - 1, y - halfHeight - 1, x + halfWidth + 1, y + halfHeight + 1, background);
+        const std::uint32_t color = 0xFF000000u | static_cast<std::uint32_t>(shade) << 16 | static_cast<std::uint32_t>(shade) << 8 | static_cast<std::uint32_t>(shade);
+        if (!inView) {
+            if (rightness > 0.0) {
+                g.text(">", static_cast<float>(x + halfWidth - g.textWidth(">")), static_cast<float>(y - halfHeight), color);
+            } else if (rightness < 0.0) {
+                g.text("<", static_cast<float>(x - halfWidth), static_cast<float>(y - halfHeight), color);
+            }
+        }
+        g.text(subtitle->text, static_cast<float>(x - g.textWidth(subtitle->text) / 2), static_cast<float>(y - halfHeight), color);
+        ++row;
+    }
 }
 
 }  // namespace falcon

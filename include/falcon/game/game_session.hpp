@@ -71,6 +71,7 @@
 #include "falcon/world/menu.hpp"
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/raycast.hpp"
+#include "falcon/game/subtitles.hpp"
 #include "falcon/world/water_fog.hpp"
 #include "falcon/world/weather.hpp"
 #include "falcon/world/block_behaviours.hpp"
@@ -812,6 +813,13 @@ private:
     bool jumpRidingHeld_ = false;
     [[nodiscard]] bool showsJumpBar() const;  // on a saddled horse, donkey or mule
     void drawJumpBar(GuiGraphics& g, int guiWidth, int guiHeight);
+    // SubtitleOverlay (overlays.cpp): the captions of the sounds heard, with the sound events' translation keys read once from sounds.json. noteSubtitle
+    // is called for every sound of the world (playWorldSound); drawSubtitles puts the captions that are audible on the screen.
+    SubtitleList subtitles_;
+    SubtitleKeys subtitleKeys_;
+    bool subtitleKeysLoaded_ = false;
+    void noteSubtitle(const std::string& event, float volume, const std::array<double, 3>* at);
+    void drawSubtitles(GuiGraphics& g, int guiWidth, int guiHeight);
     // FALCON_TEST_ANIMALS (a test aid: a scripted capture cannot type /summon): a row of animals in front of the player, each name possibly with ":baby",
     // ":love", ":sheared" or ":tame" after it.
     void openTestAnimals();

@@ -829,6 +829,7 @@ void GameSession::dropFromPlayer(const ItemStack& stack, bool scatter) {
 }
 
 void GameSession::playWorldSound(const std::string& event, SoundSource source, float volume, float pitch, const std::array<double, 3>* at) {
+    noteSubtitle(event, volume, at);  // (its caption, before the fade: the game hears a sound whether or not it is loud enough to reach)
     if (at != nullptr) {  // fades linearly with the distance from the head: gone at 16 blocks (more for a louder sound)
         const auto head = player_.eye();
         const double dx = (*at)[0] - head[0], dy = (*at)[1] - head[1], dz = (*at)[2] - head[2];

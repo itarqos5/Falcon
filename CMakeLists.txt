@@ -810,6 +810,7 @@ add_library(falcon_core
     src/game/game_commands_border.cpp
     src/game/game_rules.cpp
     src/game/overlays.cpp
+    src/game/subtitles.cpp
     src/game/creative_tabs.cpp
     src/game/creative_inventory.cpp
     src/game/item_names.cpp

@@ -879,6 +879,8 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
 
     // The chat: faded on the HUD, full and scrollable when its screen is open (F1 hides it unless it is open).
     if (!hudHidden_ || chatFocused) chat_.render(g, guiWidth, guiHeight, services_.options, chatFocused);
+    // The closed captions come after the chat (SubtitleOverlay is extracted after the tab list), and with the HUD hidden only the chat's own screen shows them.
+    if (!hudHidden_ || chatFocused) drawSubtitles(g, guiWidth, guiHeight);
 
     if (sleepCounter_ > 0) {  // Hud.extractSleepOverlay: down over five seconds, and up again in half a second
         const float ticks = static_cast<float>(sleepCounter_);
