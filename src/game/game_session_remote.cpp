@@ -3,6 +3,7 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/game/item_names.hpp"
+#include "falcon/render/item_icons.hpp"
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/render/player_body.hpp"
 #include "falcon/world/breeding.hpp"
@@ -1464,7 +1465,10 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
         pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
         for (std::size_t i = 0; i < 4; ++i) {  // head, chest, legs, feet: the equipment slots 5, 4, 3 and 2
             const ItemStack& worn = p.equipment[5 - i];
-            if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) pose.armor[i] = worn.type().name;
+            if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) {
+                pose.armor[i] = worn.type().name;
+                pose.armorTrim[i] = ItemIcons::armorTrimKey(worn);  // (the trim over a remote player's piece, as the local player's)
+            }
         }
         pose.elytra = !p.equipment[4].isEmpty() && p.equipment[4].type().name == "elytra";
         pose.elytraX = p.elytraXO + (p.elytraX - p.elytraXO) * t;
