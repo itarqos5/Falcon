@@ -124,6 +124,9 @@ public:
         std::function<void(int, int, int)> dispense;                                          // a dispenser or dropper whose four-tick tick has come: fire it
         std::function<void(int, int, int)> craft;                                             // a crafter whose four-tick tick has come: craft from its grid (CrafterBlock.tick)
         std::function<int(int, int, int)> analogSignal;                                       // a block's own analog output (a container's fullness, a lectern's page), which only a comparator reads; -1: it has none
+        // The analog output of an item frame on the cell (x, y, z) that faces `face` (a redstone face: 0 east, 1 west, 4 south, 5 north), which
+        // ItemFrame.getAnalogOutput gives as 0 when it is empty and its turn plus one when it holds something; -1: there is no frame there.
+        std::function<int(int, int, int, int)> frameSignal;
         std::function<SkyState(int, int, int)> sky;                                           // the sky over a block, which a daylight detector reads (may be null: no detector ever changes)
         // How many things hold the block's inventory open (ChestBlockEntity.getOpenCount): TrappedChestBlock.ownSignal is that count, capped at
         // fifteen, so a trapped chest gives a signal while its window is open -- and a strong one to the block under it. Null: nothing is open.

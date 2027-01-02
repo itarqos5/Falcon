@@ -671,6 +671,24 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.structureBlockSignal = [this](int x, int y, int z, bool signal) { structureBlockSignal(x, y, z, signal); };
                 // CrafterBlock.tick (the four-tick tick a pulse schedules): the grid is crafted and what it makes is thrown out in front.
                 redstone.craft = [this](int x, int y, int z) { craftFrom(x, y, z); };
+                // ItemFrame.getAnalogOutput: a frame on the cell past a wall that a comparator reads (ComparatorBlock.getItemFrame: the frame whose facing
+                // is the comparator's). The redstone faces are 0 east, 1 west, 4 south, 5 north; a frame's facing is 0 south, 1 west, 2 north, 3 east.
+                redstone.frameSignal = [this](int x, int y, int z, int face) {
+                    int facing = -1;
+                    switch (face) {
+                        case 0: facing = 3; break;
+                        case 1: facing = 1; break;
+                        case 4: facing = 0; break;
+                        case 5: facing = 2; break;
+                        default: return -1;
+                    }
+                    for (const LocalHanging& hanging : localHangings_) {
+                        if (hanging.frame && hanging.x == x && hanging.y == y && hanging.z == z && hanging.facing == facing) {
+                            return hanging.item.isEmpty() ? 0 : hanging.rotation % 8 + 1;  // (ItemFrame.getAnalogOutput)
+                        }
+                    }
+                    return -1;
+                };
                 // AbstractContainerMenu.getRedstoneSignalFromBlockEntity: what a comparator behind a block entity reads -- a
                 // container's fill (a slot holding anything is worth at least one fifteenth of the signal, all of them full the whole
                 // of it) or a lectern's page -- and nothing else: a wire or a repeater beside a chest is not powered by it.

@@ -825,7 +825,11 @@ int Redstone::comparatorRear(int x, int y, int z, Block b) const {
     if (kindOf(source) == kWire) back = std::max(back, std::atoi(std::string(registry_.get(source, "power")).c_str()));
     if (back >= 15 || !conductor(source)) return back;
     const int far = analogAt(bx + kDx[f], by + kDy[f], bz + kDz[f]);
-    return far >= 0 ? far : back;
+    // ComparatorBlock.getInputSignal: an item frame on the cell past the wall, facing the comparator's way, counts with the block there, and the
+    // larger of the two is read (an empty frame reads 0 and so overrides the rear signal).
+    const int frame = host_.frameSignal ? host_.frameSignal(bx + kDx[f], by + kDy[f], bz + kDz[f], f) : -1;
+    const int best = std::max(far, frame);
+    return best >= 0 ? best : back;
 }
 
 int Redstone::analogAt(int x, int y, int z) const {
