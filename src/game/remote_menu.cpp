@@ -2,8 +2,11 @@
 
 #include "falcon/world/anvil.hpp"
 #include "falcon/world/potions.hpp"
+#include "falcon/world/stations.hpp"
 
+#include <algorithm>
 #include <cstdlib>
+#include <memory>
 
 namespace falcon {
 
@@ -153,6 +156,15 @@ public:
         if (onTaken) onTaken();
     }
 };
+
+// StonecutterMenu.acceptsInput: an item that some stonecutting recipe takes. The one input slot takes anything (the game's plain slot); only a
+// shift-click asks this.
+bool stonecutterAccepts(const ItemStack& stack) {
+    const std::shared_ptr<const StationData> data = currentStationData();
+    if (!data || !data->isFromGameData()) return true;
+    return std::any_of(data->stonecutting().begin(), data->stonecutting().end(),
+                       [&](const StonecuttingRecipe& recipe) { return recipe.ingredient.test(stack.item); });
+}
 
 // The loom's first slot: a banner.
 class LoomBannerSlot final : public Slot {
@@ -667,13 +679,18 @@ ItemStack RemoteMenu::quickMoveLocal(int index) {
             return ItemStack();
         }
     } else if (localStonecutter_) {
-        // StonecutterMenu.quickMoveStack: the result into the inventory, and anything else into the one input slot.
+        // StonecutterMenu.quickMoveStack: the result into the inventory; what a stonecutting recipe takes into the input; the inventory's main
+        // part and its hotbar to each other. Anything else stays where it is.
         if (index == 1) {
             if (!moveItemStackTo(stack, 2, 38, true)) return ItemStack();
             slot.onQuickCraft(stack, original);
         } else if (index == 0) {
             if (!moveItemStackTo(stack, 2, 38, false)) return ItemStack();
-        } else if (!moveItemStackTo(stack, 0, 1, false)) {
+        } else if (stonecutterAccepts(stack)) {
+            if (!moveItemStackTo(stack, 0, 1, false)) return ItemStack();
+        } else if (index >= 2 && index < 29) {
+            if (!moveItemStackTo(stack, 29, 38, false)) return ItemStack();
+        } else if (index >= 29 && index < 38 && !moveItemStackTo(stack, 2, 29, false)) {
             return ItemStack();
         }
     } else if (localLoom_) {
