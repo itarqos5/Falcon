@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <random>
 #include <map>
 
@@ -63,6 +64,21 @@ std::vector<std::uint32_t> readTints(const json& node, const BlockModels* colors
         out.push_back(rgb);
     }
     return out;
+}
+
+// LocalTime.get with the pattern "MM-dd": today's month and day on this PC ("12-25"), which a holiday's case names (chests turn Christmas
+// on the 24th to the 26th).
+std::string localMonthDay() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char buffer[8];
+    std::snprintf(buffer, sizeof buffer, "%02d-%02d", local.tm_mon + 1, local.tm_mday);
+    return buffer;
 }
 
 bool contextMatches(const json& when, const std::string& context) {
@@ -126,6 +142,15 @@ void resolveNode(const json& node, const BlockModels* colors, ResolvedItemModel&
             const std::string dimension = kDimensions[std::clamp(properties.dimension, 0, 2)];
             for (const json& c : *cases) {
                 if (c.contains("when") && c["when"].is_string() && stripNamespace(c["when"].get<std::string>()) == dimension && c.contains("model")) {
+                    chosen = &c["model"];
+                    break;
+                }
+            }
+        } else if (property == "local_time" && node.value("pattern", std::string()) == "MM-dd" && cases != node.end() && cases->is_array()) {
+            // LocalTime.get: today's date on this PC, which a case's "when" list names (a holiday's chest).
+            const std::string today = localMonthDay();
+            for (const json& c : *cases) {
+                if (c.contains("when") && c.contains("model") && contextMatches(c["when"], today)) {
                     chosen = &c["model"];
                     break;
                 }
