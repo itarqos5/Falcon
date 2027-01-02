@@ -249,9 +249,11 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
     double speed = 0.0;
     for (int i = 0; i < 3; ++i) speed += look[i] * (to[i] - from[i]) * 20.0;  // blocks a second, along the look
     const double closing = std::max(0.0, speed - (look[0] * mob->vx + look[1] * mob->vy + look[2] * mob->vz) * 20.0);
+    // KineticWeapon.damageEntities: each condition is its own test (Condition.test: the age, the attacker's speed, the relative speed).
     const bool damages = ticks <= numbers->damageTicks && closing >= 4.6;
     const bool knocks = ticks <= numbers->knockbackTicks && speed >= 5.1;
     if (!damages && !knocks) return;
+    const std::string species = mob->species != nullptr ? mob->species->id : std::string();  // (read now: a hurt can change the mob list)
     // (KineticWeapon.damageEntities: the player's base attack damage, 1, without the spear's own modifier; then the closing speed times its multiplier)
     float amount = 1.0f + static_cast<float>(std::floor(closing * numbers->multiplier));
     if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && !spear.enchantments.empty()) {
@@ -259,9 +261,27 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
     }
     spearHit_[id] = 10;
     const std::array<double, 3> where = {mob->x, mob->y, mob->z};
-    if (!mobSim_->hurt(id, amount, player_.x, player_.z, knocks ? 0.4f : 0.0f, true)) return;
-    playWorldSound("item.spear.hit", SoundSource::Players, 1.0f, 1.0f, &where);
-    if (!creative() && !wearSkipped(spear)) wearTool(spear, 1);
+    // LivingEntity.stabAttack: the damage is dealt only when the damage condition passed. The knockback is its own 0.4 push (causeExtraKnockback)
+    // and the player is slowed by it; the knockback condition alone gives that push without any damage.
+    bool affected = false;
+    if (damages) {
+        // (the hurt's own knockback: LivingEntity.dealDefaultKnockback's 0.4, whether or not the knockback condition passed)
+        if (mobSim_->hurt(id, amount, player_.x, player_.z, 0.4f, true)) {
+            playWorldSound("item.spear.hit", SoundSource::Players, 1.0f, 1.0f, &where);
+            affected = true;
+        }
+    }
+    if (knocks) {
+        // causeExtraKnockback: LivingEntity.knockback(0.4, sin(yaw), -cos(yaw)), cut by the body's resistance; the player's own
+        // horizontal speed is multiplied by 0.6 after it.
+        const double yawRad = static_cast<double>(player_.yaw) * 0.017453292519943295;
+        mobSim_->push(id, 0.4f * (1.0f - meleeKnockbackResistance(species)), std::sin(yawRad), -std::cos(yawRad));
+        player_.vx *= 0.6;
+        player_.vz *= 0.6;
+        affected = true;
+    }
+    if (!affected) return;
+    if (!creative() && !wearSkipped(spear)) wearTool(spear, 1);  // (weaponItem.hurtEnemy: the spear wears on every stab that counts)
 }
 
 // The last bite, the food (and the sound of it), the burp, and one of the stack is gone (a potion leaves its bottle, a stew its
