@@ -424,8 +424,8 @@ void Mobs::phantomSpawning(const MobTick& in) {
 
 // WanderingTraderSpawner.tick: every 1200 ticks the spawn delay (24000 at first) counts down; when it runs out the chance of a trader (25 per cent at
 // first, up 25 each time none comes, to 75, and back to 25 once one does) is rolled. A trader comes to a spot within 48 blocks of the player, with two
-// llamas within four of it. The spot is drawn round the nearest bell within 48 blocks (the meeting point) or else the player. Not ported: the trader's
-// wander target and home (it does not walk back to the bell), the llamas' leads, and the biome that keeps traders out.
+// llamas within four of it. The spot is drawn round the nearest bell within 48 blocks (the meeting point) or else the player, and the trader walks
+// towards that place (its wander target, see Mobs::passive). The trader has no home radius, so MoveTowardsRestrictionGoal never runs for it.
 void Mobs::wanderingTraderSpawning(const MobTick& in) {
     if (!in.spawnWanderingTraders || in.level == nullptr) return;
     const Level& level = *in.level;
@@ -467,7 +467,7 @@ void Mobs::wanderingTraderSpawning(const MobTick& in) {
     if (randomInt(10) == 0) {
         // PoiManager.find(MEETING, ANY) within 48 blocks: a bell is the meeting point (PoiTypes.MEETING is the bell's block). Falcon takes the nearest
         // one; the game takes the first of those in range, in its own order. Without one the player stands in for it (referencePos = playerPos).
-        int bx = fl(in.player[0]), bz = fl(in.player[2]);
+        int bx = fl(in.player[0]), by = fl(in.player[1]), bz = fl(in.player[2]);
         {
             const BlockRegistry& registry = blockRegistry();
             const int px = fl(in.player[0]), py = fl(in.player[1]), pz = fl(in.player[2]);
@@ -482,6 +482,7 @@ void Mobs::wanderingTraderSpawning(const MobTick& in) {
                         if (registry.type(level.block(x, py + dy, z)).name != "bell") continue;
                         best = distance;
                         bx = x;
+                        by = py + dy;
                         bz = z;
                     }
                 }
@@ -493,6 +494,7 @@ void Mobs::wanderingTraderSpawning(const MobTick& in) {
             const bool keptOut = in.biomeInTag && in.biomeInTag(gx, gy, gz, "minecraft:without_wandering_trader_spawns");
             Mob* trader = keptOut ? nullptr : spawn("wandering_trader", gx + 0.5, gy, gz + 0.5);
             if (trader != nullptr) {
+                trader->wanderTarget = std::array<int, 3>{bx, by, bz};  // (WanderingTraderSpawner.spawn: setWanderTarget(referencePos), the bell or the player)
                 const int traderId = trader->id;  // (the llamas' spawns may move the list: the trader's id is kept, not its place)
                 for (int i = 0; i < 2; ++i) {  // (tryToSpawnLlamaFor, twice, within four blocks of the trader)
                     int lx = 0, ly = 0, lz = 0;

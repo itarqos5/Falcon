@@ -3202,10 +3202,35 @@ struct MobBrain final : MobActs {
             lookAhead();
             return;
         }
+        // WanderingTrader.WanderToPositionGoal (priority 2: under the trader's fights and trades, over its stroll): while its wander target is more than two
+        // blocks off (the target's centre against the trader's feet, isTooFarAway) it walks there at 0.35, ten blocks at a time when the target is beyond
+        // ten. Getting within two blocks stops the goal, and stop() clears the target.
+        bool wants = false;
+        if (std::string_view(sp().id) == "wandering_trader") {
+            if (m.wanderTarget) {
+                const double wx = (*m.wanderTarget)[0], wy = (*m.wanderTarget)[1], wz = (*m.wanderTarget)[2];
+                const double cx = wx + 0.5 - m.x, cy = wy + 0.5 - m.y, cz = wz + 0.5 - m.z;
+                wants = cx * cx + cy * cy + cz * cz >= 4.0;
+                if (wants && m.pathIndex >= m.path.size()) {
+                    if (cx * cx + cy * cy + cz * cz >= 100.0) {
+                        const double dx = wx - m.x, dy = wy - m.y, dz = wz - m.z;
+                        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        walkTo(m.x + dx / d * 10.0, m.y + dy / d * 10.0, m.z + dz / d * 10.0, 0.35f);
+                    } else {
+                        walkTo(wx, wy, wz, 0.35f);
+                    }
+                }
+            }
+            if (m.wanderRunning && !wants) {  // (Goal.stop: setWanderTarget(null) and the navigation stops)
+                m.wanderTarget.reset();
+                stop();
+            }
+            m.wanderRunning = wants;
+        }
         if (animalGoals()) return;
         if (m.pathIndex < m.path.size()) {
             follow();
-        } else if (mobs.randomInt(120) == 0) {
+        } else if (!wants && mobs.randomInt(120) == 0) {  // (a running WanderToPositionGoal holds the MOVE flag: the stroll waits)
             // RandomStrollGoal / VillageBoundRandomStroll: now and then one random place within ten blocks, walked at the species' stroll speed.
             const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
             if (level.isLoaded(tx, tz)) walkTo(tx, m.y, tz, strollSpeed());
@@ -5440,6 +5465,12 @@ NbtTag Mobs::mobTag(const Mob& m) const {
         t.put("HomeZ", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[2]));
         t.put("HasEgg", NbtTag::ofBool(m.turtleHasEgg));
     }
+    if (m.wanderTarget) {  // (WanderingTrader.addAdditionalSaveData: wander_target, the block it walks to)
+        NbtTag target;
+        target.type = NbtTag::Type::IntArray;
+        for (const int part : *m.wanderTarget) target.numbers.push_back(part);
+        t.put("wander_target", std::move(target));
+    }
     if (std::string_view(m.species->id) == "panda") {
         t.put("MainGene", NbtTag::ofInteger(NbtTag::Type::Int, m.mainGene));
         t.put("HiddenGene", NbtTag::ofInteger(NbtTag::Type::Int, m.hiddenGene));
@@ -5610,6 +5641,9 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 m->turtleHome = t.contains("HomeX") ? std::array<int, 3>{static_cast<int>(t.getInt("HomeX")), static_cast<int>(t.getInt("HomeY")), static_cast<int>(t.getInt("HomeZ"))}
                                                     : std::array<int, 3>{fl(m->x), fl(m->y), fl(m->z)};
                 m->turtleHasEgg = t.getBool("HasEgg");
+            }
+            if (const NbtTag* target = t.get("wander_target"); target != nullptr && target->numbers.size() == 3) {  // (WanderingTrader.readAdditionalSaveData)
+                m->wanderTarget = std::array<int, 3>{static_cast<int>(target->numbers[0]), static_cast<int>(target->numbers[1]), static_cast<int>(target->numbers[2])};
             }
             if (std::string_view(m->species->id) == "fox") {  // (Fox.readAdditionalSaveData)
                 m->foxSleeping = t.getBool("Sleeping");

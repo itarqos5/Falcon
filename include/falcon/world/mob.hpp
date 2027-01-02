@@ -534,6 +534,9 @@ int eatAnimTick = 0;  // Sheep.eatAnimationTick: the head dip, 40 when a graze s
     bool captain = false;
     int raidWave = 0;
     std::optional<std::array<int, 3>> raidHome;
+    // WanderingTrader.wanderTarget: the bell or the player the spawner sent it to, and whether WanderToPositionGoal is running towards it.
+    std::optional<std::array<int, 3>> wanderTarget;
+    bool wanderRunning = false;
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
