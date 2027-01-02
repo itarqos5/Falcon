@@ -320,6 +320,64 @@ HandRenderer::~HandRenderer() {
 // ---------------------------------------------------------------------------------------------------------------
 // Animation
 
+// The phases of a spear's use (SpearAnimations.UseParams.fromKineticWeapon) at the ticks it has run. Each spear's kinetic_weapon is as
+// tickSpearCharge has it (26.3 items.json): the delay before it is raised, then the dismount, knockback and damage conditions' durations,
+// each counted from that delay.
+struct SpearUse {
+    double raise = 0.0, raiseStart = 0.0, raiseMiddle = 0.0, raiseEnd = 0.0, sway = 0.0, lower = 0.0, raiseBack = 0.0;
+    double swayScaleSlow = 0.0, swayScaleFast = 0.0;
+};
+
+// SpearAnimations.progress: where time stands between start and end, 0..1.
+static double spearProgress(double time, double start, double end) { return std::clamp((time - start) / (end - start), 0.0, 1.0); }
+
+// net.minecraft.util.Ease (the ones a spear's use takes).
+static double easeOutCubic(double t) { return 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t); }
+static double easeInCirc(double t) { return 1.0 - std::sqrt(1.0 - t * t); }
+static double easeOutCirc(double t) { return std::sqrt(1.0 - (t - 1.0) * (t - 1.0)); }
+static double easeInOutBack(double t) {
+    if (t < 0.5) return 4.0 * t * t * (7.189819 * t - 2.5949094) / 2.0;
+    const double dt = 2.0 * t - 2.0;
+    return (dt * dt * (3.5949094 * dt + 2.5949094) + 2.0) / 2.0;
+}
+static double easeInOutElastic(double t) {
+    if (t == 0.0) return 0.0;
+    if (t == 1.0) return 1.0;
+    const double sine = std::sin((20.0 * t - 11.125) * kPi * 4.0 / 9.0);
+    return t < 0.5 ? -(std::pow(2.0, 20.0 * t - 10.0) * sine) / 2.0 : std::pow(2.0, -20.0 * t + 10.0) * sine / 2.0 + 1.0;
+}
+
+static SpearUse spearUse(std::string_view name, double time) {
+    struct Timing {
+        std::string_view name;
+        int delay, dismount, knockback, damage;
+    };
+    static constexpr Timing kTimings[] = {{"wooden_spear", 15, 100, 200, 300}, {"stone_spear", 14, 90, 180, 275}, {"copper_spear", 13, 80, 165, 250},
+                                          {"iron_spear", 12, 50, 135, 225},    {"golden_spear", 14, 70, 170, 275}, {"diamond_spear", 10, 60, 130, 200},
+                                          {"netherite_spear", 8, 50, 110, 175}};
+    const Timing* timing = nullptr;
+    for (const Timing& t : kTimings) {
+        if (t.name == name) timing = &t;
+    }
+    SpearUse u;
+    if (timing == nullptr) return u;
+    const double finishRaising = timing->delay;
+    const double finishSwaying = timing->dismount + timing->delay, startSwaying = finishSwaying - 20.0;
+    const double finishLowering = timing->knockback + timing->delay, startLowering = finishLowering - 40.0;
+    const double finishRaisingBack = timing->damage + timing->delay;
+    u.raise = spearProgress(time, 0.0, finishRaising);
+    u.raiseStart = spearProgress(u.raise, 0.0, 0.5);
+    u.raiseMiddle = spearProgress(u.raise, 0.5, 0.8);
+    u.raiseEnd = spearProgress(u.raise, 0.8, 1.0);
+    u.sway = spearProgress(time, startSwaying, finishSwaying);
+    u.lower = easeOutCubic(easeInOutElastic(spearProgress(time - 20.0, startLowering, finishLowering)));
+    u.raiseBack = spearProgress(time, finishRaisingBack - 5.0, finishRaisingBack);
+    const double intensity = 2.0 * easeOutCirc(u.sway) - 2.0 * easeInCirc(u.raiseBack);
+    u.swayScaleSlow = std::sin(time * 19.0 * kPi / 180.0) * intensity;
+    u.swayScaleFast = std::sin(time * 30.0 * kPi / 180.0) * intensity;
+    return u;
+}
+
 // Items.spear: each spear's attack duration in seconds, and the ticks its ATTACK_ANIMATION lasts ((int)(attackDuration * 20)).
 static int spearSwingTicks(std::string_view name) {
     struct Spear {
@@ -1028,10 +1086,18 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         const double power = 1.0 - std::pow(fraction, 27.0);
         pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
     } else if (name.ends_with("_spear")) {
-        // The couched spear (after SpearAnimations' first-person charge, by eye): brought down and forward over the ticks before it bites.
-        const double ready = std::min(1.0, static_cast<double>(properties.useDuration) / 12.0);
-        const double eased = 1.0 - (1.0 - ready) * (1.0 - ready);
-        pose = pose * translate(s * -0.16 * eased, 0.08 * eased, -0.2 * eased) * rotX(-45.0 * eased) * rotY(s * 10.0 * eased);
+        // SpearAnimations.firstPersonUse: the spear is raised, swayed and lowered as the use runs (invert is 1 for the right hand, -1 for the left).
+        // Its hit feedback (the jolt after a spear has struck) is not modelled: Falcon keeps no timer for it.
+        const SpearUse u = spearUse(name, static_cast<double>(properties.useDuration));
+        const double invert = s;
+        pose = pose * translate(invert * (u.raise * 0.15 + u.raiseEnd * -0.05 + u.sway * -0.1 + u.swayScaleSlow * 0.005),
+                                u.raise * -0.075 + u.raiseMiddle * 0.075 + u.swayScaleFast * 0.01,
+                                u.raiseStart * 0.05 + u.raiseEnd * -0.05 + u.swayScaleSlow * 0.005);
+        // poseStack.rotateAround: about the point (0, 0.1, 0) for the raise, and about (invert * 0.15, 0, 0) for the sway
+        pose = pose * translate(0.0, 0.1, 0.0) * rotX(-65.0 * easeInOutBack(u.raise) - 35.0 * u.lower + 100.0 * u.raiseBack - 0.5 * u.swayScaleFast) *
+               translate(0.0, -0.1, 0.0);
+        pose = pose * translate(invert * 0.15, 0.0, 0.0) *
+               rotY(-invert * (-90.0 * spearProgress(u.raise, 0.5, 0.55) + 90.0 * u.sway + 2.0 * u.swayScaleSlow)) * translate(-invert * 0.15, 0.0, 0.0);
     } else if (name == "shield") {
         // ItemUseAnimation.BLOCK uses the base arm transform; shield_blocking.json provides the raised display transform.
     } else if (name == "bow" || name == "crossbow" || name == "trident") {
