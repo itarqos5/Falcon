@@ -166,9 +166,10 @@ float titleAlpha(double ticksLeft, int fadeIn, int stay, int fadeOut) {
 
 // ---- the action bar line --------------------------------------------------------------------------------------------------------------
 
-void ActionBar::show(const StyledText& line) {
+void ActionBar::show(const StyledText& line, bool animate) {
     text = line;
     ticksLeft = kTicks;
+    animated = animate;
 }
 
 void ActionBar::clear() {

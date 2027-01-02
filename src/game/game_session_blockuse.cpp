@@ -12,6 +12,7 @@
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/redstone.hpp"
 #include "falcon/world/mob.hpp"
+#include "falcon/util/text_util.hpp"
 
 #include <algorithm>
 #include <array>
@@ -477,6 +478,8 @@ bool GameSession::useJukebox(ItemStack& stack, int x, int y, int z) {
     useUpOne(stack);
     setBlock(x, y, z, registry_->with(box, "has_record", "true"));
     playWorldSound(song, SoundSource::Records, 4.0f, 1.0f, &where);
+    // Gui.setNowPlaying (LevelEventHandler's jukebox event): "Now Playing: <song>" over the hotbar, its colour running round the hues.
+    overlays_.showActionBar(plainStyledText(formatLanguageString(services_.language.get("record.nowPlaying"), {services_.language.get("jukebox_song.minecraft." + inside.type().name.substr(kDisc.size()))})), true);
     addStat("custom/play_record");
     particles_.spawnNamed("note", x + 0.5, y + 1.2, z + 0.5, randomFloat(), 0.0, 0.0);
     return true;

@@ -1869,7 +1869,28 @@ void GameSession::drawActionBar(GuiGraphics& g, int guiWidth, int guiHeight) {
             g.fill(x - 2, y - 2, x + textWidth + 2, y + Font::kLineHeight + 2, boxAlpha << 24);
         }
     }
-    drawStyled(g, bar.text, static_cast<float>(x), static_cast<float>(y), 0xFFFFFF, true, static_cast<std::uint32_t>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)) << 24);
+    // Hud.extractOverlayMessage: an animated line (a record's "Now Playing") takes the hue t / 50 of the ticks left t, at saturation 0.7 and brightness 0.6
+    // (Mth.hsvToArgb); any other line is white.
+    std::uint32_t colour = 0xFFFFFFu;
+    if (bar.animated) {
+        const float hue = std::max(0.0f, static_cast<float>(static_cast<double>(bar.ticksLeft) - partialTick_) / 50.0f);
+        const float saturation = 0.7f, value = 0.6f;
+        const int sector = static_cast<int>(hue * 6.0f) % 6;
+        const float f = hue * 6.0f - static_cast<float>(sector);
+        const float p = value * (1.0f - saturation), q = value * (1.0f - f * saturation), t = value * (1.0f - (1.0f - f) * saturation);
+        float r = value, gr = t, b = p;
+        switch (sector) {
+            case 1: r = q; gr = value; b = p; break;
+            case 2: r = p; gr = value; b = t; break;
+            case 3: r = p; gr = q; b = value; break;
+            case 4: r = t; gr = p; b = value; break;
+            case 5: r = value; gr = p; b = q; break;
+            default: break;
+        }
+        const auto byte = [](float v) { return static_cast<std::uint32_t>(std::clamp(static_cast<int>(v * 255.0f), 0, 255)); };
+        colour = (byte(r) << 16) | (byte(gr) << 8) | byte(b);
+    }
+    drawStyled(g, bar.text, static_cast<float>(x), static_cast<float>(y), colour, true, static_cast<std::uint32_t>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)) << 24);
 }
 
 }  // namespace falcon

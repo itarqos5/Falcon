@@ -4,6 +4,7 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/world/recipes.hpp"
+#include "falcon/util/text_util.hpp"
 
 #include <algorithm>
 #include <array>
@@ -108,6 +109,8 @@ void GameSession::holderChanged(const std::array<int, 3>& pos, const BlockStorag
         constexpr std::string_view kDisc = "music_disc_";
         if (has && std::string_view(holder.items.item(0).type().name).starts_with(kDisc)) {
             playWorldSound("music_disc." + holder.items.item(0).type().name.substr(kDisc.size()), SoundSource::Records, 4.0f, 1.0f, &where);
+            // Gui.setNowPlaying, as for a disc put in by hand: the hopper's disc is the same jukebox event.
+            overlays_.showActionBar(plainStyledText(formatLanguageString(services_.language.get("record.nowPlaying"), {services_.language.get("jukebox_song.minecraft." + holder.items.item(0).type().name.substr(kDisc.size()))})), true);
         }
     }
 }

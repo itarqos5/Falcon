@@ -74,8 +74,10 @@ struct ActionBar {
 
     StyledText text;
     int ticksLeft = 0;
+    // Gui.setOverlayMessage's animate: the colour runs round the hues as the line fades (a record's "Now Playing" line does).
+    bool animated = false;
 
-    void show(const StyledText& line);
+    void show(const StyledText& line, bool animate = false);
     void clear();
     void tick();
     [[nodiscard]] bool visible() const { return ticksLeft > 0 && !text.empty(); }
@@ -160,7 +162,7 @@ public:
     void clearTitles(bool reset = true) { title_.clear(reset); }
 
     // ---- the action bar line (Gui.setOverlayMessage) ----
-    void showActionBar(const StyledText& text) { actionBar_.show(text); }
+    void showActionBar(const StyledText& text, bool animate = false) { actionBar_.show(text, animate); }
     void showActionBar(const std::string& text);
     void clearActionBar() { actionBar_.clear(); }
 
