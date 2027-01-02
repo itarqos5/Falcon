@@ -3470,6 +3470,14 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (m.onGround && !wasGround) {  // landed: the fall is paid for
                 const double fall = m.fallDistance;
                 if (m.mount.ridden) m.mount.landedFall = static_cast<float>(fall);
+                // FarmlandBlock.fallOn: a living thing that lands from more than half a block may trample the farmland under it (a chance of the fall
+                // less a half), when mob griefing is on and its box is over 0.512 in width squared times height; it turns to dirt (turnToBaseBlock).
+                if (fall > 0.5 && in.mobGriefing && m.width * m.width * m.height > 0.512f && host_.setBlock) {
+                    const int fx = fl(m.x), fy = fl(m.y - 0.500001), fz = fl(m.z);
+                    if (random() < fall - 0.5 && registry.type(level.block(fx, fy, fz)).name == "farmland") {
+                        if (const auto dirt = registry.find("dirt")) host_.setBlock(fx, fy, fz, *dirt);
+                    }
+                }
                 const bool horse = isHorseKind(sp.id);  // (safe_fall_distance 6 and fall_damage_multiplier 0.5)
                 const double safe = horse ? 6.0 : 3.0;
                 if (fall > safe && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
