@@ -388,6 +388,14 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "landing_honey") {  // DripParticle.HoneyLandProvider: a DripLandParticle that lies 128 ticks at most
+        p.color = {0.522f, 0.408f, 0.082f};
+        p.vx = p.vy = p.vz = 0.0;
+        p.gameGravity = 1.5f;  // (the drip's own gravity, 0.06 a tick)
+        p.lifetime = lifeOf(128.0);
+        p.motion = Motion::DripLand;
+        return true;
+    }
     if (name == "bubble_column_up" || name == "current_down") {  // BubbleColumnUpParticle, WaterCurrentDownParticle
         const bool up = name == "bubble_column_up";
         p.size *= r() * 0.6f + 0.2f;
