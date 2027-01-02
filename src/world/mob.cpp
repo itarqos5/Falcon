@@ -1452,6 +1452,8 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->hurtTime = 10;
     }
     m->health -= applied;
+    // Villager.setLastHurtByMob: a blow from the player is a MINOR_NEGATIVE gossip of 25 that the villager keeps about the player (VILLAGER_HURT).
+    if (byPlayer && m->trader) addVillagerGossip(m->trader->gossip, gameTime_, kPlayerGossipTarget, GossipType::MinorNegative, 25);
     // WitherBoss.hurtServer: a blow adds three to each side head's count of looks (idleHeadUpdates), so they shoot sooner
     if (std::string_view(m->species->id) == "wither") {
         for (int& idle : m->witherHeadIdle) idle += 3;
