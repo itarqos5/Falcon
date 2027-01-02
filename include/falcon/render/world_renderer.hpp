@@ -285,6 +285,8 @@ public:
     void reloadResources();
     // The Leaves video option: true draws leaves see-through (Cutout), false solid (Opaque). Re-meshes the world on a change.
     void setCutoutLeaves(bool on);
+    // The High Contrast block outline (BlockOutlineRenderState.highContrast): the outline is the game's bright aqua, not black.
+    void setHighContrastOutline(bool on) { highContrastOutline_ = on; }
     // Ground plants are drawn out to this many chunks only; 0: as far as everything else.
     void setPlantDistance(int chunks) { plantDistance_ = chunks; }
     // Which graphics API this renderer draws with: the variants of the world shader (the opaque pass without a discard, for early-Z; the
@@ -847,6 +849,7 @@ private:
     gl::GLint uLightmap_ = -1;
     float lightmapBrightness_ = -1.0f;
     float effectNightVision_ = 0.0f, effectDim_ = 1.0f;  // what the effects ask of the light (setEffectLight)
+    bool highContrastOutline_ = false;                   // setHighContrastOutline
     float lightmapNightVision_ = -1.0f, lightmapDim_ = -1.0f;  // and what the picture was made with
     [[nodiscard]] bool lightmapStale() const {
         return lightmapBrightness_ != brightness_ || lightmapNightVision_ != effectNightVision_ || lightmapDim_ != effectDim_ || lightmapSkyChanged();

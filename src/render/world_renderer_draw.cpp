@@ -1360,7 +1360,10 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
                 const float pushed = p > center[a] + 1.0e-4f ? p + e : p < center[a] - 1.0e-4f ? p - e : p;
                 lines.push_back(static_cast<float>(origin[a] + static_cast<double>(pushed)));
             }
-            for (const float c : {0.0f, 0.0f, 0.0f, 0.4f}) lines.push_back(c);  // (the outline is black at the game's alpha of 102)
+            // The outline is black at the game's alpha of 102; with High Contrast it is the game's aqua, 0xFF57FFE1, opaque.
+            const std::array<float, 4> tint = highContrastOutline_ ? std::array<float, 4>{87.0f / 255.0f, 1.0f, 225.0f / 255.0f, 1.0f}
+                                                                   : std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.4f};
+            for (const float c : tint) lines.push_back(c);
         }
     }
     gl::Enable(gl::DEPTH_TEST);
