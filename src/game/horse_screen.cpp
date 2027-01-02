@@ -21,7 +21,8 @@ public:
     [[nodiscard]] bool mayPlace(const ItemStack& stack) const override {
         if (stack.isEmpty() || !has_) return false;
         if (slot == 0) return stack.type().name == "saddle";
-        return carpet_ ? stack.type().name.ends_with("_carpet") : !horseArmorMaterial(stack.type().name).empty();
+        // The llama's body slot takes what its equippable allows: the sixteen dye carpets (llamaCarpetMaterial), not a moss carpet.
+        return carpet_ ? !llamaCarpetMaterial(stack.type().name).empty() : !horseArmorMaterial(stack.type().name).empty();
     }
     [[nodiscard]] int maxStackSize() const override { return 1; }
     [[nodiscard]] std::string noItemIcon() const override {
