@@ -524,6 +524,8 @@ public:
     [[nodiscard]] bool closed() const { return phase_ == Phase::Closed; }
     [[nodiscard]] const std::string& closeReason() const { return closeReason_; }
     [[nodiscard]] int selfEntity() const { return selfEntity_; }
+    // The login's showDeathScreen: false when the server respawns a dead player at once (doImmediateRespawn), so no death screen is shown.
+    [[nodiscard]] bool showDeathScreen() const { return showDeathScreen_; }
     [[nodiscard]] bool flatWorld() const { return flatWorld_; }
     [[nodiscard]] const Uuid& selfId() const { return selfId_; }
     [[nodiscard]] const std::map<int, RemotePlayer>& players() const { return players_; }
@@ -659,6 +661,7 @@ private:
     std::string username_;
     Uuid selfId_{};
     int selfEntity_ = -1;
+    bool showDeathScreen_ = true;  // (ClientboundLoginPacket: the player sees the death screen unless the server respawns them at once)
     int cameraEntity_ = -1;  // set_camera: the entity the view is on (our own id when it is back on the player, -1 before any word)
     bool flatWorld_ = false;  // from the login and respawn packets
     std::vector<Uuid> hiddenChat_;

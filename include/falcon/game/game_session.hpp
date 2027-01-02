@@ -602,7 +602,8 @@ public:
         return asked;
     }
     // The game rule immediate_respawn: the client respawns at once instead of showing the death screen. Hardcore still shows Game Over.
-    [[nodiscard]] bool immediateRespawn() const { return remote_ == nullptr && !info_.hardcore && gameRuleOn("immediate_respawn"); }
+    // On a server it is the login's showDeathScreen that decides (ClientPacketListener.handleTrackCombatKill: shouldShowDeathScreen, else respawn()).
+    [[nodiscard]] bool immediateRespawn() const;
     // True once when the player goes through the End exit portal: the game shows the end credits.
     [[nodiscard]] bool consumeWinRequest() {
         const bool asked = winRequested_;

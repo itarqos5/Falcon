@@ -433,6 +433,11 @@ bool GameSession::takeCommandSuggestions(int& start, int& length, std::vector<st
     return true;
 }
 
+bool GameSession::immediateRespawn() const {
+    if (remote_) return !info_.hardcore && !remote_->showDeathScreen();  // (hardcore still shows Game Over)
+    return !info_.hardcore && gameRuleOn("immediate_respawn");
+}
+
 bool GameSession::connectRemote(const std::string& host, int port, const std::string& username, std::string& error) {
     remote_ = std::make_unique<net::MultiplayerClient>(*registry_);
     std::string treeError;  // a server's players may have what a singleplayer world has not

@@ -1145,9 +1145,9 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             r.varint();   // the most players
             r.varint();   // the chunk radius
             r.varint();   // the simulation distance
-            r.boolean();
-            r.boolean();
-            r.boolean();
+            r.boolean();  // reduced debug info
+            showDeathScreen_ = r.boolean();  // (ClientboundLoginPacket: the death screen is shown, or a dead player is respawned at once)
+            r.boolean();  // doLimitedCrafting
             r.varint();   // the dimension type
             const std::string dimension = r.string();
             if (r.ok) dimension_ = dimension;
