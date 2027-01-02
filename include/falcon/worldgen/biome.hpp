@@ -39,6 +39,15 @@ inline constexpr BiomeId kNoBiome = 0xFFFF;
 enum class TemperatureModifier : std::uint8_t { None, Frozen };
 enum class GrassColorModifier : std::uint8_t { None, DarkForest, Swamp };
 
+// One of a biome's background music tracks (BackgroundMusic: the sound event, its min and max delay in ticks, replace_current_music).
+// An empty sound is no track of that kind.
+struct BiomeMusic {
+    std::string sound;  // "music.overworld.desert"
+    int minDelay = 0;
+    int maxDelay = 0;
+    bool replaceCurrent = false;
+};
+
 struct BiomeInfo {
     std::string name;  // "minecraft:plains"
     float temperature = 0.5f;
@@ -49,6 +58,10 @@ struct BiomeInfo {
     std::optional<std::uint32_t> waterColor, foliageColor, dryFoliageColor, grassColor;
     std::optional<std::uint32_t> skyColor, fogColor, waterFogColor;
     GrassColorModifier grassColorModifier = GrassColorModifier::None;
+    // "minecraft:audio/background_music": when the biome sets it, it replaces the dimension's whole value (an empty one is silence, as the
+    // pale garden's is). Without `underwater` or `creative` tracks, the default plays.
+    bool hasBackgroundMusic = false;
+    BiomeMusic defaultMusic, creativeMusic, underwaterMusic;
 };
 
 class BiomeRegistry {

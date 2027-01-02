@@ -138,6 +138,18 @@ void readColor(const JsonValue* v, std::optional<std::uint32_t>& out) {
     }
 }
 
+// One track of "minecraft:audio/background_music" ({"sound", "min_delay", "max_delay", "replace_current_music"}); "minecraft:" is dropped from the sound.
+void readMusic(const JsonValue* v, BiomeMusic& out) {
+    if (!v || !v->isObject()) return;
+    if (const JsonValue* s = v->find("sound"); s && s->isString()) {
+        out.sound = s->text.starts_with("minecraft:") ? s->text.substr(10) : s->text;
+    }
+    std::int32_t n = 0;
+    if (const JsonValue* x = v->find("min_delay"); x && x->toInt(n)) out.minDelay = n;
+    if (const JsonValue* x = v->find("max_delay"); x && x->toInt(n)) out.maxDelay = n;
+    if (const JsonValue* x = v->find("replace_current_music"); x && x->kind == JsonValue::Kind::Bool) out.replaceCurrent = x->boolean;
+}
+
 bool parseBiome(const JsonValue& js, BiomeInfo& b) {
     if (!js.isObject()) return false;
     float f = 0.0f;
@@ -165,6 +177,12 @@ bool parseBiome(const JsonValue& js, BiomeInfo& b) {
         readColor(a->find("minecraft:visual/sky_color"), b.skyColor);
         readColor(a->find("minecraft:visual/fog_color"), b.fogColor);
         readColor(a->find("minecraft:visual/water_fog_color"), b.waterFogColor);
+        if (const JsonValue* m = a->find("minecraft:audio/background_music"); m && m->isObject()) {
+            b.hasBackgroundMusic = true;
+            readMusic(m->find("default"), b.defaultMusic);
+            readMusic(m->find("creative"), b.creativeMusic);
+            readMusic(m->find("underwater"), b.underwaterMusic);
+        }
     }
     return true;
 }
