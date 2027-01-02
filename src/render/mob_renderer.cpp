@@ -1176,6 +1176,13 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             // LivingEntityRenderer.submit: moved toward the foot of the bed by the eye height less 0.1 (1.62 - 0.1, as the player's 1.52)
             entity = mul(translation({-static_cast<double>(pose.bedStepX) * 1.52, 0.0, -static_cast<double>(pose.bedStepZ) * 1.52}), entity);
         } else {
+            if (pose.upsideDown && pose.death <= 0.0f) {  // LivingEntityRenderer.setupRotations (isUpsideDown, a Dinnerbone or Grumm): lifted by its height and a tenth
+                // over the size, then turned over about Z, before it is turned to face its way
+                const MobSpec* spec = specOf(type);
+                const double boxHeight = spec != nullptr ? static_cast<double>(spec->height) * static_cast<double>(pose.scale) : 1.95 * static_cast<double>(pose.scale);
+                entity = mul(rotZ(180.0 * static_cast<double>(kDegrees)), entity);
+                entity = mul(translation({0.0, (boxHeight + 0.1) / static_cast<double>(pose.scale), 0.0}), entity);
+            }
             entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw)) * static_cast<double>(kDegrees)), entity);
         }
     }

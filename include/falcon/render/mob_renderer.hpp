@@ -84,6 +84,7 @@ struct MobPose {
     std::string coat, markings;         // a horse's or a llama's own picture, and what is painted over it (under textures/entity/, no ".png"); "" for the usual
     std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
     bool sheared = false;               // a shorn sheep has no fleece to draw
+    bool upsideDown = false;            // a mob named Dinnerbone or Grumm is drawn upside down (LivingEntityRenderer.isEntityUpsideDown)
     std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
     std::uint32_t collarColor = 0xB02E26;  // a tamed wolf's or cat's collar (red until it is dyed)
     // A boat: how far each paddle has rowed (radians, AbstractBoat.getRowingTime), left then right; 0 for a paddle at rest.

@@ -131,6 +131,12 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.bodyYaw = m.yawo + wrap(m.yaw - m.yawo) * partial;
         pose.headYaw = m.headYaw;
         pose.headPitch = m.headPitch;
+        // LivingEntityRenderer.extractRenderState: a mob named Dinnerbone or Grumm is turned upside down, and its head's turns are negated with it.
+        if (m.customName == "Dinnerbone" || m.customName == "Grumm") {
+            pose.upsideDown = true;
+            pose.headYaw = -pose.headYaw;
+            pose.headPitch = -pose.headPitch;
+        }
         pose.walkPosition = m.limbPos - m.limbSpeed * (1.0f - partial);
         pose.walkSpeed = std::min(1.0f, m.limbSpeedO + (m.limbSpeed - m.limbSpeedO) * partial);
         pose.ageTicks = static_cast<double>(m.age) + partialTick_;
