@@ -491,6 +491,8 @@ public:
     [[nodiscard]] float portalOverlay(float partial) const { return portalOverlayO_ + (portalOverlay_ - portalOverlayO_) * partial; }
     // LivingEntity.getEffectBlendFactor for nausea: Mth.lerp over the partial tick between last tick's factor and this one.
     [[nodiscard]] float nauseaBlend(float partial) const { return nauseaBlendO_ + (nauseaBlend_ - nauseaBlendO_) * partial; }
+    // Hud.vignetteBrightness: 0 in full light (the edges are not darkened at all), up to 1 in the dark (the edges go fully to the vignette's picture).
+    [[nodiscard]] float vignetteBrightness() const { return vignetteBrightness_; }
     // The time of day in ticks (0 sunrise, 6000 noon, 12000 sunset, 18000 midnight) and how many ticks the world has run; /time changes the first. `freeze` stops the clock (--time).
     [[nodiscard]] long long dayTime() const { return dayTime_; }
     [[nodiscard]] long long gameTime() const { return gameTime_; }
@@ -1849,6 +1851,8 @@ private:
     // The saving indicator: the background write is running (MinecraftServer.isCurrentlySaving), and how far the "Saving level..." line has faded in.
     std::atomic<bool> savingNow_{false};
     float savingIndicator_ = 0.0f, savingIndicatorO_ = 0.0f;
+    // Hud.vignetteBrightness: how dark the vignette is kept, following the light at the eyes (Hud.updateVignetteBrightness); 1 is none of it.
+    float vignetteBrightness_ = 1.0f;
     void finishSaving() {
         if (saveThread_.joinable()) saveThread_.join();
     }

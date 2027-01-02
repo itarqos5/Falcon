@@ -1895,7 +1895,10 @@ int Client::run() {
         guiRenderer.begin(fbW, fbH, guiScale);
         graphics.beginFrame(guiWidth, guiHeight, fbW, fbH);
         if (gameOptions.vignette && hasVignette && session != nullptr && session->ready()) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
-            graphics.blit(textures.get("falcon:vignette"), 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, vignetteWidth, vignetteHeight, vignetteWidth, vignetteHeight);
+            // Gui.extractVignette: the picture is drawn with the brightness as its colour, which darkens the edges by that much of the picture (full light: none).
+            const auto vignetteAlpha = static_cast<std::uint32_t>(std::clamp(session->vignetteBrightness(), 0.0f, 1.0f) * 255.0f + 0.5f);
+            graphics.blit(textures.get("falcon:vignette"), 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, vignetteWidth, vignetteHeight, vignetteWidth, vignetteHeight,
+                          (vignetteAlpha << 24) | 0xFFFFFFu);
         }
         screens.back()->render(graphics, static_cast<int>(std::floor(mouseX)),
                                static_cast<int>(std::floor(mouseY)),

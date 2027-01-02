@@ -361,6 +361,20 @@ void GameSession::tickOverlays(double seconds) {
         // Hud.tickAutosaveIndicator: the indicator moves a fifth of the way to on or off each tick (Mth.lerp(0.2, ...)).
         savingIndicatorO_ = savingIndicator_;
         savingIndicator_ = savingIndicator_ + ((savingNow_.load() ? 1.0f : 0.0f) - savingIndicator_) * 0.2f;
+        // Hud.updateVignetteBrightness: the light at the eyes (the brightest of the block and the sky, the sky less the day's darkness) through
+        // Lightmap.getBrightness, lifted by the dimension's ambient light; the vignette follows it a hundredth of the way each tick.
+        if (ready_) {
+            const auto eye = player_.eye();
+            int sky = 0, block = 0;
+            renderer_.lightAt(static_cast<int>(std::floor(eye[0])), static_cast<int>(std::floor(eye[1])), static_cast<int>(std::floor(eye[2])), sky, block);
+            const int raw = std::max(block, std::max(0, sky - skyDarken()));
+            const float v = static_cast<float>(raw) / 15.0f;
+            const float curved = v / (4.0f - 3.0f * v);
+            const float ambient = dimension_ == 1 ? 0.1f : dimension_ == 2 ? 0.25f : 0.0f;  // (the dimension types' ambient_light)
+            const float levelBrightness = curved + (1.0f - curved) * ambient;
+            const float target = std::clamp(1.0f - levelBrightness, 0.0f, 1.0f);
+            vignetteBrightness_ += (target - vignetteBrightness_) * 0.01f;
+        }
     }
 }
 
