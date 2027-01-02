@@ -48,10 +48,8 @@ void GameSession::fluidReact(int x, int y, int z) {
         return;
     }
     static constexpr int kSides[5][3] = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};  // (not from below)
-    const auto isWater = [&](int px, int py, int pz) {
-        const StateInfo& s = registry_->state(level.block(px, py, pz));
-        return s.has(kStateWater) && s.has(kStateLiquid);
-    };
+    // (LiquidBlock.shouldSpreadLiquid asks FluidTags.WATER, which a waterlogged block or kelp has too: its fluid state is water)
+    const auto isWater = [&](int px, int py, int pz) { return registry_->state(level.block(px, py, pz)).has(kStateWater); };
     if (lava) {
         for (const auto& d : kSides) {
             if (isWater(x + d[0], y + d[1], z + d[2])) {
