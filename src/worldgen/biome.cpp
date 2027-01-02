@@ -199,6 +199,10 @@ bool parseBiome(const JsonValue& js, BiomeInfo& b) {
             readMusic(m->find("creative"), b.creativeMusic);
             readMusic(m->find("underwater"), b.underwaterMusic);
         }
+        if (const JsonValue* mv = a->find("minecraft:audio/music_volume"); mv && mv->isNumber()) {
+            double d = 1.0;
+            if (mv->toDouble(d)) b.musicVolume = static_cast<float>(d);
+        }
         if (const JsonValue* s = a->find("minecraft:audio/ambient_sounds"); s && s->isObject()) {
             b.hasAmbientSounds = true;
             readMood(s->find("mood"), b.mood);

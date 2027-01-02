@@ -73,6 +73,8 @@ struct BiomeInfo {
     // pale garden's is). Without `underwater` or `creative` tracks, the default plays.
     bool hasBackgroundMusic = false;
     BiomeMusic defaultMusic, creativeMusic, underwaterMusic;
+    // "minecraft:audio/music_volume" (the pale garden's 0): the music's volume where the biome is. A change of it fades the music out or in.
+    float musicVolume = 1.0f;
     // "minecraft:audio/ambient_sounds": when the biome sets it, it replaces the dimension's (the loop and additions too); its mood is empty
     // when it has none.
     bool hasAmbientSounds = false;

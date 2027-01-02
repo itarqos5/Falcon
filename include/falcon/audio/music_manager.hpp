@@ -54,12 +54,20 @@ public:
     // MusicFrequency.getNextSongDelay for the track that is due.
     [[nodiscard]] int nextMenuDelay();
 
+    // Minecraft.getMusicVolume, given every tick: the track playing fades towards it (MusicManager.fadePlaying), and a fade down to nothing stops
+    // the track. Menus and credits are 1; in a world it is the biome's music_volume.
+    void setVolumeTarget(float volume) { volumeTarget_ = volume; }
+
     // Called when a track actually starts playing (not when it starts silently), with its sound
     // name like "music/game/ebb" - where the "now playing" toast hooks in.
     std::function<void(const std::string& track)> onTrackStarted;
+    // MusicManager.stopPlaying hides the "now playing" toast when a track was playing (a fade to silence stops one the same way).
+    std::function<void()> onTrackStopped;
 
 private:
     void startPlaying();
+    // MusicManager.fadePlaying: moves the fade gain one step towards `volume`. False once the track has faded to silence and was stopped.
+    bool fadePlaying(float volume);
     [[nodiscard]] int maxDelay() const;  // the longest wait before a new song in this situation, in ticks
 
     SoundSystem& sounds_;
@@ -70,6 +78,8 @@ private:
     bool currentMusic_ = false;  // a track was started and has not been seen to end yet
     bool loadingLevel_ = false;  // see setLoadingLevel
     int tracksStarted_ = 0;
+    float volumeTarget_ = 1.0f;  // see setVolumeTarget
+    float fadeGain_ = 1.0f;      // MusicManager.currentGain: the music's gain, following volumeTarget_ (1 at the start)
     Situation situation_ = Situation::Menu;
     MusicTrack track_{"music.menu", 20, 600, true};  // Musics.MENU until a situation says otherwise
 };

@@ -721,6 +721,7 @@ int Client::run() {
         std::replace(key.begin(), key.end(), '/', '.');  // music/game/ebb -> music.game.ebb
         nowPlayingToast.show(language.get(key), nowMillis);
     };
+    music.onTrackStopped = [&] { nowPlayingToast.hide(); };
     // The resource packs the Resource Packs screen can list: the built-ins plus whatever is in
     // <.minecraft>/resourcepacks.
     // (and in Falcon's own folder, %LOCALAPPDATA%\\Falcon\\resourcepacks, which is made here like the game makes its own at startup so that there is a place to put them)
@@ -1316,13 +1317,17 @@ int Client::run() {
         }
         // Minecraft.getSituationalMusic: a screen that has its own background music (the end credits, Musics.CREDITS, which replaces the track
         // playing) comes first, then a world's (the biome, the End's fight), then the menus' (Musics.MENU) when no world is loaded.
+        // Minecraft.getMusicVolume is 1 on a screen with music of its own, else the biome's music_volume at the camera.
+        float musicVolume = 1.0f;
         if (!screens.empty() && dynamic_cast<WinScreen*>(screens.back().get()) != nullptr) {
             music.setTrack(MusicTrack{"music.credits", 0, 0, true});
         } else if (session != nullptr) {
             music.setTrack(session->musicTrack());
+            musicVolume = session->musicVolume();
         } else {
             music.setTrack(MusicTrack{"music.menu", MusicManager::kMenuMinDelay, MusicManager::kMenuMaxDelay, true});
         }
+        music.setVolumeTarget(musicVolume);
         music.setLoadingLevel(session != nullptr && !session->ready());
         music.update(deltaTicks);
         if (!silent && !audioReported && (audio.available() || !audio.error().empty())) {

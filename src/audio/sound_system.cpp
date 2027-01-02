@@ -154,7 +154,7 @@ SoundSystem::MusicStatus SoundSystem::startMusic(const std::string& event) {
 
     musicTrack_ = picked->name;
     musicEntryVolume_ = picked->volume;
-    const float gain = calculateVolume(musicEntryVolume_, SoundSource::Music);
+    const float gain = calculateVolume(musicEntryVolume_, SoundSource::Music) * musicFade_;
     engine_.playMusic(std::move(stream), gain);
     return gain > 0.0f ? MusicStatus::Started : MusicStatus::StartedSilently;
 }
@@ -164,9 +164,14 @@ void SoundSystem::stopMusic() {
     musicTrack_.clear();
 }
 
+void SoundSystem::setMusicFade(float fade) {
+    musicFade_ = std::clamp(fade, 0.0f, 1.0f);
+    refreshMusicGain();
+}
+
 void SoundSystem::refreshMusicGain() {
     if (engine_.musicPlaying()) {
-        engine_.setMusicVolume(calculateVolume(musicEntryVolume_, SoundSource::Music));
+        engine_.setMusicVolume(calculateVolume(musicEntryVolume_, SoundSource::Music) * musicFade_);
     }
 }
 

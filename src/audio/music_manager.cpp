@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 
 namespace falcon {
@@ -61,14 +62,42 @@ void MusicManager::setTrack(const MusicTrack& track) {
 }
 
 void MusicManager::stopPlaying() {
-    if (currentMusic_) sounds_.stopMusic();
+    if (currentMusic_) {
+        sounds_.stopMusic();
+        if (onTrackStopped) onTrackStopped();
+    }
     currentMusic_ = false;
     // MusicFrequency.getNextSongDelay with no music is the frequency's cap (MusicManager.stopPlaying then adds 100 ticks).
     const int cap = options_.musicFrequency == MusicFrequency::Frequent ? 12000 : 24000;
     nextSongDelay_ = (track_.event.empty() ? cap : nextMenuDelay()) + 100;
 }
 
+bool MusicManager::fadePlaying(float volume) {
+    if (!currentMusic_) return false;
+    if (fadeGain_ == volume) return true;
+    // MusicManager.fadePlaying: up, the gain grows by a step of its own size clamped to 0.0005..0.005 a tick (so it doubles from silence,
+    // then moves by 0.005 a tick), never past the volume; down, it closes 3% of the way to the volume a tick, and snaps to it when close.
+    if (fadeGain_ < volume) {
+        fadeGain_ += std::clamp(fadeGain_, 5.0e-4f, 0.005f);
+        if (fadeGain_ > volume) fadeGain_ = volume;
+    } else {
+        fadeGain_ = 0.03f * volume + 0.97f * fadeGain_;
+        if (std::fabs(fadeGain_ - volume) < 1.0e-4f || fadeGain_ < volume) fadeGain_ = volume;
+    }
+    fadeGain_ = std::clamp(fadeGain_, 0.0f, 1.0f);
+    sounds_.setMusicFade(fadeGain_);
+    // Faded to silence: the track is stopped and the next one is due after the frequency's delay plus 5 s (stopPlaying).
+    if (fadeGain_ <= 1.0e-4f) {
+        stopPlaying();
+        return false;
+    }
+    return true;
+}
+
 void MusicManager::tick() {
+    // MusicManager.tick: a track that is playing fades when the music volume changes. Once it has faded to silence it was stopped, and this
+    // tick is over.
+    if (currentMusic_ && fadeGain_ != volumeTarget_ && !fadePlaying(volumeTarget_)) return;
     if (track_.event.empty()) {  // no music in this situation (Minecraft.getSituationalMusic returned null): nothing plays, and nothing is counted
         nextSongDelay_ = std::max(nextSongDelay_, 100);
         return;

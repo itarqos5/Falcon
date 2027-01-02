@@ -59,6 +59,8 @@ public:
     // is applied live, so a track started at 0% volume plays silently until it is raised.
     MusicStatus startMusic(const std::string& event);
     void stopMusic();
+    // MusicManager's fade (its currentGain): a factor on the music now and the track started next, on top of the music slider.
+    void setMusicFade(float fade);
     [[nodiscard]] bool musicActive() const { return engine_.musicPlaying(); }
     [[nodiscard]] const std::string& currentMusicTrack() const { return musicTrack_; }
 
@@ -92,6 +94,7 @@ private:
 
     std::string musicTrack_;
     float musicEntryVolume_ = 1.0f;
+    float musicFade_ = 1.0f;  // see setMusicFade
 
     // What /stopsound may stop (see stopWhere): the voice, the event it plays and its category, oldest first.
     struct PlayedVoice {

@@ -67,6 +67,14 @@ MusicTrack GameSession::musicTrack() {
     return creativeFlying ? MusicTrack{"music.creative", 12000, 24000, false} : MusicTrack{"music.game", 12000, 24000, false};
 }
 
+// Minecraft.getMusicVolume: the music attribute (audio/music_volume) of the biome at the camera, 1 when the biome has none. The pale garden
+// sets 0, so its music fades out and the track stops.
+float GameSession::musicVolume() {
+    const auto eye = player_.eye();
+    const worldgen::BiomeInfo* biome = biomeInfoAt(static_cast<int>(std::floor(eye[0])), static_cast<int>(std::floor(eye[1])), static_cast<int>(std::floor(eye[2])));
+    return biome != nullptr ? biome->musicVolume : 1.0f;
+}
+
 // BiomeAmbientSoundsHandler.tick, the mood part: the light at a random block near the player's head charges the mood. In the dark
 // (no sky light) it charges by one over the tick delay; in the sky it drains. At one, the sound plays from the direction of that block,
 // `offset` blocks beyond it, and the mood starts again from nothing.
