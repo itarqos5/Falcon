@@ -873,7 +873,7 @@ void GameSession::tickBlasts() {
 void GameSession::breakItem(const ItemType& item) {
     if (!remote_) addStat("broken/" + item.name);  // ServerPlayer.onEquippedItemBroken: Stats.ITEM_BROKEN, once for each thing worn out
     spawnEatingCrumbs(item, 5);
-    playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
+    playWorldSound(item.breakSound, SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());  // (the item's break_sound: a shield's and a wolf's armour's are their own)
 }
 
 // ParticleUtils.spawnParticlesAlongAxis: within half a block along the rod and an eighth across it, moving along the rod.

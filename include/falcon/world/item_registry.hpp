@@ -113,6 +113,8 @@ struct ItemType {
     // "minecraft:phantom_membrane" (a comma-separated list when the component names several). Item.isValidRepairItem asks it; the tags
     // are resolved where an anvil is used (world/anvil.hpp). Empty: nothing repairs it.
     std::string repairItems;
+    // The break_sound component: the sound a worn-out thing makes as it breaks (LivingEntity.breakItem). A shield and a wolf's armour have their own.
+    std::string breakSound = "entity.item.break";
 
     // The entity type a spawn egg spawns: the spawn_egg component's entity, or (fallback) the item name with
     // "_spawn_egg" stripped ("zombie_spawn_egg" -> "zombie"). Empty if this is not a spawn egg.

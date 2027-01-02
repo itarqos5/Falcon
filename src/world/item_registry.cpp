@@ -83,7 +83,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------
 // The binary cache: the parsed items (without block links, which come from the block registry) in one small file.
 
-constexpr char kCacheMagic[4] = {'F', 'I', 'R', '7'};  // (the tables' format: a cache written by another version is rebuilt)
+constexpr char kCacheMagic[4] = {'F', 'I', 'R', '8'};  // (the tables' format: a cache written by another version is rebuilt)
 
 struct Fingerprint {
     std::uint64_t size[2] = {};
@@ -185,6 +185,7 @@ public:
             put(out, static_cast<std::uint8_t>(t.consumeParticles));
             putString(out, t.spawnEntity);
             putString(out, t.repairItems);
+            putString(out, t.breakSound);
             put(out, static_cast<std::uint16_t>(t.consumeEffects.size()));
             for (const MobEffectSpec& e : t.consumeEffects) {
                 putString(out, e.id);
@@ -228,7 +229,7 @@ public:
                  get(in, t.fuelBurnTicks);
             std::uint8_t consumable = 0, consumeParticles = 0;
             ok = ok && get(in, consumable) && get(in, t.consumeSeconds) && getString(in, t.consumeAnimation) && getString(in, t.consumeSound) && get(in, consumeParticles) &&
-                 getString(in, t.spawnEntity) && getString(in, t.repairItems);
+                 getString(in, t.spawnEntity) && getString(in, t.repairItems) && getString(in, t.breakSound);
             std::uint16_t effectCount = 0;
             ok = ok && get(in, effectCount);
             if (!ok || effectCount > 64) return false;
@@ -380,6 +381,8 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::loadFromGameData(const fs::pat
                     t.weaponDamagePerAttack = w->value("item_damage_per_attack", 1);
                 }
                 if (const auto e = c.find("minecraft:equippable"); e != c.end() && e->is_object()) t.equipSlot = slotOf(e->value("slot", std::string()));
+                // break_sound: the sound the item makes as it breaks (LivingEntity.breakItem reads it from the stack's component).
+                if (const auto bs = c.find("minecraft:break_sound"); bs != c.end() && bs->is_string()) t.breakSound = std::string(stripNamespace(bs->get<std::string>()));
                 // repairable: what repairs it at an anvil, kept as the data writes it ("#minecraft:repairs_iron_armor" or an item id, or a
                 // list of them, which goes in as one comma-separated string for the tag reader of world/anvil.cpp).
                 if (const auto rep = c.find("minecraft:repairable"); rep != c.end()) {
