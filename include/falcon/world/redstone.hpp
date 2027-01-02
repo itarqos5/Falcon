@@ -112,6 +112,9 @@ public:
         std::function<void(int x, int y, int z, int face)> ringBell;  // BellBlock.attemptToRing with no side: the bell swings away from `face` (its FACING)
         std::function<void(const ItemStack&, double, double, double)> drop;                    // an item thrown out at a place
         std::function<void(int, int, int)> primeTnt;                                           // the TNT block there has been taken away: light it
+        // A structure block beside a signal change (StructureBlock.neighborChanged): the block's entity decides whether the signal is a rising edge that runs its
+        // mode. Called whenever a neighbour's signal is worked out again, with whether a signal reaches the block now. May be null.
+        std::function<void(int, int, int, bool)> structureBlockSignal;
         // The entities in the way of a piston move, before any of its blocks are written (the world still stands as it was). May be null.
         std::function<void(const PistonPush&)> pushEntities;
         std::function<bool(const Aabb&, bool)> entityInside;                                   // anything in the box (the second flag: items count too)
@@ -171,9 +174,12 @@ public:
     // The strength of the signal a block gives a neighbour (for the debug screen and the tests): the best of its six neighbours.
     [[nodiscard]] int bestNeighborSignal(int x, int y, int z) const;
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
+    // ShelfBlock's side chain (SideChainPartBlock.getAllBlocksConnectedTo): the powered shelves joined to the one at (x, y, z), from the left
+    // end to the right, that one included; empty when that block is not a powered shelf.
+    [[nodiscard]] std::vector<std::array<int, 3>> shelfChain(int x, int y, int z) const;
 
 private:
-    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf, kShelf };
+    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf, kShelf, kStructureBlock };
 
     // The blocks a piston moves, in the order they are written (PistonStructureResolver): `move` is the structure in the order it is
     // written, `destroy` the blocks the move breaks on its way (a torch, a rail, water in front of the head).
@@ -285,8 +291,12 @@ private:
     void weightedPlateCheck(int x, int y, int z);
     // DaylightDetectorBlock.updateSignalStrength, every twenty ticks (its block entity's own ticker) and when it is toggled.
     void daylightCheck(int x, int y, int z);
-    // A shelf that has just been put down (or moved in by a piston) takes its POWERED state from the signal beside it, with no sound.
-    void shelfPlacedAt(int x, int y, int z);
+    // ShelfBlock.onPlace and ShelfBlock.affectNeighborsAfterRemoval, run on a change of shelf (see shelfChanged).
+    void shelfChanged(const ShelfChange& change);
+    void shelfOnPlace(int x, int y, int z);
+    void shelfLetGo(int x, int y, int z, int facing);
+    void shelfSetSide(int x, int y, int z, std::string_view side);
+    [[nodiscard]] bool shelfJoins(int x, int y, int z, int facing) const;
     [[nodiscard]] int maxWeight(Block b) const { return kindOf(b) == kLightPlate ? 15 : kindOf(b) == kHeavyPlate ? 150 : 0; }
     void snd(const std::string& event, float volume, float pitch, int x, int y, int z) const {
         if (host_.sound) host_.sound(event, volume, pitch, x + 0.5, y + 0.5, z + 0.5);
@@ -298,7 +308,13 @@ private:
     Host host_;
     std::mt19937 rng_;
     std::vector<Kind> kinds_;
-    std::vector<std::array<int, 3>> shelfPlaced_;  // shelves put down since the last pass (see shelfPlacedAt)
+    // A shelf put down, moved or taken away since the last pass, in the order it changed (see blockChanged).
+    struct ShelfChange {
+        std::array<int, 3> at;
+        int facing;  // the facing of the shelf that went (removed), or -1 for one that was put down
+        bool removed;
+    };
+    std::vector<ShelfChange> shelfChanges_;
     int wireIndex_ = -1;
     long long time_ = 0;
     mutable bool wiresGivePower_ = true;  // (off while a wire works out its own strength, so that dust does not read dust through the signal it gives)

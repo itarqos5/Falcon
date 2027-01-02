@@ -276,6 +276,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "piston" || endsWith(n, "_piston")) k = kPiston;  // ("piston" itself does not end with "_piston": it was never a piston)
         else if (n == "observer") k = kObserver;
         else if (endsWith(n, "_shelf")) k = kShelf;  // (the wooden shelves: oak_shelf, bamboo_shelf ... ShelfBlock)
+        else if (n == "structure_block") k = kStructureBlock;
         else if (n == "daylight_detector") k = kDaylight;
         else if (n == "target") k = kTarget;
         else if (n == "iron_door") k = kIronDoor;
@@ -1840,6 +1841,10 @@ void Redstone::evaluate(int x, int y, int z) {
             return;
         }
         case kLightningRod: rods_.insert({x, y, z}); return;
+        case kStructureBlock:
+            // StructureBlock.neighborChanged: the block's entity works out whether the signal that reaches it is a rising edge (its mode runs then).
+            if (host_.structureBlockSignal) host_.structureBlockSignal(x, y, z, hasNeighborSignal(x, y, z));
+            return;
         case kJukebox:
         case kTrappedChest:
             // Nothing of their own to work out: a jukebox plays until its record is taken out, and a
