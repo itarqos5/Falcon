@@ -805,6 +805,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 if (!gameRuleOn("mob_drops")) return;
                 itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
             };
+            mobHost.allayThrow = [this](ItemStack stack, double x, double y, double z) {
+                if (!gameRuleOn("mob_drops")) return;
+                itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f).thrower = ItemEntity::Thrower::Allay;
+            };
             // (a death or a birth drops its experience where it happened: the game rule mob_drops is about the items, and the experience
             // is dropped even when it is off)
             mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };

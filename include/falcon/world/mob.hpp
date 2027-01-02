@@ -488,6 +488,8 @@ struct MobsHost {
     std::function<void()> projectileBlockedByShield;
     // A zombie villager finished its cure (ZombieVillager.finishConversion: CURED_ZOMBIE_VILLAGER for the player who started it).
     std::function<void()> villagerCured;
+    // An allay gives its item to its player: the stack, and where it lands (the item remembers the allay as its thrower).
+    std::function<void(ItemStack stack, double x, double y, double z)> allayThrow;
 };
 
 // What a tick knows about the world and the player.

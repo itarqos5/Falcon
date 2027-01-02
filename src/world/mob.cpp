@@ -1765,7 +1765,10 @@ struct MobBrain final : MobActs {
     }
     void drop(const char* item, int count) override {
         const auto found = itemRegistry().find(item);
-        if (found && count > 0 && mobs.host_.dropItem) mobs.host_.dropItem(ItemStack(*found, count), m.x, m.y + 0.3, m.z);
+        if (!found || count <= 0) return;
+        // An allay's item is thrown to its player, so the item remembers the allay (AllayAi.throwItem: BehaviorUtils.throwItem sets the thrower).
+        if (std::string_view(m.species->id) == "allay" && mobs.host_.allayThrow) mobs.host_.allayThrow(ItemStack(*found, count), m.x, m.y + 0.3, m.z);
+        else if (mobs.host_.dropItem) mobs.host_.dropItem(ItemStack(*found, count), m.x, m.y + 0.3, m.z);
     }
     void sound(const char* event, float volume, float pitch) override {
         if (mobs.host_.sound) mobs.host_.sound(event, m.x, m.y + 0.5, m.z, volume, pitch, m.species->kind != MobKind::Passive);

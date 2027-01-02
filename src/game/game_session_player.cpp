@@ -1487,6 +1487,8 @@ void GameSession::pickUpItems() {
         const int taken = e.stack.count - remaining.count;
         if (taken <= 0) continue;
         stats_["picked_up/" + e.stack.type().name] += taken;
+        // ServerPlayer.onItemPickup: an item an allay threw to its player is counted as thrown_item_picked_up_by_player, with the allay as the thrower.
+        if (e.thrower == ItemEntity::Thrower::Allay) advancementEvent("thrown_item_picked_up_by_player", "allay", e.stack.type().name);
         startPickup(e, -1);
         e.stack = std::move(remaining);
     }
