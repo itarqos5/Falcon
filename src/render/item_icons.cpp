@@ -1,5 +1,6 @@
 #include "falcon/render/item_icons.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/components.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -125,6 +126,14 @@ void resolveNode(const json& node, const BlockModels* colors, ResolvedItemModel&
             const std::string dimension = kDimensions[std::clamp(properties.dimension, 0, 2)];
             for (const json& c : *cases) {
                 if (c.contains("when") && c["when"].is_string() && stripNamespace(c["when"].get<std::string>()) == dimension && c.contains("model")) {
+                    chosen = &c["model"];
+                    break;
+                }
+            }
+        } else if (property == "trim_material" && !properties.trimMaterial.empty() && cases != node.end() && cases->is_array()) {
+            // ArmorTrim.getTrim (ItemProperties TRIM_MATERIAL): the case for the trim's material; a stack with no trim takes the fallback, the plain armour.
+            for (const json& c : *cases) {
+                if (c.contains("when") && c.contains("model") && contextMatches(c["when"], properties.trimMaterial)) {
                     chosen = &c["model"];
                     break;
                 }
@@ -1060,6 +1069,7 @@ std::string ItemModelProperties::keySuffix() const {
     if (charged) out += "|C";
     if (broken) out += "|B";
     if (damaged) out += "|D";
+    if (!trimMaterial.empty()) out += "|T" + trimMaterial;  // (a trimmed armour is another model: its own key)
     return out;
 }
 
@@ -1117,6 +1127,13 @@ ItemModelProperties ItemIcons::stackProperties(const ItemStack& stack) {
     properties.broken = stack.isDamageable() && stack.damage >= stack.maxDamage() - 1;
     properties.damaged = stack.isDamaged();
     properties.charged = stack.charged;
+    {
+        // ArmorTrim.getTrim: the trim component ({trim:{material:"minecraft:quartz",pattern:...}}), its material without the namespace.
+        std::string_view material = compoundField(componentValue(stack.components, "trim"), "material");
+        if (material.size() >= 2 && material.front() == '"') material = material.substr(1, material.size() - 2);
+        if (material.starts_with("minecraft:")) material.remove_prefix(10);
+        properties.trimMaterial = std::string(material);
+    }
     if (stack.type().name == "clock") {
         // ItemProperties time: the needle of the clock in this dimension (ContextDimension picks the case, Time.calculate the turn).
         properties.hasClock = true;

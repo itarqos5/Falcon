@@ -76,6 +76,9 @@ struct ItemModelProperties {
     bool charged = false;
     bool broken = false;   // Broken.get: ItemStack.nextDamageWillBreak — an elytra one point of wear from tearing
     bool damaged = false;  // Damaged.get: ItemStack.isDamaged
+    // ArmorTrim.getTrim: the material of the stack's trim ("quartz", the namespace dropped), "" for a stack with no trim. The armour's
+    // trim_material select picks the model with that trim on it.
+    std::string trimMaterial;
     // Time.calculate of a clock: the needle's turn (0..1) after the game's wobbler, and the dimension, which picks the overworld's
     // daytime source over the random one the other dimensions take (ContextDimension).
     bool hasClock = false;
