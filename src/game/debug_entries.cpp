@@ -12,7 +12,7 @@ const std::vector<std::string>& DebugEntries::ids() {
         "biome", "chunk_borders", "chunk_render_stats", "day_count", "entity_hitboxes", "entity_render_stats", "falcon_stats", "fps", "game_version",
         "gpu_utilization", "light_levels", "local_difficulty", "looking_at_block_state", "looking_at_block_tags", "looking_at_entity", "looking_at_fluid_state", "memory",
         "particle_render_stats",
-        "player_position", "player_section_position", "player_speed", "simple_performance_impactors", "system_specs", "tps"};
+        "player_position", "player_section_position", "player_speed", "post_effects", "simple_performance_impactors", "system_specs", "tps"};
     return kIds;
 }
 

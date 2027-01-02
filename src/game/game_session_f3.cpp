@@ -246,6 +246,12 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
         } else if (id == "player_speed") {
             const double dx = player_.x - player_.xo, dy = player_.y - player_.yo, dz = player_.z - player_.zo;
             out.group("position", format("Speed: %.3f blocks/tick", std::sqrt(dx * dx + dy * dy + dz * dz)));
+        } else if (id == "post_effects") {  // DebugEntryPostEffects: the effects run over the picture, by id, only when there are any
+            if (!postEffectIds_.empty()) {
+                std::string line = "Post: ";
+                for (std::size_t i = 0; i < postEffectIds_.size(); ++i) line += (i == 0 ? "" : ",") + postEffectIds_[i];
+                out.lines.push_back(line);
+            }
         } else if (id == "simple_performance_impactors") {
             const char* clouds = options.cloudStatus == CloudStatus::Off ? "" : options.cloudStatus == CloudStatus::Fast ? "fast-clouds " : "fancy-clouds ";
             out.lines.push_back(format("%s%sB: %d", options.improvedTransparency ? "improved-transparency " : "", clouds, options.biomeBlendRadius));
