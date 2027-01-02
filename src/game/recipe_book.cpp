@@ -329,8 +329,16 @@ bool RecipeBook::place(int index, ContainerMenu& menu, int gridStart, int invSta
         click(parked, 0);
         if (!menu.carried().isEmpty()) return true;
     }
+    // The slots ServerPlaceRecipe empties: a crafting grid's, and for a furnace its input and its result (AbstractFurnaceMenu.placeRecipe:
+    // slots 0 and 2; the fuel stays).
+    std::vector<int> clearing;
+    if (kind_ == RecipeBookKind::Crafting) {
+        for (int i = 0; i < gridSize; ++i) clearing.push_back(gridStart + i);
+    } else {
+        clearing = {gridStart, gridStart + 2};
+    }
     bool cleared = true;
-    for (int i = gridStart; i < gridStart + gridSize; ++i) {
+    for (const int i : clearing) {
         if (menu.slot(i).hasItem()) menu.clicked(i, 0, ClickType::QuickMove);
         cleared = cleared && !menu.slot(i).hasItem();
     }
