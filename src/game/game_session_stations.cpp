@@ -733,7 +733,8 @@ void GameSession::updateCartography() {
     RemoteMenu* menu = remoteMenu_.get();
     if (menu == nullptr || !menu->localCartography()) return;
     const CartographyResult made = cartographyResult(menu->slot(0).getItem(), menu->slot(1).getItem(), maps_);
-    const int zoomed = made.operation == CartographyOperation::Zoom ? made.result.mapId : -1;
+    // (a zoom and a lock both make a map of their own, which is kept only if it is taken)
+    const int zoomed = made.operation == CartographyOperation::Zoom || made.operation == CartographyOperation::Lock ? made.result.mapId : -1;
     if (cartographyZoomId_ >= 0 && cartographyZoomId_ != zoomed) maps_.erase(cartographyZoomId_);
     cartographyZoomId_ = zoomed;
     menu->cartographyOperation = made.operation == CartographyOperation::Clone  ? "clone"
@@ -765,10 +766,7 @@ void GameSession::takeCartographyResult() {
         if (addition.isEmpty()) addition = ItemStack();
         menu->slot(1).setChanged();
     }
-    if (operation == "lock") {
-        if (MapData* data = maps_.find(menu->slot(0).getItem().mapId)) data->locked = true;
-    }
-    if (operation == "zoom") cartographyZoomId_ = -1;  // (the map that was made belongs to the player who took it now)
+    if (operation == "zoom" || operation == "lock") cartographyZoomId_ = -1;  // (the map that was made belongs to the player who took it now)
     updateCartography();
     if (stationPos_) {
         const std::array<double, 3> where = {(*stationPos_)[0] + 0.5, (*stationPos_)[1] + 0.5, (*stationPos_)[2] + 0.5};

@@ -115,6 +115,9 @@ public:
     // CartographyTableMenu's zoom: a new map one scale further out, the old picture kept in the middle of it (each old pixel becomes
     // 2 x 2) and the rest unexplored. Null when the map is at kMaxMapScale or the dimension is full.
     [[nodiscard]] MapData* zoomed(const MapData& source);
+    // MapItem.lockMap: a new map with the same place, scale and picture, which is locked. The map it copies is left as it was, so the
+    // copies of that map that were not put in the cartography table stay unlocked. Null when the dimension is full.
+    [[nodiscard]] MapData* locked(const MapData& source);
     bool erase(int id);
     void clear() { maps_.clear(); }
     // In id order, for saving.
@@ -138,7 +141,7 @@ enum class CartographyOperation : std::uint8_t {
     None,   // the two slots make nothing
     Clone,  // a filled map and an empty map: a second copy of the same map (the two grow together, as one picture is the world's)
     Zoom,   // a filled map and paper: the same place one scale further out, a new map with the old picture in the middle of it
-    Lock,   // a filled map and a glass pane: the map itself is locked, and can never be zoomed again
+    Lock,   // a filled map and a glass pane: a locked copy of the map, which can never be zoomed again
 };
 
 struct CartographyResult {
@@ -147,8 +150,7 @@ struct CartographyResult {
 };
 
 // CartographyTableMenu.updateResult: `map` is the first slot, `addition` the second. A clone is the same map id again (a copy of the same
-// picture); a zoom is a new map, made through `store` (so the result can carry its id); a lock changes the map's own data, which the
-// caller does when the result is taken. A locked map cannot be zoomed.
+// picture); a zoom or a lock is a new map, made through `store` (so the result can carry its id). A locked map cannot be zoomed.
 [[nodiscard]] CartographyResult cartographyResult(const ItemStack& map, const ItemStack& addition, MapStore& store);
 
 }  // namespace falcon

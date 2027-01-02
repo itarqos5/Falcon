@@ -162,6 +162,16 @@ MapData* MapStore::zoomed(const MapData& source) {
     return map;
 }
 
+MapData* MapStore::locked(const MapData& source) {
+    const MapData old = source;  // (a copy: making the new map may move the list the old one is in)
+    MapData* map = create(old.dimension, old.centerX, old.centerZ, old.scale);
+    if (map == nullptr) return nullptr;
+    map->locked = true;
+    map->palette = old.palette;
+    map->pixels = old.pixels;
+    return map;
+}
+
 bool MapStore::erase(int id) {
     const auto it = lower(id);
     if (it == maps_.end() || it->id != id) return false;
@@ -276,10 +286,13 @@ CartographyResult cartographyResult(const ItemStack& map, const ItemStack& addit
         out.result.mapId = zoomed->id;
         return out;
     }
-    if (what == "glass_pane") {  // the map itself is locked (by the caller, when the result is taken)
+    if (what == "glass_pane") {  // a locked copy of the map, a map of its own (made here, so the result can carry its id)
         if (data->locked) return out;  // (CartographyTableMenu.setupResultSlot: a glass pane makes a result only for a map not yet locked)
+        const MapData* locked = store.locked(*data);
+        if (locked == nullptr) return out;  // (the world holds as many maps as it may)
         out.operation = CartographyOperation::Lock;
         out.result = map.copyWithCount(1);
+        out.result.mapId = locked->id;  // (MapItem.lockMap: the locked copy is a map of its own, with an id of its own)
         // CartographyTableMenu.updateResult: the locked copy carries MapPostProcessing.LOCK, which its tooltip reads ("Locked").
         out.result.components = withComponent(out.result.components, "map_post_processing", "lock");
         return out;
