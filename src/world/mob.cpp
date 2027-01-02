@@ -5156,6 +5156,8 @@ void Mobs::tickShots(const MobTick& in) {
             if (met && host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
             if (host_.particle) host_.particle("poof", p.x, p.y, p.z, 0.0, 0.0, 0.0);
             if (met || hitBlock || p.age > 100) p.age = 100000;
+            // LlamaSpit.tick: a spit that is in water is discarded, before it moves on (isInWater). Falcon looks at the cell it is in.
+            else if (blockRegistry().state(level.block(fl(p.x), fl(p.y), fl(p.z))).has(kStateWater)) p.age = 100000;
             p.vx *= 0.99;
             p.vy = p.vy * 0.99 - 0.06;
             p.vz *= 0.99;
