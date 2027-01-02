@@ -203,6 +203,7 @@ private:
         std::unique_ptr<Texture2D> outerTexture;  // its own picture, when it is not the body's (a breeze's wind)
         std::optional<EntityPart> clothes;  // a drowned's, stray's or bogged's outer layer, or a villager's model without its hat
         std::unique_ptr<Texture2D> clothesTexture, eyesTexture;  // eyesTexture: an enderman's, spider's or phantom's eyes, drawn fully lit
+        std::array<std::unique_ptr<Texture2D>, 3> wardenGlow;  // a warden's bioluminescent picture and its two pulsating spots (WardenRenderer)
         // The dying dragon falls to pieces: its picture with the pixels gone that dragon_exploding.png marks for that far into its death
         // (the entityCutoutDissolve render type), made again as it goes on.
         Image dissolveBase, dissolveMask;

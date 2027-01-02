@@ -353,6 +353,27 @@ void copyPose(EntityPart& dst, EntityPart& whole) {
     }
 }
 
+// PartDefinition.clearRecursively: the cubes of every part under this one are dropped (the part itself keeps its own).
+void clearDescendants(EntityPart& part) {
+    for (EntityPart& child : part.children) {
+        child.polygons.clear();
+        clearDescendants(child);
+    }
+}
+
+// PartDefinition.retainExactParts on a posed model: a listed part keeps its own cubes and loses those under it; every other part loses its own
+// cubes and is looked into. This is how a layer of the warden's model keeps only some of its parts (WardenModel.create*Layer).
+void retainExactParts(EntityPart& part, const std::vector<std::string>& keep) {
+    for (EntityPart& child : part.children) {
+        if (std::find(keep.begin(), keep.end(), child.name) != keep.end()) {
+            clearDescendants(child);
+        } else {
+            child.polygons.clear();
+            retainExactParts(child, keep);
+        }
+    }
+}
+
 // The armour picture of an item's material: the name it is made of, as the game's own files call the folder of pictures
 // ("golden_helmet" is gold, a turtle shell's is the scute, "leather" also gets the plain overlay drawn on top of the dyed colour).
 std::string armorMaterial(const std::string& item) {
@@ -744,6 +765,14 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     if (!eyes.empty()) {
         if (const auto eyesImage = readPicture("textures/entity/" + eyes + ".png"); eyesImage && !eyesImage->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImage, FilterMode::Nearest);
+        }
+    }
+    if (type == "warden") {  // WardenRenderer: the bioluminescent picture and the two pulsating spots
+        const char* glowPictures[3] = {"warden/warden_bioluminescent_layer", "warden/warden_pulsating_spots_1", "warden/warden_pulsating_spots_2"};
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (const auto glowImage = readPicture(std::string("textures/entity/") + glowPictures[i] + ".png"); glowImage && !glowImage->empty()) {
+                entry.wardenGlow[i] = std::make_unique<Texture2D>(*glowImage, FilterMode::Nearest);
+            }
         }
     }
     entry.ok = true;
@@ -1396,6 +1425,36 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(eyeList.size() * sizeof(Vertex)), eyeList.data(), gl::STREAM_DRAW);
             gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(eyeList.size()));
         }
+    }
+    if (type == "warden") {  // WardenRenderer's glowing layers over the posed body: the bioluminescent one always, the two pulsating spots by the cos of the age
+        // (the emissive layer's alpha, which is added on top here). Each layer keeps only the parts its own model keeps.
+        const float age = pose.ageTicks;
+        const float spotsA = std::max(0.0f, std::cos(age * 0.045f) * 0.25f);
+        const float spotsB = std::max(0.0f, std::cos(age * 0.045f + 3.14159265f) * 0.25f);
+        const auto glow = [&](const Texture2D* texture, float alpha, const std::vector<std::string>& keep) {
+            if (texture == nullptr || alpha <= 0.0f) return;
+            EntityPart part = model;
+            retainExactParts(part, keep);
+            std::vector<Vertex> list;
+            collect(part, Xf{}, entity, all, list);
+            if (list.empty()) return;
+            bindShader();
+            gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+            if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);  // (fog fades what is added to nothing)
+            texture->bind(0);
+            gl::Uniform3f(uTint_, alpha, alpha, alpha);
+            gl::Enable(gl::BLEND);
+            gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
+            gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
+            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+            gl::Disable(gl::BLEND);
+        };
+        const std::vector<std::string> bioluminescent{"head", "left_arm", "right_arm", "left_leg", "right_leg"};
+        const std::vector<std::string> spots{"body", "head", "left_arm", "right_arm", "left_leg", "right_leg"};
+        glow(loaded.wardenGlow[0].get(), 1.0f, bioluminescent);
+        glow(loaded.wardenGlow[1].get(), spotsA, spots);
+        glow(loaded.wardenGlow[2].get(), spotsB, spots);
     }
     if (!pose.markings.empty()) {  // HorseMarkingLayer
         if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);
