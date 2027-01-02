@@ -96,6 +96,8 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
     } else if (type == "armadillo") {  // ArmadilloModel: rolled up only the ball shows, otherwise everything but it
         const bool rolled = pose.action > 0.5f;
         std::erase_if(model.children, [rolled](const EntityPart& part) { return rolled ? part.name != "cube" : part.name == "cube"; });
+    } else if (type == "fox" && pose.baby) {  // BabyFoxModel.setWalkingPose: the baby walk is added to the legs the walk has already swung
+        anim::applyWalk(anim::fox_baby::FOX_BABY_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 2.5f, model);
     } else if (type == "sniffer") {  // SnifferModel.setupAnim: the walk (SNIFFER_WALK, at 9 and 100), then the dig while it roots about for a seed
         anim::applyWalk(anim::sniffer::SNIFFER_WALK(), pose.walkPosition, pose.walkSpeed, 9.0f, 100.0f, model);
         playKeyed(anim::sniffer::SNIFFER_DIG(), pose, kAnimSnifferDig, model);
