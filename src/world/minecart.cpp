@@ -394,6 +394,13 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
         return std::nullopt;
     };
 
+    // OldMinecartBehavior.moveAlongTrack first pulls a cart on a slope down it by 1/128 a tick (a fifth of that in water).
+    const double slide = 0.0078125 * (inWater ? 0.2 : 1.0);
+    if (railShape == RailShape::AscendingEast) vx -= slide;
+    else if (railShape == RailShape::AscendingWest) vx += slide;
+    else if (railShape == RailShape::AscendingNorth) vz += slide;
+    else if (railShape == RailShape::AscendingSouth) vz -= slide;
+
     const RailExits& exits = kExits[static_cast<int>(railShape)];
     // The speed is turned to run along the rail, whichever way it was going of the two.
     double dirX = exits.bx - exits.ax, dirZ = exits.bz - exits.az;

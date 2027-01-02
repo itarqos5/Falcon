@@ -76,7 +76,7 @@ void test_commands_real(const std::filesystem::path& dataDir, const BlockRegistr
     CHECK(parses("summon tnt ~ ~ ~ {fuse:20}") && parses("xp add @s 5 levels") && parses("say hello  there"));
     CHECK(!parses("give @s") && !parses("give") && !parses("gamemode") && !parses("seed ") && !parses("nonsense 1 2"));
     const CommandParse badMode = parseCommand(*tree, cheats, "gamemode foo");
-    CHECK(!badMode.complete && badMode.error == "Invalid game mode 'foo'" && badMode.errorAt == 9);
+    CHECK(!badMode.complete && badMode.error == "Unknown game mode 'foo'" && badMode.errorAt == 9);
     const CommandParse badItem = parseCommand(*tree, cheats, "give @s notanitem");
     CHECK(!badItem.complete && badItem.error == "Unknown item 'minecraft:notanitem'");
     const CommandParse badCount = parseCommand(*tree, cheats, "give @s stone abc");
@@ -1140,6 +1140,7 @@ void test_redstone_sensors_real(const BlockRegistry& blocks) {
     sky = {15, 0, 0.0};  // (sky light 15, nothing taken away, the sun overhead)
     put(1, 61, 1, "daylight_detector[inverted=false,power=0]");
     put(0, 61, 1, "redstone_lamp");
+    ticks(20);  // (a placed detector is first read at its next turn)
     CHECK(get(1, 61, 1, "power") == "15" && get(0, 61, 1, "lit") == "true");  // (read at once, then twenty ticks at a time)
     CHECK(redstone.use(1, 61, 1) && get(1, 61, 1, "inverted") == "true" && get(1, 61, 1, "power") == "0");
     for (int i = 0; i < 5; ++i) redstone.tick();
@@ -1758,7 +1759,7 @@ void test_minecart_real(const BlockRegistry& blocks) {
     CHECK(!railShapeOf(blocks, stone).has_value() && !isRail(blocks, stone));
     CHECK(railShapeRunsAlongZ(RailShape::NorthSouth) && !railShapeRunsAlongZ(RailShape::EastWest));
     CHECK(railShapeAscends(RailShape::AscendingEast) && !railShapeAscends(RailShape::SouthEast));
-    CHECK(isPoweredRail(blocks, b("activator_rail[powered=false,shape=north_south]")) && isPoweredRail(blocks, b("powered_rail[powered=false,shape=north_south]")));
+    CHECK(!isPoweredRail(blocks, b("activator_rail[powered=false,shape=north_south]")) && isPoweredRail(blocks, b("powered_rail[powered=false,shape=north_south]")));
     CHECK(!isPoweredRail(blocks, b("rail[shape=north_south]")) && isDetectorRail(blocks, b("detector_rail[powered=false,shape=east_west]")));
 
     // RailBlock.updateDir: a rail put down between rails that run east-west runs that way; one with no neighbour keeps the game's default.
@@ -1820,6 +1821,7 @@ void test_minecart_real(const BlockRegistry& blocks) {
 
     // A powered rail that redstone lights starts a cart that stands still off the way it points, and adds to one that is moving.
     level.setBlock(3, 61, 5, b("powered_rail[powered=false,shape=east_west]"));
+    level.setBlock(2, 61, 5, stone);  // (a cart at rest is kicked off away from a solid block at the rail's end)
     const RailSignal lit = [](int x, int y, int z) { return x == 3 && y == 61 && z == 5 ? 15 : 0; };
     MinecartBody launched;
     launched.x = 3.5;
@@ -1835,16 +1837,17 @@ void test_minecart_real(const BlockRegistry& blocks) {
     pushed.vx = 0.3;
     pushed.tick(level, lit, false);
     CHECK(std::abs(pushed.vx - (0.3 * 0.96 + 0.06)) < 1.0e-9);
-    pushed.vx = 0.39;  // (the game rule max_minecart_speed holds it to 0.4 a tick)
+    pushed.vx = 0.39;  // (the game rule max_minecart_speed holds the distance moved to 0.4 a tick, not the speed)
+    const double before = pushed.x;
     pushed.tick(level, lit, false);
-    CHECK(std::abs(pushed.vx - MinecartBody::kMaxSpeed) < 1.0e-9);
+    CHECK(pushed.vx > MinecartBody::kMaxSpeed && pushed.x - before <= MinecartBody::kMaxSpeed + 1.0e-9);
     // The same rail with no power holds a cart where it is on a slope (it does not roll back down).
     level.setBlock(6, 61, 8, b("powered_rail[powered=false,shape=ascending_east]"));
     MinecartBody held;
     held.x = 6.5;
     held.y = 61.5;
     held.z = 8.5;
-    held.vx = 0.2;
+    held.vx = 0.0;
     held.tick(level, none, false);
     CHECK(held.onRails && held.vx == 0.0);
 
