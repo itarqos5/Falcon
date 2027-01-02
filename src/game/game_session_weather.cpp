@@ -244,6 +244,12 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visu
         mobSim_->hurt(mob.id, 5.0f, x + 0.5, z + 0.5, 0.0f, false);
         mob.killedByLightning = false;
         if (type == "creeper") mob.charged = true;  // (Creeper.thunderHit, after the ordinary bolt)
+        // CopperGolem.thunderHit: after the ordinary bolt, a copper golem that is not bare goes back one weathering stage, and its weathering clock
+        // starts again (nextWeatheringTick -1), which takes off any wax too.
+        if (type == "copper_golem" && mob.copperStage > 0) {
+            mob.copperStage -= 1;
+            mob.copperWeatherTick = -1;
+        }
     }
     if (channeled && struckVillager) advancementEvent("channeled_lightning", "villager");  // (LightningBolt: the victims of a channelled bolt)
     // LightningStrikeTrigger (Surge Protector): a villager the bolt missed, within 15 blocks of it, and a bolt that started no fire.
