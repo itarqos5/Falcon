@@ -30,6 +30,12 @@ void BlockPhysics::projectileHit(int x, int y, int z, int face, double hitY, boo
         if (host_.sound) host_.sound("block.amethyst_block.chime", 1.0f, 0.5f + nextFloat() * 1.2f, x + 0.5, y + 0.5, z + 0.5);
         return;
     }
+    if (name == "big_dripleaf") {  // BigDripleafBlock.onProjectileHit: setTiltAndScheduleTick(FULL, BIG_DRIPLEAF_TILT_DOWN), whatever the tilt was
+        host_.setBlock(x, y, z, registry_.with(b, "tilt", "full"));
+        if (host_.sound) host_.sound("block.big_dripleaf.tilt_down", 1.0f, 0.8f + nextFloat() * 0.4f, x + 0.5, y + 0.5, z + 0.5);
+        schedule(x, y, z, 100);  // BigDripleafBlock.DELAY_UNTIL_NEXT_TILT_STATE: a full tilt waits 100 ticks before it comes up
+        return;
+    }
     if (!burning) return;
     if (name == "tnt") {  // TntBlock.onProjectileHit
         if (host_.setBlock(x, y, z, Block::Air)) primeTnt(x, y, z);
