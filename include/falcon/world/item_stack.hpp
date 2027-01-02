@@ -76,6 +76,9 @@ struct ItemStack {
     // The item definition it is drawn with: its own item_model component (a server pack's custom item), else its type's.
     std::string itemModel;
     [[nodiscard]] const std::string& modelName() const { return itemModel.empty() ? type().itemModel : itemModel; }
+    // The consumable component's consume_seconds (empty: the item's own). How long eating or drinking it takes.
+    std::optional<float> consumeSecondsComponent;
+    [[nodiscard]] float consumeSeconds() const { return consumeSecondsComponent.value_or(type().consumeSeconds); }
     // The food component: what eating the stack gives (nutrition, saturation, and whether it can be eaten when full). Empty: the item's own.
     std::optional<FoodInfo> foodComponent;
     [[nodiscard]] std::optional<FoodInfo> foodInfo() const { return foodComponent ? foodComponent : type().food; }
@@ -147,6 +150,7 @@ struct ItemStack {
         a.enchantabilityComponent != b.enchantabilityComponent || a.glider != b.glider)
         return false;
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
+    if (a.consumeSecondsComponent != b.consumeSecondsComponent) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))

@@ -65,6 +65,8 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             info.saturation = static_cast<float>(value->getDouble("saturation", 0.0));
             info.canAlwaysEat = value->getBool("can_always_eat", false);
             stack.foodComponent = info;
+        } else if (name == "consumable" && value->type == NbtTag::Type::Compound) {  // Consumable: consume_seconds is what this falls back to
+            if (value->contains("consume_seconds")) stack.consumeSecondsComponent = static_cast<float>(value->getDouble("consume_seconds", 0.0));
         } else if (name == "use_cooldown" && value->type == NbtTag::Type::Compound) {  // UseCooldown: seconds, and cooldown_group when there is one
             stack.useCooldownSeconds = static_cast<float>(value->getDouble("seconds", 0.0));
             stack.cooldownGroup = value->getString("cooldown_group");

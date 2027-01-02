@@ -57,7 +57,7 @@ void GameSession::startUsingItem(bool offhand) {
     // Player.disableShield: an axe has taken the shield out for five seconds, and it cannot be raised until they are over.
     if (type.name == "shield" && shieldDisabled_ > 0) return;
     if (coolingDown(held.cooldownKey())) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
-    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1)
+    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(held.consumeSeconds() * 20.0f), 1)
                       : kind == UseKind::Dump || kind == UseKind::Brush ? 200  // (BundleItem and BrushItem.getUseDuration)
                                                : projectiles::kLongUseTicks;
     usedSlot_ = offhand ? Inventory::kOffhand : inventory_.selected;
@@ -184,7 +184,7 @@ void GameSession::tickUsingItem() {
         return;
     }
     if (type.consumable) {
-        const int consumeTicks = static_cast<int>(type.consumeSeconds * 20.0f);
+        const int consumeTicks = static_cast<int>(held.consumeSeconds() * 20.0f);
         const int elapsed = consumeTicks - useTicksLeft_;
         if (elapsed > static_cast<int>(static_cast<float>(consumeTicks) * 0.21875f) && useTicksLeft_ % 4 == 0) emitUseEffects(type);
         if (--useTicksLeft_ > 0) return;

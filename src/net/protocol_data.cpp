@@ -686,7 +686,7 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             return r.ok;
         }
         case ComponentKind::Consumable:
-            r.f32();
+            if (const float seconds = r.f32(); stack != nullptr && r.ok) stack->consumeSecondsComponent = seconds;  // consume_seconds
             r.varint();
             if (!skipSoundHolder(r)) return false;
             r.boolean();

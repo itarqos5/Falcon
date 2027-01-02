@@ -486,6 +486,7 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (stack.enchantabilityComponent > 0) t.put("enchantable", integer(stack.enchantabilityComponent));
     if (stack.glider) t.put("glider", NbtTag::ofBool(true));
     if (stack.useRemainderComponent) t.put("useRemainder", NbtTag::ofString(itemRegistry().item(*stack.useRemainderComponent).name));
+    if (stack.consumeSecondsComponent) t.put("consumeSeconds", flt(*stack.consumeSecondsComponent));
     if (stack.useCooldownSeconds) {
         NbtTag cooldown = NbtTag::compound();
         cooldown.put("seconds", flt(*stack.useCooldownSeconds));
@@ -545,6 +546,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     if (const std::string left = tag.getString("useRemainder"); !left.empty()) {
         if (const auto item = itemRegistry().find(left)) stack.useRemainderComponent = *item;
     }
+    if (tag.contains("consumeSeconds")) stack.consumeSecondsComponent = static_cast<float>(tag.getDouble("consumeSeconds", 0.0));
     if (const NbtTag* cooldown = tag.get("useCooldown"); cooldown != nullptr && cooldown->type == NbtTag::Type::Compound) {
         stack.useCooldownSeconds = static_cast<float>(cooldown->getDouble("seconds", 0.0));
         stack.cooldownGroup = cooldown->getString("group");
