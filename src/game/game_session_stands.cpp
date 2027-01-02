@@ -120,6 +120,22 @@ void GameSession::addSavedEntity(const PendingMob& pending) {
         }
     };
     const int cx = static_cast<int>(std::floor(pending.x)), cy = static_cast<int>(std::floor(pending.y)), cz = static_cast<int>(std::floor(pending.z));
+    if (pending.id == "item") {  // a dropped stack, with the age it had and what is left of its delay
+        ItemStack held = stack(saved.get("Item"));
+        if (held.isEmpty()) return;
+        ItemEntity& item = itemEntities_.spawn(std::move(held), pending.x, pending.y, pending.z, 0.0, 0.0, 0.0,
+                                               static_cast<int>(saved.getInt("PickupDelay", 0)), randomFloat() * 6.2831855f);
+        item.age = static_cast<int>(saved.getInt("Age", 0));
+        return;
+    }
+    if (pending.id == "experience_orb") {
+        if (const int value = static_cast<int>(saved.getInt("Value", 0)); value > 0) {
+            XpOrb& orb = xpOrbs_.spawn(value, pending.x, pending.y, pending.z, 0.0, 0.0, 0.0);
+            orb.count = std::max(1, static_cast<int>(saved.getInt("Count", 1)));
+            orb.age = static_cast<int>(saved.getInt("Age", 0));
+        }
+        return;
+    }
     if (pending.id == "item_frame" || pending.id == "glow_item_frame") {
         // Facing is a Direction of six: 2 north, 3 south, 4 west, 5 east. One on a floor or a ceiling is not kept: Falcon hangs on walls only.
         const int facing = static_cast<int>(saved.getInt("Facing", 3));
