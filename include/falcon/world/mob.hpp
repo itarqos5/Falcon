@@ -442,6 +442,13 @@ struct Mob {
     bool needsLook = false;  // fresh from spawn(): its biome's look is still to be rolled (Mobs::tickMob)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
     bool ageLocked = false; // AgeableMob.isAgeLocked: a golden dandelion holds a baby's age; a tadpole's clock stops while it is set
+    // LongJumpToRandomPos and LongJumpMidJump (a goat's leap): the cooldown (-1: not rolled yet), the leap chosen and the ticks it has been prepared
+    // for (-1: none chosen), where the mob stood when it chose, and whether it is in the air on one. Not saved.
+    int longJumpCooldown = -1;
+    int longJumpPrepare = -1;
+    std::array<double, 3> longJumpVector{};
+    std::array<double, 3> longJumpStart{};
+    bool longJumping = false;
     int witchPotion = 0;    // the potion a witch is drinking: 1 water breathing, 2 fire resistance, 3 healing, 4 swiftness (world/mob_special.cpp witch)
     // The illusioner's spells (SpellcasterIllager): the spell being prepared (0 none, 1 mirror, 2 blindness) and the ticks it has left to cast, the ticks
     // until each spell may come again (its own goal's nextAttackTickCount), and the target the blindness last went to (-1: the player). Not saved.

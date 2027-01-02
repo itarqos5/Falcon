@@ -1630,6 +1630,156 @@ void bee(MobActs& a) {
     a.lookAhead();
 }
 
+// LongJumpToRandomPos and LongJumpMidJump: with its cooldown run out, on the ground and dry, the mob picks a block within `width` across and `height`
+// up (the candidates weighted by their squared distance, WeightedRandom), not straight under it, that it cannot walk to (PathNavigation.createPath)
+// and that a leap at 65, 70, 75 or 80 degrees reaches (LongJumpUtil). It stands for 40 ticks, leaps, and lands; the cooldown then runs again for
+// minCooldown to maxCooldown ticks, or half of that when it found no leap. True while the leap is on, which is when the mob's own goals stand aside.
+// Falcon tries the candidates in one go where the game tries one a tick, and makes no collision test of the leap's arc (breezeLaunch has none).
+// preferredTag (a frog's #minecraft:frog_prefer_jump_to): LongJumpToPreferredBlock. Half the leaps (preferredBlocksChance 0.5, drawn at the start)
+// want a block with that tag under the landing cell, or on it; those cells are tried first, in weighted order, and the rest wait behind them.
+// A landing on that tag is accepted even without the solid floor the default check asks for (FrogAi.isAcceptableLandingSpot), but never in a fluid.
+bool longJump(MobActs& a, const char* jumpSound, const char* landSound, int minCooldown, int maxCooldown, int height, int width, const char* preferredTag) {
+    Mob& m = a.m;
+    const auto cooldownSpan = [&] { return minCooldown + a.randomInt(maxCooldown - minCooldown + 1); };
+    if (m.longJumping) {
+        if (!m.onGround) return true;
+        // LongJumpMidJump.stop: the landing takes nine tenths of the sideways speed, plays its sound, and starts the cooldown.
+        m.vx *= 0.1;
+        m.vz *= 0.1;
+        a.sound(landSound, 2.0f, 1.0f);
+        m.longJumping = false;
+        m.longJumpCooldown = cooldownSpan();
+        return false;
+    }
+    if (m.longJumpPrepare >= 0) {
+        // LongJumpToRandomPos.canStillUse: it must still stand where it chose, on the ground and dry, else the cooldown is halved.
+        if (!m.onGround || m.inWater || std::abs(m.x - m.longJumpStart[0]) > 1.0e-6 || std::abs(m.z - m.longJumpStart[2]) > 1.0e-6) {
+            m.longJumpPrepare = -1;
+            m.longJumpCooldown = cooldownSpan() / 2;
+            return false;
+        }
+        a.stop();
+        if (++m.longJumpPrepare >= 40) {  // LongJumpToRandomPos.tick: PREPARE_JUMP_DURATION, then the velocity is set and the mid-jump memory starts
+            m.vx = m.longJumpVector[0];
+            m.vy = m.longJumpVector[1];
+            m.vz = m.longJumpVector[2];
+            m.longJumpPrepare = -1;
+            m.longJumping = true;
+            a.sound(jumpSound, 1.0f, 1.0f);
+        }
+        return true;
+    }
+    if (m.longJumpCooldown < 0) m.longJumpCooldown = cooldownSpan();  // (initMemories: the cooldown is rolled when the brain is made)
+    if (m.longJumpCooldown > 0) {  // CountDownCooldownTicks
+        --m.longJumpCooldown;
+        return false;
+    }
+    // LongJumpToRandomPos.checkExtraStartConditions: on the ground, not in water, and not on honey (which holds it there).
+    const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+    if (!m.onGround || m.inWater || blockRegistry().type(a.level.block(bx, by, bz)).name == "honey_block") {
+        m.longJumpCooldown = cooldownSpan() / 2;
+        return false;
+    }
+    struct Candidate {
+        std::array<int, 3> at;
+        int weight;  // the ceiling of the squared distance (Mth.ceil of BlockPos.distSqr, a whole number already)
+    };
+    std::vector<Candidate> candidates;
+    for (int dx = -width; dx <= width; ++dx) {
+        for (int dy = -height; dy <= height; ++dy) {
+            for (int dz = -width; dz <= width; ++dz) {
+                if (dx == 0 && dy == 0 && dz == 0) continue;
+                candidates.push_back({{bx + dx, by + dy, bz + dz}, dx * dx + dy * dy + dz * dz});
+            }
+        }
+    }
+    // JUMP_STRENGTH of a mob (0.42) times LongJumpToRandomPos's multiplier (3.5714288, the jump velocity reached by 2 to 4 blocks)
+    const double maxJumpVelocity = 0.42 * 3.5714288;
+    // LongJumpToPreferredBlock.start: the draw that picks the kind of leap (nextFloat below 0.5)
+    const bool wantPreferred = preferredTag != nullptr && a.random() < 0.5f;
+    const auto isPreferred = [&](const std::array<int, 3>& at) {
+        return a.in.tags != nullptr && a.in.tags->contains(preferredTag, static_cast<std::size_t>(blockRegistry().state(a.level.block(at[0], at[1] - 1, at[2])).block));
+    };
+    // The weighted draw of LongJumpToRandomPos.getJumpCandidate (WeightedRandom.getRandomItem), which takes the candidate out of the list.
+    const auto draw = [&]() {
+        int total = 0;
+        for (const Candidate& c : candidates) total += c.weight;
+        int pick = static_cast<int>(a.random() * static_cast<float>(total));
+        std::size_t index = 0;
+        for (; index + 1 < candidates.size(); ++index) {
+            if (pick < candidates[index].weight) break;
+            pick -= candidates[index].weight;
+        }
+        const Candidate cell = candidates[index];
+        candidates[index] = candidates.back();
+        candidates.pop_back();
+        return cell;
+    };
+    std::vector<Candidate> deferred;  // LongJumpToPreferredBlock.notPrefferedJumpCandidates: the cells without the tag, in the order drawn
+    std::optional<std::array<double, 3>> chosen;
+    while (!candidates.empty() && !chosen) {
+        // LongJumpToPreferredBlock.getJumpCandidate: draw until one has the tag; when none does, the first of the rest is given alone, and
+        // pickCandidate then stops (the list is empty).
+        std::optional<Candidate> next;
+        if (wantPreferred) {
+            while (!candidates.empty() && !next) {
+                const Candidate cell = draw();
+                if (isPreferred(cell.at)) next = cell;
+                else deferred.push_back(cell);
+            }
+            if (!next && !deferred.empty()) {
+                next = deferred.front();
+                deferred.erase(deferred.begin());
+            }
+        } else {
+            next = draw();
+        }
+        if (!next) break;
+        const Candidate cell = *next;
+        // LongJumpToRandomPos.isAcceptableLandingPosition: not the mob's own column, then the landing spot.
+        if (cell.at[0] == bx && cell.at[2] == bz) continue;
+        const bool solidLanding = mobBlocks(a.level.block(cell.at[0], cell.at[1] - 1, cell.at[2])) && !mobBlocks(a.level.block(cell.at[0], cell.at[1], cell.at[2])) &&
+                                  !mobBlocks(a.level.block(cell.at[0], cell.at[1] + 1, cell.at[2]));
+        if (preferredTag != nullptr) {
+            // FrogAi.isAcceptableLandingSpot: no fluid in the cell, the one under it or the one above; a preferred block is taken at once, else the
+            // default spot (solid under it, room to stand in).
+            const auto fluid = [&](int y) {
+                const std::string& name = blockRegistry().type(a.level.block(cell.at[0], y, cell.at[2])).name;
+                return name == "water" || name == "lava";
+            };
+            if (fluid(cell.at[1]) || fluid(cell.at[1] - 1) || fluid(cell.at[1] + 1)) continue;
+            const bool onTag = a.in.tags != nullptr && a.in.tags->contains(preferredTag, static_cast<std::size_t>(blockRegistry().state(a.level.block(cell.at[0], cell.at[1], cell.at[2])).block));
+            if (!onTag && !isPreferred(cell.at) && !solidLanding) continue;
+        } else if (!solidLanding) {
+            continue;  // defaultAcceptableLandingSpot: solid under it, and room to stand in
+        }
+        // calculateOptimalJumpVector: the angles in a random order, the first that reaches the block's centre
+        std::array<int, 4> angles{65, 70, 75, 80};
+        for (int i = 3; i > 0; --i) std::swap(angles[static_cast<std::size_t>(i)], angles[static_cast<std::size_t>(a.randomInt(i + 1))]);
+        const std::array<double, 3> centre{cell.at[0] + 0.5, cell.at[1] + 0.5, cell.at[2] + 0.5};
+        std::optional<std::array<double, 3>> launch;
+        for (const int angle : angles) {
+            launch = breezeLaunch(m, centre, maxJumpVelocity, angle);
+            if (launch) break;
+        }
+        if (!launch) continue;
+        // PathNavigation.createPath(target, 0, 8) with canReach: a block the mob can walk to is not leapt at.
+        const MobPathResult path = findMobPathFrom(a.level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, cell.at, mobPathBudget(*m.species),
+                                                   mobSpeciesPathOptions(*m.species));
+        if (!path.cells.empty() && path.cells.back() == cell.at) continue;
+        chosen = launch;
+    }
+    if (!chosen) {
+        m.longJumpCooldown = cooldownSpan() / 2;
+        return false;
+    }
+    m.longJumpVector = *chosen;
+    m.longJumpStart = {m.x, m.y, m.z};
+    m.longJumpPrepare = 0;
+    a.stop();
+    return true;
+}
+
 // Goat (GoatAi's PrepareRamNearestTarget and RamTarget): every half minute to five minutes it lines up on a player a few blocks off and charges.
 // Running into stone, ore, packed ice or a log instead breaks off a horn. False while it is not charging. variant: the ticks left of a charge;
 // stateTicks: until the next one; flyTarget: the way it is going.
@@ -1637,6 +1787,9 @@ bool goat(MobActs& a) {
     Mob& m = a.m;
     // A baby rams too: GoatAi's ram activity (PrepareRamNearestTarget and RamTarget) has no age test, and Goat.java gives a baby its own head limit
     // for a ram (52.5 degrees against 30). It hits for 1 and knocks back by 1.0 (see the blow below).
+    // GoatAi.initLongJumpActivity: TIME_BETWEEN_LONG_JUMPS is 600 to 1200 ticks, the jump reaches 5 blocks up and across, and the landing sound is the
+    // step. A screaming goat has its own jump sound. Not while it rams (the ram activity comes first).
+    if (m.variant == 0 && longJump(a, m.screaming ? "entity.goat.screaming.long_jump" : "entity.goat.long_jump", "entity.goat.step", 600, 1200, 5, 5)) return true;
     if (m.variant == 0) {
         // RamTarget.finishRam: the next ram is 600 to 6000 ticks away (TIME_BETWEEN_RAMS), or 100 to 300 for a screaming goat (TIME_BETWEEN_RAMS_SCREAMER).
         if (m.stateTicks == 0) m.stateTicks = m.screaming ? 100 + a.randomInt(201) : 600 + a.randomInt(5401);
