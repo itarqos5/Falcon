@@ -1319,6 +1319,18 @@ private:
     std::map<std::array<int, 3>, Geyser> geysers_;
     void tickGeysers();
 
+    // The copper golem's trips between chests (game_session_golems.cpp), by the golem's id.
+    struct GolemTrip {
+        std::optional<std::array<int, 3>> target;
+        std::vector<std::array<int, 3>> visited, unreachable;
+        int cooldown = 0;
+        int ticks = 0;    // since it reached the chest
+        int walked = 0;   // spent getting there
+        bool found = false;
+    };
+    std::map<int, GolemTrip> golems_;
+    void tickGolems();
+
     // The sculk shrieker (game_session_sculk.cpp): the ones crying and when each stops, and the warden's warning level.
     std::map<std::array<int, 3>, std::int64_t> shriekers_;
     std::int64_t wardenCooldownUntil_ = 0, wardenDecayAt_ = 0;

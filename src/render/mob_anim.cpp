@@ -117,21 +117,24 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         playKeyed(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_ROLL_OUT() : anim::armadillo::ARMADILLO_ROLL_OUT(), pose, kAnimArmadilloRollOut, model);
         playKeyed(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_ROLL_UP() : anim::armadillo::ARMADILLO_ROLL_UP(), pose, kAnimArmadilloRollUp, model);
         playKeyed(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_PEEK() : anim::armadillo::ARMADILLO_PEEK(), pose, kAnimArmadilloPeek, model);
-    } else if (type == "copper_golem") {  // CopperGolemModel.setupAnim: the walk (at 2 and 2.5); Falcon has no held items, so the plain walk. Its idle and chest
-        // interactions need the golem's own state machine, which Falcon does not have yet.
-        anim::applyWalk(anim::copper_golem::COPPER_GOLEM_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);
+    } else if (type == "copper_golem") {  // CopperGolemModel.setupAnim: the walk (at 2 and 2.5), the one with an item while it carries, and the motions at a chest.
+        anim::applyWalk(pose.carrying ? anim::copper_golem::COPPER_GOLEM_WALK_ITEM() : anim::copper_golem::COPPER_GOLEM_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);
+        playKeyed(anim::copper_golem::COPPER_GOLEM_CHEST_INTERACTION_NOITEM_GET(), pose, kAnimGolemGet, model);
+        playKeyed(anim::copper_golem::COPPER_GOLEM_CHEST_INTERACTION_NOITEM_NOGET(), pose, kAnimGolemNoGet, model);
+        playKeyed(anim::copper_golem::COPPER_GOLEM_CHEST_INTERACTION_ITEM_DROP(), pose, kAnimGolemDrop, model);
+        playKeyed(anim::copper_golem::COPPER_GOLEM_CHEST_INTERACTION_ITEM_NODROP(), pose, kAnimGolemNoDrop, model);
     } else if (type == "fox" && pose.baby) {  // BabyFoxModel.setWalkingPose: the baby walk is added to the legs the walk has already swung
         anim::applyWalk(anim::fox_baby::FOX_BABY_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 2.5f, model);
     } else if (type == "sniffer") {  // SnifferModel.setupAnim: the walk (SNIFFER_WALK, at 9 and 100), then the dig while it roots about for a seed
         anim::applyWalk(anim::sniffer::SNIFFER_WALK(), pose.walkPosition, pose.walkSpeed, 9.0f, 100.0f, model);
         playKeyed(anim::sniffer::SNIFFER_DIG(), pose, kAnimSnifferDig, model);
-    } else if (type == "allay") {  // AllayModel.setupAnim: the wings beat with the walk, the body leans as it flies, the arms hang and bob while it hovers,
-        // and a dancing allay (to a jukebox) tilts its head and rocks its root to the beat. Not modelled: the holding of an item (its arms raise) and
-        // the spin of a dance, which need the allay's own timers, so the arms stay down and the root does not turn.
         playKeyed(anim::sniffer::SNIFFER_LONGSNIFF(), pose, kAnimSnifferSniff, model);
         playKeyed(anim::sniffer::SNIFFER_STAND_UP(), pose, kAnimSnifferRise, model);
         playKeyed(anim::sniffer::SNIFFER_HAPPY(), pose, kAnimSnifferHappy, model);
         playKeyed(anim::sniffer::SNIFFER_SNIFFSNIFF(), pose, kAnimSnifferScent, model);
+    } else if (type == "allay") {  // AllayModel.setupAnim: the wings beat with the walk, the body leans as it flies, the arms hang and bob while it hovers,
+        // and a dancing allay (to a jukebox) tilts its head and rocks its root to the beat. Not modelled: the holding of an item (its arms raise) and
+        // the spin of a dance, which need the allay's own timers, so the arms stay down and the root does not turn.
         const float deg = 0.017453293f;
         const float speed = pose.walkSpeed, pos = pose.walkPosition;
         const float flapAmount = std::cos(age * 20.0f * deg + pos) * 3.1415927f * 0.15f + speed;

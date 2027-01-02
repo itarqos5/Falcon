@@ -188,7 +188,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         }
         pose.aggressive = m.target != 0 && !m.dead();
         pose.angry = m.angry > 0 && !m.dead();
-        pose.carrying = m.carried != Block::Air;
+        pose.carrying = m.carried != Block::Air || (std::string_view(m.species->id) == "copper_golem" && !m.equipment[kMobHand].isEmpty());
         pose.creepy = m.target != 0 && std::string_view(m.species->id) == "enderman";  // Enderman.isCreepy: it has a target
         for (const Mob::Effect& effect : m.effects) {  // Entity.isCurrentlyGlowing: the glowing effect (a potion, or a spectral arrow's hit) draws the outline
             if (effect.id == "glowing") pose.glowing = true;

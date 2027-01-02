@@ -54,6 +54,11 @@ enum ModelAnim : std::size_t {
     kAnimAxolotlIdleFloorUnderwater,   // idleUnderWaterOnGroundAnimationState: still, in water on the ground
     kAnimAxolotlIdleFloor,             // idleOnGroundAnimationState: still, out of water
     kAnimAxolotlPlayDead,              // playDeadAnimationState: playing dead (stateTicks, 200 ticks after a blow in water)
+    // CopperGolem's four motions at a chest (interactionGetItem, ...NoItem, drop, ...NoDrop states).
+    kAnimGolemGet,
+    kAnimGolemNoGet,
+    kAnimGolemDrop,
+    kAnimGolemNoDrop,
     kModelAnimCount
 };
 
