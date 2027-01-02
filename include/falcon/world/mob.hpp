@@ -360,6 +360,10 @@ struct Mob {
     std::array<int, 3> lastDoorNode{0, 0, 0};
     bool hasLastDoorNode = false;
     int doorCooldown = 0;
+    bool canBreakDoors = false;  // Zombie.canBreakDoors: the BreakDoorGoal is on, and the navigation opens doors for the path through them
+    bool breakingDoor = false;   // BreakDoorGoal is running: it is at the door breakDoor, and breakTime is its count of ticks there
+    std::array<int, 3> breakDoor{0, 0, 0};
+    int breakTime = 0;
     float moveSpeed = 0.0f;  // the speed modifier of the goal that moves it (0: standing)
     float navSpeed = 0.0f;   // PathNavigation.speedModifier: kept when a goal's path search returns null (airborne) or is skipped
     bool wantsJump = false;

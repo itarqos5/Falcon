@@ -95,5 +95,7 @@ void wardenHears(Mob& m, double x, double y, double z, bool byPlayer, bool byPro
 bool tickSpecialBrain(MobActs& a);
 // What it does about the creatures round it (world/mob_goals.cpp). True when that took the tick.
 bool tickGoals(MobActs& a);
+// BreakDoorGoal of a zombie that can break doors (world/mob_goals.cpp). It runs beside the brain, not instead of it: the zombie still walks and strikes.
+void breakDoorGoal(MobActs& a);
 
 }  // namespace falcon

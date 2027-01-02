@@ -904,6 +904,73 @@ template <typename Repels> static bool nearestBlock(MobActs& a, const Mob& m, st
     return best >= 0;
 }
 
+// DoorBlock.isWoodenDoor: a wooden door (the copper ones are not wooden, and the iron ones are never opened by hand).
+static bool woodenDoorAt(MobActs& a, int x, int y, int z) {
+    const std::string_view name = blockRegistry().type(a.level.block(x, y, z)).name;
+    if (!name.ends_with("_door") || name.find("copper") != std::string_view::npos) return false;
+    return mobDoorOpensByHand(name);
+}
+
+// DoorBlock.isOpen on a wooden door: false for anything else, as DoorInteractGoal.isOpen counts a missing door as shut.
+static bool woodenDoorOpenAt(MobActs& a, int x, int y, int z) {
+    return woodenDoorAt(a, x, y, z) && blockRegistry().get(a.level.block(x, y, z), "open") == "true";
+}
+
+// DoorInteractGoal.canUse's search: the block above the foot of each of the next two path nodes (within 1.5 blocks across), else the block above
+// the mob's own cell.
+static bool findBreakDoor(MobActs& a, std::array<int, 3>& door) {
+    const Mob& m = a.m;
+    if (m.path.empty() || m.pathIndex >= m.path.size()) return false;  // (the path is done)
+    const std::size_t last = std::min(m.pathIndex + 2, m.path.size());
+    for (std::size_t i = 0; i < last; ++i) {
+        const auto& node = m.path[i];
+        door = {node[0], node[1] + 1, node[2]};
+        const double dx = door[0] - m.x, dz = door[2] - m.z;
+        if (dx * dx + dz * dz <= 2.25 && woodenDoorAt(a, door[0], door[1], door[2])) return true;
+    }
+    door = {static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)) + 1, static_cast<int>(std::floor(m.z))};
+    return woodenDoorAt(a, door[0], door[1], door[2]);
+}
+
+// BreakDoorGoal (priority 1, added by Zombie.setCanBreakDoors): a zombie that can break doors, on hard with mobGriefing, stops by the wooden door it
+// runs into (horizontalCollision) and knocks at it until, after 240 ticks (twelve seconds), the door is gone. The goal sets no movement flag, so the
+// zombie goes on with its path and its blows meanwhile. Not done: the crack that shows on the door, and the swing of the arm.
+void breakDoorGoal(MobActs& a) {
+    Mob& m = a.m;
+    if (!m.canBreakDoors) return;
+    const bool hard = a.in.difficulty == 3;
+    // canContinueToUse: the door is still shut, the mob is within two blocks of its centre, and it is hard.
+    if (m.breakingDoor) {
+        const auto& d = m.breakDoor;
+        const double cx = d[0] + 0.5 - m.x, cy = d[1] + 0.5 - m.y, cz = d[2] + 0.5 - m.z;
+        if (m.breakTime > 240 || woodenDoorOpenAt(a, d[0], d[1], d[2]) || cx * cx + cy * cy + cz * cz >= 4.0 || !hard) m.breakingDoor = false;
+    }
+    // canUse: mobGriefing, hard, the path has run into something, and a wooden door the mob can reach is shut.
+    if (!m.breakingDoor) {
+        if (!m.horizontalCollision || !a.in.mobGriefing || !hard) return;
+        std::array<int, 3> door{};
+        if (!findBreakDoor(a, door) || woodenDoorOpenAt(a, door[0], door[1], door[2])) return;
+        m.breakingDoor = true;  // (start: breakTime back to 0, and the door it works at)
+        m.breakTime = 0;
+        m.breakDoor = door;
+    }
+    // tick: a knock at the door now and then (levelEvent 1019, the zombie's attack sound on a wooden door), then the count; at 240 the door
+    // and its other half go (levelEvent 1021, the break sound).
+    if (a.randomInt(20) == 0) a.sound("entity.zombie.attack_wooden_door", 2.0f, 1.0f);
+    ++m.breakTime;
+    if (m.breakTime == 240) {
+        const auto& d = m.breakDoor;
+        const BlockRegistry& reg = blockRegistry();
+        if (woodenDoorAt(a, d[0], d[1], d[2])) {
+            const Block b = a.level.block(d[0], d[1], d[2]);
+            const int other = reg.get(b, "half") == "lower" ? d[1] + 1 : d[1] - 1;
+            a.setBlock(d[0], d[1], d[2], Block::Air);
+            if (reg.state(a.level.block(d[0], other, d[2])).block == reg.state(b).block) a.setBlock(d[0], other, d[2], Block::Air);
+        }
+        a.sound("entity.zombie.break_wooden_door", 2.0f, 1.0f);
+    }
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;

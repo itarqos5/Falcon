@@ -1021,6 +1021,7 @@ void Mobs::rollZombieAttributes(Mob& m) {
         m.reinforcementChance += 0.5f + random() * 0.25f;
         m.baseHealth = m.species->health * (2.0f + random() * 3.0f);
         m.health = m.baseHealth;
+        m.canBreakDoors = true;  // Zombie.handleAttributes: a leader always can (it is set after the finalizeSpawn roll, which it overrides)
     }
 }
 
@@ -1068,7 +1069,11 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     }
     // Zombie.handleAttributes: every zombie draws a reinforcement chance under 0.1. Then, with the difficulty's special multiplier times 0.05, it is a
     // leader: 0.5 to 0.75 more chance, and its health multiplied by 2 to 5 (an ADD_MULTIPLIED_TOTAL of 1 to 4 on the base).
-    if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") rollZombieAttributes(m);
+    // Zombie.finalizeSpawn: before handleAttributes, every zombie draws whether it can break doors, with 0.1 times the place's special multiplier.
+    if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") {
+        m.canBreakDoors = random() < 0.1f * difficultyAt(m.x, m.z).specialMultiplier();
+        rollZombieAttributes(m);
+    }
     if ((species->traits & kMobCube) != 0) {
         if (std::string_view(species->id) == "sulfur_cube") {
             setCubeSize(m, 2);
@@ -2160,6 +2165,7 @@ struct MobBrain final : MobActs {
     [[nodiscard]] MobPathOptions pathOptions() const {
         MobPathOptions options = mobSpeciesPathOptions(sp(), m.burn > 0 || m.inWater);
         options.maxVisitedNodesMultiplier = m.maxVisitedNodesMultiplier;
+        if (m.canBreakDoors) options.canOpenDoors = true;  // Zombie.setCanBreakDoors: the navigation walks through a closed wooden door (the goal breaks it)
         return options;
     }
 
@@ -2478,7 +2484,8 @@ struct MobBrain final : MobActs {
     // interactable door (wooden or copper family) at the previous or next node and remembers it; then close the remembered
     // doors it has passed and is no longer using, unless another mob of its kind is walking through it.
     void interactWithDoor() {
-        if (!pathOptions().canOpenDoors) return;
+        // (a zombie's path goes through a door, but no goal opens one for it: InteractWithDoor is the villagers' behaviour)
+        if (!pathOptions().canOpenDoors || m.canBreakDoors) return;
         if (m.path.empty() || m.pathIndex == 0 || m.pathIndex >= m.path.size()) return;
         const auto& prevNode = m.path[m.pathIndex - 1];
         const auto& nextNode = m.path[m.pathIndex];
@@ -4169,6 +4176,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         MobBrain brain(*this, m, in);
         m.moveSpeed = 0.0f;
         m.wantsJump = false;
+        breakDoorGoal(brain);
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
         else if (const std::array<double, 3> end = leadEnd(m, in); m.leashed && (end[0] - m.x) * (end[0] - m.x) + (end[2] - m.z) * (end[2] - m.z) > 4.0)
@@ -5745,6 +5753,7 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     // (AgeableMob.addAdditionalSaveData: AgeLocked. A golden dandelion's lock holds a tadpole's age; it is written only when set, and absent reads as unlocked.)
     if (m.ageLocked) t.put("AgeLocked", NbtTag::ofBool(true));
     if (m.captain) t.put("PatrolLeader", NbtTag::ofBool(true));
+    if (m.canBreakDoors) t.put("CanBreakDoors", NbtTag::ofBool(true));  // (Zombie.addAdditionalSaveData; absent reads as false)
     t.put("Tame", NbtTag::ofBool(m.tamed));
     t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
     if (!m.tags.empty()) {
@@ -5946,6 +5955,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->ageLocked = t.getBool("AgeLocked", false);
             m->captain = t.getBool("PatrolLeader", false);
+            m->canBreakDoors = t.getBool("CanBreakDoors", false);
             m->tamed = t.getBool("Tame");
             m->leashed = t.getBool("Leashed");
             if (const NbtTag* knot = t.get("LeashKnot"); m->leashed && knot != nullptr && knot->numbers.size() == 3) {
