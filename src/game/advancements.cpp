@@ -235,7 +235,18 @@ bool playerStateOnly(const std::filesystem::path& base, const nlohmann::json& pl
     if (!player.is_object() || !player.contains("predicate") || !player["predicate"].is_object()) return false;
     for (const auto& [key, value] : player["predicate"].items()) {
         if (key == "minecraft:vehicle") {
-            if (!entityTypeOnly(base, value, c.entities)) return false;
+            // (started_riding: a vehicle with a passenger of some type, such as the goat in ride_a_boat_with_a_goat, is the fact "passenger=<type>")
+            nlohmann::json vehicle = value;
+            if (vehicle.is_object() && vehicle.contains("minecraft:passenger")) {
+                const nlohmann::json passenger = vehicle["minecraft:passenger"];
+                vehicle.erase("minecraft:passenger");
+                std::set<std::string> passengerTypes;
+                if (!passenger.is_object() || passenger.size() != 1 || !passenger.contains("minecraft:entity_type")) return false;
+                collectNames(base, "entity_type", passenger["minecraft:entity_type"], passengerTypes);
+                if (passengerTypes.size() != 1) return false;
+                c.facts.insert("passenger=" + *passengerTypes.begin());
+            }
+            if (!entityTypeOnly(base, vehicle, c.entities)) return false;
         } else if (key == "minecraft:location" && value.is_object() && value.size() == 1 && value.contains("dimension")) {
             c.dimension = withoutNamespace(value["dimension"].get<std::string>());  // (the caller only sends the event where the game's data asks for it)
         } else if (key == "minecraft:type_specific/player" && value.is_object() && value.size() == 1 && value.contains("looking_at")) {
@@ -296,7 +307,7 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             if (!entityTypeOnly(base, value, c.entities, piglinBarter, &c.facts)) c.unchecked = true;
         } else if (key == "damage" && (c.trigger == "minecraft:player_hurt_entity" || c.trigger == "minecraft:entity_hurt_player")) {
             if (!damageOnly(base, value, c)) c.unchecked = true;
-        } else if (key == "player" && (c.trigger == "minecraft:using_item" || c.trigger == "minecraft:item_durability_changed" || c.trigger == "minecraft:ride_entity_in_lava")) {
+        } else if (key == "player" && (c.trigger == "minecraft:using_item" || c.trigger == "minecraft:item_durability_changed" || c.trigger == "minecraft:ride_entity_in_lava" || c.trigger == "minecraft:started_riding")) {
             if (!playerStateOnly(base, value, c)) c.unchecked = true;
         } else if (key == "player" && piglinBarter && value.dump().find("piglin_safe_armor") != std::string::npos) {
             // (not in gold armour: the callers send nothing about a piglin while some is worn)

@@ -158,6 +158,13 @@ void GameSession::boardLocalBoat(int id) {
     }
     // (and a warden hears it: its listener tag has entity_mount, and the rider is the one who did it)
     if (mobSim_ && !remote_) mobSim_->hearVibration(boat->body.x, boat->body.y, boat->body.z, true, survivalBars(), false);
+    // Entity.startRiding: START_RIDING_TRIGGER for the player, with the boat's passengers as the vehicle's own (a goat that got in first, for
+    // ride_a_boat_with_a_goat: the predicate's vehicle passenger, as the fact "passenger=goat").
+    std::set<std::string> passengers;
+    for (const int id : boat->mobs) {
+        if (const Mob* aboard = mobSim_ ? mobSim_->find(id) : nullptr; aboard != nullptr) passengers.insert("passenger=" + std::string(aboard->species->id));
+    }
+    advancementEvent("started_riding", boat->type, {}, {}, {}, {}, {}, -1, -1.0, passengers);
 }
 
 void GameSession::dismountLocalBoat() {
