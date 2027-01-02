@@ -30,6 +30,7 @@ float meleeKnockbackResistance(std::string_view species) {
     if (species == "ravager") return 0.75f;
     if (species == "zoglin" || species == "hoglin") return 0.6f;
     if (species == "iron_golem" || species == "warden") return 1.0f;
+    if (species == "nautilus" || species == "zombie_nautilus") return 0.3f;  // AbstractNautilus.createAttributes: KNOCKBACK_RESISTANCE 0.3
     return 0.0f;
 }
 
