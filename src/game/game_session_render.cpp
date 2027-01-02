@@ -943,13 +943,16 @@ void GameSession::drawFireOverlay(GuiGraphics& g, int guiWidth, int guiHeight) {
 // The 182x22 bar at the bottom middle with the nine hotbar stacks, the selected
 // slot ringed, the offhand stack in its own little frame to the left, and the fading name of the held item above.
 void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
-    const HotbarLayout layout = computeHotbarLayout(guiWidth, guiHeight, survivalBars());  // (the name sits higher where the bars are)
+    // The offhand sits on the side opposite the main hand (Hud.extractItemHotbar: offhandArm = mainArm.getOpposite()).
+    const bool offhandRight = !services_.options.mainHandRight;
+    const HotbarLayout layout = computeHotbarLayout(guiWidth, guiHeight, survivalBars(), offhandRight);  // (the name sits higher where the bars are)
     g.blitSprite("hud/hotbar", layout.left, layout.top, 182, 22);
-    // The attack indicator beside the hotbar: a bar that fills from the bottom, 18 pixels tall, while the attack is charging.
+    // The attack indicator beside the hotbar: a bar that fills from the bottom, 18 pixels tall, while the attack is charging. It goes on the main hand's
+    // side, the offhand taking the other one (Hud.extractItemHotbar's HOTBAR_ATTACK_INDICATOR code).
     if (services_.options.attackIndicator == AttackIndicator::Hotbar) {
         const float strength = attackStrengthScale();
         if (strength < 1.0f) {
-            const int x = guiWidth / 2 - 91 - 22, y = guiHeight - 20;
+            const int x = offhandRight ? guiWidth / 2 - 91 - 22 : guiWidth / 2 + 91 + 6, y = guiHeight - 20;
             const int filled = std::min(18, static_cast<int>(strength * 19.0f));
             g.blitSprite("hud/hotbar_attack_indicator_background", x, y, 18, 18);
             if (filled > 0) g.blitSpriteRegion("hud/hotbar_attack_indicator_progress", 0, 18 - filled, 18, filled, x, y + 18 - filled, 18, filled);
@@ -978,7 +981,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
     };
     const ItemStack& offhand = inventory_.offhand();
     if (!offhand.isEmpty()) {
-        g.blitSprite("hud/hotbar_offhand_left", layout.offhandSpriteX, layout.offhandSpriteY, 29, 24);
+        g.blitSprite(offhandRight ? "hud/hotbar_offhand_right" : "hud/hotbar_offhand_left", layout.offhandSpriteX, layout.offhandSpriteY, 29, 24);
         drawSlot(offhand, layout.offhandItemX, layout.offhandItemY);
     }
     for (int slot = 0; slot < Inventory::kHotbarSize; ++slot) drawSlot(inventory_.item(slot), layout.slotX(slot), layout.slotY());

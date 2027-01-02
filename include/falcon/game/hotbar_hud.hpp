@@ -47,13 +47,14 @@ struct HotbarLayout {
     [[nodiscard]] int selectionX(int slot) const { return left - 1 + slot * 20; }
     [[nodiscard]] int selectionY() const { return top - 1; }
 };
-[[nodiscard]] inline HotbarLayout computeHotbarLayout(int guiWidth, int guiHeight, bool survival) {
+// `offhandRight`: a left-handed player's offhand is on the right (Hud.extractItemHotbar: the offhand arm is the main arm's opposite).
+[[nodiscard]] inline HotbarLayout computeHotbarLayout(int guiWidth, int guiHeight, bool survival, bool offhandRight = false) {
     HotbarLayout l;
     l.left = guiWidth / 2 - 91;
     l.top = guiHeight - 22;
-    l.offhandSpriteX = guiWidth / 2 - 91 - 29;
+    l.offhandSpriteX = offhandRight ? guiWidth / 2 + 91 : guiWidth / 2 - 91 - 29;
     l.offhandSpriteY = guiHeight - 23;
-    l.offhandItemX = guiWidth / 2 - 91 - 26;
+    l.offhandItemX = offhandRight ? guiWidth / 2 + 91 + 10 : guiWidth / 2 - 91 - 26;
     l.offhandItemY = guiHeight - 16 - 3;
     l.nameY = guiHeight - 59 + (survival ? 0 : 14);
     return l;
