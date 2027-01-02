@@ -1691,7 +1691,8 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
         case 48: {
             const int type = r.varint();
             const auto kind = particleKinds_.find(type);
-            const bool readable = skipParticleData(kind == particleKinds_.end() ? ParticleData::None : kind->second, r, componentIds_);
+            ParticleExtras extras;
+            const bool readable = readParticleData(kind == particleKinds_.end() ? ParticleData::None : kind->second, r, componentIds_, extras);
             const bool overrideLimiter = r.boolean();
             const bool alwaysShow = r.boolean();
             const double x = r.f64(), y = r.f64(), z = r.f64();
@@ -1701,7 +1702,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int randomization = r.varint();  // 0 DEFAULT, 1 ALTERNATIVE, 2 ALTERNATIVE_WITH_SPEED
             const auto name = particleNames_.find(type);
             if (readable && r.ok && name != particleNames_.end() && h.particles) {
-                h.particles(name->second, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter, alwaysShow);
+                h.particles(name->second, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter, alwaysShow, extras);
             }
             break;
         }
@@ -2213,7 +2214,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (const auto it = players_.find(id); it != players_.end() && r.ok) {
                 // TamableAnimal and AbstractHorse.spawnTamingParticles: seven hearts when it gives in, seven puffs of smoke when it does not
                 if ((status == 6 || status == 7) && h.particles) {
-                    h.particles(status == 7 ? "heart" : "smoke", it->second.x, it->second.y + 1.0, it->second.z, 0.5, 0.4, 0.5, 0.02, 0.02, 0.02, 7, 0, false, false);
+                    h.particles(status == 7 ? "heart" : "smoke", it->second.x, it->second.y + 1.0, it->second.z, 0.5, 0.4, 0.5, 0.02, 0.02, 0.02, 7, 0, false, false, ParticleExtras());
                 }
                 if (status == 2 || status == 33 || status == 36 || status == 37 || status == 44) it->second.hurtTime = 10;
                 if (status == 3) {
@@ -2305,7 +2306,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                     at = true;
                 }
                 if (at)  // (LivingEntity shows them about the target's middle: eight stars, each drifting a little)
-                    h.particles(action == 1 ? "crit" : "enchanted_hit", px, py + 0.5, pz, 0.4, 0.4, 0.4, 0.15, 0.15, 0.15, 8, 0, false, false);
+                    h.particles(action == 1 ? "crit" : "enchanted_hit", px, py + 0.5, pz, 0.4, 0.4, 0.4, 0.15, 0.15, 0.15, 8, 0, false, false, ParticleExtras());
             }
             break;
         }

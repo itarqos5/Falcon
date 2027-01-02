@@ -22,11 +22,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace falcon {
 
@@ -1479,14 +1482,95 @@ void CommandRunner::damageCommand() {
 }
 
 // ---- /particle (ParticleCommand) --------------------------------------------------------------------------------
+namespace {
+
+// The entries of a braced option list, split at the commas that are not inside a [list].
+std::vector<std::string> optionEntries(const std::string& text) {
+    std::vector<std::string> entries;
+    std::string current;
+    int depth = 0;
+    for (const char c : text) {
+        if (c == '[') ++depth;
+        if (c == ']') --depth;
+        if (c == ',' && depth == 0) {
+            entries.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(c);
+    }
+    if (!current.empty()) entries.push_back(current);
+    return entries;
+}
+
+// "[1.0,0.0,0.0]" is the numbers in it; anything else is not a list of numbers and gives none.
+std::vector<double> optionNumbers(std::string value) {
+    if (!value.empty() && value.front() == '[') value.erase(0, 1);
+    if (!value.empty() && value.back() == ']') value.pop_back();
+    for (char& c : value) {
+        if (c == ',') c = ' ';
+    }
+    std::vector<double> numbers;
+    std::istringstream in(value);
+    double number = 0.0;
+    while (in >> number) numbers.push_back(number);
+    return numbers;
+}
+
+// A colour the way the game's codecs take one (ExtraCodecs.RGB_COLOR_CODEC): a packed number (decimal or 0x hex), or [r, g, b] of 0 to 1.
+std::array<float, 3> optionColour(const std::string& value) {
+    if (!value.empty() && value.front() == '[') {
+        const std::vector<double> n = optionNumbers(value);
+        if (n.size() >= 3) return {static_cast<float>(n[0]), static_cast<float>(n[1]), static_cast<float>(n[2])};
+        return {1.0f, 1.0f, 1.0f};
+    }
+    const long long packed = std::strtoll(value.c_str(), nullptr, 0);
+    return {static_cast<float>((packed >> 16) & 255) / 255.0f, static_cast<float>((packed >> 8) & 255) / 255.0f, static_cast<float>(packed & 255) / 255.0f};
+}
+
+// The options in braces after a particle's name, in the game's own syntax (each type's codec): "dust{color:[1.0,0.0,0.0],scale:2}",
+// "dust_color_transition{from_color:...,to_color:...,scale:1}", "entity_effect{color:...}" and "trail{target:[x,y,z],color:...,duration:20}". A key the type
+// does not have is ignored, and a value the codec would refuse keeps its default.
+ParticleOptions particleOptionsOf(const std::string& name, std::string braces) {
+    ParticleOptions options;
+    if (!braces.empty() && braces.front() == '{') braces.erase(0, 1);
+    if (!braces.empty() && braces.back() == '}') braces.pop_back();
+    for (const std::string& entry : optionEntries(braces)) {
+        const std::size_t colon = entry.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string key = entry.substr(0, colon);
+        const std::string value = entry.substr(colon + 1);
+        if (key == "color" || key == "from_color") {
+            options.colour = optionColour(value);
+        } else if (key == "to_color") {
+            options.toColour = optionColour(value);
+        } else if (key == "scale") {
+            options.scale = std::clamp(static_cast<float>(std::atof(value.c_str())), 0.01f, 4.0f);  // (DustParticleOptions' codec: 0.01 to 4)
+        } else if (key == "target") {
+            const std::vector<double> n = optionNumbers(value);
+            if (n.size() >= 3) options.target = {n[0], n[1], n[2]};
+        } else if (key == "duration") {
+            options.duration = std::max(0, std::atoi(value.c_str()));
+        }
+    }
+    // Only the types that take options do; the others are drawn as they always were (the same list as the packet's, see particleOptionsOf in
+    // game_session_remote.cpp).
+    if (name != "dust" && name != "dust_color_transition" && name != "entity_effect" && name != "trail") return ParticleOptions();
+    return options;
+}
+
+}  // namespace
+
 // particle <name> [<pos> [<delta> <speed> <count>] [force|normal] [<viewers>]]. The pictures come from this game's own particles/*.json through the
-// particle engine's sprite atlas, so a name its assets do not have is not drawn (the engine says so by taking none of them). The options a few
-// particles take ("dust{color:...}", "block{block_state:...}") are not read: the name is what is drawn.
+// particle engine's sprite atlas, so a name its assets do not have is not drawn (the engine says so by taking none of them). The options a few particles
+// take ("dust{color:...,scale:...}", "trail{target:...,duration:...}") are read as the game's codecs read them; "block{block_state:...}" is not.
 void CommandRunner::particleCommand() {
     std::string name = arg("name");
     const std::size_t brace = name.find('{');
+    const std::string braces = brace != std::string::npos ? name.substr(brace) : std::string();
     if (brace != std::string::npos) name.erase(brace);
     name = stripNamespace(name);
+    const ParticleOptions options = particleOptionsOf(name, braces);
     Pos at{origin.x, origin.y, origin.z, true};
     if (find("pos") != nullptr) {
         at = position(arg("pos"), false);
@@ -1504,7 +1588,7 @@ void CommandRunner::particleCommand() {
     const int count = find("count") != nullptr ? std::min(4096, std::max(0, std::atoi(arg("count").c_str()))) : 0;
     const bool force = std::find(literals.begin(), literals.end(), "force") != literals.end();
     if (!s.particles().hasSprites(name)) return fail(tr("commands.particle.failed") + " (this game's assets have no particle '" + name + "')");
-    s.addLevelParticles(name, at.x, at.y, at.z, delta.x, delta.y, delta.z, speed, speed, speed, count, 0, force);
+    s.addLevelParticles(name, at.x, at.y, at.z, delta.x, delta.y, delta.z, speed, speed, speed, count, 0, force, options);
     say(tr("commands.particle.success", {name}));
 }
 

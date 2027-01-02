@@ -919,45 +919,66 @@ bool skipParticle(Reader& r, const std::unordered_map<int, ParticleData>& kinds,
     return skipParticleData(it == kinds.end() ? ParticleData::None : it->second, r, ids);
 }
 
-bool skipParticleData(ParticleData kind, Reader& r, const ComponentIds& ids) {
+bool readParticleData(ParticleData kind, Reader& r, const ComponentIds& ids, ParticleExtras& out) {
     switch (kind) {
         case ParticleData::None: break;
-        case ParticleData::BlockState:
+        case ParticleData::BlockState: out.blockState = r.varint(); break;
         case ParticleData::VarInt: r.varint(); break;
-        case ParticleData::Int: r.i32(); break;
-        case ParticleData::IntFloat:
-            r.i32();
-            r.f32();
+        case ParticleData::Int:  // (ColorParticleOption: an ARGB colour, the flash's and the entity effect's)
+            out.hasColour = true;
+            out.colour = static_cast<std::uint32_t>(r.i32());
+            break;
+        case ParticleData::IntFloat:  // (DustParticleOptions: an RGB colour and a scale; a spell's colour and its power)
+            out.hasColour = true;
+            out.colour = static_cast<std::uint32_t>(r.i32());
+            out.scale = r.f32();
             break;
         case ParticleData::Float: r.f32(); break;
-        case ParticleData::TwoIntsFloat:
-            r.i32();
-            r.i32();
-            r.f32();
+        case ParticleData::TwoIntsFloat:  // (DustColorTransitionOptions: the colour it starts from, the one it ends on, and the scale)
+            out.hasColour = true;
+            out.colour = static_cast<std::uint32_t>(r.i32());
+            out.hasToColour = true;
+            out.toColour = static_cast<std::uint32_t>(r.i32());
+            out.scale = r.f32();
             break;
-        case ParticleData::Trail:
-            r.f64();
-            r.f64();
-            r.f64();
-            r.i32();
-            r.varint();
+        case ParticleData::Trail:  // (TrailParticleOption: the point it goes to, its colour, and its duration)
+            out.tx = r.f64();
+            out.ty = r.f64();
+            out.tz = r.f64();
+            out.hasTarget = true;
+            out.hasColour = true;
+            out.colour = static_cast<std::uint32_t>(r.i32());
+            out.duration = r.varint();
             break;
         case ParticleData::Item: return readItemTemplate(r, ids, 0);
         case ParticleData::Vibration: {
             const int source = r.varint();  // where it goes: to a block, or to an entity
             if (source == 0) {
-                r.i64();
-            } else if (source == 1) {
+                // BlockPos.asLong: x in the top 26 bits, z in the next 26, y in the low 12. The destination is the centre of that block.
+                const auto bits = static_cast<std::uint64_t>(r.i64());
+                const auto bx = static_cast<std::int64_t>(bits) >> 38;
+                const auto by = static_cast<std::int64_t>(bits << 52) >> 52;
+                const auto bz = static_cast<std::int64_t>(bits << 26) >> 38;
+                out.hasTarget = true;
+                out.tx = static_cast<double>(bx) + 0.5;
+                out.ty = static_cast<double>(by) + 0.5;
+                out.tz = static_cast<double>(bz) + 0.5;
+            } else if (source == 1) {  // (an entity's position moves, and is not followed here)
                 r.varint();
                 r.f32();
             } else {
                 return false;
             }
-            r.varint();
+            out.duration = r.varint();  // the ticks it takes to arrive
             break;
         }
     }
     return r.ok;
+}
+
+bool skipParticleData(ParticleData kind, Reader& r, const ComponentIds& ids) {
+    ParticleExtras ignored;
+    return readParticleData(kind, r, ids, ignored);
 }
 
 bool skipResolvableProfile(Reader& r) { return readComponentKind(r, ComponentKind::Profile, ComponentIds{}, nullptr, 0); }

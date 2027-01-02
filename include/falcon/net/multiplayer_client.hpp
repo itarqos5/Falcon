@@ -325,9 +325,10 @@ struct RemoteHandler {
     std::function<void(const std::string& effect)> removeEffect;
     // ClientboundLevelParticlesPacket: a burst of a named particle at a place. `sx..sz` is the box it is spread over, `vx..vz` the speed given to each;
     // `randomization` is the packet's way of scattering them (0 DEFAULT: nextGaussian on the box and the speed; 1 ALTERNATIVE: nextDouble times the box;
-    // 2 ALTERNATIVE_WITH_SPEED: as 1, and nextDouble times each speed too). `overrideLimiter` and `alwaysShow` are the packet's two flags.
+    // 2 ALTERNATIVE_WITH_SPEED: as 1, and nextDouble times each speed too). `overrideLimiter` and `alwaysShow` are the packet's two flags. `extras` is what
+    // the type carries after its number (its colours, a dust's scale, a trail's target, a block state).
     std::function<void(const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count,
-                       int randomization, bool overrideLimiter, bool alwaysShow)>
+                       int randomization, bool overrideLimiter, bool alwaysShow, const ParticleExtras& extras)>
         particles;
     // ClientboundAnimatePacket's critical / enchanted hit (1 and 2): the game starts a TrackingEmitter on the target entity for its
     // crit (or enchanted_hit) particles. `magic` is the enchanted hit (action 2).

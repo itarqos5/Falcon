@@ -262,11 +262,50 @@ ItemEntity groundItem(const net::RemoteItem& item) {
 
 }  // namespace
 
+namespace {
+
+// The options a level_particles packet gives a particle of `name`, as the particle engine takes them. A colour only reaches the types that have one (a
+// geyser's number is not a colour); a dust has a scale, and a transition two colours and a scale; a trail has a target and a duration.
+ParticleOptions particleOptionsOf(const std::string& name, const net::ParticleExtras& extras) {
+    const auto rgb = [](std::uint32_t argb) {
+        return std::array<float, 3>{static_cast<float>((argb >> 16) & 255u) / 255.0f, static_cast<float>((argb >> 8) & 255u) / 255.0f,
+                                    static_cast<float>(argb & 255u) / 255.0f};
+    };
+    const bool dust = name == "dust", transition = name == "dust_color_transition";
+    const bool coloured = dust || transition || name == "entity_effect" || name == "effect" || name == "instant_effect" || name == "tinted_leaves" ||
+                          name == "flash" || name == "trail";
+    ParticleOptions options;
+    if (extras.hasColour && coloured) options.colour = rgb(extras.colour);
+    if (extras.hasToColour && transition) options.toColour = rgb(extras.toColour);
+    if (dust || transition) options.scale = extras.scale;
+    if (extras.hasTarget) options.target = {extras.tx, extras.ty, extras.tz};
+    options.duration = extras.duration;
+    if (name == "block") options.blockState = extras.blockState;
+    return options;
+}
+
+}  // namespace
+
 // ClientPacketListener.handleParticleEvent + ClientLevel.addParticle/doAddParticle: one named burst as the server scatters it.
 void GameSession::addLevelParticles(const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz,
-                                    int count, int randomization, bool force) {
+                                    int count, int randomization, bool force, const ParticleOptions& options) {
     const auto add = [&](double px, double py, double pz, double pvx, double pvy, double pvz) {
-        particles_.spawnNamed(particle, px, py, pz, pvx, pvy, pvz, force);  // (spawnNamed applies doAddParticle's spawn policy unless forced)
+        if (particle == "block" && options.blockState >= 0) {
+            // TerrainParticle.createTerrainParticle: a bit of the block's own picture, tinted by the biome it is in (a grass block's bits are dirt, untinted).
+            const Block block = static_cast<Block>(options.blockState);
+            if (registry_->isAir(block)) return;
+            const StateRender& state = models_.render(block);
+            std::uint32_t tint = 0xFFFFFF;
+            if (registry_->type(block).name != "grass_block") {
+                const int bx = static_cast<int>(std::floor(px)), by = static_cast<int>(std::floor(py)), bz = static_cast<int>(std::floor(pz));
+                int biome = -1;
+                if (const Chunk* chunk = renderer_.level().chunk({chunkOf(bx), chunkOf(bz)}); chunk != nullptr && chunk->biomes) biome = chunk->biomes->at(bx & 15, by, bz & 15);
+                tint = models_.tintColorForBiome(state, biome, bx, bz);
+            }
+            particles_.spawnTerrainBit(px, py, pz, pvx, pvy, pvz, static_cast<int>(state.particleLayer), tint);
+            return;
+        }
+        particles_.spawnWithOptions(particle, px, py, pz, pvx, pvy, pvz, options, force);  // (spawnWithOptions applies doAddParticle's spawn policy unless forced)
     };
     if (count == 0) {
         add(x, y, z, vx * sx, vy * sy, vz * sz);
@@ -810,9 +849,10 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     // ClientboundLevelParticlesPacket: the game's Level.addParticle for every particle of the burst, scattered as ClientPacketListener.handleParticleEvent does
     // (GameSession::addLevelParticles). The box the server gives is the spread of each one and the speeds the furthest it may go; the count is how many.
     h.particles = [this](const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count,
-                         int randomization, bool overrideLimiter, bool alwaysShow) {
+                         int randomization, bool overrideLimiter, bool alwaysShow, const net::ParticleExtras& extras) {
         if (netLogging()) log::line("net: %d particles of %s at %.2f %.2f %.2f\n", count, particle.c_str(), x, y, z);
-        addLevelParticles(particle, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter || alwaysShow);
+        if (particle == "vibration" && !extras.hasTarget) return;  // (a vibration that arrives at an entity: the entity moves, and its place is not followed)
+        addLevelParticles(particle, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter || alwaysShow, particleOptionsOf(particle, extras));
     };
     h.attackParticles = [this](int entityId, bool magic) {
         if (!remote_ || services_.options.particles == ParticleStatus::Minimal) return;

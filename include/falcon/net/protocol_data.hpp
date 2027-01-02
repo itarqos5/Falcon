@@ -107,6 +107,21 @@ struct ComponentIds {
 [[nodiscard]] ItemStack readItemStack(Reader& r, const ComponentIds& ids, bool& known);
 // Steps over one particle (its type's number, then its data) and over a resolvable profile (a player head's, or the skin of a mannequin).
 [[nodiscard]] bool skipParticle(Reader& r, const std::unordered_map<int, ParticleData>& kinds, const ComponentIds& ids);
+// The options a particle carries on the wire, as its type's layout gives them: the colours (the packet's own numbers, RGB or ARGB), a dust's scale, where a
+// trail goes or a vibration arrives and for how many ticks, and the block state of a block particle. A field the type does not carry keeps its default.
+struct ParticleExtras {
+    bool hasColour = false;
+    std::uint32_t colour = 0xFFFFFFu;     // dust, dust_color_transition (from), entity effects, tinted leaves, flash, trail
+    bool hasToColour = false;
+    std::uint32_t toColour = 0xFFFFFFu;   // dust_color_transition: the colour it ends on
+    float scale = 1.0f;                   // dust, dust_color_transition
+    bool hasTarget = false;               // trail: where it goes; vibration: the block it arrives at, when its source is a block (an entity's is not followed)
+    double tx = 0.0, ty = 0.0, tz = 0.0;  // (a vibration's is the centre of that block)
+    int duration = 0;                     // trail: ticks it lives; vibration: ticks it takes to arrive
+    int blockState = -1;                  // block, falling_dust, dust_pillar, block_marker: the block's state number (-1: none given)
+};
+// Reads the data of a particle of `kind` into `out` (the type's number has been read). False when the layout is not known or the packet is short.
+[[nodiscard]] bool readParticleData(ParticleData kind, Reader& r, const ComponentIds& ids, ParticleExtras& out);
 // The same for the data alone, after its type's number has been read (a level_particles packet says the type before the rest of the burst, so the
 // caller has to know which particle it is before it can step over what the type carries).
 [[nodiscard]] bool skipParticleData(ParticleData kind, Reader& r, const ComponentIds& ids);

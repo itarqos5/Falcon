@@ -262,8 +262,9 @@ public:
     // handler and the /particle command both hand it on. `sx..sz` is the box, `vx..vz` the speed per axis, `count` how many (0: one, with speed times box),
     // `randomization` 0 DEFAULT (nextGaussian), 1 ALTERNATIVE (nextDouble times the box), 2 ALTERNATIVE_WITH_SPEED (also nextDouble times the speed),
     // `force` the override-limiter / always-show pair (past the 32-block reach and the Particles option).
+    // `options` is what the particle type carries (a dust's colour and scale, a trail's target, a block's state: ParticleOptions); none by default.
     void addLevelParticles(const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count,
-                           int randomization, bool force);
+                           int randomization, bool force, const ParticleOptions& options = ParticleOptions());
     // The emitters of this world: a place a mod makes that keeps putting particles out, one tick after another (render/particle_emitters.hpp). They are the
     // session's own and go where the world goes, so a mod's emitter survives a portal even though the particles themselves do not.
     [[nodiscard]] ParticleEmitters& emitters() { return emitters_; }
