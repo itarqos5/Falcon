@@ -10,6 +10,7 @@
 #include "falcon/version.hpp"
 #include "falcon/platform/memory.hpp"
 #include "falcon/util/text_util.hpp"
+#include "falcon/world/powder_snow.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/render/item_icons.hpp"
 #include "falcon/world/water_fog.hpp"
@@ -194,8 +195,12 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             if (effect.id == "glowing") pose.glowing = true;
         }
         // A zombie villager being cured shivers (ZombieVillager.isConverting: Mob.conversion counts its cure down). A strider that is not over lava
-        // shivers from the cold too (StriderRenderer.isShaking: isSuffocating, which is the cold picture's condition).
-        pose.shaking = (std::string_view(m.species->id) == "zombie_villager" && m.conversion > 0) || (std::string_view(m.species->id) == "strider" && m.mount.cold);
+        // shivers from the cold too (StriderRenderer.isShaking: isSuffocating, which is the cold picture's condition). Any body that is fully frozen
+        // shivers (LivingEntityRenderer.isShaking: isFullyFrozen), but a skeleton's picture only shivers while it turns to a stray (AbstractSkeletonRenderer).
+        const std::string_view shakingKind = m.species->id;
+        const bool skeletonKind = shakingKind == "skeleton" || shakingKind == "stray" || shakingKind == "bogged" || shakingKind == "parched" || shakingKind == "wither_skeleton";
+        pose.shaking = (shakingKind == "zombie_villager" && m.conversion > 0) || (shakingKind == "strider" && m.mount.cold) ||
+                       (!skeletonKind && powdersnow::frozen(m.freezeTime));
         pose.dancing = m.dancing && std::string_view(m.species->id) == "allay";  // Allay.isDancing: a jukebox it hears is playing
         pose.healthFraction = m.health / std::max(1.0f, m.healthValue());
         pose.casting = pose.aggressive && std::string_view(m.species->id) == "evoker" && (m.stateTicks > 240 || m.shootCooldown > 60);  // (the summon, or fangs just cast)
