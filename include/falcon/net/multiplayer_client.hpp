@@ -257,6 +257,13 @@ struct BossBarUpdate {
     int flags = 0;          // Add, Properties: 1 darkens the sky, 2 plays the boss music, 4 makes the world fog
 };
 
+// One icon of a map the server sends (ClientboundMapItemDataPacket): its type's registry name ("player", "red_marker"), its x and z (half a pixel
+// each, signed) and its turn (a sixteenth of a circle).
+struct MapIcon {
+    std::string type;
+    int x = 0, z = 0, rot = 0;
+};
+
 // What the world has to do for the packets the server sends. Called from pump(), on the thread that calls it.
 struct RemoteHandler {
     std::function<MoveState()> self;  // where the player is now (to confirm a teleport with)
@@ -323,9 +330,11 @@ struct RemoteHandler {
     // The level's spawn (set_default_spawn_position): the dimension's name and the block; a compass points to it.
     std::function<void(const std::string& dimension, int x, int y, int z)> defaultSpawn;
     // A map (map_item_data): its id, its scale and whether it is locked; then a picture of its pixels, a width by height block at (x, y) of
-    // packed colour bytes (MapColor id * 4 + shade). The icons it carries are not read into a map yet.
+    // packed colour bytes (MapColor id * 4 + shade). The icons it carries come in mapIcons.
     std::function<void(int id, int scale, bool locked)> mapState;
     std::function<void(int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed)> mapPatch;
+    // The icons of a map, when the packet carries them: they replace the ones the map had (MapItemSavedData.addClientSideDecorations), in their order.
+    std::function<void(int id, const std::vector<MapIcon>& icons)> mapIcons;
     // The big text in the middle of the screen (ClientboundSetTitleTextPacket, SetSubtitleTextPacket, SetTitlesAnimationPacket, ClearTitlesPacket).
     std::function<void(const StyledText& title, bool subtitle)> title;
     std::function<void(int fadeIn, int stay, int fadeOut)> titleTimes;  // in ticks
@@ -431,6 +440,7 @@ public:
     // The names of the status effects by their number ("regeneration"), from the game's mob_effect registry: what the effect packets carry is a number.
     void setEffectNames(std::vector<std::string> names) { effectNames_ = std::move(names); }
     void setAttributeNames(std::vector<std::string> names) { attributeNames_ = std::move(names); }  // by the number of each attribute (minecraft:attribute)
+    void setMapDecorationNames(std::vector<std::string> names) { mapDecorationNames_ = std::move(names); }  // by the number of each icon type (minecraft:map_decoration_type)
     void setSoundNames(std::vector<std::string> names) { soundNames_ = std::move(names); }  // by the number the game gives each sound event
     void setDamageTypeEffects(std::vector<std::string> effects) { damageTypeEffects_ = std::move(effects); }  // the effects string of each minecraft:damage_type entry
     // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
@@ -648,6 +658,7 @@ private:
     std::map<int, std::string> particleNames_;  // the name of each particle type of the game's registry, by its number
     std::vector<std::string> effectNames_;      // the name of each status effect, by its number (minecraft:mob_effect)
     std::vector<std::string> attributeNames_;   // the name of each attribute, by its number (minecraft:attribute)
+    std::vector<std::string> mapDecorationNames_;  // the name of each map icon type, by its number (minecraft:map_decoration_type)
     // 26.3 keeps the day in a world clock of its own (minecraft:overworld, and the End's), and set_time gives every clock the server has: the one the day
     // of this world comes from is found by its name in the registry the server sent, and -1 (a server that sent none) falls back to the first it lists.
     std::vector<std::string> worldClockNames_;

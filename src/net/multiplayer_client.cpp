@@ -2390,15 +2390,22 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int id = r.varint();
             const int scale = r.u8();
             const bool locked = r.boolean();
-            if (r.boolean()) {  // decorations
+            if (r.boolean()) {  // decorations: the icons the map shows from now on, in this order (MapItemSavedData.addClientSideDecorations)
                 const int count = r.varint();
+                std::vector<MapIcon> icons;
                 for (int i = 0; i < count && r.ok && i < 4096; ++i) {
-                    (void)r.varint();  // the type (a registry holder)
-                    r.u8();            // x
-                    r.u8();            // z
-                    r.u8();            // rotation
-                    if (r.boolean()) (void)readNetworkNbt(r);  // the name
+                    const int type = r.varint();  // (the type is a plain number in its registry, not a holder)
+                    MapIcon icon;
+                    icon.x = r.i8();  // (MapDecoration's bytes are signed, as Java reads them)
+                    icon.z = r.i8();
+                    icon.rot = r.i8() & 15;  // (a turn is a sixteenth of a circle, so only its low bits count)
+                    if (r.boolean()) (void)readNetworkNbt(r);  // the name (not shown)
+                    if (type >= 0 && static_cast<std::size_t>(type) < mapDecorationNames_.size()) {
+                        icon.type = mapDecorationNames_[static_cast<std::size_t>(type)];
+                        icons.push_back(std::move(icon));
+                    }
                 }
+                if (r.ok && h.mapIcons) h.mapIcons(id, icons);
             }
             if (!r.ok) break;
             if (h.mapState) h.mapState(id, scale, locked);

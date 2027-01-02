@@ -168,20 +168,21 @@ std::vector<std::string> effectNameList(const std::filesystem::path& dataRoot) {
     return names;
 }
 
-// The names of the attributes by their number (registries.json, minecraft:attribute), without the namespace: update_attributes carries a number.
-std::vector<std::string> attributeNameList(const std::filesystem::path& dataRoot) {
+// The names of the entries of a registry by their number (registries.json, the registry `key`), without the namespace: the packets name a registry
+// entry by its number (update_attributes' attribute, map_item_data's icon type).
+std::vector<std::string> registryNameList(const std::filesystem::path& dataRoot, const char* key, int maxId) {
     std::vector<std::string> names;
     std::ifstream in(dataRoot / "registries.json", std::ios::binary);
     if (!in) return names;
     const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
     if (!doc.is_object()) return names;
-    const auto registry = doc.find("minecraft:attribute");
+    const auto registry = doc.find(key);
     if (registry == doc.end()) return names;
     const auto entries = registry->find("entries");
     if (entries == registry->end()) return names;
     for (auto it = entries->begin(); it != entries->end(); ++it) {
         const int id = it.value().value("protocol_id", -1);
-        if (id < 0 || id > 1000) continue;
+        if (id < 0 || id > maxId) continue;
         if (names.size() <= static_cast<std::size_t>(id)) names.resize(static_cast<std::size_t>(id) + 1);
         std::string name = it.key();
         if (name.compare(0, 10, "minecraft:") == 0) name.erase(0, 10);
@@ -480,7 +481,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     remote_->setParticleKinds(particleKinds(dataRoot_));
     remote_->setParticleNames(particleNameList(dataRoot_));
     remote_->setEffectNames(effectNameList(dataRoot_));
-    remote_->setAttributeNames(attributeNameList(dataRoot_));
+    remote_->setAttributeNames(registryNameList(dataRoot_, "minecraft:attribute", 1000));
+    remote_->setMapDecorationNames(registryNameList(dataRoot_, "minecraft:map_decoration_type", 1000));
     remote_->setSoundNames(soundEventNames(dataRoot_));
     menuTypeNames_ = menuTypeNameList(dataRoot_);
     physics_.reset();  // the server runs the world: no falling blocks, fire, redstone or random ticks of ours on its chunks
@@ -847,6 +849,22 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     };
     h.mapPatch = [this](int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed) {
         if (MapData* map = maps_.fetch(id, dimension_)) applyMapPatch(*map, x, y, width, height, packed);
+    };
+    // MapItemSavedData.addClientSideDecorations: the icons the server sends replace the map's, and are drawn as the server has them (the key is the
+    // icon's place in the list, as the game keys them).
+    h.mapIcons = [this](int id, const std::vector<net::MapIcon>& icons) {
+        MapData* map = maps_.fetch(id, dimension_);
+        if (map == nullptr) return;
+        map->marks.clear();
+        for (std::size_t i = 0; i < icons.size(); ++i) {
+            MapMark mark;
+            mark.key = "icon-" + std::to_string(i);
+            mark.type = icons[i].type;
+            mark.x = icons[i].x;
+            mark.z = icons[i].z;
+            mark.rot = icons[i].rot;
+            map->marks.push_back(std::move(mark));
+        }
     };
     // The server's difficulty (Options' difficulty is the server's on a server; the locked flag is not shown yet)
     h.difficulty = [this](int level) { setDifficulty(level); };
