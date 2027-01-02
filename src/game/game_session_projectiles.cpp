@@ -612,7 +612,9 @@ void GameSession::tickPlayerTridents() {
                         amount += enchantmentAttackBonus(t.stack, m.species != nullptr ? m.species->id : std::string(), *registry);
                     }
                 }
-                mobSim_->hurt(m.id, amount, t.x - t.vx, t.z - t.vz, 0.5f, true, false, killerLooting());
+                if (mobSim_->hurt(m.id, amount, t.x - t.vx, t.z - t.vz, 0.5f, true, false, killerLooting())) {
+                    advancementEvent("player_hurt_entity", "trident", "", "", "", "", "", 0, amount);  // (A Throwaway Joke)
+                }
                 hitMob = true;
                 playWorldSound("item.trident.hit", SoundSource::Players, 1.0f, 1.0f);
                 break;
