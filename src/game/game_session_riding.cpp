@@ -256,7 +256,9 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
     mob->mount.riderPitch = player_.pitch;
     if (std::string_view(mob->species->id).ends_with("nautilus") && (gameTime_ % 40 == 0 || !hasEffect("breath_of_the_nautilus"))) addEffect("breath_of_the_nautilus", 60, 0, true, true);
     // LocalPlayer.aiStep: the jump is charged while the key is held and made when it is let go.
-    if (!mob->mount.steered) {
+    // (LocalPlayer.aiStep: no charge at all while the jumpable vehicle's getJumpCooldown is above zero, a camel's or a nautilus's dash; the bar stays empty)
+    const bool dashCooling = mob->mount.boostTime > 0 && (std::string_view(mob->species->id).starts_with("camel") || std::string_view(mob->species->id).ends_with("nautilus"));
+    if (!mob->mount.steered || dashCooling) {
         jumpRidingScale_ = 0.0f;
     } else {
         if (jumpRidingTicks_ < 0 && ++jumpRidingTicks_ == 0) jumpRidingScale_ = 0.0f;
