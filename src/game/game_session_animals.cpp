@@ -326,6 +326,38 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         useOne();
         return true;
     }
+    // Dolphin.mobInteract: a fish (ItemTags.FISHES) is eaten. A baby grows as a feeding makes it grow; a grown one has the fish (setGotFish) and
+    // swims to the nearest shipwreck or ocean ruin (the dolphin_located tag: DolphinSwimToTreasureGoal, which finds it when the goal starts).
+    if (species == "dolphin" && !empty && (itemName == "cod" || itemName == "cooked_cod" || itemName == "salmon" || itemName == "cooked_salmon" ||
+                                           itemName == "pufferfish" || itemName == "tropical_fish")) {
+        playWorldSound("entity.dolphin.eat", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (mob->baby()) {
+            mobSim_->feed(mobId);
+        } else if (const Structures* structures = dims_[static_cast<std::size_t>(dimension_)].structures; structures != nullptr) {
+            const int fromX = static_cast<int>(std::floor(mob->x)), fromZ = static_cast<int>(std::floor(mob->z));
+            bool found = false;
+            double best = 0.0;
+            std::array<int, 2> spot{};
+            for (const char* kind : {"shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm"}) {
+                int x = 0, z = 0;
+                if (!structures->nearestStructure(kind, fromX, fromZ, &x, &z)) continue;
+                const double dx = x - mob->x, dz = z - mob->z, distSq = dx * dx + dz * dz;
+                if (!found || distSq < best) {
+                    found = true;
+                    best = distSq;
+                    spot = {x, z};
+                }
+            }
+            if (found) {
+                if (Mob* dolphin = mobSim_->find(mobId); dolphin != nullptr) {
+                    dolphin->gotFish = true;
+                    dolphin->treasure = {spot[0], 0, spot[1]};
+                }
+            }
+        }
+        useOne();
+        return true;
+    }
     if (rule != nullptr && !empty && foods->isFood(species, held.item)) {
         const Mobs::Fed fed = mobSim_->feed(mobId);
         const bool healed = species == "wolf" && mob->tamed && mob->health < mob->healthValue();

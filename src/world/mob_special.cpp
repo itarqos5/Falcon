@@ -155,6 +155,19 @@ void dolphin(MobActs& a) {
     Mob& m = a.m;
     if (m.attackCooldown > 0) --m.attackCooldown;
     if (m.angry > 0) --m.angry;
+    // DolphinSwimToTreasureGoal (priority 1, ahead of the rest): with a fish eaten and air to spare it swims to the treasure it was sent to, and
+    // stops within four blocks of it, when it has no fish any more. Its air is the water's 300 (mob.cpp), so the goal's 100 is the same test.
+    if (m.gotFish && m.air >= 100) {
+        const double tx = m.treasure[0] + 0.5, tz = m.treasure[2] + 0.5;
+        const double dx = tx - m.x, dy = std::floor(m.y) + 0.5 - m.y, dz = tz - m.z;  // (BlockPos.closerToCenterThan: the block at the dolphin's height)
+        if (dx * dx + dy * dy + dz * dz < 16.0) {
+            m.gotFish = false;
+            return;
+        }
+        swimTo(a, tx, m.y, tz, 0.3);
+        if (a.m.age % 80 == 0) a.particle("happy_villager", m.x, m.y + 0.5, m.z);  // (DolphinSwimToTreasureGoal.tick: entity event 38, one tick in 80)
+        return;
+    }
     const bool targetable = a.in.playerTargetable && a.distSq < 100.0;
     if (m.angry > 0 && targetable && a.in.difficulty > 0) {
         a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
