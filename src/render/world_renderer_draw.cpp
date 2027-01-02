@@ -1744,6 +1744,36 @@ void sheetToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_
 }
 }  // namespace
 
+void WorldRenderer::drawHeldGlint(const Matrix4f& mvp, const Matrix4f& model, const std::vector<MeshVertex>& vertices, const TextureArray2D& glint, double strength,
+                                  double speed) {
+    static const auto start = std::chrono::steady_clock::now();
+    const long long elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    // setupGlintTexturing(8): two slides of 110 and 30 seconds, a turn of 10 degrees; an item shows an eighth of the picture each way.
+    const long long millis = static_cast<long long>(static_cast<double>(elapsed) * speed * 8.0);
+    const float offsetU = static_cast<float>(millis % 110000LL) / 110000.0f, offsetV = static_cast<float>(millis % 30000LL) / 30000.0f;
+    const float cosine = std::cos(0.17453292f), sine = std::sin(0.17453292f);
+    const auto level = static_cast<std::uint8_t>(std::clamp(strength, 0.0, 1.0) * 255.0);
+    std::vector<MeshVertex> moved = vertices;
+    for (MeshVertex& v : moved) {
+        const float a = static_cast<float>(v.u) / kMeshScale * 0.125f, b = static_cast<float>(v.v) / kMeshScale * 0.125f;
+        v.u = static_cast<std::int16_t>(std::lround((cosine * a - sine * b - offsetU) * kMeshScale));
+        v.v = static_cast<std::int16_t>(std::lround((sine * a + cosine * b + offsetV) * kMeshScale));
+        v.layer = 0;
+        v.r = v.g = v.b = level;
+        v.shade = v.sky = v.block = 255;
+    }
+    const std::array<float, 3> noColor{0.0f, 0.0f, 0.0f};
+    const std::array<float, 2> noFog{1.0e9f, 2.0e9f};
+    gl::Enable(gl::BLEND);
+    gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE, gl::ZERO, gl::ONE);
+    gl::DepthFunc(gl::EQUAL);
+    gl::DepthMask(0);
+    drawHeld(mvp, model, IrisObject::Basic, moved, noColor, noFog, noFog, &glint, nullptr);
+    gl::DepthMask(1);
+    gl::DepthFunc(gl::LEQUAL);
+    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+}
+
 void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
                              const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, const TextureArray2D* texture,
                              const EntitySheet* sheet) {

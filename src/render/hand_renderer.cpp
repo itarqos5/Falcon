@@ -1147,6 +1147,7 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         v.block = static_cast<std::uint8_t>(frame.block * 17);
     }
     world.drawHeld(mvp, pose.toFloat(), handKind(world, frame), vertices, frame.fogColor, frame.fogRange, frame.envFog, model.texture, model.sheet);
+    drawItemGlint(world, stack, mvp, pose.toFloat(), vertices);
     if (frame.preserveDepth) gl::DepthRange(0.0, 1.0);
 }
 
@@ -1197,6 +1198,7 @@ void HandRenderer::renderGroundItems(WorldRenderer& world, const Matrix4f& viewP
             const Matrix4f pose = (base * translate(x, y, z) * transform).toFloat();
             if (i == 0) lightInWorld(vertices, pose);  // (the copies of a stack are only moved, not turned)
             world.drawHeld(viewProj * pose, pose, IrisObject::Entities, vertices, fogColor_, fogRange_, envFog_, model.texture, model.sheet);
+            drawItemGlint(world, e.stack, viewProj * pose, pose, vertices);
         }
     };
     for (const ItemEntity& e : items) {
@@ -1233,6 +1235,7 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
         v.block = static_cast<std::uint8_t>(block * 17);
     }
     world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Entities, vertices, fogColor_, fogRange_, envFog_, model.texture, model.sheet);
+    drawItemGlint(world, stack, viewProj * pose.toFloat(), pose.toFloat(), vertices);
     gl::FrontFace(gl::CCW);
 }
 
@@ -1272,6 +1275,7 @@ void HandRenderer::renderItemAt(WorldRenderer& world, const Matrix4f& viewProj, 
         v.block = static_cast<std::uint8_t>(block * 17);
     }
     world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Entities, vertices, fogColor_, fogRange_, envFog_, model.texture, model.sheet);
+    drawItemGlint(world, stack, viewProj * pose.toFloat(), pose.toFloat(), vertices);
     gl::FrontFace(gl::CCW);
 }
 
@@ -1367,6 +1371,25 @@ void HandRenderer::renderItemActivation(WorldRenderer& world, const ItemStack& s
     const BlendedPass blended;
     const std::array<float, 2> noFog{1.0e9f, 2.0e9f};
     world.drawHeld((screen * pose).toFloat(), pose.toFloat(), IrisObject::Basic, vertices, fogColor_, noFog, noFog, model.texture, model.sheet);
+}
+
+void HandRenderer::drawItemGlint(WorldRenderer& world, const ItemStack& stack, const Matrix4f& mvp, const Matrix4f& model, const std::vector<MeshVertex>& vertices) {
+    // ItemStack.hasFoil: enchanted, a glint override (enchanted books, golden apples), or a compass bound to a lodestone.
+    if (stack.isEmpty() || (stack.enchantments.empty() && !stack.type().glint && stack.components.find("lodestone_tracker") == std::string::npos)) return;
+    if (!glintTried_) {
+        glintTried_ = true;
+        const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/misc/enchanted_glint_item.png"));
+        if (const auto image = bytes ? decodePng(*bytes) : std::nullopt; image && image->width == image->height) {
+            glintArray_ = TextureArray2D(image->width, 1);
+            glintArray_.setLayer(0, *image);
+            glintArray_.finish();
+            glintArray_.bind(0);  // (it slides round: it has to repeat)
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
+        }
+    }
+    if (glintArray_.id() == 0) return;
+    world.drawHeldGlint(mvp, model, vertices, glintArray_, icons_.glintStrength(), icons_.glintSpeed());
 }
 
 void HandRenderer::renderSlidingBlocks(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<SlidingBlock>& blocks, const std::array<double, 3>& cam) {

@@ -55,6 +55,7 @@ inline constexpr GLenum NEAREST_MIPMAP_NEAREST = 0x2700;
 inline constexpr GLenum NEAREST_MIPMAP_LINEAR = 0x2702;
 inline constexpr GLenum REPEAT = 0x2901;
 inline constexpr GLenum LESS = 0x0201;
+inline constexpr GLenum EQUAL = 0x0202;
 inline constexpr GLenum LEQUAL = 0x0203;
 inline constexpr GLenum CW = 0x0900;
 inline constexpr GLenum CCW = 0x0901;

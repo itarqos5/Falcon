@@ -137,6 +137,10 @@ public:
     // ScreenEffectRenderer.renderItemActivationAnimation: the totem that saved the player flies up across the screen, turning and swelling.
     // `age` is in ticks (0 to 40), `offX`/`offY` the -1..1 drawn when it went off, and the sizes are the GUI's.
     void renderItemActivation(WorldRenderer& world, const ItemStack& stack, float age, float offX, float offY, float guiWidth, float guiHeight);
+    // The glint of an enchanted item over its just-drawn faces (nothing for a stack without one).
+    void drawItemGlint(WorldRenderer& world, const ItemStack& stack, const Matrix4f& mvp, const Matrix4f& model, const std::vector<MeshVertex>& vertices);
+    TextureArray2D glintArray_;
+    bool glintTried_ = false;
     // A block a piston is sliding: its state, the cell it is bound for (which its tint and light are read at) and where its corner is now.
     struct SlidingBlock {
         Block state = Block::Air;

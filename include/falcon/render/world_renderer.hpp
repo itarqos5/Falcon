@@ -304,6 +304,9 @@ public:
     // when the pack has one (IrisObject::Entities for something lying in the world or on another player).
     // `fogColor`/`fogRange`/`envFog`: the camera's fog, so a dropped item at the render distance or under water fades like the world
     // (the hand of a first-person view is at the camera, where the fog never reaches it anyway).
+    // The enchantment glint over an item just drawn with drawHeld (same matrices and vertices): its faces again with the glint picture moved across
+    // them, added only where the item is (RenderTypes.GLINT: depth EQUAL, source colour times itself). `strength` and `speed` are the two options.
+    void drawHeldGlint(const Matrix4f& mvp, const Matrix4f& model, const std::vector<MeshVertex>& vertices, const TextureArray2D& glint, double strength, double speed);
     void drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
                   const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f}, const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f},
                   const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f}, const TextureArray2D* texture = nullptr,
