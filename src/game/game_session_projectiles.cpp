@@ -671,6 +671,20 @@ void GameSession::tickPlayerTridents() {
             if (hitBlock) {
                 playWorldSound("item.trident.hit_ground", SoundSource::Players, 1.0f, 1.0f);
                 shatterPot(hitBlockX, hitBlockY, hitBlockZ);
+                // SpeleothemBlock.onProjectileHit (a thrown trident faster than 0.6 breaks a pointed dripstone) and ChorusFlowerBlock.onProjectileHit
+                // (any impact projectile breaks a chorus flower off): destroyBlock(pos, true) under projectiles_can_break_blocks, so the block drops.
+                {
+                    const Block struck = world.block(hitBlockX, hitBlockY, hitBlockZ);
+                    const std::string& struckName = registry_->type(struck).name;
+                    const double speed = std::sqrt(t.vx * t.vx + t.vy * t.vy + t.vz * t.vz);
+                    if (gameRuleOn("projectiles_can_break_blocks") && ((struckName == "pointed_dripstone" && speed > 0.6) || struckName == "chorus_flower")) {
+                        if (gameRuleOn("block_drops")) {
+                            const Item item = itemRegistry().itemOfBlock(registry_->state(struck).block);
+                            if (item != Item::Air) itemEntities_.spawn(ItemStack(item, 1), hitBlockX + 0.5, hitBlockY + 0.5, hitBlockZ + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
+                        }
+                        setBlock(hitBlockX, hitBlockY, hitBlockZ, Block::Air);
+                    }
+                }
                 // TargetBlock.onProjectileHit: a trident is not an arrow, so it lights the block up for eight ticks.
                 if (redstone_ != nullptr && registry_->type(world.block(hitBlockX, hitBlockY, hitBlockZ)).name == "target") {
                     redstone_->projectileHit(hitBlockX, hitBlockY, hitBlockZ, t.x, t.y, t.z,
