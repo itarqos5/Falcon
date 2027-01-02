@@ -2396,6 +2396,19 @@ bool GameSession::grantAdvancement(const std::string& id) {
             addChatMessage(fill(pattern, {services_.playerName, "[" + title + "]"}));
         }
     }
+    // ClientAdvancements: the card comes up for it (AdvancementToast) unless its display says show_toast false, as the tabs' roots do.
+    const int index = advancementTree_ ? advancementTree_->indexOf(id) : -1;
+    if (index >= 0 && advancementTree_->all()[static_cast<std::size_t>(index)].showToast) {
+        const AdvancementDef& def = advancementTree_->all()[static_cast<std::size_t>(index)];
+        const std::size_t slash = id.find('/');
+        const std::string key = slash == std::string::npos ? id : id.substr(0, slash) + "." + id.substr(slash + 1);
+        // AdvancementType.getDisplayName: "Advancement Made!", "Goal Reached!" or "Challenge Complete!".
+        const bool challenge = def.frame == "challenge";
+        const std::string typeName = services_.language.get(challenge ? "advancements.toast.challenge" : def.frame == "goal" ? "advancements.toast.goal" : "advancements.toast.task");
+        ItemStack icon;
+        if (const auto item = itemRegistry().find(def.icon)) icon = ItemStack(*item, 1);
+        advancementToasts_.add(typeName, services_.language.get("advancements." + key + ".title"), icon, challenge);
+    }
     return true;
 }
 

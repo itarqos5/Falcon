@@ -25,6 +25,7 @@ struct AdvancementDef {
     std::string frame = "task";  // task, goal or challenge
     std::string background;   // roots: the picture of the tab, "gui/advancements/backgrounds/stone"
     bool hidden = false;      // not shown until it is done
+    bool showToast = true;    // display.show_toast: a card comes up when it is made (the roots of the tabs say no)
     // One criterion: its trigger and what it asks for. `itemSets`: for inventory_changed, a set of item names for each thing that must be in the inventory.
     struct Criterion {
         std::string trigger;

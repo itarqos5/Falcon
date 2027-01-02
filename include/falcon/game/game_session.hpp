@@ -23,6 +23,7 @@
 #include "falcon/game/mining.hpp"
 #include "falcon/game/mod_player.hpp"
 #include "falcon/game/overlays.hpp"
+#include "falcon/game/advancement_toast.hpp"
 #include "falcon/game/survival_hud.hpp"
 #include "falcon/net/multiplayer_client.hpp"
 #include "falcon/game/world_sounds.hpp"
@@ -2165,6 +2166,7 @@ private:
     // What is drawn over the HUD: the big text, the action bar line and the boss bars (game/overlays.hpp). They tick while a menu is open too, as the
     // game's Gui does, so a title a mod puts up does not freeze behind the pause menu.
     Overlays overlays_;
+    AdvancementToastQueue advancementToasts_;  // the cards for advancements made (game/advancement_toast.hpp)
     double overlayTickAccumulator_ = 0.0;
     const Font* chatFont_ = nullptr;  // grabbed from the HUD's graphics, so a message can be wrapped when sent
     bool sneakLatched_ = false;   // "toggle" mode for Sneak and Sprint

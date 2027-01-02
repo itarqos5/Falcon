@@ -769,6 +769,7 @@ add_library(falcon_core
     src/game/options_screen.cpp
     src/game/touch_controls.cpp
     src/game/now_playing_toast.cpp
+    src/game/advancement_toast.cpp
     src/game/menu_background.cpp
     src/game/game_options.cpp
     src/game/key_mappings.cpp

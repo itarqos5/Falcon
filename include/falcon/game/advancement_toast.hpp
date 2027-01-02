@@ -1,0 +1,64 @@
+#pragma once
+
+#include "falcon/ui/gui_graphics.hpp"
+#include "falcon/world/item_stack.hpp"
+
+#include <array>
+#include <deque>
+#include <string>
+#include <vector>
+
+namespace falcon {
+
+class ItemIcons;
+
+// The advancement toast (AdvancementToast, run by ToastManager): a card 160 by 32 pixels that slides in from the right edge of the screen when an
+// advancement is made. It shows the frame's name ("Advancement Made!", "Goal Reached!" or "Challenge Complete!") and the advancement's title, with its
+// icon on the left. It stays for five seconds times the notification display time, then slides out. Five slots of 32 pixels stack the cards from the top;
+// a card that finds no free slot waits in the queue until one is freed.
+class AdvancementToastQueue {
+public:
+    static constexpr int kWidth = 160;
+    static constexpr int kHeight = 32;
+
+    // AdvancementToast's constructor: the name of the frame, the translated title, the icon, and whether the frame is a challenge (its name and its
+    // sound are the challenge ones).
+    void add(std::string typeName, std::string title, ItemStack icon, bool challenge);
+    void clear();
+    [[nodiscard]] bool empty() const { return visible_.empty() && queued_.empty(); }
+
+    // ToastManager.update: moves the cards along (slide in, stay, slide out) at `nowMillis`, a steady clock in milliseconds. Returns the sound events
+    // to play this tick: a card's visibility change ("ui.toast.in" or "ui.toast.out", one for the whole tick) and a challenge's "ui.toast.challenge_complete"
+    // when it gets its slot.
+    [[nodiscard]] std::vector<std::string> update(double nowMillis, double displayTime);
+
+    // ToastManager.extractRenderState: the cards at the top right of a GUI `guiWidth` wide. Nothing is drawn while the HUD is hidden (the caller decides).
+    void draw(GuiGraphics& g, ItemIcons& icons, int guiWidth) const;
+
+private:
+    // ToastManager.ToastInstance: where a card is and what it is doing. `shown` is its visibility (SHOW when true).
+    struct Card {
+        std::string typeName;
+        std::string title;
+        ItemStack icon;
+        bool challenge = false;
+        int firstSlot = 0;
+        int slots = 1;
+        bool started = false;
+        double animationStart = 0.0;
+        double becameFullyVisibleAt = 0.0;
+        double fullyVisibleFor = 0.0;
+        double visiblePortion = 0.0;
+        bool shown = false;
+    };
+
+    // ToastInstance.update: true when the card has slid out and can go.
+    bool tick(Card& card, double now, double displayTime);
+    [[nodiscard]] int findFreeSlots(int count) const;
+
+    std::deque<Card> visible_;
+    std::deque<Card> queued_;
+    std::array<bool, 5> occupied_{};
+};
+
+}  // namespace falcon

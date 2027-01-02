@@ -967,6 +967,14 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         const auto alpha = static_cast<std::uint32_t>(220.0f * std::clamp(amount, 0.0f, 1.0f));
         if (alpha > 0) g.fill(0, 0, guiWidth, guiHeight, alpha << 24 | 0x101020u);
     }
+
+    // ToastManager: the advancement cards move on every frame, the HUD hidden or not (its sounds come with them), and F1 hides the cards as it hides
+    // the rest of the HUD (ToastManager.extractRenderState returns early while Hud.isHidden).
+    const double nowMillis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    for (const std::string& sound : advancementToasts_.update(nowMillis, services_.options.notificationDisplayTime)) {
+        services_.sounds.play(sound, SoundSource::Ui);
+    }
+    if (!hudHidden_) advancementToasts_.draw(g, itemIcons_, guiWidth);
 }
 
 // Player.getCurrentItemAttackStrengthDelay: 1 / attack speed, in ticks (a bare hand has 4, so 5 ticks; the haste and mining fatigue of the effects count).

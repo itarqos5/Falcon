@@ -468,6 +468,7 @@ std::shared_ptr<const AdvancementTree> AdvancementTree::load(const std::filesyst
             if (display.contains("frame") && display["frame"].is_string()) d.frame = display["frame"].get<std::string>();
             if (display.contains("background") && display["background"].is_string()) d.background = withoutNamespace(display["background"].get<std::string>());
             d.hidden = display.value("hidden", false);
+            d.showToast = display.value("show_toast", true);
             if (json->contains("criteria") && (*json)["criteria"].is_object()) {
                 for (const auto& [name, criterion] : (*json)["criteria"].items()) {
                     AdvancementDef::Criterion c;
