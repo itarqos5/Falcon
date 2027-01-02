@@ -205,6 +205,9 @@ NbtTag Mobs::mobTag(const Mob& m) const {
         NbtTag job = NbtTag::compound();
         if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
         job.put("food", NbtTag::ofInteger(NbtTag::Type::Int, trader.food));
+        for (std::size_t slot = 0; slot < trader.inventory.size(); ++slot) {
+            if (!trader.inventory[slot].isEmpty()) job.put("slot" + std::to_string(slot), stackToNbt(trader.inventory[slot]));
+        }
         job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
         if (trader.workstation[0] >= 0) {
             NbtTag site;
@@ -432,6 +435,10 @@ void Mobs::fromNbt(const NbtTag& tag) {
             trader.level = static_cast<int>(job->getInt("level"));
             trader.xp = static_cast<int>(job->getInt("xp"));
             trader.food = static_cast<int>(job->getInt("food"));
+            for (std::size_t slot = 0; slot < trader.inventory.size(); ++slot) {
+                const std::string name = "slot" + std::to_string(slot);
+                if (const NbtTag* stack = job->get(name); stack != nullptr) trader.inventory[slot] = stackFromNbt(*stack);
+            }
             trader.restocksToday = static_cast<int>(job->getInt("restocksToday"));
             trader.lastRestock = static_cast<int>(job->getInt("lastRestock"));
             trader.lastRestockDay = static_cast<int>(job->getInt("lastRestockDay", -1));

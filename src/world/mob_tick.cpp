@@ -920,8 +920,8 @@ struct MobBrain final : MobActs {
                 if (m.trader && partner->trader && !mobs.villagerHasSpareBed(m, in)) {
                     // VillagerMakeLove.tryToGiveBirth: no bed is free for the child, so both get the angry cloud (entity event 13) and there is no
                     // child. Both have eaten for it all the same (eatAndDigestFood), and the love is over.
-                    m.trader->food -= 12;
-                    partner->trader->food -= 12;
+                    Mobs::villagerDigest(m);
+                    Mobs::villagerDigest(*partner);
                     mobs.emitAround(m, "angry_villager", 5);
                     mobs.emitAround(*partner, "angry_villager", 5);
                     m.love = partner->love = 0;

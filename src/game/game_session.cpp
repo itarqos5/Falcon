@@ -1101,6 +1101,20 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             };
             mobHost.light = [this](int x, int y, int z, int& sky, int& block) { renderer_.lightAt(x, y, z, sky, block); };
             mobHost.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };  // (a shorn sheep eats the grass under it)
+            mobHost.compost = [this](int x, int y, int z, const std::string& item) { return compostInto(x, y, z, item); };
+            mobHost.harvestCrop = [this](int x, int y, int z) {  // Level.destroyBlock with drops (levelEvent 2001)
+                const Block crop = renderer_.level().block(x, y, z);
+                const BlockType& type = registry_->type(crop);
+                const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+                playBlockSound(crop, "break", breakOrPlaceMix(type.soundVolume, type.soundPitch), SoundSource::Blocks, &where);
+                spawnBlockBreakParticles(crop, x, y, z);
+                if (setBlock(x, y, z, Block::Air)) dropUnsupported(crop, x, y, z);
+            };
+            mobHost.throwItem = [this](ItemStack stack, double x, double y, double z, double toX, double toY, double toZ) {
+                double dx = toX - x, dy = toY - y, dz = toZ - z;
+                const double length = std::max(1e-4, std::sqrt(dx * dx + dy * dy + dz * dz));
+                itemEntities_.spawn(std::move(stack), x, y, z, dx / length * 0.3, dy / length * 0.3, dz / length * 0.3, 10, randomFloat() * 6.2831855f);
+            };
             mobSim_ = std::make_unique<Mobs>(std::move(mobHost), static_cast<std::uint64_t>(info_.seed));
         }
         loadBreakImages();

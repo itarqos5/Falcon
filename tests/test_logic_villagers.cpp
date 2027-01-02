@@ -210,6 +210,62 @@ void testVillagers() {
         LCHECK(trades->rollOffers("armorer", 4, random, nullptr).empty());
     }
 
+    {  // the farmer's chores: a ripe crop is broken and sown again, wheat becomes bread, spare seeds go into the composter
+        const auto stone = blocks->find("stone");
+        const auto composter = blocks->find("composter");
+        const auto farmland = blocks->find("farmland");
+        const auto wheat = blocks->find("wheat");
+        if (!stone || !composter || !farmland || !wheat) return;
+        Level level = flatWorld(*stone);
+        level.setBlock(2, 0, 0, *composter);
+        level.setBlock(0, -1, 2, *farmland);
+        level.setBlock(0, 0, 2, blocks->with(*wheat, "age", "7"));
+        int harvested = 0, composted = 0;
+        MobsHost host;
+        host.setBlock = [&level](int x, int y, int z, Block b) { return level.setBlock(x, y, z, b); };
+        host.harvestCrop = [&](int x, int y, int z) {
+            ++harvested;
+            level.setBlock(x, y, z, Block::Air);
+        };
+        host.compost = [&composted](int, int, int, const std::string&) {
+            ++composted;
+            return true;
+        };
+        Mobs mobs(host, 7);
+        Mob* villager = mobs.spawn("villager", 0.5, 0.0, 0.5, true);
+        LCHECK(villager != nullptr);
+        if (villager == nullptr) return;
+        const int id = villager->id;
+        MobTick in = tradeTick(level, *trades, 1000);
+        in.dayTime = 3000;
+        for (int tick = 0; tick < 40; ++tick) {
+            in.gameTime = 1000 + tick;
+            mobs.tick(in);
+        }
+        Mob* farmer = mobs.find(id);
+        LCHECK(farmer != nullptr && farmer->trader->profession == "farmer");
+        if (farmer == nullptr) return;
+        ItemStack seeds(*itemRegistry().find("wheat_seeds"), 16);
+        ItemStack grain(*itemRegistry().find("wheat"), 9);
+        LCHECK(mobs.villagerTakesFood(*farmer, seeds) && mobs.villagerTakesFood(*farmer, grain));
+        for (int tick = 0; tick < 1600; ++tick) {
+            in.gameTime = 1040 + tick;
+            mobs.tick(in);
+        }
+        farmer = mobs.find(id);
+        LCHECK(harvested >= 1);
+        LCHECK(blocks->type(level.block(0, 0, 2)).name == "wheat" && blocks->get(level.block(0, 0, 2), "age") == "0");
+        int bread = 0, left = 0;
+        for (const ItemStack& stack : farmer->trader->inventory) {
+            if (stack.isEmpty()) continue;
+            if (stack.type().name == "bread") bread += stack.count;
+            if (stack.type().name == "wheat_seeds") left += stack.count;
+        }
+        LCHECK(bread == 3);
+        // (one of the sixteen was sown; whether before or after the composter was fed, what is spare goes in and about ten stay)
+        LCHECK(left + composted == 15 && (left == 10 || left == 9));
+    }
+
     {  // the villager itself: a free workstation gives it the job and the two offers of a novice; taking the block away loses them again
         const auto stone = blocks->find("stone");
         const auto composter = blocks->find("composter");

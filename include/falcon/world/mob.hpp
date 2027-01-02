@@ -186,7 +186,10 @@ struct VillagerTrader {
     int restocksToday = 0;
     int lastRestock = 0;                          // game time of the last restock
     int lastRestockDay = -1;                      // the day of it (the counter of the two a day)
-    int food = 0;                                 // the points of the food it holds (Villager's inventory and foodLevel), for having children
+    int food = 0;                                 // Villager.foodLevel: what it has eaten and not yet spent on a child
+    std::array<ItemStack, 8> inventory{};         // its eight slots: the food, wheat and seeds it has picked up
+    std::array<int, 3> farm{0, -1000, 0};         // HarvestFarmland.aboveFarmlandPos, under the world for none (not saved)
+    long long farmOk = 0;                         // HarvestFarmland.nextOkStartTime (not saved)
     VillagerGossip gossip;                        // what it thinks of each player (Villager.gossips)
     long long workCheck = 0;                      // WorkAtPoi.lastCheck: the game time of its last look at the job site (not saved)
     int meetPartner = 0;                          // the villager it is talking to at the bell (TradeWithVillager's interaction target; 0: none)
@@ -718,6 +721,10 @@ struct MobsHost {
     std::function<void(int x, int y, int z, int& sky, int& block)> light;      // the light stored at a cell (the sky light as it is by day)
     // A block put down by a mob itself (a shorn sheep eats the grass it stands on); false when the world refused it.
     std::function<bool(int x, int y, int z, Block)> setBlock;
+    std::function<void(int x, int y, int z)> harvestCrop;  // a farmer breaks a ripe crop, which drops as from any break
+    std::function<bool(int x, int y, int z, const std::string& item)> compost;  // one item into the composter; false when none is used
+    // BehaviorUtils.throwItem: a stack tossed from a villager's eyes toward another.
+    std::function<void(ItemStack stack, double x, double y, double z, double toX, double toY, double toZ)> throwItem;
     // A shot of the world's own (an arrow, a fireball) came to a block: the block, the face it struck (the six directions, see
     // world/redstone.hpp), where it struck it, and whether it was an arrow. What a target block answers a hit with (TargetBlock.onProjectileHit).
     std::function<void(int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning, const Projectile& shot)> projectileHitBlock;
@@ -940,6 +947,11 @@ public:
     bool villagerTakesFood(Mob& m, ItemStack& stack);
     void tickVillagerLove(Mob& m);
     [[nodiscard]] bool villagerHasSpareBed(const Mob& m, const MobTick& in) const;
+    // A villager's chores (world/villager_breeding.cpp). The farm: true while there is a place in `to` to walk to or stand at.
+    bool villagerFarm(Mob& m, const MobTick& in, std::array<double, 3>& to);
+    void villagerWorkComposter(Mob& m, const MobTick& in);  // WorkAtComposter: bread from wheat, spare seeds into the composter
+    void villagerShare(Mob& m, const Mob& partner);         // TradeWithVillager: spare food and wheat are thrown to the other
+    static void villagerDigest(Mob& m);                     // Villager.eatAndDigestFood, for a child
 
     // Saving: the mobs as they are and the chunks that already had their animals.
     [[nodiscard]] NbtTag toNbt() const;

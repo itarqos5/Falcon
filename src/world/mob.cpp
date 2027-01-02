@@ -1266,8 +1266,8 @@ void Mobs::breed(Mob& a, Mob& b) {
         return;
     }
     if (a.trader && b.trader) {  // Villager.eatAndDigestFood: each child costs both twelve points
-        a.trader->food -= 12;
-        b.trader->food -= 12;
+        villagerDigest(a);
+        villagerDigest(b);
     }
     births_.push_back({a.id, b.id});
 }

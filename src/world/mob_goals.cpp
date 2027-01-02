@@ -250,6 +250,15 @@ static bool villagerWork(MobActs& a) {
     const std::array<int, 3> site = m.trader->workstation;
     const double sx = site[0] + 0.5, sy = site[1] + 0.5, sz = site[2] + 0.5;
     const double dx = sx - m.x, dy = sy - m.y, dz = sz - m.z;
+    // (a farmer sees to its fields between its turns at the composter)
+    long long due = m.trader->workCheck;
+    if (due > a.in.gameTime) due = 0;
+    std::array<double, 3> field{};
+    if (a.in.gameTime - due < 300 && a.mobs.villagerFarm(m, a.in, field)) {
+        a.walkTo(field[0], field[1], field[2], 0.5f);
+        a.lookAt(field[0], field[1], field[2]);
+        return true;
+    }
     if (dx * dx + dy * dy + dz * dz >= 1.73 * 1.73) {
         a.walkTo(sx, site[1], sz, 0.5f);
         return true;
@@ -267,6 +276,7 @@ static bool villagerWork(MobActs& a) {
         a.sound(sound, 1.0f, (first - second) * 0.2f + 1.0f);  // (Villager.getVoicePitch)
     }
     villagerRestockAtWork(m, a.in.gameTime);
+    a.mobs.villagerWorkComposter(m, a.in);
     return true;
 }
 
@@ -289,7 +299,7 @@ static bool bellNear(const MobActs& a) {
 // The meet activity (villager_schedule.json's villager_activity track: meet from 9000 to 11000 of the day; VillagerGoalPackages.getMeetPackage).
 // SocializeAtBell: one tick in a hundred, a villager at a bell that sees another villager within sqrt 32 walks to it at 0.3. Once the two are within
 // sqrt 5 (TradeWithVillager) they stand together, and the one who talks takes up to ten gossips of the other's (Villager.gossip), when neither of them
-// has passed gossip on in the last 1200 ticks. (The meeting point is the bell that is near, not a remembered one; the food they throw is not made.)
+// has passed gossip on in the last 1200 ticks. (The meeting point is the bell that is near, not a remembered one.)
 static bool villagerMeet(MobActs& a) {
     Mob& m = a.m;
     if (!m.trader) return false;
@@ -336,6 +346,7 @@ static bool villagerMeet(MobActs& a) {
         mine.lastGossipTime = now;
         theirs.lastGossipTime = now;
     }
+    a.mobs.villagerShare(m, *partner);
     return true;
 }
 
