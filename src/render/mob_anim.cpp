@@ -1,5 +1,6 @@
 #include "mob_anim.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -81,6 +82,44 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("rods", 1, age * 0.35f);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
+    } else if (type == "warden") {  // WardenModel.setupAnim (the idle sway, the walk and the tendrils; the keyed attack, roar, dig and emerge are not drawn)
+        // animateHeadLookTarget: the head looks where the warden does. These are set, not added to, as the humanoid's arms and legs were above.
+        if (EntityPart* head = model.find("head")) {
+            head->rotation[0] = pose.headPitch * 0.017453293f;
+            head->rotation[1] = pose.headYaw * 0.017453293f;
+        }
+        // WardenModel.animateWalk: the body and head rock with the stride, at most 0.35 (the speed is 3 times its own, up to 0.5).
+        const float speedModifier = std::min(0.5f, 3.0f * pose.walkSpeed);
+        const float adjustedPos = pose.walkPosition * 0.8662f;
+        const float speedModifierWithMin = std::min(0.35f, speedModifier);
+        const float cosPos = std::cos(adjustedPos), sinPos = std::sin(adjustedPos);
+        if (EntityPart* head = model.find("head")) {
+            head->rotation[2] += 0.3f * sinPos * speedModifier;
+            head->rotation[0] += 1.2f * std::cos(adjustedPos + 1.5707964f) * speedModifierWithMin;
+        }
+        if (EntityPart* body = model.find("body")) {
+            body->rotation[2] = 0.1f * sinPos * speedModifier;
+            body->rotation[0] = 1.0f * cosPos * speedModifierWithMin;
+        }
+        if (EntityPart* leg = model.find("left_leg")) leg->rotation[0] = 1.0f * cosPos * speedModifier;
+        if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] = std::cos(adjustedPos + 3.14159265f) * speedModifier;
+        // resetArmPoses: the arms are back at their sockets, swinging with the stride, and no roll.
+        if (EntityPart* arm = model.find("left_arm")) { arm->rotation = {-0.8f * cosPos * speedModifier, 0.0f, 0.0f}; }
+        if (EntityPart* arm = model.find("right_arm")) { arm->rotation = {-0.8f * sinPos * speedModifier, 0.0f, 0.0f}; }
+        // animateIdlePose: the head and the body sway slowly even standing still.
+        const float scaledAge = age * 0.1f;
+        if (EntityPart* head = model.find("head")) {
+            head->rotation[2] += 0.06f * std::cos(scaledAge);
+            head->rotation[0] += 0.06f * std::sin(scaledAge);
+        }
+        if (EntityPart* body = model.find("body")) {
+            body->rotation[2] += 0.025f * std::sin(scaledAge);
+            body->rotation[0] += 0.025f * std::cos(scaledAge);
+        }
+        // animateTendrils: the tendrils flap in turn with the tendril animation (Warden.getTendrilAnimation, 0..1), opposite ways.
+        const float tendrilX = pose.tendril * (std::cos(age * 2.25f) * 3.14159265f * 0.1f);
+        if (EntityPart* tendril = model.find("left_tendril")) tendril->rotation[0] = tendrilX;
+        if (EntityPart* tendril = model.find("right_tendril")) tendril->rotation[0] = -tendrilX;
     }
 }
 

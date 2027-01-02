@@ -41,6 +41,7 @@ struct MobPose {
     float hurt = 0.0f;   // 0..1: how red the mob is from a blow (it fades in half a second)
     float death = 0.0f;  // ticks since it died (0: alive): it falls over on its side
     float flapTime = 0.0f;  // the Ender Dragon's wing beat (EnderDragon.flapTime, eased from oFlapTime)
+    float tendril = 0.0f, heart = 0.0f;  // a warden's tendril and heart animations, 0..1 (Warden.getTendrilAnimation, getHeartAnimation)
     // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is
     // perched, or landing or taking off (and then how far off the podium is, squared), and how long it has been dying.
     const DragonFlightHistory* flight = nullptr;
@@ -212,6 +213,7 @@ private:
         std::optional<EntityPart> clothes;  // a drowned's, stray's or bogged's outer layer, or a villager's model without its hat
         std::unique_ptr<Texture2D> clothesTexture, eyesTexture;  // eyesTexture: an enderman's, spider's or phantom's eyes, drawn fully lit
         std::array<std::unique_ptr<Texture2D>, 3> wardenGlow;  // a warden's bioluminescent picture and its two pulsating spots (WardenRenderer)
+        std::unique_ptr<Texture2D> wardenHeart;  // a warden's heart picture, lit by its heart animation (warden_heart.png)
         // The dying dragon falls to pieces: its picture with the pixels gone that dragon_exploding.png marks for that far into its death
         // (the entityCutoutDissolve render type), made again as it goes on.
         Image dissolveBase, dissolveMask;

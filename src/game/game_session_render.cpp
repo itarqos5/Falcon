@@ -188,6 +188,10 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         }
         pose.hurt = m.hurtTime > 0 || (m.dead() && !dragon) ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead() && !dragon) pose.hurt = 1.0f;
+        if (std::string_view(m.species->id) == "warden") {  // Warden.getTendrilAnimation / getHeartAnimation: lerped over the partial tick, out of 10
+            pose.tendril = (static_cast<float>(m.tendrilOld) + (static_cast<float>(m.tendril) - static_cast<float>(m.tendrilOld)) * partial) / 10.0f;
+            pose.heart = (static_cast<float>(m.heartOld) + (static_cast<float>(m.heart) - static_cast<float>(m.heartOld)) * partial) / 10.0f;
+        }
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.action = m.action;
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;

@@ -804,6 +804,9 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
                 entry.wardenGlow[i] = std::make_unique<Texture2D>(*glowImage, FilterMode::Nearest);
             }
         }
+        if (const auto heartImage = readPicture("textures/entity/warden/warden_heart.png"); heartImage && !heartImage->empty()) {
+            entry.wardenHeart = std::make_unique<Texture2D>(*heartImage, FilterMode::Nearest);
+        }
     }
     entry.ok = true;
     return entry;
@@ -1492,6 +1495,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         glow(loaded.wardenGlow[0].get(), 1.0f, bioluminescent);
         glow(loaded.wardenGlow[1].get(), spotsA, spots);
         glow(loaded.wardenGlow[2].get(), spotsB, spots);
+        // The tendrils (WardenRenderer's tendrils layer, the main picture, by Warden.getTendrilAnimation) and the heart on the chest (the heart layer,
+        // the heart picture, by Warden.getHeartAnimation): both fade with their own 10 ticks, and the tendrils are posed by the warden's model.
+        glow(loaded.texture.get(), pose.tendril, {"left_tendril", "right_tendril"});
+        glow(loaded.wardenHeart.get(), pose.heart, {"body"});
     }
     if (!pose.markings.empty()) {  // HorseMarkingLayer
         if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);
