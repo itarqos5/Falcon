@@ -144,12 +144,13 @@ static void endermanBlocks(MobActs& a) {
     }
 }
 
-// VillagerMakeLove's neighbour in the schedule, SleepInBed: from 12000 to the morning a villager makes for a bed within sixteen blocks that no
-// other has taken, and stays on it.
+// VillagerMakeLove's neighbour in the schedule, SleepInBed: the rest activity runs from 12000 round to tick 10 of the next day (villager_schedule.json's
+// villager_activity track: rest at 12000, idle again at 10). Then a villager makes for a bed within sixteen blocks that no other has taken, and stays
+// on it until the activity changes.
 static bool villagerRest(MobActs& a) {
     Mob& m = a.m;
     const long long time = ((a.in.dayTime % 24000) + 24000) % 24000;
-    if (a.in.dimension != 0 || time < 12000 || time >= 23460) {
+    if (a.in.dimension != 0 || (time >= 10 && time < 12000)) {
         m.bed = {-1, -1, -1};
         return false;
     }
