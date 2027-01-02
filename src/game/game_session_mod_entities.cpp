@@ -78,9 +78,9 @@ bool GameSession::attackModEntity(int id) {
     // WEAPON component's wear and the mace's postHurtEnemy (a smash attack uses up the fall after Wind Burst has read it).
     applyPostAttackEffects(held, -1);
     if (result.smash) player_.fallDistance = 0.0;
-    if (!held.isEmpty() && held.type().weapon) {
+    if (held.hasWeapon()) {
         addStat("used/" + held.type().name);
-        if (!creative()) damageHeldTool(held.type().weaponDamagePerAttack);
+        if (!creative()) damageHeldTool(held.weaponDamagePerAttack());
     }
     // damageStatsAndHearts: the statistic counts what health the blow really took.
     const ModEntity* after = modEntities_.find(id);

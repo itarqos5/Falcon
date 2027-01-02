@@ -79,6 +79,11 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             if (const NbtTag* list = value->get("colors")) {
                 for (const NbtTag& v : list->items) values.colors.push_back(static_cast<int>(v.integer));
             }
+        } else if (name == "weapon" && value->type == NbtTag::Type::Compound) {  // Weapon: item_damage_per_attack (1 by default), disable_blocking_for_seconds (0)
+            WeaponComponent weapon;
+            weapon.itemDamagePerAttack = static_cast<int>(value->getInt("item_damage_per_attack", 1));
+            weapon.disableBlockingForSeconds = static_cast<float>(value->getDouble("disable_blocking_for_seconds", 0.0));
+            stack.weaponComponent = weapon;
         } else if (name == "consumable" && value->type == NbtTag::Type::Compound) {  // Consumable: consume_seconds is what this falls back to
             if (value->contains("consume_seconds")) stack.consumeSecondsComponent = static_cast<float>(value->getDouble("consume_seconds", 0.0));
         } else if (name == "use_cooldown" && value->type == NbtTag::Type::Compound) {  // UseCooldown: seconds, and cooldown_group when there is one

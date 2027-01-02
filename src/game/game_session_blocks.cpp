@@ -362,8 +362,8 @@ void GameSession::attackMob(int id) {
     if (result.smash) player_.fallDistance = 0.0;
     // postHurtEnemy's WEAPON component (ItemStack.hurtAndBreak(itemDamagePerAttack)) and hurtEnemy's item-used statistic: only items
     // with the weapon component wear on a hit. (The creative player's tools do not wear.)
-    const bool weaponItem = !held.isEmpty() && held.type().weapon;
-    const int wear = weaponItem ? held.type().weaponDamagePerAttack : 0;
+    const bool weaponItem = held.hasWeapon();
+    const int wear = weaponItem ? held.weaponDamagePerAttack() : 0;
     const std::string itemName = weaponItem ? held.type().name : std::string();
     if (weaponItem) {
         addStat("used/" + itemName);

@@ -487,6 +487,12 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (stack.glider) t.put("glider", NbtTag::ofBool(true));
     if (stack.useRemainderComponent) t.put("useRemainder", NbtTag::ofString(itemRegistry().item(*stack.useRemainderComponent).name));
     if (stack.consumeSecondsComponent) t.put("consumeSeconds", flt(*stack.consumeSecondsComponent));
+    if (stack.weaponComponent) {
+        NbtTag weapon = NbtTag::compound();
+        weapon.put("itemDamagePerAttack", integer(stack.weaponComponent->itemDamagePerAttack));
+        weapon.put("disableBlockingSeconds", flt(stack.weaponComponent->disableBlockingForSeconds));
+        t.put("weapon", std::move(weapon));
+    }
     if (!(stack.customModelData == CustomModelValues{})) {  // the four lists of custom_model_data, each written only when it has values
         const CustomModelValues& values = stack.customModelData;
         NbtTag model = NbtTag::compound();
@@ -572,6 +578,12 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         if (const auto item = itemRegistry().find(left)) stack.useRemainderComponent = *item;
     }
     if (tag.contains("consumeSeconds")) stack.consumeSecondsComponent = static_cast<float>(tag.getDouble("consumeSeconds", 0.0));
+    if (const NbtTag* weapon = tag.get("weapon"); weapon != nullptr && weapon->type == NbtTag::Type::Compound) {
+        WeaponComponent w;
+        w.itemDamagePerAttack = static_cast<int>(weapon->getInt("itemDamagePerAttack", 1));
+        w.disableBlockingForSeconds = static_cast<float>(weapon->getDouble("disableBlockingSeconds", 0.0));
+        stack.weaponComponent = w;
+    }
     if (const NbtTag* model = tag.get("customModel"); model != nullptr && model->type == NbtTag::Type::Compound) {
         CustomModelValues& values = stack.customModelData;
         if (const NbtTag* list = model->get("floats")) {

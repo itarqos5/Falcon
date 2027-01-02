@@ -748,10 +748,13 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             r.varint();
             r.boolean();
             return r.ok;
-        case ComponentKind::Weapon:
-            r.varint();
-            r.f32();
+        case ComponentKind::Weapon: {  // Weapon: item_damage_per_attack, then disable_blocking_for_seconds
+            WeaponComponent weapon;
+            weapon.itemDamagePerAttack = r.varint();
+            weapon.disableBlockingForSeconds = r.f32();
+            if (stack != nullptr && r.ok) stack->weaponComponent = weapon;
             return r.ok;
+        }
         case ComponentKind::AttackRange:
             for (int i = 0; i < 6; ++i) r.f32();
             return r.ok;
