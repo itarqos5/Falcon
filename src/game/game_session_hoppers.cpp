@@ -202,7 +202,8 @@ bool GameSession::hopperPull(int x, int y, int z, Container& into) {
             slots = {2};
             if (source->items.item(1).isEmpty() == false && source->items.item(1).type().name == "bucket") slots.push_back(1);
         } else if (source->kind == StorageKind::BrewingStand) {
-            if (source->brewing.brewTime == 0) slots = {0, 1, 2};
+            // BrewingStandBlockEntity.canTakeItemThroughFace: the three bottles may be taken at any time, brewing or not.
+            slots = {0, 1, 2};
         } else {
             slots = everySlot(source->items);
         }
