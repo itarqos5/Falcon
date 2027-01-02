@@ -571,6 +571,8 @@ public:
     [[nodiscard]] bool rainsAt(int x, int y, int z) const;
     // Biome.getPrecipitationAt at a block: rain, snow, or nothing (Biome.hasPrecipitation and Biome.temperature).
     [[nodiscard]] weather::Precipitation precipitationAt(int x, int y, int z) const;
+    // Level.getBiome's name, without its namespace: from the generator, or else from the chunk (a server's, a Superflat world's). Empty: not known.
+    [[nodiscard]] std::string_view biomeNameHere(int x, int y, int z) const;
     // A bolt of lightning comes down on the block (x, y, z): the flash, the two sounds, the fire it starts, and what it does to the living
     // things within three blocks (five points of damage, eight seconds of fire, and a pig that becomes a zombified piglin).
     // channeled: the bolt came from a trident's channeling, so a villager it hits is the player's (ChanneledLightningTrigger).

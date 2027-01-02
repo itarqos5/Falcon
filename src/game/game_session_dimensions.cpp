@@ -272,14 +272,14 @@ void GameSession::applyAtmosphere(daycycle::Sky& sky, const Camera& cam) {
         for (std::size_t i = 0; i < 3; ++i) into[i] += (to[i] - into[i]) * t;
     };
     const worldgen::OverworldGenerator* gen = activeGenerator();
-    if (dimension_ == 0 && gen != nullptr) {
+    if (dimension_ == 0 && (gen != nullptr || remoteBiomes_)) {
         // A biome's sky_color and fog_color take the place of the dimension's (#78a7ff, #c0d8ff), under the same hour of the day.
         const std::array<float, 3> baseSky{120.0f / 255.0f, 167.0f / 255.0f, 1.0f}, baseFog{192.0f / 255.0f, 216.0f / 255.0f, 1.0f};
         std::array<float, 3> skyScale{}, fogScale{};
         for (int dz = -16; dz <= 16; dz += 16) {
             for (int dx = -16; dx <= 16; dx += 16) {
                 const WaterFog& b = waterFogs_.forBiome(
-                    gen->biomeNameAt(static_cast<int>(std::floor(cam.x)) + dx, static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)) + dz));
+                    biomeNameHere(static_cast<int>(std::floor(cam.x)) + dx, static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)) + dz));
                 for (std::size_t i = 0; i < 3; ++i) {
                     skyScale[i] += (b.sky ? (*b.sky)[i] / baseSky[i] : 1.0f) / 9.0f;
                     fogScale[i] += (b.fog ? (*b.fog)[i] / baseFog[i] : 1.0f) / 9.0f;
@@ -340,12 +340,12 @@ daycycle::Sky GameSession::dimensionSky(const Camera& cam) const {
             return std::array<float, 3>{0.2f, 0.03f, 0.03f};  // #330808: the wastes
         };
         std::array<float, 3> target{0.2f, 0.03f, 0.03f};
-        if (const worldgen::OverworldGenerator* gen = activeGenerator()) {
+        if (activeGenerator() != nullptr || remoteBiomes_) {
             std::array<double, 3> sum{0.0, 0.0, 0.0};
             int count = 0;
             for (int dz = -16; dz <= 16; dz += 16) {
                 for (int dx = -16; dx <= 16; dx += 16) {
-                    const std::array<float, 3> c = colorOf(gen->biomeNameAt(static_cast<int>(std::floor(cam.x)) + dx, static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)) + dz));
+                    const std::array<float, 3> c = colorOf(biomeNameHere(static_cast<int>(std::floor(cam.x)) + dx, static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)) + dz));
                     for (std::size_t i = 0; i < 3; ++i) sum[i] += static_cast<double>(c[i]);
                     ++count;
                 }

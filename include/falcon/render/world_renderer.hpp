@@ -132,6 +132,7 @@ public:
     // A world saved by Minecraft: its chunks are read from here, and the generator makes only those it has not. Set before any chunk job.
     void setSavedChunks(std::shared_ptr<const SavedRegions> saved) { saved_ = std::move(saved); }
     void setFlatColumn(std::vector<Block> column) { generator_.setFlatColumn(std::move(column)); flatWorld_ = true; }  // (Superflat; before any chunk job)
+    void setFlatBiomes(std::shared_ptr<const BiomeGrid> biomes) { generator_.setFlatBiomes(std::move(biomes)); }
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;
 

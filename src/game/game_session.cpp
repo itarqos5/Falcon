@@ -325,6 +325,17 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         std::vector<Block> column;
         for (const FlatLayer& layer : flat.layers) column.insert(column.end(), static_cast<std::size_t>(layer.height), registry_->find(layer.block).value_or(Block::Air));
         renderer_.setFlatColumn(std::move(column));
+        // FlatLevelSource's FixedBiomeSource: the whole world is the settings' biome, which colours it and decides its weather and spawns.
+        std::string biomeError;
+        remoteBiomes_ = worldgen::BiomeRegistry::load(dataRoot_ / "data" / "minecraft" / "worldgen" / "biome", biomeError);
+        if (remoteBiomes_) {
+            const worldgen::BiomeId id = remoteBiomes_->find(flat.biome);
+            if (id != worldgen::kNoBiome) {
+                auto grid = std::make_shared<BiomeGrid>();
+                grid->ids.fill(static_cast<std::uint8_t>(id));
+                renderer_.setFlatBiomes(std::move(grid));
+            }
+        }
     }
     if (!info.remote && !info.madeByFalcon) {  // a world Minecraft saved: its own chunks
         const std::filesystem::path regions = SavedRegions::regionFolder(services.gameDir / "saves" / pathFromUtf8(info.folder), 0);
@@ -387,7 +398,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         localSkins_ = std::make_unique<net::SkinFetcher>();
         localSkins_->requestProfile(services.playerUuid);
     }
-    models_.setBiomes(overworld_ ? &overworld_->biomes() : nullptr);  // grass, leaves and water follow the biomes
+    models_.setBiomes(overworld_ ? &overworld_->biomes() : remoteBiomes_.get());  // grass, leaves and water follow the biomes (a Superflat world's one)
     inventory_.infiniteMaterials = info.gameType == 1;
     MenuPlayer menuPlayer;
     menuPlayer.inventory = &inventory_;

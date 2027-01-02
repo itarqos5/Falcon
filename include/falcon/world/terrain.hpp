@@ -26,6 +26,8 @@ public:
 
     // Superflat's blocks from the bottom of the world up. Set before any chunk is made.
     void setFlatColumn(std::vector<Block> column) { flatColumn_ = std::move(column); }
+    // Superflat's one biome, which every chunk then carries (null: none known). Set before any chunk is made.
+    void setFlatBiomes(std::shared_ptr<const BiomeGrid> biomes) { flatBiomes_ = std::move(biomes); }
     [[nodiscard]] std::shared_ptr<Chunk> generate(int chunkX, int chunkZ) const;
     // The height of the highest solid block of a column (the top of the grass), without making the chunk.
     [[nodiscard]] int surfaceHeight(int x, int z) const;
@@ -47,6 +49,7 @@ private:
     [[nodiscard]] std::vector<Block> column() const;  // the set layers, or Classic Flat's
     TerrainStyle style_;
     std::vector<Block> flatColumn_;
+    std::shared_ptr<const BiomeGrid> flatBiomes_;
     std::array<std::uint8_t, 512> perm_{};
 };
 

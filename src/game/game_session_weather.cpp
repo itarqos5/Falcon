@@ -21,6 +21,14 @@ namespace falcon {
 
 using namespace session;
 
+std::string_view GameSession::biomeNameHere(int x, int y, int z) const {
+    if (const worldgen::OverworldGenerator* generator = activeGenerator()) return generator->biomeNameAt(x, y, z);
+    const Chunk* chunk = remoteBiomes_ ? renderer_.level().chunk({chunkOf(x), chunkOf(z)}) : nullptr;
+    if (chunk == nullptr || !chunk->biomes) return {};
+    const auto id = static_cast<worldgen::BiomeId>(chunk->biomes->at(x & 15, y, z & 15));
+    return id < remoteBiomes_->size() ? std::string_view(remoteBiomes_->name(id)) : std::string_view{};
+}
+
 weather::Precipitation GameSession::precipitationAt(int x, int y, int z) const {
     if (dimension_ != 0) return weather::Precipitation::None;  // (the Nether and the End have no weather: Level.isRainingAt never holds there)
     // Level.getBiome: the generator's own biome table, or the one read for a server's chunks. Where neither knows (the simple terrain, a

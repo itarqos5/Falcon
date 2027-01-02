@@ -2952,9 +2952,8 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
             } else if (what == "biome") {
                 const CommandRunner::Pos p = probe.position(argumentAt(i + 2), true);
                 if (!p.ok) return std::nullopt;
-                const auto generator = dims_[static_cast<std::size_t>(dimension_)].generator;
                 const std::set<std::string> wanted = probe.biomesNamed(argumentAt(i + 3));
-                passed = generator != nullptr && wanted.count(std::string(generator->biomeNameAt(static_cast<int>(p.x), static_cast<int>(p.y), static_cast<int>(p.z)))) != 0;
+                passed = wanted.count(std::string(biomeNameHere(static_cast<int>(p.x), static_cast<int>(p.y), static_cast<int>(p.z)))) != 0;
                 used = 4;
             } else {
                 unsupportedModifier(word + " " + what);

@@ -1355,8 +1355,8 @@ void GameSession::checkAdvancements() {
         if (!inventory_.item(slot).isEmpty()) ++context.occupiedSlots;
     }
     context.inWater = player_.inWater;
-    if (const worldgen::OverworldGenerator* generator = activeGenerator(); generator != nullptr) {  // (Level.getBiome at the feet)
-        const std::string_view biome = generator->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
+    {  // (Level.getBiome at the feet)
+        const std::string_view biome = biomeNameHere(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
         context.biome = biome.starts_with("minecraft:") ? std::string(biome.substr(10)) : std::string(biome);
     }
     // (LocationPredicate.structure: StructureManager.getStructureWithPieceAt at the feet, the block the player is in)

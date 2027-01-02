@@ -74,9 +74,7 @@ void GameSession::prepareLootStorage(BlockStorage& storage) {
     std::mt19937 random = storage.lootSeed != 0 ? std::mt19937(static_cast<std::uint32_t>(storage.lootSeed)) : std::mt19937(rng_());
     // The table's location_check conditions (a chest in a bamboo jungle or a sulfur cave) read the biome of the chest's place.
     std::function<std::string(int, int, int)> biomeAt;
-    if (const worldgen::OverworldGenerator* generator = activeGenerator()) {
-        biomeAt = [generator](int x, int y, int z) { return std::string(generator->biomeNameAt(x, y, z)); };
-    }
+    biomeAt = [this](int x, int y, int z) { return std::string(biomeNameHere(x, y, z)); };
     std::vector<ItemStack> rolled = loot_->rollAt(table, random, storage.place, biomeAt);
     fillLootContainer(storage.items, std::move(rolled), random);
 }

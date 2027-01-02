@@ -148,7 +148,7 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
     for (const std::string& id : DebugEntries::ids()) {  // (the game's order: by name)
         if (!debugEntryShown(id.c_str())) continue;
         if (id == "biome") {
-            if (activeGenerator() && !reduced) out.lines.push_back("Biome: minecraft:" + std::string(activeGenerator()->biomeNameAt(bx, by, bz)));
+            if (const std::string_view biome = biomeNameHere(bx, by, bz); !biome.empty() && !reduced) out.lines.push_back("Biome: minecraft:" + std::string(biome));
         } else if (id == "chunk_render_stats") {
             out.lines.push_back(format("C: %d/%d (s) D: %d", s.sectionsDrawn, s.sectionsLoaded, renderDistance()));
         } else if (id == "day_count") {

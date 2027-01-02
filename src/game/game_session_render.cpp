@@ -432,8 +432,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     // Under water the sky is gone and the world fades into the biome's water fog (see water_fog.hpp).
     const bool eyesInWater = ready_ && player_.isUnderWater();
     if (eyesInWater) {
-        const std::string_view biome = activeGenerator() ? activeGenerator()->biomeNameAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)))
-                                                  : std::string_view();
+        const std::string_view biome = biomeNameHere(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)));
         const WaterFog& fog = waterFogs_.forBiome(biome);
         const float vision = waterVision(waterVisionTicks_, true);
         std::array<float, 3> color = underwaterFogColor(fog.color, vision);

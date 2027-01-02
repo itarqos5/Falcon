@@ -97,7 +97,7 @@ LocationLookup GameSession::locationAround(int x, int y, int z) {
         LocationView view;
         view.block = registry_->type(block).name;
         view.facts = blockStateFacts(*registry_, block);
-        if (const worldgen::OverworldGenerator* generator = activeGenerator()) view.biome = std::string(generator->biomeNameAt(bx, by, bz));
+        view.biome = std::string(biomeNameHere(bx, by, bz));
         return view;
     };
 }
