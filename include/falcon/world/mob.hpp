@@ -16,6 +16,7 @@
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/model_anim.hpp"
+#include "falcon/world/model_anim.hpp"
 #include "falcon/world/mount.hpp"
 #include "falcon/world/spawn_tables.hpp"
 #include "falcon/world/trading.hpp"
@@ -199,6 +200,8 @@ struct VillagerTrader {
 struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
+    int portalCooldown = 0;      // Entity.portalCooldown: 300 after it went through a portal, kept while it stands in one (saved)
+    bool portalArrival = false;  // it came through a portal into this dimension: it is put at the matching portal once the dimension is entered
     bool trapped = false;  // a skeleton horse trap (SkeletonHorse.isTrap): it stands still until a player is within 10 blocks, then springs
     int trapTime = 0;      // ticks it has waited; a trap that is not sprung goes after 18000 (SkeletonHorse.tick)
     bool jockeyed = false;  // carries a rider that says where to go (a chicken under a baby zombie); found again each tick
@@ -368,8 +371,14 @@ struct Mob {
     bool needsLook = false;  // fresh from spawn(): its biome's look is still to be rolled (Mobs::tickMob)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
     int scuteTime = 0;      // an armadillo's ticks to its next scute (Armadillo.scuteTime); 0 until the first is picked
+    // An armadillo (Armadillo.ArmadilloState: 0 idle, 1 rolling, 2 scared, 3 unrolling), the ticks in that state (inStateTicks), the danger's ticks left
+    // (DANGER_DETECTED_RECENTLY), the sensor's clock to its next scan (ARMADILLO_SCARE_DETECTED, every five ticks), the ticks to its next peek, and
+    // whether the danger was around last tick (ArmadilloAi.ArmadilloBallUp.dangerWasAround). Not saved.
+    int armadilloState = 0, armadilloInState = 0, armadilloDanger = 0, armadilloScan = 0, armadilloPeek = 0;
+    bool armadilloDangerWas = false;
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
+    ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first
     // An allay or a parrot beside a jukebox that plays (Allay.setJukeboxPlaying, LivingEntity.setRecordPlayingNearby): the jukebox it dances to.
     bool dancing = false;
@@ -385,9 +394,6 @@ struct Mob {
     // and the hidden one only shows when both are the recessive brown or weak. Saved as MainGene and HiddenGene.
     int mainGene = 0, hiddenGene = 0;
 
-    // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
-    // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
-    int growingAge = 0;
     // A turtle (Turtle): its home beach (turtleHome, where it spawned, saved), whether it carries an egg (turtleHasEgg, saved), the laying clock
     // (layEggCounter: 0 when it is not laying, else the ticks it has dug), whether it is going home and the place it swims to (travelPos).
     // turtleEgg and turtleWater are the two MoveToBlockGoals (the sand it lays on, the water it goes to): the spot, the ticks to the next search, the tries.
@@ -404,6 +410,9 @@ struct Mob {
     std::optional<std::array<int, 3>> travelPos;
     TurtleMove turtleEgg, turtleWater, turtleHomeMove;  // (turtleHomeMove: the going-home goal's tries and stuck flag)
 
+    // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
+    // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
+    int growingAge = 0;
     int love = 0;
     bool sneezing = false;  // Panda's FLAG_SNEEZE: a sneeze is on
     int sneezeCounter = 0;  // Panda.getSneezeCounter: the ticks into it (past 20 it is over)
@@ -526,11 +535,11 @@ struct MobsHost {
     std::function<void(int points, double x, double y, double z)> addExperience;
     // A particle a creature puts out (Level.addParticle): hearts, smoke, the puff of a death.
     std::function<void(const char* name, double x, double y, double z, double vx, double vy, double vz)> particle;
+    // The bits of a block breaking out at (x, y, z) (levelEvent 2001, as a turtle digging its nest makes them from the sand under it).
+    std::function<void(Block broken, int x, int y, int z)> blockBreak;
     // A mob was killed by the player at (x, y, z) (the game's ENTITY_DIE with a living source): the sculk catalysts in reach bloom.
     std::function<void(double x, double y, double z)> entityDied;
     std::function<void(int ticks)> burnPlayer;
-    // The bits of a block breaking out at (x, y, z) (levelEvent 2001, as a turtle digging its nest makes them from the sand under it).
-    std::function<void(Block broken, int x, int y, int z)> blockBreak;
     std::function<void(double x, double y, double z)> barter;  // a piglin pays for its gold: one roll of the game's bartering table
     std::function<void(double x, double y, double z)> catGift;  // a tamed cat that lay on its owner's bed: one roll of gameplay/cat_morning_gift
     // A baby is born of two animals (BreedGoal.breed): the species of the child, and the ids of its parents.
@@ -584,6 +593,7 @@ struct MobTick {
     bool playerWearsGold = false;    // any piece of gold armour: a piglin lets them be
     bool playerSleeping = false;     // the player is lying in a bed
     bool playerSneaking = false;     // the player is sneaking (Entity.isDiscrete): a sleeping fox does not wake for a sneaking player
+    bool playerSprinting = false;    // the player is sprinting (Armadillo.isScaredBy: a sprinting player scares it)
     bool thundering = false;         // Level.isThundering: a fox that is asleep wakes, and one that is awake seeks cover
     bool playerHasHero = false;        // the hero of the village effect (GiveGiftToHero's target; the villagers' prices)
     bool playerWokeLongSleep = false;  // the player got up this tick after a full night's sleep (Player.isSleepingLongEnough)
@@ -717,6 +727,8 @@ public:
 
     // Saving: the mobs as they are and the chunks that already had their animals.
     [[nodiscard]] NbtTag toNbt() const;
+    // One mob as the save holds it (an entry of toNbt's list), also used to move it to another dimension.
+    [[nodiscard]] NbtTag mobTag(const Mob& m) const;
     void fromNbt(const NbtTag& tag);
 
     // A mob that is made in the middle of a tick (a slime's halves, a summoned vex): the list may not grow under its own loop, so it goes in after.

@@ -1344,8 +1344,10 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         return true;
     }
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn, armorBreach);
-    if (std::string_view(m->species->id) == "armadillo" && m->action > 0.5f) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (rolled up: Armadillo.hurtServer)
+    if (std::string_view(m->species->id) == "armadillo" && m->armadilloState != 0) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (not idle, so scared: Armadillo.hurtServer)
     if (applied <= 0.0f) return false;
+    // Armadillo.actuallyHurt: a blow from a living thing is a danger for 80 ticks (DANGER_DETECTED_RECENTLY), and it rolls up (world/mob_special.cpp).
+    if (std::string_view(m->species->id) == "armadillo" && (byPlayer || knockback > 0.0f)) m->armadilloDanger = 80;
     // Axolotl.hurtServer: in the water a blow may make it play dead for 200 ticks: one time in three, when the blow is under what it has in health and
     // either a roll of three is under the blow or it is under half its health. (The blow's raw amount, before the armour, as the game has it.) The
     // attacker is told by the knockback a blow from a mob or a player carries; the world's own harm (drowning, a fall) has none.
@@ -4945,165 +4947,9 @@ void Mobs::openTestPack(const MobTick& in) {
 NbtTag Mobs::toNbt() const {
     NbtTag root = NbtTag::compound();
     std::vector<NbtTag> list;
-    const auto dbl = [](double v) {
-        NbtTag t;
-        t.type = NbtTag::Type::Double;
-        t.real = v;
-        return t;
-    };
-    const auto flt = [](double v) {
-        NbtTag t;
-        t.type = NbtTag::Type::Float;
-        t.real = v;
-        return t;
-    };
     for (const Mob& m : mobs_) {
         if (m.dead() || m.heartBound) continue;  // (a heart brings a new creaking out after a reload)
-        NbtTag t = NbtTag::compound();
-        t.put("id", NbtTag::ofString(m.species->id));
-        t.put("x", dbl(m.x)).put("y", dbl(m.y)).put("z", dbl(m.z));
-        t.put("yaw", flt(static_cast<double>(m.yaw)));
-        t.put("health", flt(static_cast<double>(m.health)));
-        t.put("persistent", NbtTag::ofBool(m.persistent));
-        if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
-        if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
-        if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
-            t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
-            t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
-            t.put("HomeZ", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[2]));
-            t.put("HasEgg", NbtTag::ofBool(m.turtleHasEgg));
-        }
-        if (std::string_view(m.species->id) == "panda") {
-            t.put("MainGene", NbtTag::ofInteger(NbtTag::Type::Int, m.mainGene));
-            t.put("HiddenGene", NbtTag::ofInteger(NbtTag::Type::Int, m.hiddenGene));
-        }
-        if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
-        if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
-        t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
-        if (m.charged) t.put("powered", NbtTag::ofBool(true));
-        if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
-        if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
-        if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
-        if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
-        t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
-        // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
-        // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
-        t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
-        t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
-        if (m.captain) t.put("PatrolLeader", NbtTag::ofBool(true));
-        t.put("Tame", NbtTag::ofBool(m.tamed));
-        t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
-        if (!m.tags.empty()) {
-            std::vector<NbtTag> tags;
-            for (const std::string& tag : m.tags) tags.push_back(NbtTag::ofString(tag));
-            t.put("Tags", NbtTag::ofList(std::move(tags)));
-        }
-        if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
-        if (std::string_view(m.species->id) == "cushion") t.put("color", NbtTag::ofString(kAnimalDyes[static_cast<std::size_t>(std::clamp(m.variant, 0, 15))].name));
-        if (std::string_view(m.species->id) == "mannequin") {
-            if (m.profile) t.put("profile", *m.profile);
-            t.put("pose", NbtTag::ofString(kMannequinPoses[static_cast<std::size_t>(std::clamp(m.stance, 0, 4))]));
-            t.put("immovable", NbtTag::ofBool(m.immovable));
-            if (!m.description.empty()) t.put("description", NbtTag::ofString(m.description));
-            t.put("hide_description", NbtTag::ofBool(m.hideDescription));
-        }
-        t.put("Sitting", NbtTag::ofBool(m.sitting));
-        t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
-        t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
-        t.put("Sheared", NbtTag::ofBool(m.sheared));
-        if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
-        if (isHorseKind(m.species->id)) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.variant));
-        if (m.mount.strength > 0) t.put("Strength", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.strength));
-        if (m.mount.chested) {
-            t.put("ChestedHorse", NbtTag::ofBool(true));
-            std::vector<NbtTag> items;
-            for (std::size_t slot = 0; slot < m.mount.chest.size(); ++slot) {
-                if (m.mount.chest[slot].isEmpty()) continue;
-                NbtTag entry = NbtTag::compound();
-                entry.put("Slot", NbtTag::ofInteger(NbtTag::Type::Int, static_cast<int>(slot))).put("item", stackToNbt(m.mount.chest[slot]));
-                items.push_back(std::move(entry));
-            }
-            if (!items.empty()) t.put("Items", NbtTag::ofList(std::move(items)));
-        }
-        if (!m.mount.bodyArmor.isEmpty()) t.put("body_armor", stackToNbt(m.mount.bodyArmor));
-        if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
-        if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
-        if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
-        if (m.mount.jumpStrength > 0.0f) t.put("JumpStrength", flt(static_cast<double>(m.mount.jumpStrength)));
-        {  // what it wears and holds (Mob's own tags: HandItems and ArmorItems, CanPickUpLoot, and the drop chance of every slot the game keeps)
-            NbtTag kit = NbtTag::compound();
-            for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
-                if (m.equipment[slot].isEmpty()) continue;
-                kit.put("slot" + std::to_string(slot), stackToNbt(m.equipment[slot]));
-                kit.put("drop" + std::to_string(slot), flt(static_cast<double>(m.equipmentDropChance[slot])));
-            }
-            if (m.canPickUpLoot) kit.put("canPickUpLoot", NbtTag::ofBool(true));
-            if (!kit.fields.empty()) t.put("equipment", std::move(kit));
-        }
-        if ((m.species->traits & kMobCrystal) != 0) {  // EndCrystal's own tags: ShowBottom, Invulnerable, beam_target
-            t.put("ShowBottom", NbtTag::ofBool(!m.crystalHidesBase));
-            if (m.crystalInvulnerable) t.put("Invulnerable", NbtTag::ofBool(true));
-            if (m.hasBeamTarget) {
-                NbtTag target;
-                target.type = NbtTag::Type::IntArray;
-                for (const int part : m.beamTarget) target.numbers.push_back(part);
-                t.put("beam_target", std::move(target));
-            }
-        }
-        if ((m.species->traits & kMobDragon) != 0) {  // EnderDragon's own tags: DragonPhase, sitting_damage_received, and the wing beat
-            t.put("DragonPhase", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonPhase));
-            t.put("DragonFlameCount", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonFlameCount));
-            t.put("DragonXp", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonXp));
-            t.put("sitting_damage_received", flt(static_cast<double>(m.sittingDamageReceived)));
-            t.put("FlapTime", flt(static_cast<double>(m.flapTime)));
-        }
-        if (m.trader) {  // a villager's job, its experience, its job site and its offers (Villager's own NBT: Profession, Xp, Offers)
-            const VillagerTrader& trader = *m.trader;
-            NbtTag job = NbtTag::compound();
-            if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
-            job.put("food", NbtTag::ofInteger(NbtTag::Type::Int, trader.food));
-            job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
-            if (trader.workstation[0] >= 0) {
-                NbtTag site;
-                site.type = NbtTag::Type::IntArray;
-                for (const int part : trader.workstation) site.numbers.push_back(part);
-                job.put("workstation", std::move(site));
-            }
-            std::vector<NbtTag> offers;
-            for (const MerchantOffer& offer : trader.offers) {
-                NbtTag o = NbtTag::compound();
-                o.put("a", stackToNbt(offer.costA)).put("b", stackToNbt(offer.costB)).put("result", stackToNbt(offer.result));
-                o.put("uses", NbtTag::ofInteger(NbtTag::Type::Int, offer.uses)).put("maxUses", NbtTag::ofInteger(NbtTag::Type::Int, offer.maxUses));
-                o.put("xp", NbtTag::ofInteger(NbtTag::Type::Int, offer.xp)).put("demand", NbtTag::ofInteger(NbtTag::Type::Int, offer.demand));
-                o.put("price", flt(static_cast<double>(offer.priceMultiplier)));
-                o.put("special", NbtTag::ofInteger(NbtTag::Type::Int, offer.specialPriceDiff)).put("rewardExp", NbtTag::ofBool(offer.rewardExp));
-                offers.push_back(std::move(o));
-            }
-            if (!offers.empty()) job.put("offers", NbtTag::ofList(std::move(offers)));
-            job.put("restocksToday", NbtTag::ofInteger(NbtTag::Type::Int, trader.restocksToday));
-            job.put("lastRestock", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestock));
-            job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
-            t.put("trader", std::move(job));
-        }
-        if (m.leashed) t.put("Leashed", NbtTag::ofBool(true));
-        if (m.tied) {
-            NbtTag knot;
-            knot.type = NbtTag::Type::IntArray;
-            for (const int part : m.post) knot.numbers.push_back(part);
-            t.put("LeashKnot", std::move(knot));
-        }
-        if (m.vehicle != 0) {  // (ids are not kept: the mount is named by its place in this list)
-            int place = 0;
-            for (const Mob& other : mobs_) {
-                if (other.dead()) continue;
-                if (other.id == m.vehicle) {
-                    t.put("RidingAt", NbtTag::ofInteger(NbtTag::Type::Int, place));
-                    break;
-                }
-                ++place;
-            }
-        }
-        list.push_back(std::move(t));
+        list.push_back(mobTag(m));
     }
     if (!list.empty()) root.put("mobs", NbtTag::ofList(std::move(list)));
     NbtTag chunks;
@@ -5116,6 +4962,171 @@ NbtTag Mobs::toNbt() const {
     return root;
 }
 
+// One mob as the world saves it (an entry of the list Mobs.toNbt writes): its species, where it is, what it wears and carries, and the tags
+// of the game's own save for its class (Entity, Mob and each class's addAdditionalSaveData). Also used to move a mob to another dimension.
+NbtTag Mobs::mobTag(const Mob& m) const {
+    const auto dbl = [](double v) {
+        NbtTag t;
+        t.type = NbtTag::Type::Double;
+        t.real = v;
+        return t;
+    };
+    const auto flt = [](double v) {
+        NbtTag t;
+        t.type = NbtTag::Type::Float;
+        t.real = v;
+        return t;
+    };
+    NbtTag t = NbtTag::compound();
+    t.put("id", NbtTag::ofString(m.species->id));
+    t.put("x", dbl(m.x)).put("y", dbl(m.y)).put("z", dbl(m.z));
+    t.put("yaw", flt(static_cast<double>(m.yaw)));
+    t.put("health", flt(static_cast<double>(m.health)));
+    t.put("persistent", NbtTag::ofBool(m.persistent));
+    if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+    if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
+    if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
+        t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
+        t.put("HomeY", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[1]));
+        t.put("HomeZ", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[2]));
+        t.put("HasEgg", NbtTag::ofBool(m.turtleHasEgg));
+    }
+    if (std::string_view(m.species->id) == "panda") {
+        t.put("MainGene", NbtTag::ofInteger(NbtTag::Type::Int, m.mainGene));
+        t.put("HiddenGene", NbtTag::ofInteger(NbtTag::Type::Int, m.hiddenGene));
+    }
+    if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
+    if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
+    t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
+    if (m.charged) t.put("powered", NbtTag::ofBool(true));
+    if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
+    if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
+    if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
+    if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
+    t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
+    // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
+    // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
+    t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
+    t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
+    if (m.captain) t.put("PatrolLeader", NbtTag::ofBool(true));
+    t.put("Tame", NbtTag::ofBool(m.tamed));
+    t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
+    if (!m.tags.empty()) {
+        std::vector<NbtTag> tags;
+        for (const std::string& tag : m.tags) tags.push_back(NbtTag::ofString(tag));
+        t.put("Tags", NbtTag::ofList(std::move(tags)));
+    }
+    if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
+    if (std::string_view(m.species->id) == "cushion") t.put("color", NbtTag::ofString(kAnimalDyes[static_cast<std::size_t>(std::clamp(m.variant, 0, 15))].name));
+    if (std::string_view(m.species->id) == "mannequin") {
+        if (m.profile) t.put("profile", *m.profile);
+        t.put("pose", NbtTag::ofString(kMannequinPoses[static_cast<std::size_t>(std::clamp(m.stance, 0, 4))]));
+        t.put("immovable", NbtTag::ofBool(m.immovable));
+        if (!m.description.empty()) t.put("description", NbtTag::ofString(m.description));
+        t.put("hide_description", NbtTag::ofBool(m.hideDescription));
+    }
+    t.put("Sitting", NbtTag::ofBool(m.sitting));
+    t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
+    t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
+    t.put("Sheared", NbtTag::ofBool(m.sheared));
+    if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
+    if (isHorseKind(m.species->id)) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.variant));
+    if (m.mount.strength > 0) t.put("Strength", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.strength));
+    if (m.mount.chested) {
+        t.put("ChestedHorse", NbtTag::ofBool(true));
+        std::vector<NbtTag> items;
+        for (std::size_t slot = 0; slot < m.mount.chest.size(); ++slot) {
+            if (m.mount.chest[slot].isEmpty()) continue;
+            NbtTag entry = NbtTag::compound();
+            entry.put("Slot", NbtTag::ofInteger(NbtTag::Type::Int, static_cast<int>(slot))).put("item", stackToNbt(m.mount.chest[slot]));
+            items.push_back(std::move(entry));
+        }
+        if (!items.empty()) t.put("Items", NbtTag::ofList(std::move(items)));
+    }
+    if (!m.mount.bodyArmor.isEmpty()) t.put("body_armor", stackToNbt(m.mount.bodyArmor));
+    if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
+    if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
+    if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
+    if (m.mount.jumpStrength > 0.0f) t.put("JumpStrength", flt(static_cast<double>(m.mount.jumpStrength)));
+    {  // what it wears and holds (Mob's own tags: HandItems and ArmorItems, CanPickUpLoot, and the drop chance of every slot the game keeps)
+        NbtTag kit = NbtTag::compound();
+        for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
+            if (m.equipment[slot].isEmpty()) continue;
+            kit.put("slot" + std::to_string(slot), stackToNbt(m.equipment[slot]));
+            kit.put("drop" + std::to_string(slot), flt(static_cast<double>(m.equipmentDropChance[slot])));
+        }
+        if (m.canPickUpLoot) kit.put("canPickUpLoot", NbtTag::ofBool(true));
+        if (!kit.fields.empty()) t.put("equipment", std::move(kit));
+    }
+    if ((m.species->traits & kMobCrystal) != 0) {  // EndCrystal's own tags: ShowBottom, Invulnerable, beam_target
+        t.put("ShowBottom", NbtTag::ofBool(!m.crystalHidesBase));
+        if (m.crystalInvulnerable) t.put("Invulnerable", NbtTag::ofBool(true));
+        if (m.hasBeamTarget) {
+            NbtTag target;
+            target.type = NbtTag::Type::IntArray;
+            for (const int part : m.beamTarget) target.numbers.push_back(part);
+            t.put("beam_target", std::move(target));
+        }
+    }
+    if ((m.species->traits & kMobDragon) != 0) {  // EnderDragon's own tags: DragonPhase, sitting_damage_received, and the wing beat
+        t.put("DragonPhase", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonPhase));
+        t.put("DragonFlameCount", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonFlameCount));
+        t.put("DragonXp", NbtTag::ofInteger(NbtTag::Type::Int, m.dragonXp));
+        t.put("sitting_damage_received", flt(static_cast<double>(m.sittingDamageReceived)));
+        t.put("FlapTime", flt(static_cast<double>(m.flapTime)));
+    }
+    if (m.trader) {  // a villager's job, its experience, its job site and its offers (Villager's own NBT: Profession, Xp, Offers)
+        const VillagerTrader& trader = *m.trader;
+        NbtTag job = NbtTag::compound();
+        if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
+        job.put("food", NbtTag::ofInteger(NbtTag::Type::Int, trader.food));
+        job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
+        if (trader.workstation[0] >= 0) {
+            NbtTag site;
+            site.type = NbtTag::Type::IntArray;
+            for (const int part : trader.workstation) site.numbers.push_back(part);
+            job.put("workstation", std::move(site));
+        }
+        std::vector<NbtTag> offers;
+        for (const MerchantOffer& offer : trader.offers) {
+            NbtTag o = NbtTag::compound();
+            o.put("a", stackToNbt(offer.costA)).put("b", stackToNbt(offer.costB)).put("result", stackToNbt(offer.result));
+            o.put("uses", NbtTag::ofInteger(NbtTag::Type::Int, offer.uses)).put("maxUses", NbtTag::ofInteger(NbtTag::Type::Int, offer.maxUses));
+            o.put("xp", NbtTag::ofInteger(NbtTag::Type::Int, offer.xp)).put("demand", NbtTag::ofInteger(NbtTag::Type::Int, offer.demand));
+            o.put("price", flt(static_cast<double>(offer.priceMultiplier)));
+            o.put("special", NbtTag::ofInteger(NbtTag::Type::Int, offer.specialPriceDiff)).put("rewardExp", NbtTag::ofBool(offer.rewardExp));
+            offers.push_back(std::move(o));
+        }
+        if (!offers.empty()) job.put("offers", NbtTag::ofList(std::move(offers)));
+        job.put("restocksToday", NbtTag::ofInteger(NbtTag::Type::Int, trader.restocksToday));
+        job.put("lastRestock", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestock));
+        job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
+        t.put("trader", std::move(job));
+    }
+    if (m.leashed) t.put("Leashed", NbtTag::ofBool(true));
+    if (m.tied) {
+        NbtTag knot;
+        knot.type = NbtTag::Type::IntArray;
+        for (const int part : m.post) knot.numbers.push_back(part);
+        t.put("LeashKnot", std::move(knot));
+    }
+    if (m.vehicle != 0) {  // (ids are not kept: the mount is named by its place in this list)
+        int place = 0;
+        for (const Mob& other : mobs_) {
+            if (other.dead()) continue;
+            if (other.id == m.vehicle) {
+                t.put("RidingAt", NbtTag::ofInteger(NbtTag::Type::Int, place));
+                break;
+            }
+            ++place;
+        }
+    }
+    // (Entity.portalCooldown and the arrival at the matching portal, for a mob that came through one: see tickMobPortals)
+    if (m.portalCooldown > 0) t.put("PortalCooldown", NbtTag::ofInteger(NbtTag::Type::Int, m.portalCooldown));
+    if (m.portalArrival) t.put("PortalArrival", NbtTag::ofBool(true));
+    return t;
+}
+
 void Mobs::fromNbt(const NbtTag& tag) {
     mobs_.clear();
     populated_.clear();
@@ -5126,6 +5137,8 @@ void Mobs::fromNbt(const NbtTag& tag) {
             Mob* m = spawn(t.getString("id"), t.getDouble("x"), t.getDouble("y"), t.getDouble("z"), t.getBool("persistent"));
             ids.push_back(m != nullptr ? m->id : 0);
             if (m == nullptr) continue;
+            m->portalCooldown = static_cast<int>(t.getInt("PortalCooldown", 0));  // (Entity.portalCooldown, kept through a reload)
+            m->portalArrival = t.getBool("PortalArrival");
             if (t.get("RidingAt") != nullptr) riders.emplace_back(m->id, static_cast<int>(t.getInt("RidingAt")));
             if ((m->species->traits & kMobCube) != 0) setCubeSize(*m, static_cast<int>(t.getInt("Size", m->size)));
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));

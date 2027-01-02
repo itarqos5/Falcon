@@ -462,6 +462,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) itemEntities_.tick(renderer_.level(), [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); });  // (on a server the items are the server's: pumpRemote puts them there)
         if (ready_ && !remote_) tickEntityPortals();  // (an item in a portal goes to the other dimension, as Entity.handleInsidePortals sends it)
         if (ready_ && !remote_) tickVehiclePortals();  // (a boat or a cart in a portal goes to the other dimension, as the items do)
+        if (ready_ && !remote_) tickMobPortals();  // (a mob in a portal goes to the other dimension too, with its cooldown saved)
         if (ready_) tickDisplays();  // (a display is the client's own: a server's display entities come with its entities, and mods spawn theirs here)
         if (ready_ && !remote_) tickModEntities();  // (the entities a mod summoned: theirs to move, the world's to stop and to hurt)
         if (ready_ && !remote_) tickXpOrbs();
@@ -623,6 +624,7 @@ void GameSession::tickMobs() {
     in.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };
     in.thundering = weather_.thundering;  // (Level.isThundering: a fox wakes for it and seeks cover)
     in.playerSneaking = player_.sneaking;  // (Entity.isDiscrete: a sleeping fox stays asleep for a sneaking player)
+    in.playerSprinting = player_.sprinting;  // (Armadillo.isScaredBy: a sprinting player is a danger to it)
     in.foods = animalFoods_.get();  // what an animal eats (Animal.isFood, from the game's item tags)
     in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };

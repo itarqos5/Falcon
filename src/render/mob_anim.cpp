@@ -93,9 +93,16 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         if (pose.action == 0.0f) anim::applyWalk(anim::creaking::CREAKING_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 1.0f, model);
         playKeyed(anim::creaking::CREAKING_ATTACK(), pose, kAnimCreakingAttack, model);
         playKeyed(anim::creaking::CREAKING_INVULNERABLE(), pose, kAnimCreakingInvulnerable, model);
-    } else if (type == "armadillo") {  // ArmadilloModel: rolled up only the ball shows, otherwise everything but it
+    } else if (type == "armadillo") {  // ArmadilloModel.setupAnim: rolled up only the ball shows; out of it the walk (16.5 and 2.5), then the roll out,
+        // roll up and peek keyed animations, each from the tick its state started on (the baby's own)
         const bool rolled = pose.action > 0.5f;
         std::erase_if(model.children, [rolled](const EntityPart& part) { return rolled ? part.name != "cube" : part.name == "cube"; });
+        if (!rolled) {
+            anim::applyWalk(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_WALK() : anim::armadillo::ARMADILLO_WALK(), pose.walkPosition, pose.walkSpeed, 16.5f, 2.5f, model);
+        }
+        playKeyed(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_ROLL_OUT() : anim::armadillo::ARMADILLO_ROLL_OUT(), pose, kAnimArmadilloRollOut, model);
+        playKeyed(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_ROLL_UP() : anim::armadillo::ARMADILLO_ROLL_UP(), pose, kAnimArmadilloRollUp, model);
+        playKeyed(pose.baby ? anim::baby_armadillo::ARMADILLO_BABY_PEEK() : anim::armadillo::ARMADILLO_PEEK(), pose, kAnimArmadilloPeek, model);
     } else if (type == "copper_golem") {  // CopperGolemModel.setupAnim: the walk (at 2 and 2.5); Falcon has no held items, so the plain walk. Its idle and chest
         // interactions need the golem's own state machine, which Falcon does not have yet.
         anim::applyWalk(anim::copper_golem::COPPER_GOLEM_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);

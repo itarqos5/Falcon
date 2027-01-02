@@ -541,8 +541,57 @@ bool camel(MobActs& a) {
     return m.stateTicks > 0;
 }
 
-// Armadillo: rolls into a ball from a blow or from the undead and spiders near (ArmadilloAi), and sheds a scute now and then. False while it is
-// about its ordinary business.
+// Armadillo.ArmadilloState: IDLE, ROLLING (10 ticks), SCARED (for as long as the danger lasts) and UNROLLING (the last 30 ticks before it is gone).
+enum : int { kArmadilloIdle, kArmadilloRolling, kArmadilloScared, kArmadilloUnrolling };
+
+// ArmadilloState.shouldHideInShell: rolled up, only the ball shows (the rolling one only after five ticks, the unrolling one until 26).
+bool armadilloHides(const Mob& m) {
+    switch (m.armadilloState) {
+        case kArmadilloRolling: return m.armadilloInState > 5;
+        case kArmadilloScared: return true;
+        case kArmadilloUnrolling: return m.armadilloInState < 26;
+        default: return false;
+    }
+}
+
+// Armadillo.canStayRolledUp: not panicking, not in water, not on a lead, not riding anything and nothing riding it.
+bool armadilloCanStayRolledUp(const Mob& m) { return m.panic == 0 && !m.inWater && !m.leashed && m.vehicle == 0 && !m.mount.ridden; }
+
+// Armadillo.switchToState, and Armadillo.setupAnimationStates: the keyed animation of the new state starts and the others stop. The peek of SCARED
+// starts fast-forwarded by its 50 ticks, so the first one does not open the ball at once.
+void armadilloSwitch(Mob& m, int state) {
+    m.armadilloState = state;
+    m.armadilloInState = 0;
+    m.animStart[kAnimArmadilloRollUp] = state == kArmadilloRolling ? m.age : kAnimNotStarted;
+    m.animStart[kAnimArmadilloRollOut] = state == kArmadilloUnrolling ? m.age : kAnimNotStarted;
+    m.animStart[kAnimArmadilloPeek] = state == kArmadilloScared ? m.age - 50 : kAnimNotStarted;
+}
+
+// The undead (the undead tag: skeletons, zombies, wither, phantom) and the like that Armadillo.isScaredBy counts.
+bool armadilloUndead(std::string_view id) {
+    return id.find("zombie") != std::string_view::npos || id.find("skeleton") != std::string_view::npos || id == "stray" || id == "bogged" ||
+           id == "parched" || id == "husk" || id == "drowned" || id == "wither" || id == "phantom";
+}
+
+// Armadillo.isScaredBy within the sensor's reach: an undead mob, or a sprinting player (not a spectator), in its box inflated by seven blocks across and
+// two up and down (ARMADILLO_SCARE_DETECTED). Boxes are approximated from the feet and the sizes of the two.
+bool armadilloThreatNear(MobActs& a) {
+    const Mob& m = a.m;
+    const double armadilloHalf = static_cast<double>(m.width) * 0.5;
+    const auto inBox = [&](double x, double y, double z, double width, double height) {
+        const double half = width * 0.5 + armadilloHalf + 7.0;  // (the armadillo's box inflated by 7 across, and the other's half width)
+        return std::abs(x - m.x) < half && std::abs(z - m.z) < half && y < m.y + m.height + 2.0 && y + height > m.y - 2.0;
+    };
+    if (a.in.playerAlive && !a.in.playerSpectating && a.in.playerSprinting && inBox(a.in.player[0], a.in.player[1], a.in.player[2], a.in.playerWidth, a.in.playerHeight)) return true;
+    for (const Mob& other : a.mobs.mobs()) {
+        if (&other == &m || other.dead() || !armadilloUndead(other.species->id)) continue;
+        if (inBox(other.x, other.y, other.z, other.width, other.height)) return true;
+    }
+    return false;
+}
+
+// Armadillo: rolls into a ball from a blow or from a danger near it (ArmadilloAi's ball-up), peeks out while the danger lasts, unrolls when it has
+// gone, and sheds a scute now and then. False while it is about its ordinary business.
 bool armadillo(MobActs& a) {
     Mob& m = a.m;
     // Armadillo.customServerAiStep: the scute is due after 5 to 10 minutes (pickNextScuteDropTime: 6000 + up to 6000 ticks), counted down every
@@ -553,19 +602,56 @@ bool armadillo(MobActs& a) {
         a.sound("entity.armadillo.scute_drop", 1.0f, 1.0f);
         m.scuteTime = 6000 + a.randomInt(6000);
     }
-    const bool scared = m.hurtTime > 0 || nearestMob(a, 7.0, [](const Mob& o) {
-                            const std::string_view id = o.species->id;
-                            return id == "zombie" || id == "skeleton" || id == "spider" || id == "cave_spider" || id == "husk" || id == "stray" || id == "wither_skeleton";
-                        }) != nullptr;
-    if (scared) {
-        if (m.stateTicks == 0) a.sound("entity.armadillo.roll", 1.0f, 1.0f);
-        m.stateTicks = 80;
-    } else if (m.stateTicks > 0 && --m.stateTicks == 0) {
-        a.sound("entity.armadillo.unroll_finish", 1.0f, 1.0f);
+    // The sensor: every five ticks (scanRate 5), a danger near it sets the 80 ticks of DANGER_DETECTED_RECENTLY; when it cannot stay rolled up the
+    // sensor clears that memory instead (MobSensor.doTick's readyTest).
+    if (m.armadilloDanger > 0) --m.armadilloDanger;
+    if (--m.armadilloScan <= 0) {
+        m.armadilloScan = 5;
+        if (!armadilloCanStayRolledUp(m)) m.armadilloDanger = 0;
+        else if (armadilloThreatNear(a)) m.armadilloDanger = 80;
     }
-    m.action = m.stateTicks > 0 ? 1.0f : 0.0f;
-    if (m.stateTicks == 0) return false;
-    m.panic = 0;
+    // Armadillo.ARMADILLO_ROLLING_OUT (core) and ArmadilloPanic: it unrolls when the danger is gone, or it cannot stay rolled up.
+    if (m.armadilloState != kArmadilloIdle && (m.armadilloDanger == 0 || !armadilloCanStayRolledUp(m))) {
+        a.sound("entity.armadillo.unroll_finish", 1.0f, 1.0f);
+        armadilloSwitch(m, kArmadilloIdle);
+    }
+    // ArmadilloAi.initScaredActivity: with danger about and not panicking, it rolls up (Armadillo.rollUp: a reset of love, the roll sound).
+    if (m.armadilloState == kArmadilloIdle && m.armadilloDanger > 0 && armadilloCanStayRolledUp(m) && m.onGround) {
+        m.love = 0;  // (Animal.resetLove)
+        a.stop();
+        a.sound("entity.armadillo.roll", 1.0f, 1.0f);
+        armadilloSwitch(m, kArmadilloRolling);
+    }
+    // ArmadilloBallUp.tick while it runs: ROLLING turns SCARED after ten ticks; SCARED peeks every 150 to 450 ticks while the danger is around
+    // (the danger counts as around when the sensor refreshed it in the last five ticks) and unrolls when it has under 30 ticks left; UNROLLING goes
+    // back to SCARED when the danger is renewed.
+    if (m.armadilloState != kArmadilloIdle && m.armadilloDanger > 0 && armadilloCanStayRolledUp(m)) {
+        if (m.armadilloPeek > 0) --m.armadilloPeek;
+        if (m.armadilloState == kArmadilloRolling && m.armadilloInState > 10) {
+            armadilloSwitch(m, kArmadilloScared);
+            if (m.onGround) a.sound("entity.armadillo.land", 1.0f, 1.0f);
+        } else {
+            const bool around = m.armadilloDanger > 75;
+            if (around != m.armadilloDangerWas) m.armadilloPeek = 50 + 100 + a.randomInt(301);  // (pickNextPeekTimer: 50 + 100..400)
+            m.armadilloDangerWas = around;
+            if (m.armadilloState == kArmadilloScared) {
+                if (m.armadilloPeek == 0 && m.onGround && around) {
+                    m.animStart[kAnimArmadilloPeek] = m.age;  // (entity event 64: the peek restarts)
+                    a.sound("entity.armadillo.peek", 1.0f, 1.0f);
+                    m.armadilloPeek = 50 + 100 + a.randomInt(301);
+                }
+                if (m.armadilloDanger < 30) {
+                    a.sound("entity.armadillo.unroll_start", 1.0f, 1.0f);
+                    armadilloSwitch(m, kArmadilloUnrolling);
+                }
+            } else if (m.armadilloState == kArmadilloUnrolling && m.armadilloDanger > 30) {
+                armadilloSwitch(m, kArmadilloScared);
+            }
+        }
+    }
+    if (m.armadilloState != kArmadilloIdle) ++m.armadilloInState;  // (Armadillo.tick: inStateTicks, counted for every state)
+    m.action = armadilloHides(m) ? 1.0f : 0.0f;  // what the renderer shows: only the ball while it is hidden in its shell
+    if (m.armadilloState == kArmadilloIdle) return false;
     a.stop();
     a.lookAhead();
     return true;
