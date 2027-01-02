@@ -306,13 +306,15 @@ void frog(MobActs& a) {
         } else if (m.stateTicks == 0) {
             m.stateTicks = 30;
             a.sound("entity.frog.tongue", 1.0f, 1.0f);
-            const bool magma = std::string_view(prey->species->id) == "magma_cube";
             const int colour = m.variant;
-            prey->killedByFrog = true;
+            // The tongue is the attacker, a frog of its climate: the tables of slime and magma cube ask for it (their froglights and slime balls).
+            prey->killAttacker = "frog";
+            prey->killAttackerVariant = colour == 1 ? "warm" : colour == 2 ? "cold" : "temperate";
             m.animStart[kAnimFrogTongue] = m.age;  // ShootTongue: the catch sets USING_TONGUE
             a.mobs.hurt(prey->id, 100.0f, m.x, m.z, 0.0f, false, true);
+            prey->killAttacker.clear();
+            prey->killAttackerVariant.clear();
             a.sound("entity.frog.eat", 1.0f, 1.0f);
-            if (magma) a.drop(colour == 1 ? "pearlescent_froglight" : colour == 2 ? "verdant_froglight" : "ochre_froglight", 1);
         }
         return;
     }
