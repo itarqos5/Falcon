@@ -879,23 +879,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             // (a death or a birth drops its experience where it happened: the game rule mob_drops is about the items, and the experience
             // is dropped even when it is off)
             mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
-            mobHost.entityDied = [this](double x, double y, double z) {
-                catalystsBloom(x, y, z);
-                // KILL_MOB_NEAR_SCULK_CATALYST (SculkCatalystBlockEntity.tryAwardItSpreadsAdvancement): a player's kill with a catalyst within eight blocks.
-                const int cx = static_cast<int>(std::floor(x)), cy = static_cast<int>(std::floor(y)), cz = static_cast<int>(std::floor(z));
-                for (int dy = -8; dy <= 8; ++dy) {
-                    for (int dz = -8; dz <= 8; ++dz) {
-                        for (int dx = -8; dx <= 8; ++dx) {
-                            const double ex = cx + dx + 0.5 - x, ey = cy + dy + 0.5 - y, ez = cz + dz + 0.5 - z;
-                            if (ex * ex + ey * ey + ez * ez > 64.0 || !registry_) continue;
-                            if (registry_->type(renderer_.level().block(cx + dx, cy + dy, cz + dz)).name == "sculk_catalyst") {
-                                advancementEvent("kill_mob_near_sculk_catalyst");
-                                return;
-                            }
-                        }
-                    }
-                }
-            };
+            mobHost.entityDied = [this](double x, double y, double z, int experience) { catalystDied(x, y, z, experience); };
             mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) {
                 if (std::string_view(name) == "explosion_emitter") explosionParticles(x, y, z, 6.0f);
                 else if (const std::string_view item(name); item == "item_slime" || item == "item_cobweb" || item == "item_snowball") {

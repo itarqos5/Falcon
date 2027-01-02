@@ -1647,7 +1647,7 @@ void Mobs::die(Mob& m) {
         }
     }
     if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
-    if (byPlayer && host_.entityDied) host_.entityDied(m.x, m.y, m.z);
+    if (byPlayer && host_.entityDied) host_.entityDied(m.x, m.y, m.z, points);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

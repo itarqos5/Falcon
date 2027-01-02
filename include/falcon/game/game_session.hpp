@@ -139,6 +139,19 @@ struct PushableEntity {
     bool collides = true;  // Entity.canBeCollidedWith: what a shulker box lid stops at (a spectator, an item and a dead body do not)
 };
 
+// SculkSpreader.ChargeCursor (game_session_sculk_spread.cpp): one charge walking out from a sculk catalyst.
+struct SculkChargeCursor {
+    std::array<int, 3> pos{};
+    int charge = 0;
+    int updateDelay = 0;
+    int decayDelay = 1;
+    int faces = 0;            // MultifaceBlock.pack of the faces the cursor's last sculk or vein had (a bit per Direction ordinal)
+    bool hasFacings = false;  // ChargeCursor.facings is not null: it has stood on sculk, so a plain block regrows veins instead of spreading
+};
+
+// What the sculk spreader reads and does in the session (built by GameSession::sculkWorld).
+struct SculkWorld;
+
 class GameSession {
     friend struct CommandRunner;
     friend class ModPlayer;
@@ -718,10 +731,16 @@ private:
     };
     std::vector<Blast> blasts_;
     void explosionParticles(double x, double y, double z, float power);
-    // SculkCatalystBlockEntity.CatalystListener: a sculk catalyst within eight blocks of a mob's death blooms, and stops pulsing eight ticks on.
-    void catalystsBloom(double x, double y, double z);
+    // SculkCatalystBlockEntity.CatalystListener.handleGameEvent (ENTITY_DIE): the nearest sculk catalyst within eight blocks of a mob's death
+    // blooms and takes the mob's experience as charge (game_session_sculk_spread.cpp). A bloom ends eight ticks on.
+    void catalystDied(double x, double y, double z, int experience);
     void tickCatalystPulses();
     std::vector<std::pair<std::array<int, 3>, long long>> bloomingCatalysts_;  // (where, the game tick its pulse ends)
+    // SculkSpreader: the cursors of each catalyst (its block entity keeps them, at most 32 each), and how the spreader reads this world.
+    std::map<std::array<int, 3>, std::vector<SculkChargeCursor>> sculkCursors_;
+    [[nodiscard]] SculkWorld sculkWorld();
+    void tickCatalystSpreaders();                               // SculkCatalystBlockEntity.serverTick, for each catalyst with cursors
+    void sculkChargeParticles(int x, int y, int z, int data);  // LevelEventHandler 3006: the charge and the pop of a cursor
     void tickBlasts();
     void crackParticle(Block block, int x, int y, int z, int face);
     void breakItem(const ItemType& item);  // LivingEntity.breakItem: the bits and the crack of a worn-out thing

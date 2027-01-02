@@ -47,6 +47,7 @@ void GameSession::shriek(const std::array<int, 3>& pos) {
 // SculkShriekerBlock.tick and SculkShriekerBlockEntity.tryRespond: when the cry ends, the dark falls and something answers.
 void GameSession::tickSculk() {
     if (remote_) return;
+    tickCatalystSpreaders();
     if (wardenWarning_ > 0 && gameTime_ >= wardenDecayAt_) {
         --wardenWarning_;
         wardenDecayAt_ = gameTime_ + kWarningDecay;

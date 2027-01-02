@@ -630,8 +630,9 @@ struct MobsHost {
     // An enderman's teleport (levelEvent 2018): 128 portal bits drawn across its box from the block it left (from) to the block it stands in now (to),
     // which is `width` wide and `height` tall (LevelEventHandler case 2018).
     std::function<void(int fromX, int fromY, int fromZ, int toX, int toY, int toZ, double width, double height)> enderTeleportBits;
-    // A mob was killed by the player at (x, y, z) (the game's ENTITY_DIE with a living source): the sculk catalysts in reach bloom.
-    std::function<void(double x, double y, double z)> entityDied;
+    // A mob a player killed at (x, y, z), with the experience it pays (the game's ENTITY_DIE with a living source): the nearest sculk catalyst
+    // in reach blooms and takes the experience as charge (SculkCatalystBlockEntity.CatalystListener).
+    std::function<void(double x, double y, double z, int experience)> entityDied;
     std::function<void(int ticks)> burnPlayer;
     std::function<void(double x, double y, double z)> barter;  // a piglin pays for its gold: one roll of the game's bartering table
     std::function<void(double x, double y, double z)> catGift;  // a tamed cat that lay on its owner's bed: one roll of gameplay/cat_morning_gift
