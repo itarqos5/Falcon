@@ -789,6 +789,7 @@ private:
     int ridingMobId_ = -1;  // the animal the player sits on, or -1
     int jumpRidingTicks_ = 0;       // LocalPlayer.jumpRidingTicks: how long the jump key has been held on a mount (below 0 just after)
     float jumpRidingScale_ = 0.0f;  // and how full the bar is
+    std::optional<std::array<double, 2>> rideLavaStart_;  // where the mount went into lava (x, z)
     bool jumpRidingHeld_ = false;
     [[nodiscard]] bool showsJumpBar() const;  // on a saddled horse, donkey or mule
     void drawJumpBar(GuiGraphics& g, int guiWidth, int guiHeight);

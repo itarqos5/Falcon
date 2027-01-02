@@ -120,6 +120,7 @@ bool GameSession::saddleMob(int mobId, bool offhand) {
         itemEntities_.spawn(mob->mount.bodyArmor, mob->x, mob->y + 0.5, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         mob->mount.bodyArmor = ItemStack();
         playWorldSound("item.shears.snip", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (mob->species != nullptr && std::string_view(mob->species->id) == "wolf") advancementEvent("player_sheared_equipment", "wolf", "wolf_armor");  // (Shear Brilliance)
         if (!creative()) damageHeldTool(1);
         return true;
     }
@@ -236,6 +237,16 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
         }
     }
     jumpRidingHeld_ = input.jump;
+    // ServerPlayer.trackEnteredOrExitedLavaOnVehicle: how far across lava the ride has come since it went in (Feels Like Home: a strider in the Overworld).
+    const Block under = renderer_.level().block(static_cast<int>(std::floor(mob->x)), static_cast<int>(std::floor(mob->y + 0.01)), static_cast<int>(std::floor(mob->z)));
+    if (!registry_->isAir(under) && registry_->type(under).name == "lava") {
+        if (!rideLavaStart_) rideLavaStart_ = std::array<double, 2>{mob->x, mob->z};
+        else if (dimension_ == 0) {
+            advancementEvent("ride_entity_in_lava", mob->species->id, "", "", "", "", "", 0, std::hypot(mob->x - (*rideLavaStart_)[0], mob->z - (*rideLavaStart_)[1]));
+        }
+    } else {
+        rideLavaStart_.reset();
+    }
 }
 
 void GameSession::openHorseInventory(int mobId) {
@@ -365,6 +376,7 @@ bool GameSession::boostMount(bool offhand) {
     const std::string_view stick = steeringItem(mob->species->id);
     if (stick.empty() || std::string_view(held.type().name) != stick || !startBoost(mob->mount, randomFloat())) return false;
     if (!creative() && held.isDamageable()) {  // consumeItemDamage: 7 for a pig, 1 for a strider; a stick worn through is a fishing rod again
+        advancementEvent("item_durability_changed", mob->species->id, held.type().name);  // (This Boat Has Legs: the entity is what is ridden)
         held.damage += std::string_view(mob->species->id) == "pig" ? 7 : 1;
         if (held.damage >= held.maxDamage()) {
             const auto rod = itemRegistry().find("fishing_rod");
