@@ -1019,7 +1019,8 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     rollEquipment(m);
     // Spider.finalizeSpawn: on Hard, a spider may come with a status effect that lasts for as long as it does. The chance is 0.1 times the special
     // multiplier of the place, and the effect is speed (two in five), strength, regeneration or invisibility (one in five each). (A status effect
-    // is not saved with the world; strength and invisibility do nothing to a mob here yet.)
+    // is not saved with the world. Strength is in the spider's blow; invisibility is on the mob, but the renderer does not draw an invisible mob
+    // translucent yet, so it is seen as a plain spider.)
     if (std::string_view(species->id) == "spider" && kitDifficulty_ == 3 && random() < 0.1f * difficultyAt(m.x, m.z).specialMultiplier()) {
         const int selection = randomInt(5);
         const char* effect = selection <= 1 ? "speed" : selection == 2 ? "strength" : selection == 3 ? "regeneration" : "invisibility";
