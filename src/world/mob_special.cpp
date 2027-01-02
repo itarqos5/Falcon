@@ -1466,7 +1466,8 @@ bool goat(MobActs& a) {
     Mob& m = a.m;
     if (m.baby()) return false;
     if (m.variant == 0) {
-        if (m.stateTicks == 0) m.stateTicks = 600 + a.randomInt(5400);
+        // RamTarget.finishRam: the next ram is 600 to 6000 ticks away (TIME_BETWEEN_RAMS), or 100 to 300 for a screaming goat (TIME_BETWEEN_RAMS_SCREAMER).
+        if (m.stateTicks == 0) m.stateTicks = m.screaming ? 100 + a.randomInt(201) : 600 + a.randomInt(5401);
         if (--m.stateTicks > 0) return false;
         if (!a.in.playerTargetable || a.in.difficulty == 0 || a.distSq < 16.0 || a.distSq > 100.0 || std::abs(a.dy) > 1.0 || !a.canSeePlayer()) {
             // PrepareRamNearestTarget.stop: a ram that never got going sets RAM_COOLDOWN_TICKS to TIME_BETWEEN_RAMS.minInclusive() (600; 100 for a screamer).
