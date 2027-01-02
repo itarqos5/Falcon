@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <random>
 #include <string>
 #include <string_view>
 
@@ -550,10 +552,59 @@ void Mobs::makeCaptain(Mob& m) {
     m.equipmentDropChance[head] = 2.0f;
 }
 
+namespace {
+
+// CatSpawner.tick, the village branch: every 1200 ticks one try at a spot 8 to 31 blocks off the player on each axis, at the player's height. The spot must
+// take a cat (SpawnPlacements.isSpawnPositionOk: ON_GROUND with Animal.checkAnimalSpawnRules, grass under it and light above 8), be close to a village
+// (ServerLevel.isCloseToVillage(spot, 2)), and have more than four homes within 48 blocks (PoiManager.getCountInRange(HOME, IS_OCCUPIED) > 4). Falcon has
+// no point-of-interest map, so each villager stands for one occupied home (a villager owns one bed). Then a cat comes if fewer than five cats are within
+// 48 blocks across and 8 up and down (CatSpawner.spawnInVillage, not persistent). Not ported: the swamp hut branch (spawnInHut), which needs the
+// structure records, and the cadence's own count (the ticks since the world began stand in for it: gameTime % 1200).
+void catSpawning(Mobs& mobs, const MobTick& in) {
+    if (!in.spawnMobs || in.level == nullptr || in.gameTime % 1200 != 0 || !in.playerAlive || in.playerSpectating) return;
+    // (a generator of its own, seeded from the tick, so the mobs' own dice are not drawn on)
+    std::mt19937 dice(static_cast<std::uint32_t>(in.gameTime) * 2654435761u + 0x5bd1e995u);
+    const auto draw = [&](std::uint32_t bound) { return static_cast<int>(dice() % bound); };
+    const Level& level = *in.level;
+    // (BlockPos offset of the player's block: (8 + nextInt(24)) times minus one or one, for x and then z)
+    const int x = fl(in.player[0]) + (8 + draw(24)) * (draw(2) != 0 ? -1 : 1);
+    const int z = fl(in.player[2]) + (8 + draw(24)) * (draw(2) != 0 ? -1 : 1);
+    const int y = fl(in.player[1]);
+    if (!level.isLoaded(x - 10, z - 10) || !level.isLoaded(x + 10, z + 10)) return;  // (level.hasChunksAt with a ten-block margin)
+    // SpawnPlacements.isSpawnPositionOk(CAT): the cat's ground, and the light (Animal.isBrightEnoughToSpawn, as the animals here take it)
+    if (!airAround(level, x, y, z, 0, 2)) return;
+    if (!spawnableOn("cat", blockRegistry().type(level.block(x, y - 1, z)).name, "")) return;
+    int sky = 0, block = 0;
+    if (mobs.host().light) mobs.host().light(x, y, z, sky, block);
+    if (std::max(sky, block) < 9) return;
+    // ServerLevel.isCloseToVillage(spot, 2): a villager within two sections, as the patrol spawner takes it.
+    const int cx = chunkOf(x), cy = y >> 4, cz = chunkOf(z);
+    bool close = false;
+    int homes = 0;
+    for (const Mob& m : mobs.mobs()) {
+        if (m.dead() || std::string_view(m.species->id) != "villager") continue;
+        if (std::abs(chunkOf(fl(m.x)) - cx) <= 2 && std::abs((fl(m.y) >> 4) - cy) <= 2 && std::abs(chunkOf(fl(m.z)) - cz) <= 2) close = true;
+        const double dx = m.x - (x + 0.5), dy = m.y - y, dz = m.z - (z + 0.5);
+        if (dx * dx + dy * dy + dz * dz <= 48.0 * 48.0) ++homes;
+    }
+    if (!close || homes <= 4) return;
+    // (CatSpawner.spawnInVillage: the cats within the box, inflated 48 across and 8 up and down, must number fewer than five)
+    int cats = 0;
+    for (const Mob& m : mobs.mobs()) {
+        if (m.dead() || std::string_view(m.species->id) != "cat") continue;
+        if (m.x >= x - 48.0 && m.x <= x + 49.0 && m.y >= y - 8.0 && m.y <= y + 9.0 && m.z >= z - 48.0 && m.z <= z + 49.0) ++cats;
+    }
+    if (cats >= 5) return;
+    mobs.spawn("cat", x + 0.5, y, z + 0.5, false);  // (CatSpawner.spawnCat, not made persistent in a village)
+}
+
+}  // namespace
+
 void Mobs::naturalSpawning(const MobTick& in) {
     phantomSpawning(in);
     wanderingTraderSpawning(in);
     patrolSpawning(in);
+    catSpawning(*this, in);
     if (!in.spawnMobs) return;
     const Level& level = *in.level;
     const int spawnable = spawnableChunks(in);
