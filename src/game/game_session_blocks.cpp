@@ -573,8 +573,12 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
             if (const auto water = registry_->find("water")) setBlock(x, y, z, *water);
         }
     }
-    // A tool wears by one use (more for some) from a block that was not instant to dig.
-    if (!tool.isEmpty() && tool.type().isTool && registry_->state(broken).hardness != 0.0f) damageHeldTool(tool.type().toolDamagePerBlock);
+    // A tool wears by one use (more for some) from a block that was not instant to dig (Item.mineBlock: getDestroySpeed != 0). Shears are
+    // their own rule (ShearsItem.mineBlock): they wear from any block but fire, so a torch or a flower they cut wears them too.
+    const bool shears = !tool.isEmpty() && tool.type().name == "shears";
+    const bool firePiece = behaviours_ && behaviours_->isFire(registry_->state(broken).block);
+    const bool wears = shears ? !firePiece : registry_->state(broken).hardness != 0.0f;
+    if (!tool.isEmpty() && tool.type().isTool && wears) damageHeldTool(tool.type().toolDamagePerBlock);
 }
 
 // FlintAndSteelItem.useOn / FireChargeItem.useOn, and TntBlock.useItemOn for TNT: the block clicked decides.
