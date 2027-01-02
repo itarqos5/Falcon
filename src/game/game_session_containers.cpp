@@ -11,6 +11,7 @@
 #include "falcon/world/loot.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/assets/image.hpp"
 
 #include <algorithm>
 #include <array>
@@ -348,6 +349,7 @@ void GameSession::openChestLids(const std::array<int, 3>& at) {
     };
     open(at);
     const Block block = renderer_.level().block(at[0], at[1], at[2]);
+    if (registry_->type(block).name.ends_with("shulker_box")) return;  // (a shulker box has one lid and no second half)
     const std::string_view type = registry_->get(block, "type");
     if (type != "left" && type != "right") return;
     // ChestBlock.getConnectedDirection: a left half's partner is clockwise of the way it faces, a right half's the other way.
@@ -363,7 +365,8 @@ void GameSession::tickChestLids() {
         lid.previous = lid.open;
         lid.open = std::clamp(lid.open + (lid.wanted ? 0.1f : -0.1f), 0.0f, 1.0f);
         const Block block = renderer_.level().block(it->first[0], it->first[1], it->first[2]);
-        const bool gone = !registry_->type(block).name.ends_with("chest");
+        const std::string blockName = std::string(registry_->type(block).name);
+        const bool gone = !(blockName.ends_with("chest") || blockName.ends_with("shulker_box"));
         if (gone || (!lid.wanted && lid.previous <= 0.0f)) {
             renderer_.setHidden(it->first, false);
             it = chestLids_.erase(it);
@@ -377,7 +380,11 @@ void GameSession::renderChestLids(const std::array<double, 3>& camPos) {
     if (mobs_ == nullptr) return;
     for (const auto& [at, lid] : chestLids_) {
         const Block block = renderer_.level().block(at[0], at[1], at[2]);
-        const std::string& name = registry_->type(block).name;
+        const std::string name = std::string(registry_->type(block).name);
+        if (name.ends_with("shulker_box")) {
+            renderShulkerLid(camPos, at, name, lid.previous + (lid.open - lid.previous) * static_cast<float>(partialTick_));
+            continue;
+        }
         const std::string_view type = registry_->get(block, "type"), facing = registry_->get(block, "facing");
         const bool half = type == "left" || type == "right";
         std::string picture = name == "ender_chest" ? "ender" : name == "trapped_chest" ? "trapped" : "normal";
@@ -395,6 +402,48 @@ void GameSession::renderChestLids(const std::array<double, 3>& camPos) {
                            lid.previous + (lid.open - lid.previous) * static_cast<float>(partialTick_), entityLightColor(sky, light, effectiveGamma()), renderer_.fogColor(),
                            renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f), renderer_.envFog());
     }
+}
+
+const Texture2D* GameSession::shulkerTexture(const std::string& picture) {
+    if (const auto found = shulkerTextures_.find(picture); found != shulkerTextures_.end()) return found->second.get();
+    std::unique_ptr<Texture2D> texture;
+    if (const auto bytes = resources_.readBytes(ResourceLocation("minecraft", "textures/entity/shulker/" + picture + ".png")); bytes && !bytes->empty()) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+    }
+    return shulkerTextures_.emplace(picture, std::move(texture)).first->second.get();
+}
+
+// ShulkerBoxRenderer.ShulkerBoxModel.setupAnim: the lid's pivot rises from 24 to 16 (24 - progress * 0.5 * 16) and turns 270 degrees about the
+// vertical, the same progress as the box's own (ShulkerBoxBlockEntity.getProgress). The box is drawn as the chests are, in block space.
+void GameSession::renderShulkerLid(const std::array<double, 3>& camPos, const std::array<int, 3>& at, const std::string& name, float openness) {
+    if (mobs_ == nullptr) return;
+    if (!shulkerBoxModel_ && !shulkerBoxModelTried_) {
+        shulkerBoxModelTried_ = true;
+        std::string error;
+        shulkerBoxModel_ = loadEntityModel(dataRoot_, "minecraft:shulker_box#main", error);
+    }
+    // The picture: shulker.png, or shulker_<colour>.png for a dyed box ("red_shulker_box").
+    std::string picture = "shulker";
+    if (name != "shulker_box") picture += "_" + name.substr(0, name.size() - std::string("_shulker_box").size());
+    const Texture2D* texture = shulkerTexture(picture);
+    if (!shulkerBoxModel_ || texture == nullptr) return;
+    EntityPart model = *shulkerBoxModel_;
+    if (EntityPart* lid = model.find("lid")) {
+        lid->offset[1] = 24.0f - openness * 8.0f;
+        lid->rotation[1] = 270.0f * openness * 3.1415927f / 180.0f;
+    }
+    int sky = 15, light = 0;
+    renderer_.lightAtWithCarried(at[0], at[1] + 1, at[2], sky, light);
+    EntityPart centred;
+    centred.offset = {-8.0f, 0.0f, -8.0f};
+    centred.children.push_back(std::move(model));
+    EntityPart root;
+    root.offset = {0.0f, 1.501f * 16.0f, 0.0f};
+    root.scale = {-1.0f, -1.0f, 1.0f};
+    root.children.push_back(std::move(centred));
+    mobs_->renderModPart(renderer_.viewProjection(), camPos, root, *texture, {at[0] + 0.5, static_cast<double>(at[1]), at[2] + 0.5}, 180.0f, 1.0f,
+                         {1.0f, 1.0f, 1.0f}, entityLightColor(sky, light, effectiveGamma()), 0.0f, renderer_.fogColor(),
+                         renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f), renderer_.envFog());
 }
 
 void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at) {
@@ -421,6 +470,8 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
         if (!soundBase.empty()) playWorldSound(soundBase + ".close", SoundSource::Blocks, 0.5f, randomFloat() * 0.1f + 0.9f, &where);
     };
     if (at != nullptr && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) openChestLids(*at);
+    // ShulkerBoxBlock: the lid goes up with the window. Only a box facing up is drawn with its lid (the model is drawn upright); any other facing keeps its mesh.
+    if (at != nullptr && storageKind == StorageKind::Shulker && registry_->get(renderer_.level().block((*at)[0], (*at)[1], (*at)[2]), "facing") == "up") openChestLids(*at);
     // BarrelBlock.openerCountChanged: the lid goes up with the first window of the barrel (its blockstate's open=true model).
     if (at != nullptr && storageKind == StorageKind::Barrel) setBlock((*at)[0], (*at)[1], (*at)[2], registry_->with(renderer_.level().block((*at)[0], (*at)[1], (*at)[2]), "open", "true"));
     remoteMenu_->experienceLevel = [this] { return vitals_.level; };

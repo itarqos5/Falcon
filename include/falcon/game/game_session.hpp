@@ -2255,6 +2255,13 @@ private:
     void openChestLids(const std::array<int, 3>& at);
     void tickChestLids();
     void renderChestLids(const std::array<double, 3>& camPos);
+    // ShulkerBoxRenderer: a placed shulker box facing up is hidden from the mesh while its lid is up or moving (the same map as the chests), and its
+    // lid is drawn here with the game's model and the box's picture.
+    void renderShulkerLid(const std::array<double, 3>& camPos, const std::array<int, 3>& at, const std::string& name, float openness);
+    const Texture2D* shulkerTexture(const std::string& picture);  // textures/entity/shulker/<picture>.png; null when the game has none
+    std::optional<EntityPart> shulkerBoxModel_;
+    bool shulkerBoxModelTried_ = false;
+    std::map<std::string, std::unique_ptr<Texture2D>> shulkerTextures_;
     std::optional<std::array<int, 3>> openStoragePos_;      // the block whose window is open (a furnace's numbers follow it)
     // The enchanting table that is open (its bookshelves are counted where it stands) and the world's enchanting: the enchantments
     // of the data files, and the player's seed, which the save keeps and every offer that is used changes.
