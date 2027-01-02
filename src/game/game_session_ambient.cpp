@@ -137,7 +137,7 @@ void GameSession::tickAmbientParticles() {
         for (const Mob& m : mobSim_->mobs()) {
             if (m.effects.empty() || m.dead()) continue;
             const Mob::Effect& e = m.effects[static_cast<std::size_t>(randomInt(static_cast<int>(m.effects.size())))];
-            effectSwirl(m.x, m.y, m.z, m.width, m.height, static_cast<std::uint32_t>(mobEffectColor(e.id)), false, false);
+            effectSwirl(m.x, m.y, m.z, m.width, m.height, static_cast<std::uint32_t>(mobEffectColor(e.id)), false, false, e.id);
         }
     }
     if (remote_) {
@@ -760,9 +760,20 @@ void GameSession::dripThrough(Block block, int x, int y, int z) {
     particles_.spawnNamed(name == "water" ? "dripping_water" : "dripping_lava", x + randomFloat(), y - 0.05, z + randomFloat(), 0.0, 0.0, 0.0);
 }
 
-void GameSession::effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient) {
+void GameSession::effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient, const std::string& effectId) {
     if (randomInt((invisible ? 15 : 4) * (ambient ? 5 : 1)) != 0) return;
-    particles_.spawnTinted("entity_effect", x + (randomFloat() - 0.5) * width, y + randomFloat() * height, z + (randomFloat() - 0.5) * width, 1.0, 1.0, 1.0,
+    const double px = x + (randomFloat() - 0.5) * width, py = y + randomFloat() * height, pz = z + (randomFloat() - 0.5) * width;
+    // The effects with their own particle (MobEffect's particleFactory): OozingMobEffect ITEM_SLIME, WeavingMobEffect ITEM_COBWEB (BreakingItemParticle
+    // of the item's picture), InfestedMobEffect INFESTED, WindChargedMobEffect SMALL_GUST. The rest are ENTITY_EFFECT in their colour.
+    if (effectId == "oozing" || effectId == "weaving") {
+        particles_.spawnItemBit(px, py, pz, 0.0, 0.0, 0.0, static_cast<int>(models_.layerFor(effectId == "oozing" ? "item/slime_ball" : "block/cobweb")), true);
+        return;
+    }
+    if (effectId == "infested" || effectId == "wind_charged") {
+        particles_.spawnNamed(effectId == "infested" ? "infested" : "small_gust", px, py, pz, 1.0, 1.0, 1.0);
+        return;
+    }
+    particles_.spawnTinted("entity_effect", px, py, pz, 1.0, 1.0, 1.0,
                            {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f, static_cast<float>(colour & 0xFFu) / 255.0f});
 }
 

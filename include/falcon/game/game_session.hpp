@@ -683,7 +683,8 @@ private:
     bool waxCopper(int x, int y, int z);  // honeycomb on copper: false when the block there takes no wax
     void growthParticles(int x, int y, int z, int count);
     // LivingEntity.tickEffects: now and then a swirl of an effect's colour about whoever has it.
-    void effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient);
+    // LivingEntity.tick's effect particle: `effectId` picks the particle of an effect that has its own (oozing, weaving, infested, wind_charged); any other is a swirl in `colour`.
+    void effectSwirl(double x, double y, double z, double width, double height, std::uint32_t colour, bool invisible, bool ambient, const std::string& effectId = std::string());
     // AreaEffectCloud: what a lingering potion leaves behind.
     struct PotionCloud {
         PotionContents contents;
