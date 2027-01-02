@@ -234,6 +234,7 @@ struct WorldSave {
     int clearWeatherTime = 0;  // ticks of clear sky /weather asked for
     NbtTag signs;                                  // the signs' text (Signs::toNbt); type End: none stored
     NbtTag containers;                             // what the chests, furnaces ... hold (BlockStorages::toNbt); type End: none stored
+    NbtTag sculk;                                  // the charges walking out from the sculk catalysts (SculkCatalystBlockEntity.saveAdditional); type End: none
     NbtTag maps;                                   // the maps of this dimension (MapStore::toNbt); type End: none stored
     std::vector<std::pair<int, ItemStack>> enderChest;  // (slot, stack) of the player's ender chest
 };

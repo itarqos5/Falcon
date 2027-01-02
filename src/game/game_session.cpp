@@ -1162,6 +1162,7 @@ void GameSession::loadSave() {
     loadStands(saved.stands);
     loadModEntities(saved.modEntities);  // (the mod entities that asked to be kept, in the dimension the world was left in)
     storages_.fromNbt(saved.containers);
+    session::sculkCursorsFromNbt(saved.sculk, sculkCursors_);  // (the charges walking out from the catalysts carry on where they stopped)
     signs_.fromNbt(saved.signs);
     signMeshes_.clear();
     maps_.fromNbt(saved.maps);  // (the maps of the Overworld: this file is its own)
@@ -1246,6 +1247,7 @@ void GameSession::save(bool inBackground) {
     out.stands = dims_[0].stands;
     out.modEntities = dims_[0].modEntities;
     out.containers = dims_[0].containers;
+    out.sculk = session::sculkCursorsToNbt(sculkCursors_);  // (the sculk spreaders are not kept per dimension: the Overworld's file holds them all)
     out.signs = dims_[0].signs;
     out.maps = dims_[0].maps;
     for (int slot = 0; slot < enderChest_.size(); ++slot) {

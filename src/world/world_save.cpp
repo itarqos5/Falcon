@@ -800,6 +800,7 @@ NbtTag saveToNbt(const WorldSave& save) {
     if (save.containers.type == NbtTag::Type::List) root.put("containers", save.containers);
     if (save.signs.type == NbtTag::Type::List && !save.signs.items.empty()) root.put("signs", save.signs);
     if (save.maps.type == NbtTag::Type::List && !save.maps.items.empty()) root.put("maps", save.maps);
+    if (save.sculk.type == NbtTag::Type::List && !save.sculk.items.empty()) root.put("sculk", save.sculk);
     {
         std::vector<NbtTag> ender;
         for (const auto& [slot, stack] : save.enderChest) {
@@ -1129,6 +1130,7 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
     if (const NbtTag* s = root.get("signs"); s != nullptr && s->type == NbtTag::Type::List) loaded.signs = *s;
     if (const NbtTag* c = root.get("containers"); c != nullptr && c->type == NbtTag::Type::List) loaded.containers = *c;
     if (const NbtTag* m = root.get("maps"); m != nullptr && m->type == NbtTag::Type::List) loaded.maps = *m;
+    if (const NbtTag* s = root.get("sculk"); s != nullptr && s->type == NbtTag::Type::List) loaded.sculk = *s;
     if (const NbtTag* ender = root.get("enderChest"); ender != nullptr) {
         for (const NbtTag& slot : ender->items) {
             ItemStack stack = stackFromNbt(slot);

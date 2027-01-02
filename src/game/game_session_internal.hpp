@@ -176,6 +176,11 @@ inline void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y,
     g.useFont({});
 }
 
+// The cursors of every sculk catalyst, as the Overworld's save keeps them (SculkCatalystBlockEntity.saveAdditional); game_session_sculk_spread.cpp.
+using SculkCatalystCursors = std::map<std::array<int, 3>, std::vector<SculkChargeCursor>>;
+NbtTag sculkCursorsToNbt(const SculkCatalystCursors& catalysts);
+void sculkCursorsFromNbt(const NbtTag& list, SculkCatalystCursors& catalysts);
+
 }  // namespace session
 using namespace session;
 }  // namespace falcon

@@ -692,4 +692,52 @@ void GameSession::sculkChargeParticles(int x, int y, int z, int data) {
     }
 }
 
+// SculkCatalystBlockEntity.saveAdditional (SculkSpreader.save, "cursors"): the charges walking out from each catalyst, so one that was spreading
+// goes on where it stopped. Falcon's own keys: x, y, z and the list "cursors" per catalyst; per cursor px, py, pz, charge, update_delay,
+// decay_delay, faces and has_facings (the game's pos, charge, update_delay, decay_delay and facings).
+NbtTag session::sculkCursorsToNbt(const SculkCatalystCursors& catalysts) {
+    const auto number = [](int v) { return NbtTag::ofInteger(NbtTag::Type::Int, v); };
+    std::vector<NbtTag> entries;
+    for (const auto& [where, cursors] : catalysts) {
+        if (cursors.empty()) continue;
+        std::vector<NbtTag> saved;
+        for (const SculkChargeCursor& c : cursors) {
+            NbtTag t = NbtTag::compound();
+            t.put("px", number(c.pos[0])).put("py", number(c.pos[1])).put("pz", number(c.pos[2]));
+            t.put("charge", number(c.charge)).put("update_delay", number(c.updateDelay)).put("decay_delay", number(c.decayDelay));
+            t.put("faces", number(c.faces)).put("has_facings", NbtTag::ofBool(c.hasFacings));
+            saved.push_back(std::move(t));
+        }
+        NbtTag entry = NbtTag::compound();
+        entry.put("x", number(where[0])).put("y", number(where[1])).put("z", number(where[2]));
+        entry.put("cursors", NbtTag::ofList(std::move(saved)));
+        entries.push_back(std::move(entry));
+    }
+    return entries.empty() ? NbtTag{} : NbtTag::ofList(std::move(entries));
+}
+
+// SculkSpreader.load: the cursors of each catalyst come back, at most 32 of them and with the game's ranges (charge 0 to 1000, decay delay 0 or 1).
+void session::sculkCursorsFromNbt(const NbtTag& list, SculkCatalystCursors& catalysts) {
+    catalysts.clear();
+    if (list.type != NbtTag::Type::List) return;
+    for (const NbtTag& entry : list.items) {
+        const std::array<int, 3> where = {static_cast<int>(entry.getInt("x")), static_cast<int>(entry.getInt("y")), static_cast<int>(entry.getInt("z"))};
+        const NbtTag* cursors = entry.get("cursors");
+        if (cursors == nullptr || cursors->type != NbtTag::Type::List) continue;
+        std::vector<SculkChargeCursor>& out = catalysts[where];
+        for (const NbtTag& t : cursors->items) {
+            if (out.size() >= 32) break;  // SculkSpreader.MAX_CURSORS
+            SculkChargeCursor c;
+            c.pos = {static_cast<int>(t.getInt("px")), static_cast<int>(t.getInt("py")), static_cast<int>(t.getInt("pz"))};
+            c.charge = std::clamp(static_cast<int>(t.getInt("charge")), 0, 1000);
+            c.updateDelay = std::max(0, static_cast<int>(t.getInt("update_delay")));
+            c.decayDelay = std::clamp(static_cast<int>(t.getInt("decay_delay", 1)), 0, 1);
+            c.faces = static_cast<int>(t.getInt("faces"));
+            c.hasFacings = t.getInt("has_facings") != 0;
+            out.push_back(c);
+        }
+        if (out.empty()) catalysts.erase(where);
+    }
+}
+
 }  // namespace falcon
