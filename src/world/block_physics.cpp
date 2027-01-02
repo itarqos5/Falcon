@@ -2,6 +2,7 @@
 
 #include "falcon/util/log.hpp"
 #include "falcon/world/cauldron.hpp"
+#include "falcon/world/mob.hpp"
 #include "falcon/world/player.hpp"
 
 #include <algorithm>
@@ -463,10 +464,14 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
         }
         return b;
     }
-    // FarmBlock / DirtPathBlock.canSurvive: a block put on top turns them back into dirt.
+    // FarmlandBlock.canSurvive / PathBlock.canSurvive: a block put on top turns them back into dirt when it isSolid() (the same legacy test
+    // as mobBlocks: a slab or a stair counts, a torch or a carpet does not). A fence gate is let be, and farmland also keeps the blocks
+    // its maintains_farmland tag lists (the crops, which are not solid anyway, and a moving piston).
     if (const std::string& name = registry_.type(index).name; name == "farmland" || name == "dirt_path") {
-        const StateInfo& above = registry_.state(at(x, y + 1, z));
-        if (above.has(kStateFullCollision) || above.has(kStateOpaqueCube)) {
+        const Block over = at(x, y + 1, z);
+        const std::string& overName = registry_.type(over).name;
+        const bool keeps = overName.ends_with("fence_gate") || (name == "farmland" && overName == "moving_piston");
+        if (!keeps && mobBlocks(over)) {
             if (const auto dirt = registry_.find("dirt")) return *dirt;
         }
         return b;
