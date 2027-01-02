@@ -388,6 +388,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "glow") {  // GlowParticle.GlowSquidProvider: a teal or pale-green mote that drifts as a spell does, for 8 to 16 ticks
+        scatterVelocity(0.5 - static_cast<double>(r()), ys, 0.5 - static_cast<double>(r()), p.vx, p.vy, p.vz);
+        p.vy *= 0.2;
+        if (xs == 0.0 && zs == 0.0) {
+            p.vx *= 0.1;
+            p.vz *= 0.1;
+        }
+        p.color = randomInt(2) != 0 ? std::array<float, 3>{0.6f, 1.0f, 0.8f} : std::array<float, 3>{0.08f, 0.4f, 0.4f};  // (random.nextBoolean)
+        p.size *= 0.75f;
+        p.lifetime = lifeOf(8.0);
+        p.drag = 0.96f;
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.collide = false;
+        p.lifeFrames = true;
+        return true;
+    }
     if (name == "falling_nectar") {  // DripParticle.NectarFallProvider: a FallingParticle of 16 ticks at most (gravity 0.007 a tick), gone when it lands
         p.color = {0.92f, 0.782f, 0.72f};
         p.vx = p.vy = p.vz = 0.0;
