@@ -3456,7 +3456,11 @@ struct MobBrain final : MobActs {
         if (attack) {
             resetAttackCooldown();
             const ItemStack& held = m.equipment[kMobHand];
-            const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
+            // Mob.doHurtTarget: EnchantmentHelper.modifyDamage on the weapon against the target (a player, who is no smite or arthropod
+            // kind: only the sharpness-like damage of the data counts), added to the weapon's own attack damage.
+            const float weapon = held.isEmpty() ? 0.0f
+                                                : held.type().attackDamageBonus +
+                                                      (mobs.enchantments_ != nullptr && !held.enchantments.empty() ? enchantmentAttackBonus(held, "player", *mobs.enchantments_) : 0.0f);
             // (HoglinBase.throwTarget: a hoglin's blow throws far harder than a fist.)
             const float shove = std::string_view(sp().id) == "hoglin" ? 1.2f : 0.4f;
             const bool blocked = shielded();  // (asked first: the blow may break the shield)
