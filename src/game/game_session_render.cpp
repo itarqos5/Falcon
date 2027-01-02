@@ -1212,7 +1212,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
         // An item with a name of its own (an anvil name) shows it in italics.
         // The name as styled text: a server's custom name keeps its own colours (and the game's italics), and no formatting
         // code is ever drawn as characters.
-        const StyledText name = itemNameStyled(stack, services_.language, rarityColor(stack.type().rarity));
+        const StyledText name = itemNameStyled(stack, services_.language, rarityColor(stackRarity(stack)));
         int width = 0;
         for (const TextSpan& span : name) width += g.textWidth(span.text, span.bold);
         const int x = (guiWidth - width) / 2;
@@ -1224,7 +1224,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
         }
         float pen = static_cast<float>(x);
         for (const TextSpan& span : name) {
-            const std::uint32_t rgb = span.hasColor ? span.rgb : rarityColor(stack.type().rarity);
+            const std::uint32_t rgb = span.hasColor ? span.rgb : rarityColor(stackRarity(stack));
             g.text(span.text, pen, static_cast<float>(layout.nameY), (static_cast<std::uint32_t>(alpha) << 24) | (rgb & 0xFFFFFFu));
             pen += static_cast<float>(g.textWidth(span.text, span.bold));
         }
