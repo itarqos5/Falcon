@@ -86,15 +86,9 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
     } else if (type == "armadillo") {  // ArmadilloModel: rolled up only the ball shows, otherwise everything but it
         const bool rolled = pose.action > 0.5f;
         std::erase_if(model.children, [rolled](const EntityPart& part) { return rolled ? part.name != "cube" : part.name == "cube"; });
-    } else if (type == "sniffer") {  // SnifferModel: six legs walking, and the head down while it digs
-        const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed;
-        turn("right_front_leg", 0, swing);
-        turn("right_mid_leg", 0, -swing);
-        turn("right_hind_leg", 0, swing);
-        turn("left_front_leg", 0, -swing);
-        turn("left_mid_leg", 0, swing);
-        turn("left_hind_leg", 0, -swing);
-        turn("head", 0, 0.9f * pose.action + std::sin(age * 0.5f) * 0.1f * pose.action);
+    } else if (type == "sniffer") {  // SnifferModel.setupAnim: the walk (SNIFFER_WALK, at 9 and 100), then the dig while it roots about for a seed
+        anim::applyWalk(anim::sniffer::SNIFFER_WALK(), pose.walkPosition, pose.walkSpeed, 9.0f, 100.0f, model);
+        playKeyed(anim::sniffer::SNIFFER_DIG(), pose, kAnimSnifferDig, model);
     } else if (type == "allay") {  // AllayModel.setupAnim: the wings beat with the walk, the body leans as it flies, the arms hang and bob while it hovers,
         // and a dancing allay (to a jukebox) tilts its head and rocks its root to the beat. Not modelled: the holding of an item (its arms raise) and
         // the spin of a dance, which need the allay's own timers, so the arms stay down and the root does not turn.

@@ -624,6 +624,7 @@ bool sniffer(MobActs& a) {
     if (m.hurtTime > 0 || m.panic > 0 || m.baby()) {
         m.stateTicks = 0;
         m.action = 0.0f;
+        m.animStart[kAnimSnifferDig] = kAnimNotStarted;
         return false;
     }
     if (m.stateTicks > 0) {
@@ -632,6 +633,7 @@ bool sniffer(MobActs& a) {
         m.action = std::min(1.0f, m.action + 0.05f);
         if (m.stateTicks % 20 == 0) a.sound("entity.sniffer.digging", 1.0f, 1.0f);
         if (--m.stateTicks == 0) {
+            m.animStart[kAnimSnifferDig] = kAnimNotStarted;  // the dig's state ends with the seed
             a.drop(a.randomInt(2) == 0 ? "torchflower_seeds" : "pitcher_pod", 1);
             a.sound("entity.sniffer.drop_seed", 1.0f, 1.0f);
         }
@@ -643,6 +645,7 @@ bool sniffer(MobActs& a) {
             blockRegistry().type(a.level.block(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y - 0.5)), static_cast<int>(std::floor(m.z)))).name;
         if (ground == "grass_block" || ground == "dirt" || ground == "podzol" || ground == "coarse_dirt" || ground == "moss_block" || ground == "mud") {
             m.stateTicks = 120;
+            m.animStart[kAnimSnifferDig] = m.age;  // Sniffer.transitionTo(DIGGING): the dig animation starts
             a.sound("entity.sniffer.sniffing", 1.0f, 1.0f);
         }
     }
