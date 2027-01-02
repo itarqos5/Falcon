@@ -184,26 +184,30 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
             const std::array<double, 3> look = Look{player_.yaw + aside, player_.pitch}.forward();
             const std::array<double, 3> eye = player_.eyePosition(partialTick_);
             launchRocket(arrow, {eye[0], eye[1] - 0.15, eye[2]}, {look[0] * 1.6, look[1] * 1.6, look[2] * 1.6}, true);
-            continue;
+        } else {
+            shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
+                                 static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside, /*crossbow=*/true);
+            if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot's extras are not real)
         }
-        shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
-                             static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside, /*crossbow=*/true);
-        if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot's extras are not real)
+        // CrossbowItem.shootProjectile: every projectile plays the shoot sound at its own pitch. The first is at 1.0; the others are
+        // random, the odd-numbered ones higher (CrossbowItem.getRandomShotPitch).
+        const float shotPitch = i == 0 ? 1.0f : 1.0f / (randomFloat() * 0.5f + 1.8f) + ((i & 1) == 1 ? 0.63f : 0.43f);
+        playWorldSound("item.crossbow.shoot", SoundSource::Players, 1.0f, shotPitch);
+        // ProjectileWeaponItem.shoot: each projectile wears the crossbow on its own (a rocket three times as much, CrossbowItem.getDurabilityUse),
+        // and the loop stops the moment the crossbow is worn out.
+        if (!creative() && !wearSkipped(crossbow) && crossbow.isDamageable()) {
+            crossbow.damage += rocket ? 3 : 1;
+            if (crossbow.damage >= crossbow.maxDamage()) {
+                breakItem(crossbow.type());  // worn out
+                crossbow = ItemStack();
+                break;
+            }
+        }
     }
     crossbow.charged = false;
     crossbow.loadedItem = Item::Air;
     crossbow.loadedPotion.clear();
     crossbow.contents.clear();
-    playWorldSound("item.crossbow.shoot", SoundSource::Players, 1.0f, 1.0f);
-    if (!creative()) {
-        if (!wearSkipped(crossbow) && crossbow.isDamageable()) {
-            crossbow.damage += rocket ? 3 : 1;  // (CrossbowItem.getDurabilityUse)
-            if (crossbow.damage >= crossbow.maxDamage()) {
-                breakItem(crossbow.type());  // worn out
-                crossbow = ItemStack();
-            }
-        }
-    }
     return true;
 }
 
