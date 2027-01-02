@@ -610,6 +610,8 @@ private:
     // The rolling and riding loops of the minecarts (game_session_music.cpp); stopMinecartSounds ends them all (the world is left).
     void tickMinecartSounds();
     void stopMinecartSounds();
+    // The bees' buzz (game_session_music.cpp).
+    void tickBeeSounds();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1848,6 +1850,13 @@ private:
         std::uint64_t dry = 0, underwater = 0;
     };
     MinecartRide minecartRide_;
+    // BeeSoundInstance: each bee of the world has its buzz from the tick it shows up: the flying loop, or the aggressive one while it is angry
+    // (by mob id, not saved).
+    struct BeeBuzz {
+        std::uint64_t voice = 0;
+        bool angry = false;
+    };
+    std::map<int, BeeBuzz> beeBuzz_;
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;

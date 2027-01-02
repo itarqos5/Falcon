@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -16,6 +17,13 @@ namespace {
 
 // Music.sound of a biome's track: the event with its delays and replaceCurrentMusic. An empty event is silence.
 MusicTrack trackOf(const worldgen::BiomeMusic& m) { return MusicTrack{m.sound, m.minDelay, m.maxDelay, m.replaceCurrent}; }
+
+// The falloff of a sound heard from `distance` blocks away (playWorldSound): linear from one block out, and gone at 16 blocks (more for a louder one).
+float heardAt(float volume, double distance) {
+    const double range = 16.0 * std::max(1.0f, volume);
+    if (distance >= range) return 0.0f;
+    return volume * static_cast<float>(1.0 - std::max(0.0, distance - 1.0) / (range - 1.0));
+}
 
 }  // namespace
 
@@ -245,9 +253,7 @@ void GameSession::tickMinecartSounds() {
         }
         const double dx = body.x - eye[0], dy = body.y - eye[1], dz = body.z - eye[2];
         const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        const double range = 16.0 * std::max(1.0f, volume);
-        volume = distance >= range ? 0.0f : volume * static_cast<float>(1.0 - std::max(0.0, distance - 1.0) / (range - 1.0));
-        if (roll.voice != 0) services_.sounds.setLoop(roll.voice, volume, roll.pitch);
+        if (roll.voice != 0) services_.sounds.setLoop(roll.voice, heardAt(volume, distance), roll.pitch);
     }
 
     // LocalPlayer.startRiding starts the two riding sounds; the player getting off (or the cart going) ends them.
@@ -284,6 +290,47 @@ void GameSession::stopMinecartSounds() {
     services_.sounds.fadeOutLoop(minecartRide_.dry, 0.0f);
     services_.sounds.fadeOutLoop(minecartRide_.underwater, 0.0f);
     minecartRide_ = MinecartRide{};
+}
+
+// BeeSoundInstance.tick, for every bee that is alive: its buzz is the flying loop, or the aggressive one while it is angry (BeeFlyingSoundInstance and
+// BeeAggressiveSoundInstance switch at once as the anger changes). Its pitch is the bee's horizontal speed spread over 0.7..1.1 (1.1..1.5 for a baby),
+// its volume 1.2 at half a block a tick; a bee that is not moving is silent. It is heard from the bee (the falloff of the world's sounds).
+void GameSession::tickBeeSounds() {
+    std::set<int> alive;
+    if (mobSim_ != nullptr) {
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.dead() && std::string_view(m.species->id) == "bee") alive.insert(m.id);
+        }
+    }
+    for (auto it = beeBuzz_.begin(); it != beeBuzz_.end();) {
+        if (alive.contains(it->first)) {
+            ++it;
+        } else {
+            services_.sounds.fadeOutLoop(it->second.voice, 0.0f);
+            it = beeBuzz_.erase(it);
+        }
+    }
+    if (mobSim_ == nullptr) return;
+    const auto eye = player_.eye();
+    for (const Mob& m : mobSim_->mobs()) {
+        if (!alive.contains(m.id)) continue;
+        BeeBuzz& buzz = beeBuzz_[m.id];
+        const bool angry = m.angry > 0;  // Bee.isAngry
+        if (buzz.voice == 0 || buzz.angry != angry) {
+            services_.sounds.fadeOutLoop(buzz.voice, 0.0f);
+            buzz.voice = services_.sounds.startLoop(angry ? "entity.bee.loop_aggressive" : "entity.bee.loop", SoundSource::Neutral, 1.0f, 1.0f, 0.0f);
+            buzz.angry = angry;
+        }
+        const float minPitch = m.baby() ? 1.1f : 0.7f, maxPitch = m.baby() ? 1.5f : 1.1f;
+        const float speed = static_cast<float>(std::hypot(m.vx, m.vz));  // Vec3.horizontalDistance of the bee's movement
+        float volume = 0.0f, pitch = 0.0f;
+        if (speed >= 0.01f) {
+            pitch = minPitch + std::clamp(speed, minPitch, maxPitch) * (maxPitch - minPitch);  // Mth.lerp(clamped speed, min, max)
+            volume = 1.2f * std::clamp(speed, 0.0f, 0.5f);
+        }
+        const double dx = m.x - eye[0], dy = m.y - eye[1], dz = m.z - eye[2];
+        if (buzz.voice != 0) services_.sounds.setLoop(buzz.voice, heardAt(volume, std::sqrt(dx * dx + dy * dy + dz * dz)), pitch);
+    }
 }
 
 }  // namespace falcon
