@@ -437,7 +437,7 @@ void HandRenderer::tick(const ItemStack& held, const ItemStack& offhand, float y
     oOffHandHeight_ = offHandHeight_;
     const bool same = (shown_.isEmpty() && held.isEmpty()) || (!shown_.isEmpty() && !held.isEmpty() && shown_.item == held.item);
     const bool sameOff = (shownOffhand_.isEmpty() && offhand.isEmpty()) || (!shownOffhand_.isEmpty() && !offhand.isEmpty() && shownOffhand_.item == offhand.item);
-    const float speed = held.isEmpty() ? 4.0f : std::max(0.1f, held.type().attackSpeed());
+    const float speed = held.isEmpty() ? 4.0f : std::max(0.1f, held.attackSpeed());
     const float strength = std::clamp((static_cast<float>(attackTicker_) + 1.0f) / (20.0f / speed), 0.0f, 1.0f);
     const float target = same ? strength * strength * strength : 0.0f;
     const float targetOff = sameOff ? 1.0f : 0.0f;

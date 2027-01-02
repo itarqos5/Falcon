@@ -101,6 +101,17 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
                 }
             }
             stack.toolComponent = tool;
+        } else if (name == "attribute_modifiers" && value->type == NbtTag::Type::List) {  // ItemAttributeModifiers: a list of entries, each with its type, amount, operation and slot
+            AttackModifiers attack;  // (the entries replace the item's own; only the hand's attack damage and attack speed are kept)
+            for (const NbtTag& entry : value->items) {
+                const std::string attribute = stripNamespace(entry.getString("type"));
+                const std::string slot = entry.contains("slot") ? stripNamespace(entry.getString("slot")) : std::string("any");
+                const bool inHand = slot == "any" || slot == "mainhand" || slot == "hand";
+                if (!inHand || entry.getString("operation") != "add_value") continue;  // (the multiplying operations are not worked out here)
+                if (attribute == "attack_damage") attack.damage += static_cast<float>(entry.getDouble("amount", 0.0));
+                else if (attribute == "attack_speed") attack.speed += static_cast<float>(entry.getDouble("amount", 0.0));
+            }
+            stack.attackComponent = attack;
         } else if (name == "consumable" && value->type == NbtTag::Type::Compound) {  // Consumable: consume_seconds is what this falls back to
             if (value->contains("consume_seconds")) stack.consumeSecondsComponent = static_cast<float>(value->getDouble("consume_seconds", 0.0));
         } else if (name == "use_cooldown" && value->type == NbtTag::Type::Compound) {  // UseCooldown: seconds, and cooldown_group when there is one

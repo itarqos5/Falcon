@@ -509,6 +509,10 @@ NbtTag stackToNbt(const ItemStack& stack) {
         tool.put("damagePerBlock", integer(stack.toolComponent->damagePerBlock));
         t.put("tool", std::move(tool));
     }
+    if (stack.attackComponent) {  // the attribute_modifiers component's attack damage and attack speed in the hand
+        t.put("attackDamage", flt(stack.attackComponent->damage));
+        t.put("attackSpeed", flt(stack.attackComponent->speed));
+    }
     if (!(stack.customModelData == CustomModelValues{})) {  // the four lists of custom_model_data, each written only when it has values
         const CustomModelValues& values = stack.customModelData;
         NbtTag model = NbtTag::compound();
@@ -618,6 +622,12 @@ ItemStack stackFromNbt(const NbtTag& tag) {
             }
         }
         stack.toolComponent = component;
+    }
+    if (tag.contains("attackDamage") || tag.contains("attackSpeed")) {
+        AttackModifiers attack;
+        attack.damage = static_cast<float>(tag.getDouble("attackDamage", 0.0));
+        attack.speed = static_cast<float>(tag.getDouble("attackSpeed", 0.0));
+        stack.attackComponent = attack;
     }
     if (const NbtTag* model = tag.get("customModel"); model != nullptr && model->type == NbtTag::Type::Compound) {
         CustomModelValues& values = stack.customModelData;

@@ -54,6 +54,14 @@ struct ToolComponent {
     bool operator==(const ToolComponent&) const = default;
 };
 
+// What the attribute_modifiers component gives a stack in the main hand: the attack damage and attack speed of its add_value modifiers
+// that apply in the hand (slot any, mainhand or hand), summed. The component replaces the item's own modifiers (see ItemStack::attackDamage).
+struct AttackModifiers {
+    float damage = 0.0f;
+    float speed = 0.0f;
+    bool operator==(const AttackModifiers&) const = default;
+};
+
 // A pile of one kind of item, like the game's ItemStack: the item, how many, its wear, and the few "components" Falcon
 // keeps (a custom name, the lodestone a compass tracks, and the raw text of any other components, which only decides whether
 // two stacks are alike). An empty stack is Air or a count of 0 or less; any operation may leave one behind, like the game's.
@@ -119,6 +127,11 @@ struct ItemStack {
     [[nodiscard]] bool isTool() const { return toolComponent.has_value() || (!isEmpty() && type().isTool); }
     [[nodiscard]] const std::vector<ToolRule>& toolRules() const { return toolComponent ? toolComponent->rules : type().toolRules; }
     [[nodiscard]] float toolDefaultMiningSpeed() const { return toolComponent ? toolComponent->defaultMiningSpeed : 1.0f; }
+    // The attribute_modifiers component's attack damage and speed in the hand (empty: the item's own). The player's base is 1 attack damage
+    // and 4 attack speed; the modifiers add to it.
+    std::optional<AttackModifiers> attackComponent;
+    [[nodiscard]] float attackDamage() const { return 1.0f + (attackComponent ? attackComponent->damage : type().attackDamageBonus); }
+    [[nodiscard]] float attackSpeed() const { return 4.0f + (attackComponent ? attackComponent->speed : type().attackSpeedBonus); }
     [[nodiscard]] int toolDamagePerBlock() const { return toolComponent ? toolComponent->damagePerBlock : type().toolDamagePerBlock; }
     // The food component: what eating the stack gives (nutrition, saturation, and whether it can be eaten when full). Empty: the item's own.
     std::optional<FoodInfo> foodComponent;
@@ -192,7 +205,7 @@ struct ItemStack {
         return false;
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
     if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData || a.weaponComponent != b.weaponComponent || a.hideTooltip != b.hideTooltip) return false;
-    if (a.toolComponent != b.toolComponent) return false;
+    if (a.toolComponent != b.toolComponent || a.attackComponent != b.attackComponent) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))
