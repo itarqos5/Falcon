@@ -97,31 +97,23 @@ void testXpOrbs() {
     if (!stone) return;
     Level level = flatWorld(*stone);
 
-    // A drop of five points: the ladder makes 3, 1 and 1 of it, and the second orb of one joins the first that was just put down (award's
-    // tryMergeToExisting takes an orb that holds one), so the world gets two orbs: one of three, and one that stands for two.
+    // A drop of five points: the ladder makes 3, 1 and 1 of it. The second one of a value joins an orb already there only when that orb's id
+    // is in the bucket drawn for the drop (1 in 40, ExperienceOrb.tryMergeToExisting), so the world gets three orbs most of the time. The
+    // bucket is hashed here, so only the points and the range of orbs are fixed.
     XpOrbs orbs;
     LCHECK(orbs.award(0, 0.5, 3.0, 0.5) == 0 && orbs.orbs().empty());
     LCHECK(orbs.award(5, 0.5, 3.0, 0.5) == 3);  // (three rungs were dealt with)
-    LCHECK(orbs.orbs().size() == 2);
+    LCHECK(orbs.orbs().size() >= 2 && orbs.orbs().size() <= 3);
     {
-        int countOfThree = 0, countOfOne = 0;
-        for (const XpOrb& orb : orbs.orbs()) {
-            if (orb.value == 3) countOfThree = orb.count;
-            if (orb.value == 1) countOfOne = orb.count;
-        }
-        LCHECK(countOfThree == 1 && countOfOne == 2);
         int points = 0;
         for (const XpOrb& orb : orbs.orbs()) points += orb.points();
         LCHECK(points == 5);
     }
-    // ExperienceOrb.tryMergeToExisting: three more points at the same place join the orb of three that is lying there, which holds one,
-    // instead of a new orb being put down.
     LCHECK(orbs.award(3, 0.6, 3.0, 0.5) == 1);
-    LCHECK(orbs.orbs().size() == 2);
     {
         int points = 0;
         for (const XpOrb& orb : orbs.orbs()) points += orb.points();
-        LCHECK(points == 8);  // (five and three, as two orbs)
+        LCHECK(points == 8);  // (five and three, nothing lost)
     }
     // Nothing pulls them and nothing takes them: they fall to the ground and lie there.
     XpOrbTarget nobody;
@@ -136,34 +128,24 @@ void testXpOrbs() {
         }
         LCHECK(points == 8);  // (nothing was lost)
     }
-    LCHECK(orbs.orbs().size() == 2);
-    {
-        int countOfThree = 0, countOfOne = 0;
-        for (const XpOrb& orb : orbs.orbs()) {
-            if (orb.value == 3) countOfThree = orb.count;
-            if (orb.value == 1) countOfOne = orb.count;
-        }
-        LCHECK(countOfThree == 2 && countOfOne == 2);
-    }
-    // ExperienceOrb's merge as the orbs age: two of one value lying on each other become one that stands for both, and the older orb's age
-    // is the one kept. Orbs of another value are left alone, as are orbs that are not yet a second old.
+    // ExperienceOrb.scanForMerges: two orbs of one value lying on each other, whose ids agree modulo 40, become one that stands for both, and
+    // the younger age is the one kept. Orbs of another value are left alone, and so are orbs whose ids do not agree.
     {
         XpOrbs heap;
         heap.spawn(1, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0);
-        heap.spawn(1, 0.7, 0.0, 0.5, 0.0, 0.0, 0.0);
+        heap.spawn(1, 0.7, 0.0, 0.5, 0.0, 0.0, 0.0).id = 41;  // (same bucket as the first: 41 - 1 = 40)
+        heap.spawn(1, 0.6, 0.0, 0.5, 0.0, 0.0, 0.0).id = 7;   // (another bucket: it stays apart)
         heap.spawn(3, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0);
-        heap.tick(level, nobody);
-        LCHECK(heap.orbs().size() == 3);  // (too young to join: kMergeAgeTicks)
-        for (int t = 0; t < 80; ++t) heap.tick(level, nobody);
-        LCHECK(heap.orbs().size() == 2);
+        heap.tick(level, nobody);  // (age 1: a scan tick)
+        LCHECK(heap.orbs().size() == 3);  // (the two ones of bucket 1 became one of two; the one of bucket 7 and the three stay)
         int ones = 0;
         for (const XpOrb& orb : heap.orbs()) {
-            if (orb.value == 1) ones = orb.count;
+            if (orb.value == 1) ones += orb.count;
         }
-        LCHECK(ones == 2);
+        LCHECK(ones == 3);
         int points = 0;
         for (const XpOrb& orb : heap.orbs()) points += orb.points();
-        LCHECK(points == 5);
+        LCHECK(points == 6);
     }
     // The merge rule itself: orbs of one value within half a block either way, never one above the other or of another value.
     {
@@ -180,6 +162,12 @@ void testXpOrbs() {
         b.x = 10.0;
         b.y = 5.0;
         LCHECK(!XpOrbs::canMerge(a, b));  // (one above the other)
+        b.y = 0.0;
+        LCHECK(XpOrbs::canMerge(a, b));
+        b.id = 1;
+        LCHECK(!XpOrbs::canMerge(a, b));  // (ids that do not agree modulo 40: ExperienceOrb.canMerge)
+        b.id = -39;
+        LCHECK(XpOrbs::canMerge(a, b));  // (-39 - 1 = -40 is a multiple of 40)
     }
 
     // A player standing where they lie: the orbs fly over and are taken, one every two ticks (Player.takeXpDelay).
@@ -192,9 +180,9 @@ void testXpOrbs() {
     orbs.tick(level, player, nullptr, collect);
     LCHECK(collected == 1);
     LCHECK(orbs.takeXpDelay() == XpOrb::kPickupDelayTicks);
-    LCHECK(orbs.orbs().size() == 1);  // (the second one waits)
+    LCHECK(!orbs.orbs().empty());  // (the next one waits)
     for (int t = 0; t < 40 && !orbs.orbs().empty(); ++t) orbs.tick(level, player, nullptr, collect);
-    LCHECK(collected == 2);
+    LCHECK(collected >= 2 && collected <= 3);  // (one orb a time, as many as the drop left: see the award above)
     LCHECK(points == 8);
     LCHECK(orbs.orbs().empty());
     orbs.tick(level, player, nullptr, collect);

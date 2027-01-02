@@ -40,7 +40,6 @@ struct XpOrb {
     static constexpr double kGravity = 0.03;
     static constexpr int kLifetimeTicks = 6000;  // ExperienceOrb.LIFETIME
     static constexpr double kMergeDistance = 0.5;  // ExperienceOrb.ORB_MERGE_DISTANCE
-    static constexpr int kMergeAgeTicks = 20;      // (this port's own: a new orb waits a second before it joins another, so one kill stays several orbs for a while)
     static constexpr int kPickupDelayTicks = 2;    // Player.takeXpDelay: two ticks after one orb is taken before another may be
 
     int value = 1;  // what one orb of it is worth: a rung of xpOrbValue
@@ -64,8 +63,8 @@ public:
     // numbers; here the caller owns them, and award() drops orbs at rest.)
     XpOrb& spawn(int value, double x, double y, double z, double vx, double vy, double vz);
     // ExperienceOrb.award: `points` of experience dropped at a place, as the few orbs its ladder makes of it. An orb of that same value
-    // lying within a block that holds one takes one more instead of a new orb being put down (ExperienceOrb.tryMergeToExisting and its
-    // canMerge), so five points lie as two orbs (3, and 1 that stands for two) and a heap of kills is a heap of orbs, not a cloud.
+    // lying within a block, whose id is in a 1-in-40 bucket drawn for the drop, takes one more instead of a new orb being put down
+    // (ExperienceOrb.tryMergeToExisting and its canMerge): most drops stay separate orbs, and a heap of kills is a heap of orbs.
     // Returns how many rungs of the ladder it dealt with.
     int award(int points, double x, double y, double z);
     // One game tick for every orb: the pull towards the player, the gravity and the move, the friction and the bounce off the ground,
@@ -82,8 +81,8 @@ public:
     // Player.takeXpDelay: the ticks left before another orb may be taken.
     [[nodiscard]] int takeXpDelay() const { return collectDelay_; }
 
-    // ExperienceOrb's merge rule: two orbs of one value whose boxes lie within half a block of each other either way (not one above the
-    // other). The age is not part of the rule itself; tick() holds a new orb back for kMergeAgeTicks first.
+    // ExperienceOrb.canMerge: two orbs of one value whose ids agree modulo 40, and whose boxes lie within half a block of each other either
+    // way (not one above the other). tick() scans for them every 20 ticks of each orb's age.
     [[nodiscard]] static bool canMerge(const XpOrb& a, const XpOrb& b);
 
 private:

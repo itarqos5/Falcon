@@ -92,14 +92,17 @@ int XpOrbs::award(int points, double x, double y, double z) {
     return count;
 }
 
-// ExperienceOrb.tryMergeToExisting, whose canMerge takes only an orb that holds one (`orb.count != 1 ? false : ...`): a box a block across at
-// the place, and an orb of exactly that value inside it that stands for itself alone takes one more. An orb that already holds two is left
-// alone, so one drop of five points stays three orbs (3, 1 and 1) rather than two.
+// ExperienceOrb.tryMergeToExisting: a box a block across at the place, and an orb of that value inside it whose id is in the drawn bucket
+// takes one more. The bucket is a 1-in-40 draw, so most drops of a heap stay separate orbs, as they do in the game.
 bool XpOrbs::mergeIntoExisting(int value, double x, double y, double z) {
+    // ExperienceOrb.tryMergeToExisting draws a bucket of 40 ids (random.nextInt(40)) and takes only an orb whose id falls in it (canMerge).
+    // The draw is hashed from the id the next orb would get and the tick, as this port has no random source of its own here.
+    const int bucket = static_cast<int>(orbRandom(nextId_, tickCount_, 9) * 40.0);
     const Aabb near{x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5};
     for (XpOrb& orb : orbs_) {
-        if (orb.count != 1 || orb.value != value || !orb.box().intersects(near)) continue;
+        if (orb.count <= 0 || orb.value != value || (orb.id - bucket) % 40 != 0 || !orb.box().intersects(near)) continue;
         ++orb.count;
+        orb.age = 0;  // tryMergeToExisting: orb.age = 0
         falcon::log::line("xp orb #%d worth %d at %.1f %.1f %.1f took another (now %d)\n", orb.id, orb.value, orb.x, orb.y, orb.z, orb.count);
         return true;
     }
@@ -173,8 +176,8 @@ void XpOrbs::tick(const Level& level, const XpOrbTarget& target, const std::func
             }
         }
         ++orb.age;
-        const bool moved = blockFloor(orb.xo) != blockFloor(orb.x) || blockFloor(orb.yo) != blockFloor(orb.y) || blockFloor(orb.zo) != blockFloor(orb.z);
-        if ((tickCount_ + orb.id) % (moved ? 4 : 40) == 0) mergeWithNeighbours(orb);
+        // ExperienceOrb.tick: scanForMerges runs on the ticks where the orb's own tickCount is 1 more than a multiple of 20.
+        if (orb.age % 20 == 1) mergeWithNeighbours(orb);
         // Taken by the player it touches (ExperienceOrb.playerTouch): its points are handed over, and the next orb waits the two ticks
         // the player's own takeXpDelay holds it back for, so a heap of orbs arrives as one sound after another.
         if (collectDelay_ == 0 && target.present && orb.count > 0 && orb.box().intersects(target.reach)) {
@@ -191,23 +194,24 @@ void XpOrbs::tick(const Level& level, const XpOrbTarget& target, const std::func
 
 bool XpOrbs::canMerge(const XpOrb& a, const XpOrb& b) {
     if (a.count <= 0 || b.count <= 0 || a.value != b.value) return false;
+    // ExperienceOrb.canMerge: the two ids agree modulo 40, so of a heap of orbs only those a multiple of 40 apart ever join.
+    if ((a.id - b.id) % 40 != 0) return false;
     const double half = XpOrb::kSize / 2.0;
     const Aabb near{a.x - half - XpOrb::kMergeDistance, a.y, a.z - half - XpOrb::kMergeDistance, a.x + half + XpOrb::kMergeDistance, a.y + XpOrb::kSize,
                     a.z + half + XpOrb::kMergeDistance};
     return b.box().intersects(near);
 }
 
-// ExperienceOrb's merge: the older orb takes the younger one's count; the world keeps the one that has lived longer.
+// ExperienceOrb.scanForMerges and merge: the orb that scans takes the count of every matching orb in its reach (and the younger age of the
+// two); the others are gone.
 void XpOrbs::mergeWithNeighbours(XpOrb& orb) {
-    if (orb.count <= 0 || orb.age < XpOrb::kMergeAgeTicks) return;
+    if (orb.count <= 0) return;
     for (XpOrb& other : orbs_) {
-        if (&other == &orb || other.count <= 0 || other.age < XpOrb::kMergeAgeTicks) continue;
-        if (!canMerge(orb, other)) continue;
-        other.count += orb.count;
-        other.age = std::min(other.age, orb.age);
-        falcon::log::line("xp orb #%d worth %d joined #%d (now %d)\n", orb.id, orb.value, other.id, other.count);
-        orb.count = 0;
-        return;
+        if (&other == &orb || !canMerge(orb, other)) continue;
+        orb.count += other.count;
+        orb.age = std::min(orb.age, other.age);
+        falcon::log::line("xp orb #%d worth %d joined #%d (now %d)\n", other.id, other.value, orb.id, orb.count);
+        other.count = 0;
     }
 }
 
