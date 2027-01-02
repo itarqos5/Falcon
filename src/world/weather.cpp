@@ -116,7 +116,7 @@ void applyToSky(daycycle::Sky& sky, const Weather& w) {
     // storm (9.5 per cent at 94 per cent). Each layer takes hold as its level rises.
     sky.cloud = blendToGray(sky.cloud, w.rainLevel, 0.24f, 0.5f);
     sky.cloud = blendToGray(sky.cloud, w.thunderLevel, 0.095f, 0.94f);
-    const float bolt = flash(w);
+    const float bolt = w.showFlash ? flash(w) : 0.0f;  // (Options.hideLightningFlash: the lightning's flash of the sky is left out)
     if (bolt > 0.0f) {  // the world turns white for the ticks of the strike
         towardsWhite(sky.horizon, bolt * 0.8f);
         towardsWhite(sky.zenith, bolt * 0.8f);

@@ -1450,6 +1450,7 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.shadowAngle = frame.sunAngle;  // (the light that casts the shadows follows the moon through the night: 0.5 sunset, 1 sunrise)
     const double skyTime = static_cast<double>(dayTime_) + (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time") ? 0.0 : partialTick_ * timeRate_);
     daycycle::Sky skyNow = dimension_ != 0 ? dimensionSky(cam) : timeline_ ? timeline_->sky(skyTime) : daycycle::sky(skyTime);
+    weather_.showFlash = !services_.options.hideLightningFlash;  // (Options.hideLightningFlash: read by applyToSky here and in the render)
     if (dimension_ == 0) weather::applyToSky(skyNow, weather_);  // (a shader pack's fogColor and skyColor follow the storm as the game's do)
     frame.fogColor = skyNow.horizon;
     frame.skyColor = skyNow.zenith;

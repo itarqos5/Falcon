@@ -44,6 +44,7 @@ struct Weather {
     float rainLevel = 0.0f;    // 0..1, what the frame draws: eased towards raining, a step a tick
     float thunderLevel = 0.0f; // 0..1, the same for the thunder
     int flashTicks = 0;        // ticks of the flash a bolt leaves behind
+    bool showFlash = true;     // false with the Hide Lightning Flashes option: the bolt still strikes, but the sky does not flash (applyToSky)
 };
 
 // A tick of the weather: ServerLevel.advanceWeatherCycle's counts, then the client's eased levels, then the flash running out. `cycle`
