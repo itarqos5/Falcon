@@ -121,8 +121,9 @@ bool starFade(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out
         }
     }
     if (target == nullptr || colors.empty()) return false;
-    const std::string_view explosion = componentValue(target->components, "firework_explosion");
-    if (explosion.empty()) return false;
+    // FireworkStarFadeRecipe.assemble: a star with no explosion of its own gets FireworkExplosion.DEFAULT (a small ball, no colours) and the fade.
+    const std::string_view own = componentValue(target->components, "firework_explosion");
+    const std::string explosion = own.empty() ? std::string("{shape:\"small_ball\",colors:[I;]}") : std::string(own);
     out = *target;
     out.count = 1;
     // (the explosion's own fields, with the fade colours put in or replaced)
