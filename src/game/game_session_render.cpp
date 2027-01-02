@@ -199,7 +199,10 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         // shivers (LivingEntityRenderer.isShaking: isFullyFrozen), but a skeleton's picture only shivers while it turns to a stray (AbstractSkeletonRenderer).
         const std::string_view shakingKind = m.species->id;
         const bool skeletonKind = shakingKind == "skeleton" || shakingKind == "stray" || shakingKind == "bogged" || shakingKind == "parched" || shakingKind == "wither_skeleton";
-        pose.shaking = (shakingKind == "zombie_villager" && m.conversion > 0) || (shakingKind == "strider" && m.mount.cold) ||
+        // A zombie or a husk held under water shivers once its drowning has begun (AbstractZombieRenderer.isShaking: isConverting, which the
+        // ConversionTracker sets after 600 ticks of water, for the 300 that make it a drowned zombie). Mob.conversion counts those ticks.
+        const bool drowningShake = (shakingKind == "zombie" || shakingKind == "husk") && m.conversion >= 600;
+        pose.shaking = (shakingKind == "zombie_villager" && m.conversion > 0) || (shakingKind == "strider" && m.mount.cold) || drowningShake ||
                        (!skeletonKind && powdersnow::frozen(m.freezeTime));
         pose.dancing = m.dancing && std::string_view(m.species->id) == "allay";  // Allay.isDancing: a jukebox it hears is playing
         pose.healthFraction = m.health / std::max(1.0f, m.healthValue());
