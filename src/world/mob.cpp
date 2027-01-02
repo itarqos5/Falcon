@@ -994,6 +994,51 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     return &mobs_.back();
 }
 
+// ServerLevel.tickThunder: a natural strike that is a trap sets a skeleton horse down where it lands. It is not persistent, so it goes after
+// 18000 ticks if nothing springs it (SkeletonHorse.tick).
+int Mobs::spawnTrapHorse(double x, double y, double z) {
+    Mob* horse = spawn("skeleton_horse", x, y, z);
+    if (horse == nullptr) return 0;
+    horse->trapped = true;
+    return horse->id;
+}
+
+// SkeletonTrapGoal.createSkeleton: a persistent skeleton with an iron helmet (if it has none) and a bow (if it has none), riding mountId.
+// The game's enchantments on them are not made here.
+int Mobs::spawnTrapSkeleton(double x, double y, double z, int mountId) {
+    Mob* skeleton = spawn("skeleton", x, y, z, true);
+    if (skeleton == nullptr) return 0;
+    if (skeleton->equipment[kMobHead].isEmpty()) {
+        if (const auto helmet = itemRegistry().find("iron_helmet")) skeleton->equipment[kMobHead] = ItemStack(*helmet, 1);
+    }
+    if (skeleton->equipment[kMobHand].isEmpty()) {
+        if (const auto bow = itemRegistry().find("bow")) skeleton->equipment[kMobHand] = ItemStack(*bow, 1);
+    }
+    skeleton->vehicle = mountId;
+    return skeleton->id;
+}
+
+// SkeletonTrapGoal.tick: the horse is tamed, and a skeleton rides it; three more horses with skeleton riders come in, kicked apart a little
+// (RandomSource.triangle(0, 1.1485) on each side). The horses are persistent (createHorse), so they are not taken back by the trap's timer.
+void Mobs::springTrap(int horseId) {
+    Mob* horse = find(horseId);
+    if (horse == nullptr || !horse->trapped) return;
+    horse->trapped = false;
+    horse->tamed = true;
+    const double x = horse->x, y = horse->y, z = horse->z;  // (read before a spawn may move the list)
+    if (host_.trapBolt) host_.trapBolt(x, y, z);
+    spawnTrapSkeleton(x, y, z, horseId);
+    for (int i = 0; i < 3; ++i) {
+        Mob* other = spawn("skeleton_horse", x, y, z, true);
+        if (other == nullptr) continue;
+        other->tamed = true;
+        other->vx = static_cast<double>((random() - random()) * 1.1485f);
+        other->vz = static_cast<double>((random() - random()) * 1.1485f);
+        const int otherId = other->id;
+        spawnTrapSkeleton(x, y, z, otherId);
+    }
+}
+
 void Mobs::setCubeSize(Mob& m, int size) const {
     m.size = std::clamp(size, 1, 127);
     if (std::string_view(m.species->id) == "sulfur_cube") {  // SulfurCube.setSize: four points a size, and the small one is a baby
@@ -4052,6 +4097,7 @@ void Mobs::tick(const MobTick& in) {
         if (rider.vehicle == 0 || rider.dead()) continue;
         if (Mob* under = find(rider.vehicle); under != nullptr && std::string_view(under->species->id) == "chicken") under->jockeyed = true;
     }
+    std::vector<int> sprung;  // the traps a player is near: sprung after the loop, because a spring spawns into the list
     for (Mob& m : mobs_) {
         const int mcx = chunkOf(fl(m.x));
         const int mcz = chunkOf(fl(m.z));
@@ -4064,9 +4110,20 @@ void Mobs::tick(const MobTick& in) {
         const double maxTickDist = tickChunks > 0 ? static_cast<double>(tickChunks) * 16.0 : 128.0;
         // The Ender Dragon is the boss of the arena: it ticks with its loaded chunk wherever its fight is, as the game's boss keeps to its own chunk ticket.
         if ((m.species->traits & kMobDragon) == 0 && dx * dx + dz * dz > maxTickDist * maxTickDist) continue;
+        // A trap stands still and waits (SkeletonHorse.tick counts its time). SkeletonTrapGoal.canUse: a living player within 10 blocks springs it
+        // (hasNearbyAlivePlayer, in three dimensions).
+        if (m.trapped) {
+            if (!m.dead()) ++m.trapTime;
+            const double dy = m.y - in.player[1];
+            if (!m.dead() && in.playerTargetable && dx * dx + dy * dy + dz * dz <= 100.0) sprung.push_back(m.id);
+            continue;
+        }
         tickMob(m, in);
         if (m.leashed) tickLead(m, in);
     }
+    for (const int id : sprung) springTrap(id);
+    // SkeletonHorse.tick: a trap that nothing sprang in 18000 ticks goes (no drops: it is discarded, not killed).
+    remove([](const Mob& m) { return m.trapped && m.trapTime > 18000; });
     seatRiders();
     // LivingEntity.pushEntities and the max_entity_cramming rule: a mob squeezed in with that many others takes six points now and then (0 turns it off).
     const int maxCramming = in.maxEntityCramming;

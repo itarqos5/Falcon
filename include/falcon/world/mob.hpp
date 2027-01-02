@@ -195,6 +195,8 @@ struct VillagerTrader {
 struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
+    bool trapped = false;  // a skeleton horse trap (SkeletonHorse.isTrap): it stands still until a player is within 10 blocks, then springs
+    int trapTime = 0;      // ticks it has waited; a trap that is not sprung goes after 18000 (SkeletonHorse.tick)
     bool jockeyed = false;  // carries a rider that says where to go (a chicken under a baby zombie); found again each tick
     bool leashed = false;   // on a lead (Leashable), held by the player or by a fence
     bool tied = false;      // ... a fence, the one at `post` (the game's LeashFenceKnotEntity)
@@ -493,6 +495,8 @@ struct MobsHost {
     std::function<void(ItemStack stack, double x, double y, double z)> allayThrow;
     // A mob picked up an item the player threw (ServerPlayer.onItemPickup's entity side): its species and the item's name.
     std::function<void(const std::string& species, const std::string& item)> thrownTaken;
+    // A skeleton horse trap springs: a bolt where it stands that only flashes and sounds (LightningBolt.setVisualOnly).
+    std::function<void(double x, double y, double z)> trapBolt;
 };
 
 // What a tick knows about the world and the player.
@@ -547,6 +551,8 @@ public:
 
     // Puts a mob in the world; null for a type that is not in the table.
     Mob* spawn(const std::string& type, double x, double y, double z, bool persistent = false);
+    // ServerLevel.tickThunder's trap: a skeleton horse set down where a natural bolt lands. Returns its id (0 if none).
+    int spawnTrapHorse(double x, double y, double z);
     // One game tick for every mob and shot, then the coming and going of mobs.
     void tick(const MobTick& in);
     // A body that is hurt with the infested effect brings silverfish out (InfestedMobEffect.onMobHurt); the spawns are queued for the next tick.
@@ -653,6 +659,9 @@ private:
 
     void tickMob(Mob& m, const MobTick& in);
     void seatRiders();  // every rider is put on its mount after both have moved
+    // SkeletonTrapGoal.tick: the trap springs (bolt, the horse tamed, a skeleton on it, three more horses with skeletons). Run after the loop over the mobs.
+    void springTrap(int horseId);
+    int spawnTrapSkeleton(double x, double y, double z, int mountId);  // SkeletonTrapGoal.createSkeleton: a bow and an iron helmet, riding mountId
     void tickLead(Mob& m, const MobTick& in);  // what the lead does to the one on it, and when it snaps
     // The kit a species comes with, put on a mob that has just been spawned (Mob.finalizeSpawn, which rolls it once, at spawn).
     void rollEquipment(Mob& m);

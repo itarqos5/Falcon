@@ -813,6 +813,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 }
                 advancementEvent("thrown_item_picked_up_by_entity", species, item);
             };
+            // (a trap's bolt: a flash and the sound, no fire and no harm; LightningBolt with visualOnly)
+            mobHost.trapBolt = [this](double x, double y, double z) {
+                strikeLightning(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)), false, true);
+            };
             mobHost.allayThrow = [this](ItemStack stack, double x, double y, double z) {
                 if (!gameRuleOn("mob_drops")) return;
                 itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f).thrower = ItemEntity::Thrower::Allay;
