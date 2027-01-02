@@ -43,12 +43,7 @@ void GameSession::tickContact() {
     if (player_.onGround && !player_.spectator) {
         const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
         const Block under = renderer_.level().block(x, y, z);
-        if (registry_->type(under).name == "sculk_shrieker" && registry_->get(under, "shrieking") == "false") {
-            setBlock(x, y, z, registry_->with(under, "shrieking", "true"));
-            const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
-            playWorldSound("block.sculk_shrieker.shriek", SoundSource::Blocks, 2.0f, 0.6f + randomFloat() * 0.4f, &at);
-            if (registry_->get(under, "can_summon") == "true" && difficulty_ != 0) addEffect("darkness", 260, 0);
-        }
+        if (registry_->type(under).name == "sculk_shrieker") shriek({x, y, z});
     }
     // TurtleEggBlock.stepOn: walked on without sneaking (Entity.isSteppingCarefully), a clutch gets a one in a hundred roll every tick.
     if (player_.onGround && !player_.sneaking && !player_.spectator) {

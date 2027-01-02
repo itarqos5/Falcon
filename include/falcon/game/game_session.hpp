@@ -1242,6 +1242,15 @@ private:
     };
     std::vector<OminousDrop> ominousDrops_;
 
+    // The sculk shrieker (game_session_sculk.cpp): the ones crying and when each stops, and the warden's warning level.
+    std::map<std::array<int, 3>, std::int64_t> shriekers_;
+    std::int64_t wardenCooldownUntil_ = 0, wardenDecayAt_ = 0;
+    int wardenWarning_ = 0;
+    void shriek(const std::array<int, 3>& pos);
+    void tickSculk();
+    bool summonWarden(const std::array<int, 3>& pos);
+    void sculkClicked(const std::array<double, 3>& at);
+
     // Raid (game_session_raids.cpp): the one going on, if any, and the raid omen that is about to start one.
     struct Raid {
         std::array<int, 3> center{};

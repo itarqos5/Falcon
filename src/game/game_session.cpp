@@ -591,6 +591,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.sound = [this](const std::string& event, float volume, float pitch, double x, double y, double z) {
                     const std::array<double, 3> at = {x, y, z};
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);
+                    if (event == "block.sculk_sensor.clicking") sculkClicked(at);
                 };
                 redstone.drop = [this](const ItemStack& stack, double x, double y, double z) { itemEntities_.spawn(stack, x, y, z, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f); };
                 redstone.primeTnt = [this](int x, int y, int z) {
