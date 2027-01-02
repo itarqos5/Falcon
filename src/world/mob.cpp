@@ -4192,6 +4192,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         // Rabbit (Rabbit.customServerAiStep, aiStep, RabbitMoveControl, RabbitJumpControl): it gets about by hopping. Each landing sets a delay (ten ticks,
         // three when it flees); a hop starts on the ground when that is over and it wants to move, with the jump power of Rabbit.getJumpPower (0.3, 0.2 at a
         // walk, 0.5 up a step or into a wall), and it stands still between hops. A hop lasts fifteen ticks. In water the swim below stays.
+        // Rabbit.customServerAiStep: the carrot clock (40 after a raid) runs down by a random 0..2 a tick, in water too.
+        if (std::string_view(sp.id) == "rabbit" && m.moreCarrotTicks > 0) m.moreCarrotTicks = std::max(0, m.moreCarrotTicks - randomInt(3));
         if (std::string_view(sp.id) == "rabbit" && !m.inWater) {
             const bool up = m.wantsJump;  // (the step up or the wall the walk met: the jump the generic code would give at once)
             m.wantsJump = false;
@@ -5154,7 +5156,12 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     t.put("yaw", flt(static_cast<double>(m.yaw)));
     t.put("health", flt(static_cast<double>(m.health)));
     t.put("persistent", NbtTag::ofBool(m.persistent));
-    if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+    if (std::string_view(m.species->id) == "rabbit") {  // (Rabbit.addAdditionalSaveData: RabbitType in the game's ids, brown 0 to black 5 and the killer 99; MoreCarrotTicks)
+        t.put("RabbitType", NbtTag::ofInteger(NbtTag::Type::Int, m.variant == 7 ? 99 : std::max(0, m.variant - 1)));
+        t.put("MoreCarrotTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.moreCarrotTicks));
+    } else if (m.variant != 0) {
+        t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+    }
     if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
     if (std::string_view(m.species->id) == "turtle") {  // (Turtle.addAdditionalSaveData: home_pos and has_egg)
         t.put("HomeX", NbtTag::ofInteger(NbtTag::Type::Int, m.turtleHome[0]));
@@ -5320,6 +5327,11 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));
+            if (std::string_view(m->species->id) == "rabbit") {  // (Rabbit.readAdditionalSaveData; a save without RabbitType keeps the Variant read above)
+                const int type = static_cast<int>(t.getInt("RabbitType", -1));
+                if (type >= 0) m->variant = type == 99 ? 7 : std::min(type, 5) + 1;
+                m->moreCarrotTicks = static_cast<int>(t.getInt("MoreCarrotTicks", 0));
+            }
             if (std::string_view(m->species->id) == "turtle") {
                 // (a save without a home takes the place the turtle stands on, as the game's read does)
                 m->turtleHome = t.contains("HomeX") ? std::array<int, 3>{static_cast<int>(t.getInt("HomeX")), static_cast<int>(t.getInt("HomeY")), static_cast<int>(t.getInt("HomeZ"))}
