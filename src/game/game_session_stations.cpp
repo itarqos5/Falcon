@@ -1356,6 +1356,8 @@ void GameSession::craftFrom(int x, int y, int z) {
     const std::string_view orientation = registry_->get(here, "orientation");
     const std::string_view front = orientation.substr(0, orientation.find('_'));
     const int face = dispenseFaceOf(front);
+    // The face (dispenseFaceOf's order: east, west, up, down, south, north) as Direction.get3DDataValue (down, up, north, south, west, east).
+    static constexpr int kFaceDataNumber[6] = {5, 4, 1, 0, 3, 2};
     const std::array<int, 3> cell = face >= 0 ? dispenseCell(face, x, y, z) : std::array<int, 3>{x, y, z};
     for (const ItemStack& left : craft.remainders) itemEntities_.spawn(left, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
     // A container in front takes the result (CrafterBlock ejects into one); otherwise it is thrown out in front.
@@ -1380,9 +1382,12 @@ void GameSession::craftFrom(int x, int y, int z) {
             falcon::log::line("crafter at %d %d %d: %s into the container at %d %d %d\n", x, y, z, craft.result.type().name.c_str(), cell[0], cell[1], cell[2]);
             return;
         }
+        // CrafterBlock.dispenseFrom: what is left over and thrown out puffs white smoke out of the front (LevelEvent 2010, the front's 3D number).
+        if (face >= 0) levelEventParticles(2010, x, y, z, kFaceDataNumber[face]);
         itemEntities_.spawn(result, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
         return;
     }
+    if (face >= 0) levelEventParticles(2010, x, y, z, kFaceDataNumber[face]);  // (CrafterBlock.dispenseFrom: a thrown result puffs smoke too)
     itemEntities_.spawn(craft.result, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
     // CrafterBlock.dispenseFrom: players within 17 blocks of a thrown result are told of the recipe (Crafters Crafting Crafters asks for the
     // "crafter" recipe, whose id is its result's name).
