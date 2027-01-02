@@ -66,7 +66,8 @@ void testWeather() {
         w.rainTime = 500;
         w.clearWeatherTime = 3;
         weather::tick(w, rng, true, true);
-        LCHECK(!w.raining && !w.thundering && w.clearWeatherTime == 2 && w.rainTime == 500);
+        LCHECK(!w.raining && !w.thundering && w.clearWeatherTime == 2);
+        LCHECK(w.rainTime == 0 && w.thunderTime == 0);  // (a spell that is cut short has its count put to nothing: ServerLevel.advanceWeatherCycle)
         weather::tick(w, rng, true, true);
         weather::tick(w, rng, true, true);
         LCHECK(w.clearWeatherTime == 0);

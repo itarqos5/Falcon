@@ -116,8 +116,8 @@ void testVillagers() {
             const ItemStack moved = menu.quickMoveStack(2);  // a shift-click of the result goes to the inventory
             LCHECK(moved.count == 2 && inventory.countOf(*apple) == 2);
             tradeSlots.item(0) = ItemStack(*stone, 3);
-            const ItemStack stuck = menu.quickMoveStack(0);  // a cost slot shift-clicks nowhere
-            LCHECK(stuck.isEmpty() && tradeSlots.item(0).count == 3);
+            menu.quickMoveStack(0);  // a cost slot shift-clicks back into the inventory (MerchantMenu.quickMoveStack)
+            LCHECK(tradeSlots.item(0).isEmpty() && inventory.countOf(*stone) == 3);
         }
     }
     {  // the uses, the price the demand moves and the restock

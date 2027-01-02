@@ -139,6 +139,7 @@ void testAnimals() {
     MobsHost host;
     host.dropItem = [&dropped](ItemStack, double, double, double) { ++dropped; };
     host.addExperience = [&experience](int, double, double, double) { ++experience; };
+    host.rollTable = [](const std::string& table, const MobLoot&) { return std::vector<ItemStack>(table == "shearing/sheep" ? 1 : 0); };
     bool grazed = false;
     host.setBlock = [&grazed](int x, int y, int z, Block b) {
         if (x == 0 && y == -1 && z == 0 && std::string(blockRegistry().type(b).name) == "dirt") grazed = true;
@@ -244,10 +245,10 @@ void testAnimals() {
         LCHECK(sheep != nullptr);
         if (sheep == nullptr) return;
         const int id = sheep->id;
-        const int wool = mobs.shear(id);
-        LCHECK(wool >= 1 && wool <= 3);
+        const std::vector<ItemStack> wool = mobs.shear(id);  // (what shearing/sheep gave: the host's roll)
+        LCHECK(!wool.empty());
         LCHECK(mobs.find(id)->sheared);
-        LCHECK(mobs.shear(id) == 0);  // (shorn: nothing left to give)
+        LCHECK(mobs.shear(id).empty());  // (shorn: nothing left to give)
         LCHECK(mobs.dye(id, 14));     // red
         LCHECK(mobs.find(id)->woolColor == 14);
         LCHECK(!mobs.dye(id, 14));  // (already that colour)

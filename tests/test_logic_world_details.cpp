@@ -121,7 +121,7 @@ void testSnowfall() {
 
     // Bare ground, a snowfall: the first layer of snow appears within the first ticks.
     LCHECK(countAt(world.level, *registry, "snow", 61) == 0);
-    for (int i = 0; i < 400; ++i) physics.tick();
+    for (int i = 0; i < 6400; ++i) physics.tick();  // (a chunk is asked about once in sixteen ticks: ServerLevel.tickChunk)
     const std::size_t fallen = countAt(world.level, *registry, "snow", 61);
     LCHECK(fallen > 100);
     LCHECK(countAt(world.level, *registry, "snow", 62) == 0);  // (the layers are eighths of the one block, not blocks above it)
@@ -139,7 +139,7 @@ void testSnowfall() {
 
     // A taller rule piles it up: never past three, where the rule says three.
     physics.setMaxSnowAccumulationHeight(3);
-    for (int i = 0; i < 400; ++i) physics.tick();
+    for (int i = 0; i < 6400; ++i) physics.tick();
     bool withinRule = true;
     bool grown = false;
     for (int x = 0; x < 16; ++x) {
@@ -156,7 +156,7 @@ void testSnowfall() {
 
     // The warm biome melts it back off (the same pass, the other way): no column gains a layer, and most of it is gone.
     world.falls = weather::Precipitation::Rain;
-    for (int i = 0; i < 800; ++i) physics.tick();
+    for (int i = 0; i < 12800; ++i) physics.tick();
     const std::size_t melted = countAt(world.level, *registry, "snow", 61);
     LCHECK(melted < fallen / 2);
     bool lostLayers = true;

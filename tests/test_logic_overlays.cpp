@@ -65,17 +65,18 @@ void testOverlays() {
         LCHECK(!subtitleOnly.visible());
     }
 
-    // setTimes is what the titles after it use (Gui.setTimes), and the countdown of a title already running is left as it is.
+    // setTimes is what the titles after it use (Gui.setTimes), and a title already up is given the new whole animation.
     {
         TitleState title;
         title.show(text("Falcon"));
         title.setTimes(5, 10, 5);
-        LCHECK(title.ticksLeft == 100);  // (the one that is up keeps the clock it started with)
+        LCHECK(title.ticksLeft == 20);  // (the one that is up starts the new clock)
         title.show(text("Again"));
         LCHECK(title.ticksLeft == 20);
         LCHECK(title.totalTicks() == 20);
-        title.setTimes(-3, -1, 0);  // (a negative time is no time at all)
-        LCHECK(title.fadeIn == 0 && title.stay == 0 && title.fadeOut == 0 && title.totalTicks() == 0);
+        title.setTimes(-3, -1, 0);  // (a negative time keeps the one it had)
+        LCHECK(title.fadeIn == 5 && title.stay == 10 && title.fadeOut == 0 && title.totalTicks() == 15);
+        title.setTimes(0, 0, 0);
         title.show(text("Gone at once"));
         LCHECK(title.ticksLeft == 0 && !title.visible());
     }

@@ -1014,6 +1014,21 @@ void test_local_containers() {
     }
 }
 
+// Unlocks every recipe that takes something the inventory holds, and fills the book again. The session does the unlocking by the recipe
+// advancements; the book itself lists only what is known.
+void learnFrom(RecipeBook& book, const Inventory& inventory) {
+    book.refresh(inventory);
+    const RecipeBook::Stock stock = RecipeBook::stockOf(inventory);
+    for (int i = 0; i < book.size(); ++i) {
+        for (const Ingredient& ingredient : book.recipe(i).ingredients) {
+            for (const std::uint16_t id : ingredient.items) {
+                if (stock.count(static_cast<Item>(id)) != 0) book.state().known.insert(book.recipe(i).id);
+            }
+        }
+    }
+    book.refresh(inventory);
+}
+
 // The button of the page whose first recipe makes `item`, or -1.
 int bookRecipe(const RecipeBook& book, const char* item) {
     for (const RecipeBook::Button& button : book.buttons()) {
@@ -1048,8 +1063,8 @@ void test_recipe_book() {
     inv.item(2) = S("stick", 8);
     {  // a book only lists what its own grid can make: a 1 x 1 one has less than the inventory's 2 x 2, which has the stick and the table
         RecipeBook one(1, 1), two(2, 2);
-        one.refresh(inv);
-        two.refresh(inv);
+        learnFrom(one, inv);
+        learnFrom(two, inv);
         CHECK(!one.buttons().empty() && one.buttons().size() < two.buttons().size());
         CHECK(bookRecipe(two, "crafting_table") >= 0 && bookRecipe(two, "oak_planks") >= 0 && bookRecipe(one, "crafting_table") < 0);
         CHECK(two.tabVisible(0) && two.pageCount() >= 1);
@@ -1063,7 +1078,7 @@ void test_recipe_book() {
         Rig r;
         r.inventory.item(0) = S("oak_planks", 9);
         RecipeBook book(2, 2);
-        book.refresh(r.inventory);
+        learnFrom(book, r.inventory);
         const int table = bookRecipe(book, "crafting_table");
         CHECK(table >= 0);
         r.menu->craftSlots().setItem(1, S("dirt", 2));  // what the grid held
@@ -1090,14 +1105,14 @@ void test_recipe_book_filter() {
     RecipeBookState state;
     RecipeBook book(2, 2);
     book.bind(&state);
-    book.refresh(inv);
+    learnFrom(book, inv);
     CHECK(book.buttons().size() == 1 && bookRecipe(book, "magenta_dye") >= 0 && book.buttons()[0].craftable == 0);
     book.toggleFilter();
     CHECK(book.buttons().empty() && book.pageCount() == 0);  // hidden, not forgotten
     book.toggleFilter();
     CHECK(book.buttons().size() == 1);
     inv.item(1) = S("oak_planks", 20);
-    book.refresh(inv);
+    learnFrom(book, inv);
     CHECK(book.buttons().size() == 3);
     book.toggleFilter();
     CHECK(book.buttons().size() == 2 && bookRecipe(book, "magenta_dye") < 0);
@@ -1106,7 +1121,7 @@ void test_recipe_book_filter() {
     next.bind(&state);
     inv.item(0) = ItemStack();
     inv.item(1) = ItemStack();
-    next.refresh(inv);
+    learnFrom(next, inv);
     CHECK(state.filterCraftable && next.buttons().empty());
     next.toggleFilter();
     CHECK(next.buttons().size() == 3);
@@ -1117,7 +1132,7 @@ void test_recipe_book_craft_all() {
     Rig r;
     r.inventory.item(0) = S("oak_log", 3);
     RecipeBook book(2, 2);
-    book.refresh(r.inventory);
+    learnFrom(book, r.inventory);
     const int planks = bookRecipe(book, "oak_planks");
     CHECK(planks >= 0);
     CHECK(book.place(planks, *r.menu, InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, true));
@@ -1231,7 +1246,7 @@ void test_anvil() {
         worked.damage = 800;
         worked.workPenalty = 7;
         AnvilResult r = createAnvilResult(worked, ItemStack(), "Rock", "Diamond Pickaxe", nullptr, materials.get());
-        CHECK(r.cost == 1 + 7 && r.result.workPenalty == 15);
+        CHECK(r.cost == 1 + 7 && r.result.workPenalty == 7);  // (a rename alone does not double what the item has been through)
         ItemStack sacrifice = S("diamond_pickaxe");
         sacrifice.damage = 800;
         sacrifice.workPenalty = 3;

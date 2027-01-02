@@ -166,8 +166,8 @@ void testXpOrbs() {
         LCHECK(XpOrbs::canMerge(a, b));
         b.id = 1;
         LCHECK(!XpOrbs::canMerge(a, b));  // (ids that do not agree modulo 40: ExperienceOrb.canMerge)
-        b.id = -39;
-        LCHECK(XpOrbs::canMerge(a, b));  // (-39 - 1 = -40 is a multiple of 40)
+        b.id = a.id - 40;
+        LCHECK(XpOrbs::canMerge(a, b));  // (forty apart)
     }
 
     // A player standing where they lie: the orbs fly over and are taken, one every two ticks (Player.takeXpDelay).
@@ -182,7 +182,7 @@ void testXpOrbs() {
     LCHECK(orbs.takeXpDelay() == XpOrb::kPickupDelayTicks);
     LCHECK(!orbs.orbs().empty());  // (the next one waits)
     for (int t = 0; t < 40 && !orbs.orbs().empty(); ++t) orbs.tick(level, player, nullptr, collect);
-    LCHECK(collected >= 2 && collected <= 3);  // (one orb a time, as many as the drop left: see the award above)
+    LCHECK(collected == 4);  // (one a time, as many as were dropped, joined or not: 3, 1, 1 and 3)
     LCHECK(points == 8);
     LCHECK(orbs.orbs().empty());
     orbs.tick(level, player, nullptr, collect);

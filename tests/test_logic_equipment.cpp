@@ -174,9 +174,9 @@ void testMobEquipment() {
         mobs.find(id)->equipment = {};
         mobs.find(id)->equipment[kMobHead] = ItemStack(*helmet, 1);
         mobs.find(id)->equipment[kMobChest] = ItemStack(*chestplate, 1);
-        // Eight points of armour take an eight-point blow down to 6.72: the zombie's twenty health are 13.28 after it.
+        // The eight points it wears and the two a zombie has of its own (Zombie.createAttributes: ARMOR 2).
         LCHECK(mobs.hurt(id, 8.0f, 0.0, 0.0, 0.0f, true));
-        const float expected = 20.0f - mobDamageThroughArmor(8.0f, MobArmor{8.0f, 0.0f});
+        const float expected = 20.0f - mobDamageThroughArmor(8.0f, MobArmor{10.0f, 0.0f});
         LCHECK(std::abs(mobs.find(id)->health - expected) < 1.0e-4f);
         // A blow that bypasses the armour (fire, lava, a fall) is the blow it says.
         mobs.find(id)->invulnerable = 0;
