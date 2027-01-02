@@ -537,7 +537,21 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
                     const double dx = j + (randomFloat() - randomFloat()) * 0.5, dy = i + (randomFloat() - randomFloat()) * 0.5, dz = k + (randomFloat() - randomFloat()) * 0.5;
                     const double length = std::max(1.0e-6, std::sqrt(dx * dx + dy * dy + dz * dz) / speed + gaussian() * 0.05);
                     const auto& colour = colours[static_cast<std::size_t>(randomFloat() * static_cast<float>(colours.size())) % colours.size()];
-                    particles_.spawn("firework", x, y, z, dx / length, dy / length, dz / length, 1, 0.0f, 0.0f, 2.4f + randomFloat() * 0.6f, 0.15f, colour, true);
+                    // FireworkParticles.SparkParticle: a SimpleAnimatedParticle with gravity 0.1 (0.04 * 0.1 a tick squared off vy), three quarters of
+                    // the 0.1 quad, lit by the world (not full bright), 48 to 59 ticks.
+                    ParticleBurst spark;
+                    spark.name = "firework";
+                    spark.x = x;
+                    spark.y = y;
+                    spark.z = z;
+                    spark.vx = dx / length;
+                    spark.vy = dy / length;
+                    spark.vz = dz / length;
+                    spark.lifetime = 2.4f + randomFloat() * 0.6f;
+                    spark.size = 0.075f;
+                    spark.gravity = 0.004f;
+                    spark.colour = colour;
+                    particles_.spawn(spark);
                 }
             }
         }
