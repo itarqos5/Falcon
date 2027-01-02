@@ -1071,7 +1071,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (type == "cat" && !pose.baby && pose.relaxOne > 0.0f) {
             if (EntityPart* part = model.find("head")) part->rotation[0] += (-0.58177644f - part->rotation[0]) * pose.relaxOne;
         }
-    } else if ((loaded.kind == 'a' || loaded.kind == 'b') && type != "creaking") {  // HumanoidModel.setupAnim (a creaking is CreakingModel: mob_anim.cpp's walk)
+    } else if ((loaded.kind == 'a' || loaded.kind == 'b') && type != "creaking" && type != "copper_golem") {  // HumanoidModel.setupAnim (a creaking and a copper golem have their own models: mob_anim.cpp's walks)
         if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] = swingA;
         if (EntityPart* leg = model.find("left_leg")) leg->rotation[0] = swingB;
         if (type == "iron_golem") {  // IronGolemModel.setupAnim's walk: Mth.triangleWave of the walk position, 13 long, swings the arms and legs, scaled by the speed

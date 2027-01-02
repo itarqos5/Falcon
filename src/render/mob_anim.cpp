@@ -96,6 +96,9 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
     } else if (type == "armadillo") {  // ArmadilloModel: rolled up only the ball shows, otherwise everything but it
         const bool rolled = pose.action > 0.5f;
         std::erase_if(model.children, [rolled](const EntityPart& part) { return rolled ? part.name != "cube" : part.name == "cube"; });
+    } else if (type == "copper_golem") {  // CopperGolemModel.setupAnim: the walk (at 2 and 2.5); Falcon has no held items, so the plain walk. Its idle and chest
+        // interactions need the golem's own state machine, which Falcon does not have yet.
+        anim::applyWalk(anim::copper_golem::COPPER_GOLEM_WALK(), pose.walkPosition, pose.walkSpeed, 2.0f, 2.5f, model);
     } else if (type == "fox" && pose.baby) {  // BabyFoxModel.setWalkingPose: the baby walk is added to the legs the walk has already swung
         anim::applyWalk(anim::fox_baby::FOX_BABY_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 2.5f, model);
     } else if (type == "sniffer") {  // SnifferModel.setupAnim: the walk (SNIFFER_WALK, at 9 and 100), then the dig while it roots about for a seed
