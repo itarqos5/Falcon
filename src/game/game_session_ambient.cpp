@@ -410,8 +410,9 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             if (face == 1) break;
             const int sx = face == 4 ? -1 : face == 5 ? 1 : 0, sy = face == 0 ? -1 : 0, sz = face == 2 ? -1 : face == 3 ? 1 : 0;
             if (registry_->state(renderer_.level().block(x + sx, y + sy, z + sz)).has(kStateOpaqueCube)) break;
-            const double px = sx != 0 ? x + (sx > 0 ? 1.1 : -0.05) : x + r();
-            const double pz = sz != 0 ? z + (sz > 0 ? 1.1 : -0.05) : z + r();
+            // (WetSpongeBlock: east and south put the drip on the block's far edge, west and north just inside it)
+            const double px = sx != 0 ? x + (sx > 0 ? 1.0 : 0.05) : x + r();
+            const double pz = sz != 0 ? z + (sz > 0 ? 1.0 : 0.05) : z + r();
             put("dripping_water", px, sy != 0 ? y - 0.05 : y + r() * 0.8, pz);
             break;
         }
