@@ -525,8 +525,9 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         ItemIcons::setWorldContext(gameTime_, static_cast<float>(angle / 6.283185307179586), dimension_);
     }
     renderer_.setSkyElements(services_.options.skyEnabled, services_.options.sunEnabled, services_.options.moonEnabled, services_.options.starsEnabled);
-    // (the Nether and the End have no sky to hang clouds in: the game draws them only under an open Overworld sky)
-    renderer_.setClouds(dimension_ == 0 && services_.options.cloudStatus != CloudStatus::Off, services_.options.cloudStatus == CloudStatus::Fancy, services_.options.cloudRange);
+    // (the Nether and the End have no sky to hang clouds in: the game draws them only under an open Overworld sky. None at all with LODs on: the
+    // layer ends far short of the columns drawn beyond the chunks, and hangs over them as a square.)
+    renderer_.setClouds(dimension_ == 0 && !services_.options.lodsEnabled && services_.options.cloudStatus != CloudStatus::Off, services_.options.cloudStatus == CloudStatus::Fancy, services_.options.cloudRange);
     // The rain (or the snow, where the biome under the camera is below the snow line): as strong as the level the weather has eased to, and none at all
     // where the biome has no precipitation (a desert is dry while it rains elsewhere: Level.getPrecipitationAt decides per place).
     const weather::Precipitation falling = precipitationAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)));

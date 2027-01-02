@@ -328,7 +328,7 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
     b.intRange(1, 1, tr("options.simulationDistance"), "How far from you things move and grow: mobs, crops, fire. Chunks beyond it are still drawn but stand still.", Impact::Medium, 5, 32,
                &GameOptions::simulationDistance, chunks, true);
     b.toggle(1, 2, tr("options.ao"), "Smooth lighting: the soft shade in corners and under overhangs.", Impact::Medium, &GameOptions::ambientOcclusion, true);
-    b.cycle(1, 2, tr("options.renderClouds"), "Fast clouds are flat, fancy ones have a thickness.", Impact::Medium, {tr("options.off"), tr("options.clouds.fast"), tr("options.clouds.fancy")},
+    b.cycle(1, 2, tr("options.renderClouds"), "Fast clouds are flat, fancy ones have a thickness. There are none while LODs are on.", Impact::Medium, {tr("options.off"), tr("options.clouds.fast"), tr("options.clouds.fancy")},
             &GameOptions::cloudStatus, true);
     b.intRange(1, 2, tr("options.renderCloudsDistance"), "How far away the clouds are drawn.", Impact::Medium, 2, 128, &GameOptions::cloudRange, chunks, true);
     b.cycle(1, 2, tr("options.particles"), "How many particles the world makes: smoke, rain splashes, breaking blocks.", Impact::Medium,
