@@ -646,13 +646,28 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
     });
     const float damage = 5.0f + 2.0f * static_cast<float>(stars.size());
     const auto scaled = [&](double distance) { return damage * static_cast<float>(std::sqrt((5.0 - distance) / 5.0)); };
-    if (const double d = std::hypot(player_.x - x, player_.y + 0.9 - y, player_.z - z); d < 5.0) hurt(scaled(d), false, false, DamageKind::Explosion, "fireworks");
+    // FireworkRocketEntity.dealExplosionDamage: a target counts within five blocks of the rocket to its feet (Entity.distanceTo), and only
+    // where the rocket can see it: a ray to its feet or to the middle of its body (getY(0.5)) must reach it past the blocks
+    // (ClipContext.Block.COLLIDER).
+    const Level& world = renderer_.level();
+    const auto rayClear = [&](double tx, double ty, double tz) {
+        const double dx = tx - x, dy = ty - y, dz = tz - z;
+        const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1.0e-6) return true;
+        return !raycastBlocks(world, {x, y, z}, {dx / len, dy / len, dz / len}, len - 0.01).has_value();
+    };
+    const double playerDistance = std::hypot(player_.x - x, player_.y - y, player_.z - z);
+    if (playerDistance <= 5.0 && (rayClear(player_.x, player_.y, player_.z) || rayClear(player_.x, player_.y + 0.9, player_.z))) {
+        hurt(scaled(playerDistance), false, false, DamageKind::Explosion, "fireworks");
+    }
     if (mobSim_) {
         for (Mob& m : mobSim_->mobs()) {
             if (m.dead()) continue;
             const Aabb box = m.box();
-            const double d = std::hypot((box.minX + box.maxX) * 0.5 - x, (box.minY + box.maxY) * 0.5 - y, (box.minZ + box.maxZ) * 0.5 - z);
-            if (d < 5.0) mobSim_->hurt(m.id, scaled(d), x, z, 0.4f, true, false, killerLooting());
+            const double d = std::hypot(m.x - x, m.y - y, m.z - z);
+            const double middle = m.y + (box.maxY - box.minY) * 0.5;
+            if (d > 5.0 || !(rayClear(m.x, m.y, m.z) || rayClear(m.x, middle, m.z))) continue;
+            mobSim_->hurt(m.id, scaled(d), x, z, 0.4f, true, false, killerLooting());
         }
     }
 }
