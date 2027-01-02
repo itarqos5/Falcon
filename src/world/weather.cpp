@@ -14,8 +14,10 @@ int nextInt(std::mt19937& random, int bound) { return bound <= 1 ? 0 : static_ca
 // The length of a new rain or thunder spell (advanceWeatherCycle's own constants): ten to twenty minutes of rain, and between
 // twenty minutes and two hours of clear sky before it comes back; three to ten minutes of thunder, and up to two hours between
 // spells. Ticks, at twenty a second.
-int rainSpell(std::mt19937& random, bool raining) { return raining ? nextInt(random, 12000) + 12000 : nextInt(random, 168000) + 12000; }
-int thunderSpell(std::mt19937& random, bool thundering) { return thundering ? nextInt(random, 12000) + 3600 : nextInt(random, 168000) + 12000; }
+// The bounds are ServerLevel's UniformInt ranges, both ends included (RAIN_DURATION 12000..24000, RAIN_DELAY and THUNDER_DELAY
+// 12000..180000, THUNDER_DURATION 3600..15600): Mth.randomBetweenInclusive, so each bound is the span plus one.
+int rainSpell(std::mt19937& random, bool raining) { return raining ? nextInt(random, 12001) + 12000 : nextInt(random, 168001) + 12000; }
+int thunderSpell(std::mt19937& random, bool thundering) { return thundering ? nextInt(random, 12001) + 3600 : nextInt(random, 168001) + 12000; }
 
 float towards(float value, bool on) {
     const float next = value + (on ? kLevelStep : -kLevelStep);
