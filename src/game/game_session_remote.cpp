@@ -1053,6 +1053,55 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (particle == "vibration" && !extras.hasTarget) return;  // (a vibration that arrives at an entity: the entity moves, and its place is not followed)
         addLevelParticles(particle, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter || alwaysShow, particleOptionsOf(particle, extras));
     };
+    h.explosion = [this](const net::ExplosionEffects& fx) {
+        const std::array<double, 3> at = {fx.x, fx.y, fx.z};
+        // ClientPacketListener.handleExplosion: the sound at volume 4 and a pitch of (1 + (a - b) * 0.2) * 0.7 (ClientLevel.playLocalSound, the blocks' source)
+        if (fx.playSound && !fx.sound.empty()) {
+            const float a = randomFloat();
+            const float b = randomFloat();
+            playWorldSound(fx.sound, SoundSource::Blocks, 4.0f, (1.0f + (a - b) * 0.2f) * 0.7f, &at);
+        }
+        // the big puff at the centre: ClientLevel.addParticle(explosionParticle, x, y, z, 1, 0, 0), which is a particle with a speed of 1 along x
+        if (!fx.particle.empty()) addLevelParticles(fx.particle, fx.x, fx.y, fx.z, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0, 0, false, particleOptionsOf(fx.particle, fx.particleExtras));
+        // ClientExplosionTracker.tick (next tick, with the same result for one blast): min(blockCount, 512) pieces, each picked by weight; the
+        // pieces only show when the particles are All (ParticleStatus) and the blast has debris
+        if (fx.debris.empty() || fx.blockCount <= 0 || services_.options.particles != ParticleStatus::All) return;
+        int totalWeight = 0;
+        for (const net::ExplosionDebris& d : fx.debris) totalWeight += std::max(0, d.weight);
+        if (totalWeight <= 0) return;
+        const int pieces = std::min(fx.blockCount, 512);
+        for (int i = 0; i < pieces; ++i) {
+            // ClientExplosionTracker.addParticle: a random direction (normalised, as Vec3.normalize: zero when it is too short), a distance of
+            // cbrt(random) * radius along it; where that place is not air no piece is made
+            const float rx = randomFloat() * 2.0f - 1.0f, ry = randomFloat() * 2.0f - 1.0f, rz = randomFloat() * 2.0f - 1.0f;
+            const double length = std::sqrt(static_cast<double>(rx) * rx + static_cast<double>(ry) * ry + static_cast<double>(rz) * rz);
+            const double inv = length < 1e-4 ? 0.0 : 1.0 / length;
+            const double ux = rx * inv, uy = ry * inv, uz = rz * inv;
+            const float dist = static_cast<float>(std::cbrt(static_cast<double>(randomFloat()))) * fx.radius;
+            const double scX = ux * dist, scY = uy * dist, scZ = uz * dist;
+            const int bx = static_cast<int>(std::floor(fx.x + scX)), by = static_cast<int>(std::floor(fx.y + scY)), bz = static_cast<int>(std::floor(fx.z + scZ));
+            if (!registry_->isAir(renderer_.level().block(bx, by, bz))) continue;
+            // the speed: 0.5 / (dist / radius + 0.1), times two randoms, plus 0.3
+            const float r1 = randomFloat();
+            const float r2 = randomFloat();
+            const float speedNow = 0.5f / (dist / fx.radius + 0.1f) * r1 * r2 + 0.3f;
+            // the kind of debris: picked by its weight (WeightedList.getRandomOrThrow)
+            int roll = randomInt(totalWeight);
+            const net::ExplosionDebris* piece = &fx.debris.back();
+            for (const net::ExplosionDebris& d : fx.debris) {
+                const int w = std::max(0, d.weight);
+                if (roll < w) {
+                    piece = &d;
+                    break;
+                }
+                roll -= w;
+            }
+            const double s = static_cast<double>(piece->scaling);
+            const double v = static_cast<double>(speedNow * piece->speed);
+            addLevelParticles(piece->particle, fx.x + scX * s, fx.y + scY * s, fx.z + scZ * s, 1.0, 1.0, 1.0, ux * v, uy * v, uz * v, 0, 0, false,
+                              particleOptionsOf(piece->particle, piece->extras));
+        }
+    };
     h.attackParticles = [this](int entityId, bool magic) {
         if (!remote_ || services_.options.particles == ParticleStatus::Minimal) return;
         const net::RemotePlayer* e = remote_->entity(entityId);

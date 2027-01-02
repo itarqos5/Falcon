@@ -2431,9 +2431,51 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
-        case 36: {  // explode (ClientboundExplodePacket): blasts nothing here, it carries the knockback a wind charge, TNT or a creeper gives the player
-            const ExplodeKnockback push = readExplodeKnockback(p.body);
-            if (push.present && h.velocity) h.velocity(push.vx, push.vy, push.vz);
+        case 36: {  // explode (ClientboundExplodePacket, the whole packet in its STREAM_CODEC's order): the knockback a wind charge, TNT or a creeper gives the player, and what the blast shows
+            ExplosionEffects fx;
+            fx.x = r.f64();
+            fx.y = r.f64();
+            fx.z = r.f64();
+            fx.radius = r.f32();
+            fx.blockCount = r.i32();  // a fixed int (ByteBufCodecs.INT), the blocks it broke
+            const bool knocked = r.boolean();
+            double vx = 0.0, vy = 0.0, vz = 0.0;
+            if (knocked) {
+                vx = r.f64();
+                vy = r.f64();
+                vz = r.f64();
+            }
+            // a ParticleOptions (ParticleTypes.STREAM_CODEC): its type, then what the type carries
+            const auto readParticle = [&](std::string& name, ParticleExtras& extras) {
+                const int type = r.varint();
+                const auto kind = particleKinds_.find(type);
+                const bool readable = readParticleData(kind == particleKinds_.end() ? ParticleData::None : kind->second, r, componentIds_, extras);
+                const auto named = particleNames_.find(type);
+                name = (readable && named != particleNames_.end()) ? named->second : std::string();
+            };
+            readParticle(fx.particle, fx.particleExtras);
+            // explosionSound: a Holder<SoundEvent> (the same as sound's): a registry id plus one, or 0 and the sound written out
+            const int holder = r.varint();
+            if (holder == 0) {
+                fx.sound = r.string();
+                if (r.boolean()) r.f32();
+                if (fx.sound.compare(0, 10, "minecraft:") == 0) fx.sound.erase(0, 10);
+            } else if (static_cast<std::size_t>(holder - 1) < soundNames_.size()) {
+                fx.sound = soundNames_[static_cast<std::size_t>(holder - 1)];
+            }
+            // blockParticles: a WeightedList of ExplosionParticleInfo (a varint count; each a particle, its scaling and its speed as floats, then a weight)
+            const int debrisKinds = r.varint();
+            for (int i = 0; i < debrisKinds && r.ok; ++i) {
+                ExplosionDebris d;
+                readParticle(d.particle, d.extras);
+                d.scaling = r.f32();
+                d.speed = r.f32();
+                d.weight = r.varint();
+                fx.debris.push_back(std::move(d));
+            }
+            fx.playSound = r.boolean();
+            if (r.ok && knocked && h.velocity) h.velocity(vx, vy, vz);
+            if (r.ok && h.explosion) h.explosion(fx);
             break;
         }
         case 43: {  // hurt_animation: the entity and the yaw the blow came from

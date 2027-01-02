@@ -233,13 +233,37 @@ struct PlayerAfterTeleport {
 // and not through set_entity_motion (`ClientPacketListener.handleExplosion` sets the velocity the packet carries), so this is what makes a wind charge
 // jump, a creeper throw the player about, or TNT do either. An absent optional means the blast never reached the player: nothing is applied then. The
 // packet's fields, in the order the server writes them (ClientboundExplodePacket.STREAM_CODEC, read from the 26.3 server jar): the centre (three
-// doubles), the radius (a float), the number of blocks it broke (a varint), then the optional the knockback is in. The particles and the sound after it
-// are not read: nothing of them is shown yet.
+// doubles), the radius (a float), the number of blocks it broke (a fixed 4-byte int, ByteBufCodecs.INT), then the optional the knockback is in. The
+// rest of the packet is read into ExplosionEffects.
 struct ExplodeKnockback {
     double vx = 0.0, vy = 0.0, vz = 0.0;
     bool present = false;
 };
 [[nodiscard]] ExplodeKnockback readExplodeKnockback(const Bytes& body);
+
+// One kind of debris a blast throws: an ExplosionParticleInfo of the packet's blockParticles (the particle, how far from the centre it starts, as a
+// scaling, its speed) and its weight, which is how often it is picked (WeightedList).
+struct ExplosionDebris {
+    std::string particle;
+    ParticleExtras extras;
+    float scaling = 1.0f;
+    float speed = 0.0f;
+    int weight = 0;
+};
+
+// What a blast shows, from ClientboundExplodePacket (36) apart from its knockback: the centre and radius, the blocks it broke (a fixed int), the big puff
+// at the centre (explosionParticle), its sound (explosionSound, empty when the name is not in the registry), the debris, and whether the sound is played
+// (playSound). ClientPacketListener.handleExplosion plays the sound and adds the puff; ClientLevel.trackExplosionEffects makes the debris.
+struct ExplosionEffects {
+    double x = 0.0, y = 0.0, z = 0.0;
+    float radius = 0.0f;
+    int blockCount = 0;
+    std::string particle;
+    ParticleExtras particleExtras;
+    std::string sound;
+    std::vector<ExplosionDebris> debris;
+    bool playSound = false;
+};
 
 // One operation of a server's boss bar (ClientboundBossEventPacket), which is what feeds BossHealthOverlay: the packet names a bar by its UUID and then says
 // one thing about it -- that it is new (with its name, how far along it is, its colour, its notches and its flags), that it is gone, or that one of those
@@ -313,6 +337,8 @@ struct RemoteHandler {
     // ClientboundBlockEventPacket (7): a block is told of an event at its place (Level.blockEvent on the client): the chest's viewers (1), a bell's
     // ring with its direction (1), a note block's note (0). `type` and `data` are the two unsigned bytes the packet carries.
     std::function<void(int x, int y, int z, int type, int data)> blockEvent;
+    // ClientboundExplodePacket (36) for what a blast shows: its sound, its puff and its debris (see ExplosionEffects). The knockback goes to `velocity`.
+    std::function<void(const ExplosionEffects& effects)> explosion;
     // The server moves the player: absolute values (the relative parts have been resolved). The player must be moved to these and left like this.
     // `relative` has a bit for every part that is added to what the player has (x 1, y 2, z 4, yaw 8, pitch 16, dx 32, dy 64, dz 128).
     std::function<void(double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative)> teleport;
