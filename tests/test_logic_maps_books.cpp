@@ -82,8 +82,10 @@ void testMapsAndBooks() {
         updateMap(*map, view);
         const std::uint32_t grey = blockRegistry().state(stone).mapColor;
         LCHECK(map->colourAt(kMapPixels / 2, kMapPixels / 2) == mapShaded(grey, 2));  // the bright shade
-        // A column right beside it stands below the average of its own neighbours (one of them is the tall one), so it is in shadow.
-        LCHECK(map->colourAt(kMapPixels / 2 + 1, kMapPixels / 2) == mapShaded(grey, 0));
+        // The column just south of it stands below the tall one north of it (MapItem.update measures a pixel against the one above it), so it is
+        // in shadow. The column east of it is level with the one north of it: the middle shade.
+        LCHECK(map->colourAt(kMapPixels / 2, kMapPixels / 2 + 1) == mapShaded(grey, 0));
+        LCHECK(map->colourAt(kMapPixels / 2 + 1, kMapPixels / 2) == mapShaded(grey, 1));
         // A column far from it is level with all four of its neighbours: the middle shade.
         LCHECK(map->colourAt(0, 0) == mapShaded(grey, 1));
         // A column that is lower than its neighbours is in shadow.

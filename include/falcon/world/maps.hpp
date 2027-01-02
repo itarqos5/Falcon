@@ -128,8 +128,8 @@ void removeMapMark(MapData& map, const std::string& key);
 // How many of the map's icons count toward its limit (MapItemSavedData.trackedDecorationCount).
 [[nodiscard]] int trackedMarks(const MapData& map);
 
-// MapItem.update: the picture of the 128 x 128 area around the map's centre at its scale, one pixel a block, taken from the surface of
-// each column, coloured by the block's MapColor and shaded by how high the column stands against its four neighbours. A column whose
+// MapItem.update: the picture of the 128 x 128 area around the map's centre at its scale, one pixel a scale's worth of blocks, taken from the
+// surface of each column, coloured by the block's MapColor and shaded by how the column's height compares with the pixel north of it. A column whose
 // chunk is not made leaves its pixel as it was, so a map fills in as the player explores it. How many pixels were written.
 int updateMap(MapData& map, const MapView& view);
 

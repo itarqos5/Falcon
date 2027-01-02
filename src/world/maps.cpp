@@ -19,10 +19,15 @@ namespace {
 // The byte a pixel of an unexplored column keeps.
 constexpr std::uint8_t kUnexplored = 0;
 
-// MapItem.update's shade for a column, from how far it stands above the average of its neighbours: a taller column catches the light
-// (255), a level one is the middle tone (220), and a lower one is in shadow (180). The fourth shade of the game's table (135) is the
-// one the game uses for the darkest step, which the height rule never picks.
-int shadeFor(double delta) { return delta > 1.4 ? 2 : delta > -1.4 ? 1 : 0; }
+// MapItem.update's shade for a pixel of a block that is not water: its height against the pixel to its north (`previous`, the height the
+// pixel above it in the picture had, which the game keeps as previousAverageAreaHeight). The step is measured in scales (4 / (scale + 4)),
+// and a 0.4 dither that alternates with the pixel's parity keeps a slope from being a solid band. A rise above 0.6 catches the light (the
+// shade 255), a fall below -0.6 is in shadow (180), and anything between is the middle tone (220). The fourth shade (135) is the game's
+// darkest, which only water's depth picks.
+int shadeFor(double height, double previous, int step, int px, int pz) {
+    const double diff = (height - previous) * 4.0 / (step + 4) + (((px + pz) & 1) - 0.5) * 0.4;
+    return diff > 0.6 ? 2 : diff < -0.6 ? 0 : 1;
+}
 
 }  // namespace
 
@@ -131,23 +136,28 @@ void checkBanners(MapData& map, const MapView& view, int x, int z) {
                     map.marks.end());
 }
 
-// The palette index of one column's pixel (MapItem.update's colour and shade for a column): its block's colour, shaded by the column's
-// height against its four neighbours at `step` blocks. -1 when the column is not made, is void, or its block shows as nothing, and the
-// pixel is then left as it was.
-int columnIndex(MapData& map, const MapView& view, int wx, int wz, int step) {
-    if (view.loaded != nullptr && !view.loaded(wx, wz)) return -1;
+// One pixel's sample, as MapItem.update takes it for its averaging area (scale x scale blocks from the pixel's corner): whether its chunk is
+// made, the mean height of its columns (averageAreaHeight), and the colour of its surface block (0 when the block shows as nothing, or the
+// column is void). A pixel whose chunk is not made is not sampled, and the next pixel is not shaded against it.
+struct MapSample {
+    bool made = false;
+    double height = 0.0;
+    std::uint32_t colour = 0;
+};
+
+MapSample sampleMapPixel(MapData& map, const MapView& view, int wx, int wz, int step) {
+    MapSample s;
+    if (view.loaded != nullptr && !view.loaded(wx, wz)) return s;
+    s.made = true;
     checkBanners(map, view, wx, wz);
-    const auto height = [&view](int x, int z) { return view.surfaceY(x, z); };
-    const int y = height(wx, wz);
-    if (y < kMinY) return -1;  // (a column of nothing: the void the map does not draw)
-    const std::uint32_t base = view.mapColor(view.blockAt(wx, y, wz));
-    if (base == 0) return -1;  // (a block a map shows as nothing: air, a torch, a flower)
-    // The neighbour average the shade is measured against (the four sides at the same scale).
-    const int north = height(wx, wz - step), south = height(wx, wz + step);
-    const int west = height(wx - step, wz), east = height(wx + step, wz);
-    const double average = (static_cast<double>(north) + south + west + east) / 4.0;
-    const int shade = shadeFor(static_cast<double>(y) - average);
-    return map.paletteIndex(mapShaded(base, shade));
+    double total = 0.0;
+    for (int dz = 0; dz < step; ++dz) {
+        for (int dx = 0; dx < step; ++dx) total += view.surfaceY(wx + dx, wz + dz);
+    }
+    s.height = total / (static_cast<double>(step) * step);
+    const int y = view.surfaceY(wx, wz);
+    if (y >= kMinY) s.colour = view.mapColor(view.blockAt(wx, y, wz));  // (a void column keeps 0: the void the map does not draw)
+    return s;
 }
 
 }  // namespace
@@ -158,14 +168,19 @@ int updateMap(MapData& map, const MapView& view) {
     if (view.surfaceY == nullptr || view.blockAt == nullptr || view.mapColor == nullptr) return 0;
     const int step = 1 << std::max(0, std::min(map.scale, kMaxMapScale));
     int written = 0;
-    for (int pz = 0; pz < kMapPixels; ++pz) {
-        const int wz = map.centerZ + (pz - kMapPixels / 2) * step;
-        for (int px = 0; px < kMapPixels; ++px) {
-            const int wx = map.centerX + (px - kMapPixels / 2) * step;
-            const int value = columnIndex(map, view, wx, wz, step);
-            if (value < 0) continue;
+    for (int px = 0; px < kMapPixels; ++px) {
+        const int wx = map.centerX + (px - kMapPixels / 2) * step;
+        double previous = 0.0;  // (previousAverageAreaHeight: kept down a column of the picture, from the row above it)
+        for (int pz = -1; pz < kMapPixels; ++pz) {  // (row -1 is sampled only for the height of row 0's neighbour)
+            const int wz = map.centerZ + (pz - kMapPixels / 2) * step;
+            const MapSample s = sampleMapPixel(map, view, wx, wz, step);
+            if (!s.made) continue;
+            const int shade = shadeFor(s.height, previous, step, px, pz);
+            previous = s.height;
+            if (pz < 0 || s.colour == 0) continue;
+            const std::uint8_t value = map.paletteIndex(mapShaded(s.colour, shade));
             if (map.at(px, pz) != value) {
-                map.set(px, pz, static_cast<std::uint8_t>(value));
+                map.set(px, pz, value);
                 ++written;
             }
         }
@@ -190,18 +205,25 @@ int updateMapHeld(MapData& map, const MapView& view, double playerX, double play
     for (int imgX = playerImgX - radius + 1; imgX < playerImgX + radius; ++imgX) {
         if ((imgX & 15) != (step & 15) && !changed) continue;
         changed = false;
+        double previous = 0.0;  // (previousAverageAreaHeight, reset for each column of the picture as the game does)
         for (int imgY = playerImgY - radius - 1; imgY < playerImgY + radius; ++imgY) {
-            if (imgX < 0 || imgX >= kMapPixels || imgY < 0 || imgY >= kMapPixels) continue;
+            // (the game samples row -1 as well, for the height row 0 is shaded against; it is never drawn)
+            if (imgX < 0 || imgX >= kMapPixels || imgY < -1 || imgY >= kMapPixels) continue;
+            // (MapItem.update's averaging area starts at the map's centre in whole scales: (centre / scale + img - 64) * scale)
+            const int wx = (map.centerX / scale + imgX - kMapPixels / 2) * scale;
+            const int wz = (map.centerZ / scale + imgY - kMapPixels / 2) * scale;
+            const MapSample s = sampleMapPixel(map, view, wx, wz, scale);
+            if (!s.made) continue;  // (a column whose chunk is not made does not move the height the next row is shaded against)
+            const int shade = shadeFor(s.height, previous, scale, imgX, imgY);
+            previous = s.height;
+            if (imgY < 0 || s.colour == 0) continue;
             const int dx = imgX - playerImgX, dz = imgY - playerImgY;
             const int distance2 = dx * dx + dz * dz;
             if (distance2 >= reach2) continue;
             if (distance2 > dither2 && ((imgX + imgY) & 1) == 0) continue;  // (the outer ring is dithered: every other pixel only)
-            // (MapItem.update's averaging area starts at the map's centre in whole scales: (centre / scale + img - 64) * scale)
-            const int wx = (map.centerX / scale + imgX - kMapPixels / 2) * scale;
-            const int wz = (map.centerZ / scale + imgY - kMapPixels / 2) * scale;
-            const int value = columnIndex(map, view, wx, wz, scale);
-            if (value < 0 || map.at(imgX, imgY) == value) continue;
-            map.set(imgX, imgY, static_cast<std::uint8_t>(value));
+            const std::uint8_t value = map.paletteIndex(mapShaded(s.colour, shade));
+            if (map.at(imgX, imgY) == value) continue;
+            map.set(imgX, imgY, value);
             ++written;
             changed = true;
         }
