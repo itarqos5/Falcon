@@ -846,16 +846,18 @@ void GameSession::interact(double dt, bool active) {
     if (sleeping_) return;
     const auto look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    // Player.blockInteractionRange: 4.5 blocks (Attributes.BLOCK_INTERACTION_RANGE), and 5 in creative (ServerPlayer's +0.5 modifier).
+    const double reach = creative() ? kReach : 4.5;
     // LightBlock.getShape: a light is aimed at and outlined as a whole block only while the main hand holds a light (isHoldingItem).
     const bool holdingLight = inventory_.selectedItem().type().name == "light";
     renderer_.setSelectionHoldsLight(holdingLight);
-    target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);
+    target_ = raycastBlocks(renderer_.level(), eye, look, reach, holdingLight);
     // End portal frames have a raised outline. If a stale or minimal outline table omitted that shape, the normal ray
     // would miss the frame and the EnderEyeItem fallback would launch the eye. A frame-specific cell probe keeps the
     // interaction reliable without changing how any other block is aimed at.
     const bool holdingEye = inventory_.selectedItem().type().name == "ender_eye" || inventory_.offhand().type().name == "ender_eye";
     if (holdingEye) {
-        const double probeLimit = target_ ? std::min(kReach, target_->distance + 0.05) : kReach;
+        const double probeLimit = target_ ? std::min(reach, target_->distance + 0.05) : reach;
         for (double distance = 0.0; distance <= probeLimit; distance += 0.025) {
             const int bx = static_cast<int>(std::floor(eye[0] + look[0] * distance));
             const int by = static_cast<int>(std::floor(eye[1] + look[1] * distance));
@@ -1595,9 +1597,9 @@ void GameSession::interact(double dt, bool active) {
         } else {
             breakBlockAt(target_->x, target_->y, target_->z, false);
         }
-        target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);
+        target_ = raycastBlocks(renderer_.level(), eye, look, reach, holdingLight);
     }
-    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);  // (a block that was dug is gone: aim past it)
+    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, reach, holdingLight);  // (a block that was dug is gone: aim past it)
     if (use && placeCooldown_ <= 0.0 && target_) {
         placeCooldown_ = kPlaceDelay;
         if (remote_ && !useItemRemote(useOffHand)) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
