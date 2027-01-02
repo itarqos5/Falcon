@@ -218,7 +218,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         const std::string wornName = m.mount.bodyArmor.isEmpty() ? std::string() : m.mount.bodyArmor.type().name;
         std::string bodyPicture = horseArmorMaterial(wornName);
         if (wornName == "wolf_armor") bodyPicture = "armadillo_scute";
-        else if (bodyPicture.empty()) bodyPicture = llamaCarpetMaterial(wornName);
+        else if (bodyPicture.empty()) bodyPicture = nautilusArmorMaterial(wornName);  // (a nautilus armour's picture folder: nautilus_body)
+        if (bodyPicture.empty()) bodyPicture = llamaCarpetMaterial(wornName);
         pose.bodyArmor = bodyPicture;
         // A sheep named jeb_ cycles through the dyes (SheepRenderState.isJebSheep), and its undercoat is drawn whatever its colour (SheepWoolUndercoatLayer).
         const bool jebSheep = m.customName == "jeb_";
