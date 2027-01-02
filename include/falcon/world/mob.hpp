@@ -400,6 +400,15 @@ struct Mob {
     float flyAngle = 0.0f;
     double flyTargetX = 0.0, flyTargetY = 0.0, flyTargetZ = 0.0;
     int flyTimer = 0;
+    // A phantom (PhantomCircleAroundAnchorGoal): the block it circles round (Phantom.finalizeSpawn: five above where it spawned), the radius of its
+    // circle, the height of its circle, which way it turns, the angle it is at, and whether the circle is running (its goal's start has run).
+    std::array<int, 3> phantomAnchor{};
+    float circleDistance = 0.0f, circleHeight = 0.0f, circleClockwise = 1.0f, circleAngle = 0.0f;
+    bool circling = false;
+    // A wither's two side heads (WitherBoss.nextHeadUpdate, idleHeadUpdates and the head's target): the tick each next looks for a shot, the count
+    // of looks since it last shot (a blow adds three, and a count past fifteen sends a shot at a random point), and whether it has the player.
+    std::array<int, 2> witherHeadNext{}, witherHeadIdle{};
+    std::array<bool, 2> witherHeadTarget{};
     // A bee (game_session_bees.cpp): its hive, the flower it is at, how long it has been at it, its load and the crops that load has grown.
     std::optional<std::array<int, 3>> hive, flower;
     int pollinating = 0;

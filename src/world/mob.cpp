@@ -1034,6 +1034,8 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.health = species->health;
     // Turtle.finalizeSpawn: the beach it was born on is its home, and it goes back there to lay.
     if (std::string_view(type) == "turtle") m.turtleHome = {fl(x), fl(y), fl(z)};
+    // Phantom.finalizeSpawn: the anchor it circles is the block five above where it spawned (blockPosition().above(5))
+    if (std::string_view(type) == "phantom") m.phantomAnchor = {fl(x), fl(y) + 5, fl(z)};
     if (std::string_view(type) == "fox") m.foxSleepCountdown = randomInt(70);  // Fox.SleepGoal's constructor: nextInt(reducedTickDelay(140))
     rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
     m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither";  // (the ones that never go away)

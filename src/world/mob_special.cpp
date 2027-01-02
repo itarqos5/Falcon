@@ -1410,7 +1410,55 @@ void breeze(MobActs& a) {
     }
 }
 
-// Phantom: it circles high over the player (PhantomCircleAroundAnchorGoal) and now and then swoops down to bite (PhantomSweepAttackGoal); a blow
+// PhantomCircleAroundAnchorGoal.selectNext: the target point is on the circle round the anchor, 15 degrees further on, at its radius and at the
+// circle's height (the anchor's lower corner, four below plus the height).
+void phantomSelectNext(Mob& m) {
+    constexpr float kStep = 15.0f * (3.14159265f / 180.0f);
+    m.circleAngle += m.circleClockwise * kStep;
+    m.flyTargetX = m.phantomAnchor[0] + static_cast<double>(m.circleDistance * std::cos(m.circleAngle));
+    m.flyTargetY = m.phantomAnchor[1] + static_cast<double>(-4.0f + m.circleHeight);
+    m.flyTargetZ = m.phantomAnchor[2] + static_cast<double>(m.circleDistance * std::sin(m.circleAngle));
+}
+
+// PhantomCircleAroundAnchorGoal.start: a new circle five to fifteen blocks out, at a height of minus four to plus five (-4 + 9 random), turning
+// either way.
+void phantomCircleStart(MobActs& a, Mob& m) {
+    m.circleDistance = 5.0f + a.random() * 10.0f;
+    m.circleHeight = -4.0f + a.random() * 9.0f;
+    m.circleClockwise = a.randomInt(2) == 0 ? 1.0f : -1.0f;  // (Random.nextBoolean)
+    phantomSelectNext(m);
+}
+
+// PhantomCircleAroundAnchorGoal.tick: the height is redrawn one tick in 350, the radius grows a block one tick in 250 (and past fifteen it starts
+// again at five, turning back), the angle is redrawn one tick in 450, and the target is reached or an obstacle met by picking the next point.
+void phantomCircleTick(MobActs& a, Mob& m) {
+    if (a.randomInt(350) == 0) m.circleHeight = -4.0f + a.random() * 9.0f;
+    if (a.randomInt(250) == 0) {
+        m.circleDistance += 1.0f;
+        if (m.circleDistance > 15.0f) {
+            m.circleDistance = 5.0f;
+            m.circleClockwise = -m.circleClockwise;
+        }
+    }
+    if (a.randomInt(450) == 0) {
+        m.circleAngle = a.random() * 2.0f * 3.14159265f;
+        phantomSelectNext(m);
+    }
+    // PhantomMoveTargetGoal.touchingTarget: within two blocks of the target point (distanceToSqr below 4)
+    const double tx = m.flyTargetX - m.x, ty = m.flyTargetY - m.y, tz = m.flyTargetZ - m.z;
+    if (tx * tx + ty * ty + tz * tz < 4.0) phantomSelectNext(m);
+    const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+    if (m.flyTargetY < m.y && a.level.block(bx, by - 1, bz) != Block::Air) {  // (the block below is not empty: it must climb)
+        m.circleHeight = std::max(1.0f, m.circleHeight);
+        phantomSelectNext(m);
+    }
+    if (m.flyTargetY > m.y && a.level.block(bx, by + 1, bz) != Block::Air) {  // (the block above is not empty: it must drop)
+        m.circleHeight = std::min(-1.0f, m.circleHeight);
+        phantomSelectNext(m);
+    }
+}
+
+// Phantom: it circles high over its anchor (PhantomCircleAroundAnchorGoal) and now and then swoops down to bite (PhantomSweepAttackGoal); a blow
 // sends it back up. stateTicks counts down to the next swoop, variant is set while it is on its way down.
 void phantom(MobActs& a) {
     Mob& m = a.m;
@@ -1419,6 +1467,7 @@ void phantom(MobActs& a) {
     if (!hunting) m.variant = 0;
     else if (m.variant == 0 && --m.stateTicks <= 0) {
         m.variant = 1;
+        m.circling = false;  // (the circle goal stops while it swoops)
         a.sound("entity.phantom.swoop", 10.0f, 1.0f);
     }
     double tx = 0.0, ty = 0.0, tz = 0.0;
@@ -1437,11 +1486,15 @@ void phantom(MobActs& a) {
             m.stateTicks = (8 + a.randomInt(4)) * 20;  // Phantom.PhantomSweepAttackGoal: the next swoop comes in 8 to 11 seconds (nextSweepTick)
         }
     } else {
-        m.flyAngle += 0.05f;
-        const double cx = hunting ? a.in.player[0] : m.x, cz = hunting ? a.in.player[2] : m.z;
-        tx = cx + std::cos(static_cast<double>(m.flyAngle)) * 10.0;
-        ty = hunting ? a.in.player[1] + 18.0 : m.y;
-        tz = cz + std::sin(static_cast<double>(m.flyAngle)) * 10.0;
+        // The circle goal runs whenever it is not swooping: it starts afresh (PhantomCircleAroundAnchorGoal.start) and then steers on its target point.
+        if (!m.circling) {
+            phantomCircleStart(a, m);
+            m.circling = true;
+        }
+        phantomCircleTick(a, m);
+        tx = m.flyTargetX;
+        ty = m.flyTargetY;
+        tz = m.flyTargetZ;
     }
     const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
     const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
