@@ -5659,6 +5659,8 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
     t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
     t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
+    // (AgeableMob.addAdditionalSaveData: AgeLocked. A golden dandelion's lock holds a tadpole's age; it is written only when set, and absent reads as unlocked.)
+    if (m.ageLocked) t.put("AgeLocked", NbtTag::ofBool(true));
     if (m.captain) t.put("PatrolLeader", NbtTag::ofBool(true));
     t.put("Tame", NbtTag::ofBool(m.tamed));
     t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
@@ -5835,6 +5837,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->angry = static_cast<int>(t.getInt("angry"));
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
+            m->ageLocked = t.getBool("AgeLocked", false);
             m->captain = t.getBool("PatrolLeader", false);
             m->tamed = t.getBool("Tame");
             m->leashed = t.getBool("Leashed");
