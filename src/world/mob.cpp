@@ -2709,7 +2709,8 @@ struct MobBrain final : MobActs {
             // sets ATTACK_DAMAGE to it), and a magma cube two more (MagmaCube.getAttackDamage).
             const bool cube = std::string_view(sp().id) == "slime" || std::string_view(sp().id) == "magma_cube";
             const float cubeBlow = static_cast<float>(m.size) + (std::string_view(sp().id) == "magma_cube" ? 2.0f : 0.0f);
-            const float blow = cube ? cubeBlow : sp().attack;
+            // Hoglin.ageBoundaryReached: a baby's ATTACK_DAMAGE is 0.5 (an adult's is 6).
+            const float blow = cube ? cubeBlow : (std::string_view(sp().id) == "hoglin" && m.baby()) ? 0.5f : sp().attack;
             if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon, in.difficulty), m.x, m.z, shove);
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
             // burning zombie passes on (Zombie.doHurtTarget).
