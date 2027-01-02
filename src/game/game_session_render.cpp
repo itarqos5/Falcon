@@ -34,6 +34,19 @@
 
 namespace falcon {
 
+// Illusioner.getIllusionOffsets: the four images' offsets at a partial tick, eased from where they moved from to where they moved to over the move's three ticks.
+namespace {
+std::array<std::array<double, 3>, 4> illusionOffsets(const Mob& m, float partial) {
+    if (m.illusionTicks <= 0) return m.illusionTo;
+    const double scale = std::pow((static_cast<double>(m.illusionTicks) - partial) / 3.0, 0.25);
+    std::array<std::array<double, 3>, 4> out{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t c = 0; c < 3; ++c) out[i][c] = m.illusionTo[i][c] * (1.0 - scale) + m.illusionFrom[i][c] * scale;
+    }
+    return out;
+}
+}  // namespace
+
 // The entity frustum cull for this frame. Every entity gets a conservative bounding sphere (larger than the model, its armour and anything it
 // holds) centred on the pose the frame draws it at; the spheres are tested on the culling worker while the frame thread submits the terrain,
 // and the result is taken back in finishEntityCull before the entities are drawn. A sphere wholly outside the view frustum cannot put a
@@ -180,6 +193,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         for (const Mob::Effect& effect : m.effects) {  // Entity.isCurrentlyGlowing: the glowing effect (a potion, or a spectral arrow's hit) draws the outline
             if (effect.id == "glowing") pose.glowing = true;
         }
+        // A zombie villager being cured shivers (ZombieVillager.isConverting: Mob.conversion counts its cure down).
+        pose.shaking = std::string_view(m.species->id) == "zombie_villager" && m.conversion > 0;
         pose.dancing = m.dancing && std::string_view(m.species->id) == "allay";  // Allay.isDancing: a jukebox it hears is playing
         pose.healthFraction = m.health / std::max(1.0f, m.healthValue());
         pose.casting = pose.aggressive && std::string_view(m.species->id) == "evoker" && (m.stateTicks > 240 || m.shootCooldown > 60);  // (the summon, or fangs just cast)
@@ -278,13 +293,28 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         const bool mouth = std::string_view(m.species->id) == "fox";
         pose.mainHand = held.isEmpty() || mouth ? std::string() : held.type().name;
         pose.flowerOffered = m.offerFlowerTick > 0;
-        MobHands mobHands;
-        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog, &mobHands);
-        if (m.carried != Block::Air) hand_.renderCarriedBlock(renderer_, viewProj, m.carried, mobHands.carried, sky, block);
-        if (mobHands.valid && !held.isEmpty() && !mouth) hand_.renderItemInHand(renderer_, viewProj, held, mobHands.right, false, sky, block);  // (ItemInHandLayer)
-        if (mouth && mobHands.mouthValid && !held.isEmpty()) hand_.renderItemAt(renderer_, viewProj, held, mobHands.mouth, sky, block);  // (FoxHeldItemLayer)
-        if (mobHands.flowerValid) {  // (IronGolemFlowerLayer: the poppy's block)
-            if (const auto poppy = blockRegistry().find("poppy")) hand_.renderCarriedBlock(renderer_, viewProj, *poppy, mobHands.flower, sky, block);
+        // IllusionerRenderer.submit: an invisible illusioner is drawn as its four mirror images, each at its offset (eased over the move) with a small bob, and
+        // each carries what the illusioner holds. The illusioner's own item shows only while it is casting or attacking (its ItemInHandLayer override).
+        const bool illusions = invisible && std::string_view(m.species->id) == "illusioner";
+        const bool showsHeld = !illusions || pose.aggressive || pose.casting;
+        const auto offsets = illusions ? illusionOffsets(m, partial) : std::array<std::array<double, 3>, 4>{};
+        for (int image = 0; image < (illusions ? 4 : 1); ++image) {
+            MobPose drawn = pose;
+            if (illusions) {
+                const std::size_t k = static_cast<std::size_t>(image);
+                const double age = pose.ageTicks;
+                drawn.position[0] += offsets[k][0] + std::cos(image + age * 0.5) * 0.025;
+                drawn.position[1] += offsets[k][1] + std::cos(image + age * 0.75) * 0.0125;
+                drawn.position[2] += offsets[k][2] + std::cos(image + age * 0.7) * 0.025;
+            }
+            MobHands mobHands;
+            mobs_->render(viewProj, camPos, m.species->id, drawn, mobFogColor, mobFogRange, envFog, &mobHands);
+            if (m.carried != Block::Air) hand_.renderCarriedBlock(renderer_, viewProj, m.carried, mobHands.carried, sky, block);
+            if (showsHeld && mobHands.valid && !held.isEmpty() && !mouth) hand_.renderItemInHand(renderer_, viewProj, held, mobHands.right, false, sky, block);  // (ItemInHandLayer)
+            if (mouth && mobHands.mouthValid && !held.isEmpty()) hand_.renderItemAt(renderer_, viewProj, held, mobHands.mouth, sky, block);  // (FoxHeldItemLayer)
+            if (mobHands.flowerValid) {  // (IronGolemFlowerLayer: the poppy's block)
+                if (const auto poppy = blockRegistry().find("poppy")) hand_.renderCarriedBlock(renderer_, viewProj, *poppy, mobHands.flower, sky, block);
+            }
         }
         // A mob that is on fire wears the game's flames (EntityRenderDispatcher draws them for every entity that is burning, whatever set it alight: the sun, lava or a blow).
         if (m.burn > 0 && !m.dead()) {
