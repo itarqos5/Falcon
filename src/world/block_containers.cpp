@@ -419,9 +419,12 @@ FurnaceTickResult tickFurnace(BlockStorage& storage, const RecipeManager* recipe
     const bool hasInput = !items.item(0).isEmpty();
     const bool hasFuel = !fuel.isEmpty();
     const CookingRecipe* recipe = hasInput && recipes != nullptr ? recipes->findCooking(cookingKindOf(storage.kind), items.item(0)) : nullptr;
-    const int step = storage.kind == StorageKind::Furnace ? 1 : 2;  // the speed multiplier of a "fast cooking" block
+    // AbstractFurnaceBlockEntity.getTotalCookTime: a "fast cooking" block (the smoker and the blast furnace, speed_default 2.0) takes half the
+    // recipe's time, rounded up, and its progress goes up by one a tick like any furnace's.
+    const bool fast = storage.kind != StorageKind::Furnace;
+    const auto totalFor = [fast](const CookingRecipe& r) { return fast ? (r.cookingTime + 1) / 2 : r.cookingTime; };
     if (f.litTimeRemaining > 0 || (hasFuel && hasInput)) {
-        if (recipe != nullptr) f.cookingTotalTime = recipe->cookingTime;
+        if (recipe != nullptr) f.cookingTotalTime = totalFor(*recipe);
         if (f.litTimeRemaining <= 0 && canBurn(recipe, items)) {  // light the next piece of fuel
             const int duration = fuelBurnTicks(fuel, storage.kind);
             f.litTimeRemaining = duration;
@@ -438,10 +441,10 @@ FurnaceTickResult tickFurnace(BlockStorage& storage, const RecipeManager* recipe
             }
         }
         if (f.litTimeRemaining > 0 && canBurn(recipe, items)) {
-            f.cookingProgress += step;
+            f.cookingProgress += 1;
             if (f.cookingProgress >= f.cookingTotalTime) {
                 f.cookingProgress = 0;
-                f.cookingTotalTime = recipe->cookingTime;
+                f.cookingTotalTime = totalFor(*recipe);
                 burn(*recipe, items);
                 ++f.recipesUsed[recipe->id];
             }
