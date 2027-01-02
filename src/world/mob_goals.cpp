@@ -11,7 +11,6 @@
 #include <iterator>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 
 namespace falcon {
@@ -230,10 +229,6 @@ static void villagerRestockAtWork(Mob& m, long long gameTime) {
     trader.lastRestock = static_cast<int>(gameTime);
 }
 
-// WorkAtPoi.lastCheck, by villager id: the game keeps it on the behaviour (not saved), and Falcon's Mob has no field for it yet. A time ahead of
-// the world's clock is from an earlier world, so that one starts again.
-std::unordered_map<int, long long> villagerWorkChecks;
-
 // The work activity (villager_schedule.json's villager_activity track: work from 2000 to 9000 of the day). A villager with a job site walks to it
 // (SetWalkTargetFromBlockMemory for JOB_SITE, at 0.5) and stands by it once within 1.73 blocks of its centre (WorkAtPoi.checkExtraStartConditions).
 // There, every 300 ticks and on a coin flip, it plays its profession's work sound (WorkAtPoi.start, Villager.playWorkSound).
@@ -251,12 +246,12 @@ static bool villagerWork(MobActs& a) {
         return true;
     }
     a.stop();
-    long long last = 0;
-    if (const auto found = villagerWorkChecks.find(m.id); found != villagerWorkChecks.end()) last = found->second;
+    // (WorkAtPoi.lastCheck: a time ahead of the world's clock is from an earlier world, so that one starts again)
+    long long last = m.trader->workCheck;
     if (last > a.in.gameTime) last = 0;
     // (checkExtraStartConditions: the 300-tick wait first, and only then the coin flip)
     if (a.in.gameTime - last < 300 || a.randomInt(2) != 0) return true;
-    villagerWorkChecks[m.id] = a.in.gameTime;
+    m.trader->workCheck = a.in.gameTime;
     if (const char* sound = villagerWorkSound(m.trader->profession)) {
         const float first = a.random();
         const float second = a.random();
