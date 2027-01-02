@@ -246,6 +246,7 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
         it = --it->second <= 0 ? spearHit_.erase(it) : std::next(it);
     }
     const int ticks = useDuration_ - useTicksLeft_ - (numbers != nullptr ? numbers->delay : 0);
+    if (ticks < 0) spearStabbed_.clear();  // (a new charge: LivingEntity.recentKineticEnemies starts empty)
     if (numbers == nullptr || ticks < 0) return;
     const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(1.0);
@@ -297,6 +298,8 @@ void GameSession::tickSpearCharge(ItemStack& spear) {
         affected = true;
     }
     if (!affected) return;
+    spearStabbed_.insert(id);  // (KineticWeapon.damageEntities: SpearMobsTrigger with LivingEntity.stabbedEntities)
+    if (!remote_) advancementEvent("spear_mobs", {}, {}, {}, {}, {}, {}, static_cast<int>(spearStabbed_.size()));
     if (!creative() && !wearSkipped(spear)) wearTool(spear, 1);  // (weaponItem.hurtEnemy: the spear wears on every stab that counts)
 }
 

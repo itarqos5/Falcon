@@ -360,6 +360,12 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             if (!value.is_array() || value.size() != 1 || !entityTypeOnly(base, value[0], c.entities)) c.unchecked = true;
         } else if (key == "loot_tables") {  // ContainerLootTrigger: the loot tables named
             if (!plainNames(value, c.lootTables)) c.unchecked = true;
+        } else if (key == "count" && c.trigger == "minecraft:spear_mobs" && value.is_number_integer()) {  // SpearMobsTrigger: at least this many
+            c.levelMin = value.get<int>();
+            c.levelMax = 1000000;
+            c.hasLevel = true;
+        } else if (key == "ingredients" && c.trigger == "minecraft:recipe_crafted" && conditions.value("recipes", nlohmann::json()) == "minecraft:decorated_pot") {
+            // (the pot of sherds: the crafting hook sends this recipe only for a pot with four of them)
         } else if (key == "recipes") {  // RecipeCraftedTrigger: the recipe ids named in "recipes"
             if (!plainNames(value, c.recipes)) c.unchecked = true;
         } else if ((key == "parent" || key == "partner") && c.trigger == "minecraft:bred_animals") {  // BredAnimalsTrigger: the species of each parent

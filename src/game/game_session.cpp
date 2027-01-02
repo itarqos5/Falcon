@@ -404,6 +404,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     };  // (Player.drop: a click outside the menu throws it)
     menuPlayer.craftedHook = [this](const ItemStack& made) {  // ItemStack.onCraftedBy: Stats.ITEM_CRAFTED, by the count taken
         if (!remote_) addStat("crafted/" + made.type().name, made.count);
+        // RecipeCraftedTrigger for the decorated pot with a sherd on every side (a brick side is not one).
+        if (!remote_ && made.type().name == "decorated_pot" && made.components.find("pot_decorations") != std::string::npos &&
+            made.components.find("minecraft:brick\"") == std::string::npos) {
+            advancementEvent("recipe_crafted", {}, {}, {}, {}, "decorated_pot");
+        }
     };
     menuPlayer.bundleSoundHook = [this](BundleSound sound) {  // BundleItem.playInsertSound (0.8, pitch 0.8..1.2), and the fail and remove sounds
         switch (sound) {

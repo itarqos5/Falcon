@@ -1474,6 +1474,7 @@ private:
     [[nodiscard]] std::string archaeologyTable(const std::array<int, 3>& at, bool sand);
     void tickSpearCharge(ItemStack& spear);
     std::map<int, int> spearHit_;  // mob id -> ticks before a held-out spear can meet it again
+    std::set<int> spearStabbed_;   // the mobs the spear's current charge has struck (spear_mobs)
     std::array<int, 3> brushAt_{};
     int brushStrokes_ = 0;
     void explodeRocket(const ItemStack& stack, double x, double y, double z, double vx, double vy, double vz);  // a rocket with stars at the end of its life (its motion sets the burst)
