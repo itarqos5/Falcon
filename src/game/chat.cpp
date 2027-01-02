@@ -658,9 +658,9 @@ void ChatComponent::render(GuiGraphics& g, int guiWidth, int guiHeight, const Ga
         if (fade <= 0.01) continue;
         const int top = lineTop(static_cast<int>(i), bottom, lh);
         const int textY = top + lh - inset;  // the text sits in the lower part of its line (ChatComponent: bottom - bgHeight)
-        // The bar behind a line runs the whole width of the chat, however short the text (ChatComponent: fill(-4, .., width + 8) with the
-        // text 4 in from the edge).
-        g.fill(0, top, wrap + 12, top + lh, alphaBits(fade * bgOpacity));
+        // The bar behind a line runs the whole width of the chat, however short the text: from 4 left of the text's start to 8 past the
+        // wrap width (ChatComponent.extractRenderState's lambda: fill(-4, top, wrapWidth + 8, bottom, black(alpha * textBackgroundOpacity))).
+        g.fill(-kIndent, top, wrap + 2 * kIndent, top + lh, alphaBits(fade * bgOpacity));
 
         float x = static_cast<float>(kIndent);
         std::uint32_t seed = 0;
