@@ -160,6 +160,73 @@ float CommandRunner::computeRandom() {
     return std::uniform_real_distribution<float>(0.0f, 1.0f)(s.rng_);
 }
 
+// predicate=<id> in a selector (EntitySelectorOptions.predicate): the predicate of the data, run on the entity with only THIS_ENTITY and ORIGIN in its
+// context (LootContextParamSets.SELECTOR). A predicate the data does not have matches nothing, inverted or not; otherwise the ! inverts its test.
+bool CommandRunner::selectorPredicate(const std::string& id, bool invert, const SelectorSubject& who, int depth) {
+    const std::string named = id.find(':') == std::string::npos ? "minecraft:" + id : id;
+    Json doc;
+    try {
+        doc = readDataJson(providerFile(s.dataRoot_, "predicate", named));
+    } catch (const std::exception&) {
+        return false;
+    }
+    if (depth > 32) return false;
+    return selectorCondition(doc, who, depth + 1) != invert;
+}
+
+// A loot condition, as a selector's entity can answer it. The conditions whose parameter a selector's context does not have are not met
+// (match_block needs a block state, match_tool a tool, killed_by_player and damage_source_properties a blow); the entity's type, scores and the chance
+// are answered here. Any other condition is taken as met, as BlockLoot takes the ones it does not know.
+bool CommandRunner::selectorCondition(const Json& condition, const SelectorSubject& who, int depth) {
+    if (depth > 32) return false;
+    if (condition.is_string()) return selectorPredicate(condition.get<std::string>(), false, who, depth + 1);
+    if (condition.is_array()) return std::all_of(condition.begin(), condition.end(), [&](const Json& each) { return selectorCondition(each, who, depth + 1); });
+    if (!condition.is_object()) return true;
+    const std::string type = stripNamespace(condition.value("type", condition.value("condition", std::string())));
+    if (type == "inverted") return !selectorCondition(condition.value("term", Json()), who, depth + 1);
+    if (type == "all_of" || type == "any_of") {
+        const bool all = type == "all_of";
+        const Json terms = condition.value("terms", Json::array());
+        for (const Json& each : terms) {
+            if (selectorCondition(each, who, depth + 1) != all) return !all;
+        }
+        return all;
+    }
+    if (type == "random_chance") {
+        const Json chance = condition.value("chance", Json(1.0));
+        if (!chance.is_number()) return true;  // (a chance that is a provider is not read here)
+        return computeRandom() < chance.get<float>();
+    }
+    if (type == "entity_properties") {  // LootItemEntityPropertyCondition: only this_entity is in the selector's set; another entity is absent, so not met
+        if (condition.value("entity", std::string("this")) != "this") return false;
+        const Json pred = condition.value("predicate", Json());
+        if (!pred.is_object()) return true;
+        if (const auto wanted = pred.find("type"); wanted != pred.end() && wanted->is_string()) {
+            const std::string name = wanted->get<std::string>();
+            const bool is = !name.empty() && name[0] == '#' ? inTypeTag(name.substr(1), who.type) : stripNamespace(name) == who.type;
+            if (!is) return false;
+        }
+        return true;
+    }
+    if (type == "entity_scores") {  // EntityHasScoreCondition: every objective must hold the score the range asks for; a missing score is not met
+        if (condition.value("entity", std::string("this")) != "this") return false;
+        const Json scores = condition.value("scores", Json::object());
+        for (const auto& [objective, range] : scores.items()) {
+            const std::optional<int> score = who.score ? who.score(objective) : std::nullopt;
+            if (!score) return false;
+            if (range.is_number()) {
+                if (*score != range.get<int>()) return false;
+            } else if (range.is_object()) {
+                if (range.contains("min") && *score < range["min"].get<int>()) return false;
+                if (range.contains("max") && *score > range["max"].get<int>()) return false;
+            }
+        }
+        return true;
+    }
+    if (type == "match_block" || type == "match_tool" || type == "killed_by_player" || type == "damage_source_properties") return false;
+    return true;  // survives_explosion (no explosion here), and the conditions this does not read
+}
+
 // NumberDispatcher and ConditionalValue pick one of their providers; so does a weighted list.
 Json CommandRunner::computeChoice(ComputeContext& context, const std::string& type, const Json& provider) {
     if (type == "conditional") return computeCondition(context, provider.at("condition")) ? provider.at("on_true") : provider.at("on_false");

@@ -239,6 +239,12 @@ struct CommandRunner {
             const std::optional<NbtTag> data = filter ? dataOf(target) : std::nullopt;
             if (!filter || !data || nbtMatches(*filter, *data) == negate) return false;
         }
+        // predicate=<id> (EntitySelectorOptions.predicate): a predicate of the data, tested with the entity as THIS_ENTITY; a ! in front inverts it.
+        for (const auto& [key, raw] : sel.options) {
+            if (key != "predicate") continue;
+            const bool invert = !raw.empty() && raw[0] == '!';
+            if (!selectorPredicate(invert ? raw.substr(1) : raw, invert, who)) return false;
+        }
         return true;
     }
 
@@ -516,6 +522,9 @@ struct CommandRunner {
     nlohmann::json computeChoice(struct ComputeContext& context, const std::string& type, const nlohmann::json& provider);
     bool computeCondition(struct ComputeContext& context, const nlohmann::json& condition);
     [[nodiscard]] float computeRandom();
+    // A selector's predicate=<id>, and the loot condition it is made of, tested with the entity (game_commands_compute.cpp).
+    bool selectorPredicate(const std::string& id, bool invert, const SelectorSubject& who, int depth = 0);
+    bool selectorCondition(const nlohmann::json& condition, const SelectorSubject& who, int depth);
     [[nodiscard]] std::optional<double> computeStored(const nlohmann::json& provider);
     void gamerule();
     void timeCommand();

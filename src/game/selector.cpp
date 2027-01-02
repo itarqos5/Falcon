@@ -109,7 +109,8 @@ Selector parseSelector(const std::string& text) {
         }
     };
     static const char* const kKnown[] = {"type",     "name",       "distance",   "x",     "y",    "z",     "dx",   "dy",   "dz",
-                                         "x_rotation", "y_rotation", "limit",      "sort",  "tag",  "team",  "level", "gamemode", "scores", "nbt",   "advancements"};
+                                         "x_rotation", "y_rotation", "limit",      "sort",  "tag",  "team",  "level", "gamemode", "scores", "nbt",   "advancements",
+                                         "predicate"};
     for (const std::string& pair : splitTop(text.substr(3, text.size() - 4))) {
         const std::size_t eq = pair.find('=');
         if (eq == std::string::npos) {
