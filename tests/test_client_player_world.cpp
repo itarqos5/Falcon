@@ -1311,5 +1311,38 @@ void test_saved_regions() {
         CHECK(peopled->pendingMobs[0].id == "sheep" && peopled->pendingMobs[0].saved != nullptr);
         CHECK(peopled->pendingMobs[1].id == "chicken" && peopled->pendingMobs[1].y == 2.0);
     }
+    // A chunk too big for the region file sits in a file of its own, and a server may pack its chunks with LZ4: one block of
+    // "abababab..." style copies and literals, then the empty block that ends the stream.
+    {
+        std::vector<unsigned char> packed;
+        const auto put32 = [&](std::size_t v) {
+            for (int shift = 0; shift < 32; shift += 8) packed.push_back(static_cast<unsigned char>(v >> shift));
+        };
+        const auto header = [&](unsigned char method, std::size_t size, std::size_t raw) {
+            for (const char c : std::string_view("LZ4Block")) packed.push_back(static_cast<unsigned char>(c));
+            packed.push_back(method);
+            put32(size);
+            put32(raw);
+            put32(0);
+        };
+        // The same chunk as above, every byte a literal.
+        std::vector<unsigned char> block{0xF0};
+        std::size_t left = nbt.size() - 15;
+        for (; left >= 255; left -= 255) block.push_back(255);
+        block.push_back(static_cast<unsigned char>(left));
+        block.insert(block.end(), nbt.begin(), nbt.end());
+        header(0x20, block.size(), nbt.size());
+        packed.insert(packed.end(), block.begin(), block.end());
+        header(0x10, 0, 0);
+        std::ofstream(dir / "c.0.0.mcc", std::ios::binary).write(reinterpret_cast<const char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
+        std::vector<unsigned char> header2(8192 + 4096, 0);
+        header2[2] = 2;
+        header2[3] = 1;
+        header2[8192 + 3] = 1;
+        header2[8192 + 4] = 0x80 | 4;
+        std::ofstream(dir / "r.0.0.mca", std::ios::binary).write(reinterpret_cast<const char*>(header2.data()), static_cast<std::streamsize>(header2.size()));
+        const auto outside = regions.load(0, 0, registry, {});
+        CHECK(outside != nullptr && outside->at(1, 0, 0) == *stone);
+    }
     std::filesystem::remove_all(world);
 }

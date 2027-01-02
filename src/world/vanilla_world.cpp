@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 
@@ -86,6 +87,62 @@ fs::path SavedRegions::regionFolder(const fs::path& worldDir, int dimension) {
 
 namespace {
 
+// The stream lz4-java's LZ4BlockOutputStream writes (region-file-compression=lz4): blocks of "LZ4Block", a byte saying whether the
+// block is stored or packed, its two lengths and a checksum (not checked here), ending with an empty one. Null when it is not that.
+std::optional<std::vector<unsigned char>> unpackLz4Blocks(const std::vector<unsigned char>& in) {
+    constexpr std::size_t kHeader = 21, kMost = 64 * 1024 * 1024;
+    const auto little = [&](std::size_t at) {
+        return static_cast<std::size_t>(in[at]) | static_cast<std::size_t>(in[at + 1]) << 8 | static_cast<std::size_t>(in[at + 2]) << 16 | static_cast<std::size_t>(in[at + 3]) << 24;
+    };
+    std::vector<unsigned char> out;
+    for (std::size_t p = 0; p + kHeader <= in.size();) {
+        if (std::memcmp(in.data() + p, "LZ4Block", 8) != 0) return std::nullopt;
+        const unsigned method = in[p + 8] & 0xF0;
+        const std::size_t packed = little(p + 9), size = little(p + 13);
+        p += kHeader;
+        if (size == 0) return out;
+        if (packed > in.size() - p || size > kMost - out.size()) return std::nullopt;
+        const std::size_t end = p + packed, start = out.size();
+        if (method == 0x10) {
+            out.insert(out.end(), in.begin() + static_cast<std::ptrdiff_t>(p), in.begin() + static_cast<std::ptrdiff_t>(end));
+            p = end;
+        } else if (method == 0x20) {
+            // One LZ4 block: runs of literals, each but the last followed by a copy of what was written a little while ago.
+            const auto length = [&](std::size_t first) -> std::optional<std::size_t> {
+                std::size_t total = first;
+                if (first == 15) {
+                    unsigned char more = 255;
+                    while (more == 255) {
+                        if (p >= end) return std::nullopt;
+                        more = in[p++];
+                        total += more;
+                    }
+                }
+                return total;
+            };
+            while (p < end) {
+                const unsigned token = in[p++];
+                const auto literals = length(token >> 4);
+                if (!literals || *literals > end - p) return std::nullopt;
+                out.insert(out.end(), in.begin() + static_cast<std::ptrdiff_t>(p), in.begin() + static_cast<std::ptrdiff_t>(p + *literals));
+                p += *literals;
+                if (p >= end) break;
+                if (end - p < 2) return std::nullopt;
+                const std::size_t back = static_cast<std::size_t>(in[p]) | static_cast<std::size_t>(in[p + 1]) << 8;
+                p += 2;
+                const auto copied = length(token & 15);
+                if (!copied || back == 0 || back > out.size() - start || *copied + 4 > size) return std::nullopt;
+                for (std::size_t i = 0; i < *copied + 4; ++i) out.push_back(out[out.size() - back]);
+                if (out.size() - start > size) return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+        if (out.size() - start != size) return std::nullopt;
+    }
+    return std::nullopt;  // (cut off before the empty block)
+}
+
 // One chunk's NBT out of the region files of a folder (region or entities).
 std::optional<NbtTag> readRegion(const fs::path& dir, int chunkX, int chunkZ) {
     const fs::path file = dir / ("r." + std::to_string(chunkX >> 5) + "." + std::to_string(chunkZ >> 5) + ".mca");
@@ -100,13 +157,26 @@ std::optional<NbtTag> readRegion(const fs::path& dir, int chunkX, int chunkZ) {
     in.seekg(static_cast<std::streamoff>(entry >> 8) * 4096);
     if (!in.read(reinterpret_cast<char*>(word), 5)) return std::nullopt;
     const std::uint32_t length = bigEndian(word, 4);
-    const unsigned compression = word[4];
-    if (length < 1 || length > (entry & 255) * 4096) return std::nullopt;  // (a chunk too big for its sectors is in its own .mcc file: not read)
-    std::vector<unsigned char> data(length - 1);
-    if (!in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) return std::nullopt;
+    const unsigned compression = word[4] & 0x7F;
+    // (RegionFile: a chunk too big for its sectors is in a file of its own, and the top bit of the method says so)
+    std::vector<unsigned char> data;
+    if ((word[4] & 0x80) != 0) {
+        std::ifstream outside(dir / ("c." + std::to_string(chunkX) + "." + std::to_string(chunkZ) + ".mcc"), std::ios::binary);
+        if (!outside) return std::nullopt;
+        data.assign(std::istreambuf_iterator<char>(outside), std::istreambuf_iterator<char>());
+    } else {
+        if (length < 1 || length > (entry & 255) * 4096) return std::nullopt;
+        data.resize(length - 1);
+        if (!in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) return std::nullopt;
+    }
+    if (compression == 4) {
+        const std::optional<std::vector<unsigned char>> raw = unpackLz4Blocks(data);
+        if (!raw) return std::nullopt;
+        return parseNbt(*raw);
+    }
     if (compression == 3) return parseNbt(data);  // uncompressed
     if (compression == 1) return parseNbt(data);  // gzip: parseNbt unpacks it
-    if (compression != 2) return std::nullopt;    // (LZ4, an option servers have, is not read)
+    if (compression != 2) return std::nullopt;
     int size = 0;
     char* inflated = stbi_zlib_decode_malloc(reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), &size);
     if (inflated == nullptr) return std::nullopt;
