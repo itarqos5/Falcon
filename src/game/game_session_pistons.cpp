@@ -6,6 +6,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // GameSession: what a piston move does to the entities in its way (PistonMovingBlockEntity.moveCollidedEntities, moveEntityByPiston,
@@ -16,16 +17,6 @@
 namespace falcon {
 
 namespace {
-
-// One entity a piston can push: its box, and its own position and velocity fields (they are the entity's, so a move is seen at once).
-struct PushTarget {
-    std::function<Aabb()> box;
-    double* x;
-    double* y;
-    double* z;
-    double* v[3];  // vx, vy, vz
-    bool* onGround;
-};
 
 int axisOf(const std::array<int, 3>& unit) { return unit[0] != 0 ? 0 : (unit[1] != 0 ? 1 : 2); }
 
@@ -74,27 +65,53 @@ double clipPush(const Level& level, const Aabb& box, const std::array<int, 3>& d
 }
 
 // Entity.move(MoverType.PISTON) by `amount` along `dir` (PistonMovingBlockEntity.moveEntityByPiston).
-void moveByPiston(const Level& level, const PushTarget& t, const std::array<int, 3>& dir, double amount, const std::set<std::array<int, 3>>& passing) {
+void moveByPiston(const Level& level, const PushableEntity& t, const std::array<int, 3>& dir, double amount, const std::set<std::array<int, 3>>& passing) {
     const double d = clipPush(level, t.box(), dir, amount, passing);
     double* pos[3] = {t.x, t.y, t.z};
     *pos[axisOf(dir)] += d;
 }
 
+// Shulker.getProgressDeltaAabb for a box one block big: the space its lid sweeps going from progress `from` to `to` along `unit`, at the cell `at`
+// (the box's bottom centre is the middle of the cell's bottom).
+Aabb shulkerLidBox(const std::array<int, 3>& unit, double from, double to, const std::array<int, 3>& at) {
+    const double maxMovement = std::max(from, to), minMovement = std::min(from, to);
+    Aabb box = {-0.5, 0.0, -0.5, 0.5, 1.0, 0.5};
+    box = box.expandedTowards(unit[0] * maxMovement, unit[1] * maxMovement, unit[2] * maxMovement);
+    // AABB.contract with -unit * (1 + minMovement): a negative component takes the low side in, a positive one the high side.
+    double lo[3] = {box.minX, box.minY, box.minZ};
+    double hi[3] = {box.maxX, box.maxY, box.maxZ};
+    for (int a = 0; a < 3; ++a) {
+        const double c = -static_cast<double>(unit[a]) * (1.0 + minMovement);
+        if (c < 0.0) lo[a] -= c;
+        else if (c > 0.0) hi[a] -= c;
+    }
+    const double px = at[0] + 0.5, py = static_cast<double>(at[1]), pz = at[2] + 0.5;
+    return {lo[0] + px, lo[1] + py, lo[2] + pz, hi[0] + px, hi[1] + py, hi[2] + pz};
+}
+
+// The unit vector a facing name points along (BlockState FACING of a shulker box: one of six).
+std::array<int, 3> facingUnit(std::string_view facing) {
+    if (facing == "up") return {0, 1, 0};
+    if (facing == "down") return {0, -1, 0};
+    if (facing == "north") return {0, 0, -1};
+    if (facing == "south") return {0, 0, 1};
+    if (facing == "east") return {1, 0, 0};
+    return {-1, 0, 0};  // west
+}
+
 }  // namespace
 
-void GameSession::pushEntitiesForPiston(const PistonPush& push) {
-    const Level& level = renderer_.level();
-    const std::array<int, 3>& unit = push.unit;
-    const int axis = axisOf(unit);
-
-    // Every entity this world has that a piston can move (PUSH_PULL: nothing here overrides it, and the ones that do are not kept by Falcon).
-    std::vector<PushTarget> targets;
+std::vector<PushableEntity> GameSession::pushableEntities() {
+    // Every body this world has that a piston can move (PUSH_PULL: nothing here overrides it, and the ones that do are not kept by Falcon).
+    std::vector<PushableEntity> targets;
     Player* player = &player_;
     targets.push_back({[player] { return player->boundingBox(); }, &player->x, &player->y, &player->z, {&player->vx, &player->vy, &player->vz}, &player->onGround});
+    targets.back().collides = info_.gameType != 3;
     for (ItemEntity& item : itemEntities_.items()) {
         if (item.stack.isEmpty()) continue;
         ItemEntity* e = &item;
         targets.push_back({[e] { return e->box(); }, &e->x, &e->y, &e->z, {&e->vx, &e->vy, &e->vz}, &e->onGround});
+        targets.back().collides = false;
     }
     if (mobSim_ != nullptr) {
         for (Mob& mob : mobSim_->mobs()) {
@@ -111,6 +128,43 @@ void GameSession::pushEntitiesForPiston(const PistonPush& push) {
         MinecartBody* c = &cart.body;
         targets.push_back({[c] { return c->boundingBox(); }, &c->x, &c->y, &c->z, {&c->vx, &c->vy, &c->vz}, &c->onGround});
     }
+    return targets;
+}
+
+// ShulkerBoxBlockEntity.moveCollidedEntities: each body in the swept space is moved along the lid's way by the space's thickness (and 0.01 more), through
+// Entity.move(MoverType.SHULKER_BOX): the world's shapes stop it, but nothing is passed over (no moving block is there to be skipped).
+void GameSession::pushEntitiesForShulker(const std::array<int, 3>& at, float progressFrom, float progressTo) {
+    const Level& level = renderer_.level();
+    const std::array<int, 3> unit = facingUnit(registry_->get(level.block(at[0], at[1], at[2]), "facing"));
+    const Aabb box = shulkerLidBox(unit, progressFrom, progressTo, at);
+    const int axis = axisOf(unit);
+    const double amount = (box.max(axis) - box.min(axis)) + 0.01;
+    const std::set<std::array<int, 3>> none;
+    for (const PushableEntity& t : pushableEntities()) {
+        if (!t.box().intersects(box)) continue;
+        moveByPiston(level, t, unit, amount, none);
+    }
+}
+
+// ShulkerBoxBlock.canOpen: the lid's way up (progress 0 to a half) must be clear of block shapes and of bodies that collide; a player who is not a
+// spectator, a living mob, a boat or a cart does.
+bool GameSession::shulkerLidClear(const std::array<int, 3>& at) {
+    const Level& level = renderer_.level();
+    const std::array<int, 3> unit = facingUnit(registry_->get(level.block(at[0], at[1], at[2]), "facing"));
+    const Aabb box = shulkerLidBox(unit, 0.0, 0.5, at).deflated(1.0E-6);
+    if (aabbCollides(level, box)) return false;
+    for (const PushableEntity& t : pushableEntities()) {
+        if (t.collides && t.box().intersects(box)) return false;
+    }
+    return true;
+}
+
+void GameSession::pushEntitiesForPiston(const PistonPush& push) {
+    const Level& level = renderer_.level();
+    const std::array<int, 3>& unit = push.unit;
+    const int axis = axisOf(unit);
+
+    std::vector<PushableEntity> targets = pushableEntities();
 
     // The blocks that move are not what stops an entity (NOCLIP): their cells, and the piston's own.
     std::set<std::array<int, 3>> passing = {push.piston};
@@ -147,7 +201,7 @@ void GameSession::pushEntitiesForPiston(const PistonPush& push) {
                 }
                 const Aabb reach = bounds.expandedTowards(unit[0] * deltaProgress, unit[1] * deltaProgress, unit[2] * deltaProgress);
                 const bool slime = name == "slime_block";
-                for (PushTarget& t : targets) {
+                for (PushableEntity& t : targets) {
                     if (!t.box().intersects(reach)) continue;
                     // A slime block launches what it pushes: its velocity along the move is set to the move's step (causeBounce).
                     if (slime) *t.v[axis] = static_cast<double>(unit[axis]);
@@ -184,7 +238,7 @@ void GameSession::pushEntitiesForPiston(const PistonPush& push) {
                 double top = 0.0;
                 for (const Aabb& s : shapes) top = std::max(top, s.maxY);
                 const Aabb stuck = Aabb{0.0, top, 0.0, 1.0, 1.5000010000000001, 1.0}.moved(ox, oy, oz);
-                for (PushTarget& t : targets) {
+                for (PushableEntity& t : targets) {
                     const Aabb e = t.box();
                     if (!e.intersects(stuck) || !*t.onGround) continue;
                     // Entity.isSupportedBy: standing on this block (its top is the entity's feet, and the entity is over it), or its centre is over it.

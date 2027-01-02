@@ -125,6 +125,18 @@ struct FunctionRun {
 // A bed's or another block's `facing`: its step along x and z, and Direction.toYRot. False for a facing that is not level.
 bool bedFacing(std::string_view facing, int& dx, int& dz, float& yaw);
 
+// A body that a piston or an open shulker box can move (game_session_pistons.cpp): its box, and its own position, velocity and ground flag. The pointers are
+// the body's fields, so a move is seen at once.
+struct PushableEntity {
+    std::function<Aabb()> box;
+    double* x;
+    double* y;
+    double* z;
+    double* v[3];  // vx, vy, vz
+    bool* onGround;
+    bool collides = true;  // Entity.canBeCollidedWith: what a shulker box lid stops at (a spectator, an item and a dead body do not)
+};
+
 class GameSession {
     friend struct CommandRunner;
     friend class ModPlayer;
@@ -775,6 +787,11 @@ private:
     // ---- pistons: what a move does to the entities in its way (game_session_pistons.cpp) ----
     // PistonMovingBlockEntity.moveCollidedEntities and moveStuckEntities for one piston move, run before the blocks are written.
     void pushEntitiesForPiston(const PistonPush& push);
+    std::vector<PushableEntity> pushableEntities();
+    // ShulkerBoxBlockEntity.moveCollidedEntities: the lid going from progress `progressFrom` to `progressTo` pushes what it sweeps (the box faces `facing`).
+    void pushEntitiesForShulker(const std::array<int, 3>& at, float progressFrom, float progressTo);
+    // ShulkerBoxBlock.canOpen: a closed box opens only when the space its lid sweeps is clear of blocks and of bodies that collide.
+    bool shulkerLidClear(const std::array<int, 3>& at);
     // ---- dispensers and droppers (game_session_dispensers.cpp) ----
     // DispenserBlock.tick -> DispenserBlockEntity.dispenseFrom: the firing that a rising redstone edge scheduled four ticks
     // ago. The slot is the game's random one and what it holds is world/dispenser.hpp's plan; carrying it out (an item entity,

@@ -367,6 +367,8 @@ void GameSession::tickChestLids() {
         const Block block = renderer_.level().block(it->first[0], it->first[1], it->first[2]);
         const std::string blockName = std::string(registry_->type(block).name);
         const bool gone = !(blockName.ends_with("chest") || blockName.ends_with("shulker_box"));
+        // ShulkerBoxBlockEntity.updateAnimation: only while it is opening does the lid push what it sweeps (the tick's progress from the last to this one).
+        if (!gone && blockName.ends_with("shulker_box") && lid.open > lid.previous) pushEntitiesForShulker(it->first, lid.previous, lid.open);
         if (gone || (!lid.wanted && lid.previous <= 0.0f)) {
             renderer_.setHidden(it->first, false);
             it = chestLids_.erase(it);
@@ -381,8 +383,8 @@ void GameSession::renderChestLids(const std::array<double, 3>& camPos) {
     for (const auto& [at, lid] : chestLids_) {
         const Block block = renderer_.level().block(at[0], at[1], at[2]);
         const std::string name = std::string(registry_->type(block).name);
-        if (name.ends_with("shulker_box")) {
-            renderShulkerLid(camPos, at, name, lid.previous + (lid.open - lid.previous) * static_cast<float>(partialTick_));
+        if (name.ends_with("shulker_box")) {  // (only a box facing up is drawn: its lid is tracked for the push alone otherwise)
+            if (registry_->get(block, "facing") == "up") renderShulkerLid(camPos, at, name, lid.previous + (lid.open - lid.previous) * static_cast<float>(partialTick_));
             continue;
         }
         const std::string_view type = registry_->get(block, "type"), facing = registry_->get(block, "facing");
@@ -470,8 +472,12 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
         if (!soundBase.empty()) playWorldSound(soundBase + ".close", SoundSource::Blocks, 0.5f, randomFloat() * 0.1f + 0.9f, &where);
     };
     if (at != nullptr && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) openChestLids(*at);
-    // ShulkerBoxBlock: the lid goes up with the window. Only a box facing up is drawn with its lid (the model is drawn upright); any other facing keeps its mesh.
-    if (at != nullptr && storageKind == StorageKind::Shulker && registry_->get(renderer_.level().block((*at)[0], (*at)[1], (*at)[2]), "facing") == "up") openChestLids(*at);
+    // ShulkerBoxBlock: the lid goes up with the window. A box facing up is also drawn with its lid (the model is drawn upright); any other facing keeps its
+    // mesh, but its lid is still tracked, so that it pushes what it sweeps.
+    if (at != nullptr && storageKind == StorageKind::Shulker) {
+        if (registry_->get(renderer_.level().block((*at)[0], (*at)[1], (*at)[2]), "facing") == "up") openChestLids(*at);
+        else chestLids_[*at].wanted = true;
+    }
     // BarrelBlock.openerCountChanged: the lid goes up with the first window of the barrel (its blockstate's open=true model).
     if (at != nullptr && storageKind == StorageKind::Barrel) setBlock((*at)[0], (*at)[1], (*at)[2], registry_->with(renderer_.level().block((*at)[0], (*at)[1], (*at)[2]), "open", "true"));
     remoteMenu_->experienceLevel = [this] { return vitals_.level; };
@@ -652,6 +658,8 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             openLocalMenu(RemoteMenuKind::Chest, 3, &containerStorage(pos, kind).items, false, text("container.barrel"), kind, &pos);
             return true;
         case StorageKind::Shulker:
+            // ShulkerBoxBlock.useWithoutItem: a closed box whose lid has no room to come up does not open (the click still counts).
+            if (chestLids_.count(pos) == 0 && !shulkerLidClear(pos)) return true;
             addStat("custom/open_shulker_box");
             openLocalMenu(RemoteMenuKind::Shulker, 3, &containerStorage(pos, kind).items, false, text("block.minecraft." + name), kind, &pos);
             return true;
