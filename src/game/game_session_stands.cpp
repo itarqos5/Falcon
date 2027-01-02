@@ -43,11 +43,11 @@ bool standSlotDisabled(const GameSession::LocalStand& stand, std::size_t slot) {
 // hand, or the off hand when only that one holds something.
 std::size_t standSlotClicked(const GameSession::LocalStand& stand, double localY) {
     const bool small = (stand.flags & 1) != 0;
-    const double y = small ? localY * 2.0 : localY;
+    const double y = small ? localY * 2.0 : localY;  // (the height over the stand's scale and age scale: a small one's is half)
     const auto has = [&](std::size_t slot) { return !stand.slots[slot].isEmpty(); };
     if (y >= 0.1 && y < 0.1 + (small ? 0.8 : 0.45) && has(kStandFeet)) return kStandFeet;
-    if (y >= 0.9 + (small ? 0.3 : 0.0) && y < 0.9 + 0.7 && has(kStandChest)) return kStandChest;
-    if (y >= 0.4 && y < 0.4 + 0.8 && has(kStandLegs)) return kStandLegs;
+    if (y >= 0.9 + (small ? 0.3 : 0.0) && y < 0.9 + (small ? 1.0 : 0.7) && has(kStandChest)) return kStandChest;
+    if (y >= 0.4 && y < 0.4 + (small ? 1.0 : 0.8) && has(kStandLegs)) return kStandLegs;
     if (y >= 1.6 && has(kStandHead)) return kStandHead;
     if (!has(kStandMain) && has(kStandOff)) return kStandOff;
     return kStandMain;
