@@ -58,12 +58,16 @@ MusicTrack GameSession::musicTrack() {
 // (no sky light) it charges by one over the tick delay; in the sky it drains. At one, the sound plays from the direction of that block,
 // `offset` blocks beyond it, and the mood starts again from nothing.
 void GameSession::tickAmbientMood() {
-    // The mood of the biome at the feet (AmbientSounds.mood). A biome that sets its own ambient sounds has what it says; the overworld and
+    // The ambient sounds of the biome at the feet (AmbientSounds). A biome that sets its own ambient sounds has what it says; the overworld and
     // the End without one take the dimension's cave mood (ambient.cave, the_end.json and overworld.json), the Nether none.
     const int fx = static_cast<int>(std::floor(player_.x)), fy = static_cast<int>(std::floor(player_.y)), fz = static_cast<int>(std::floor(player_.z));
     worldgen::BiomeMood mood;
     if (const worldgen::BiomeInfo* biome = biomeInfoAt(fx, fy, fz); biome != nullptr && biome->hasAmbientSounds) {
         mood = biome->mood;
+        // BiomeAmbientSoundsHandler.tick, the additions: each addition rolls its chance every tick and plays its sound (forAmbientAddition: local, full volume).
+        if (!biome->additionsSound.empty() && randomFloat() < biome->additionsTickChance) {
+            playWorldSound(biome->additionsSound, SoundSource::Ambient, 1.0f, 1.0f);
+        }
     } else if (dimension_ == 0 || dimension_ == 2) {
         mood = worldgen::BiomeMood{"ambient.cave", 6000, 8, 2.0};
     }
