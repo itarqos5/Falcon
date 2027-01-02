@@ -822,6 +822,7 @@ add_library(falcon_core
     src/game/game_session_raids.cpp
     src/game/game_session_sculk.cpp
     src/game/game_session_bees.cpp
+    src/game/game_session_geysers.cpp
     src/game/game_session_boats.cpp
     src/game/game_session_minecarts.cpp
     src/game/game_session_fishing.cpp

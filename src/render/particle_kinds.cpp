@@ -1016,6 +1016,19 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             p.size = p.riseSize + static_cast<float>(progress) * (0.15f - p.riseSize);
             break;
         }
+        case Motion::Geyser: {  // GeyserPlumeParticle.tick: thrown up hard, slowed more the nearer it is to its height, and held there a moment before it goes
+            if (p.age <= 1.0) return;  // (its first tick is the throw itself)
+            if (p.drag != 0.0f && (p.vy <= 0.0 || p.y > p.riseEnd)) {
+                p.lifetime = std::min(p.lifetime, p.age + 5.0);
+                p.drag = 0.0f;
+            }
+            const double progress = std::clamp((p.y - p.riseStart) / (p.riseEnd - p.riseStart), 0.0, 1.0);
+            p.gameGravity = static_cast<float>(static_cast<double>(p.wind) * progress * progress * progress * 0.12);
+            p.vx = progress * p.ox;
+            p.vz = progress * p.oz;
+            p.size = p.riseSize + static_cast<float>(progress) * (p.windAngle - p.riseSize);
+            return;
+        }
         case Motion::Plume:  // DustPlumeParticle.tick: its gravity and its friction are each cut a little more every tick (0.88, 0.92); then it flies on
             p.gameGravity *= 0.88f;
             p.drag *= 0.92f;
@@ -1066,6 +1079,70 @@ void ParticleSystem::spawnTerrainBit(double x, double y, double z, double xs, do
     p.texV = random() * 3.0f;
     p.layer = layer;
     push(p);
+}
+
+void ParticleSystem::spawnGeyser(double x, double y, double z, int waterBlocks, int age) {
+    quiesce();
+    if (spawnPolicy_ && !spawnPolicy_(x, y, z)) return;
+    const auto between = [&](float spread) { return static_cast<double>((random() - 0.5f) * spread); };
+    // GeyserBaseParticle (the base and the poof are the same but for their sprites and push): a BaseAshSmokeParticle thrown outwards and up.
+    const auto smoke = [&](const char* name, float impulse, int count) {
+        int sheet = -1, frames = 1;
+        if (!resolveSheet(name, sheet, frames)) return;
+        const double burst = static_cast<double>(impulse + 0.25f * static_cast<float>(waterBlocks));
+        const float scale = 3.0f + 0.125f * static_cast<float>(waterBlocks);
+        for (int i = 0; i < count; ++i) {
+            Particle p;
+            p.x = p.px = x + between(0.5f);
+            p.y = p.py = y + between(0.5f) + 0.2;
+            p.z = p.pz = z + between(0.5f);
+            scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+            p.vx *= burst;
+            p.vy = std::abs(p.vy * burst);
+            p.vz *= burst;
+            p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f * 0.75f * scale;
+            p.lifetime = static_cast<double>(static_cast<int>(25.0f * (0.8f + 0.2f * random())));
+            p.gameGravity = 0.0f;
+            p.drag = 0.725f;
+            p.speedUpWhenYMotionIsBlocked = true;
+            p.collide = true;
+            p.sizeCurve = Particle::Curve::Snap;
+            p.sheet = sheet;
+            p.frameCount = frames;
+            p.lifeFrames = true;
+            push(p);
+        }
+    };
+    if (age % 2 == 0) smoke("geyser_base", 1.5f, 2);
+    if (age % 10 == 0) smoke("geyser_poof", 2.0f, 20);
+    int sheet = -1, frames = 1;
+    if (!resolveSheet("geyser_plume", sheet, frames)) return;
+    const int height = 5 * std::max(1, waterBlocks);
+    for (int i = 0; i < waterBlocks + 2; ++i) {  // GeyserPlumeParticle
+        Particle p;
+        p.x = p.px = x + between(0.2f);
+        p.y = p.py = y + static_cast<double>(random());
+        p.z = p.pz = z + between(0.2f);
+        p.motion = Particle::Motion::Geyser;
+        p.riseStart = p.y;
+        p.riseEnd = p.y + height - 1.0;
+        p.ox = between(0.2f);
+        p.oz = between(0.2f);
+        p.wind = (waterBlocks == 1 ? 1.5f : 1.0f) * static_cast<float>(height) * 1.45f;  // (the first push)
+        p.gameGravity = -p.wind;
+        p.drag = 1.0f;
+        const float size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f * 0.75f;
+        p.riseSize = size * (2.0f + static_cast<float>(height) / 8.0f);
+        p.windAngle = size * (3.0f + static_cast<float>(height) / 8.0f);  // (the size at the top)
+        p.size = p.riseSize;
+        p.lifetime = static_cast<double>(height * 5);
+        p.speedUpWhenYMotionIsBlocked = true;
+        p.collide = true;
+        p.sheet = sheet;
+        p.frameCount = frames;
+        p.lifeFrames = true;
+        push(p);
+    }
 }
 
 void ParticleSystem::spawnBlockMarker(double x, double y, double z, int layer) {

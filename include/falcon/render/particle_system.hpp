@@ -50,7 +50,7 @@ struct Particle {
     // and goes out).
     enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise, Grow, Ramp, LateFade };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
-    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur, Straight };
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur, Straight, Geyser };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
     enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 
@@ -232,6 +232,8 @@ public:
     // BlockMarker (the BLOCK_MARKER particle a creative player's held barrier or light sends to every one of its blocks): a still, untinted picture of
     // the block, 0.5 half-width, for 80 ticks, which no gravity or physics moves. `layer` is the block's picture.
     void spawnBlockMarker(double x, double y, double z, int layer);
+    // GeyserEruptionParticle, one tick of it (`age` of its 20): the column thrown up at the base, the plume, and every tenth tick the puff.
+    void spawnGeyser(double x, double y, double z, int waterBlocks, int age);
     // TerrainParticle.DustPillarProvider (dust_pillar, the mace smash attack's dust): a bit of a block's picture whose speed is replaced by
     // (gx / 30, ySpeed + gy / 2, gz / 30) and whose life is 20 + nextInt(20) ticks; `ySpeed` is the burst's own y speed.
     void spawnDustPillar(double x, double y, double z, double ySpeed, double gx, double gy, double gz, int layer, std::uint32_t blockTint);

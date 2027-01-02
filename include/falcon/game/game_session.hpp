@@ -1259,6 +1259,14 @@ private:
     // Everything in the hive comes out; with `angry`, they and the bees about go for the player.
     void releaseBees(const std::array<int, 3>& pos, bool angry);
 
+    // Potent sulfur (game_session_geysers.cpp): the blocks found near the player, each with its countdown to the next eruption.
+    struct Geyser {
+        int countdown = -1;
+        std::int64_t eruption = 0;
+    };
+    std::map<std::array<int, 3>, Geyser> geysers_;
+    void tickGeysers();
+
     // The sculk shrieker (game_session_sculk.cpp): the ones crying and when each stops, and the warden's warning level.
     std::map<std::array<int, 3>, std::int64_t> shriekers_;
     std::int64_t wardenCooldownUntil_ = 0, wardenDecayAt_ = 0;
