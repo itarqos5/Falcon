@@ -5,6 +5,7 @@
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
 #include "falcon/world/potions.hpp"
+#include "falcon/world/recipes.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -54,9 +55,12 @@ struct BlockLoot::Context {
     bool openWater = false;  // the fishing hook's own condition (a bobber waiting over open water, or not)
     float luck = 0.0f;       // LootContextParams luck: the luck effect, plus (for fishing) the luck of the sea on the rod
     float explosionRadius = 0.0f;  // LootContextParams.EXPLOSION_RADIUS: 0 unless an explosion broke the block
+    const MobLoot* mob = nullptr;  // a mob's death (rollMob): its own state and the blow; null for a block or a fishing hook
     // The level of an enchantment on the tool in hand: what the tables' table_bonus chances and apply_bonus formulas are read by
     // (fortune on a pickaxe, luck of the sea and lure on a rod, looting on a weapon). 0 when the tool has it not, or there is none.
+    // A mob's death reads its looting from the killer's weapon instead (LootContext's killer looting: the player's blow).
     [[nodiscard]] int enchantedLevel(const std::string& id) const {
+        if (mob != nullptr) return withoutNamespace(id) == "looting" ? mob->looting : 0;
         if (id.empty() || tool.isEmpty() || tool.enchantments.empty()) return 0;
         return enchantmentLevel(tool, id);
     }
@@ -225,6 +229,15 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
     if (type == "enchantment_active_check") return false;
     // LootItemExplosionCondition: with an explosion's radius, a pool survives one time in the radius; without one it always does.
     if (type == "survives_explosion") return c.explosionRadius <= 0.0f || c.unit() < 1.0f / c.explosionRadius;
+    // killed_by_player: the last blow was a player's (LootContextParams.LAST_DAMAGE_PLAYER). A block has no killer.
+    if (type == "killed_by_player") return c.mob == nullptr || c.mob->killedByPlayer;
+    // A mob's death: the dying mob and its killer, as the entity table names them.
+    if (type == "entity_properties" && c.mob != nullptr) return entityMet(condition, c);
+    if (type == "damage_source_properties") {  // the blow: its tags, its attacker and its direct attacker (DamageSourcePredicate)
+        if (c.mob == nullptr) return true;
+        const auto pred = condition.find("predicate");
+        return pred == condition.end() || damageMet(*pred, c);
+    }
     // The fishing hook's own condition (gameplay/fishing rolls its treasure only when the bobber waits over open water).
     if (type == "entity_properties") {
         const auto pred = condition.find("predicate");
@@ -286,6 +299,13 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 pairs += (pairs.empty() ? "" : ",") + prop.get<std::string>() + ":\"" + value + "\"";
             }
             if (!pairs.empty()) stack.components = withComponent(stack.components, "block_state", "{" + pairs + "}");
+        } else if (type == "furnace_smelt") {  // FurnaceSmeltFunction: what a furnace would cook the stack into (a burning kill's meat), the count kept
+            if (recipes_ == nullptr) continue;
+            if (const CookingRecipe* recipe = recipes_->findCooking(CookingKind::Smelting, stack); recipe != nullptr) {
+                const int n = stack.count;
+                stack = recipe->result;
+                stack.count = n;
+            }
         } else if (type == "explosion_decay") {  // ApplyExplosionDecay: each item of the stack survives one time in the radius of the explosion
             if (c.explosionRadius > 0.0f) {
                 int kept = 0;
@@ -427,6 +447,17 @@ void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& 
     } else if (type == "loot_table") {  // a table that rolls another (the fishing table rolls its fish, junk and treasure ones)
         const json* nested = depth > 8 ? nullptr : tableAt(withoutNamespace(entry.value("value", std::string())));
         if (nested != nullptr) runPools(*nested, c, out, depth + 1);
+    } else if (type == "tag") {  // TagEntry: an expanded tag gives one of its items (a pool's entry for each, all weighted alike), else all of them
+        std::string name = entry.value("items", std::string());
+        if (!name.empty() && name.front() == '#') name.erase(0, 1);
+        const std::vector<std::string>& names = tagValues("item", withoutNamespace(name));
+        if (names.empty()) return;
+        const bool expand = entry.value("expand", false);
+        const std::size_t first = expand ? static_cast<std::size_t>(c.between(0, static_cast<int>(names.size()) - 1)) : 0;
+        const std::size_t last = expand ? first + 1 : names.size();
+        for (std::size_t i = first; i < last; ++i) {
+            if (const auto item = itemRegistry().find(names[i]); item && *item != Item::Air) out.push_back(ItemStack(*item, 1));
+        }
     } else if (type == "item") {
         const auto item = itemRegistry().find(entry.value("name", std::string()));
         if (!item || *item == Item::Air) return;
@@ -500,6 +531,172 @@ std::vector<ItemStack> BlockLoot::roll(const std::string& path, std::mt19937& ra
     Context c{Block::Air, tool, random};
     c.luck = luck;
     c.openWater = openWater;
+    runPools(*doc, c, out, 1);
+    return out;
+}
+
+// The entity_type of a predicate object, with or without its namespace ("minecraft:entity_type"), or null.
+static const json* entityTypeOf(const json& predicate) {
+    if (!predicate.is_object()) return nullptr;
+    auto it = predicate.find("minecraft:entity_type");
+    if (it == predicate.end()) it = predicate.find("entity_type");
+    return it == predicate.end() ? nullptr : &*it;
+}
+
+bool BlockLoot::typeMatches(const json& want, const std::string& type) const {
+    if (type.empty()) return false;
+    if (want.is_array()) return std::any_of(want.begin(), want.end(), [&](const json& w) { return typeMatches(w, type); });
+    if (!want.is_string()) return false;
+    const std::string wanted = want.get<std::string>();
+    if (!wanted.empty() && wanted.front() == '#') {  // an entity type tag: #minecraft:skeletons
+        for (const std::string& value : tagValues("entity_type", withoutNamespace(wanted.substr(1)))) {
+            if (withoutNamespace(value) == type) return true;
+        }
+        return false;
+    }
+    return withoutNamespace(wanted) == type;
+}
+
+// The tag's names, the tags it lists expanded (data/minecraft/tags/<registry>/<name>.json). Read once and kept.
+const std::vector<std::string>& BlockLoot::tagValues(const std::string& registry, const std::string& name, int depth) const {
+    const std::string key = registry + "/" + name;
+    if (const auto it = tagCache_.find(key); it != tagCache_.end()) return it->second;
+    std::vector<std::string> values;
+    if (depth <= 8) {
+        if (const std::shared_ptr<json> doc = readJson(root_ / "data" / "minecraft" / "tags" / registry / (name + ".json")); doc && doc->is_object()) {
+            const auto list = doc->find("values");
+            if (list != doc->end() && list->is_array()) {
+                for (const json& v : *list) {
+                    if (!v.is_string()) continue;  // (an object is a tag entry with its own "required" flag: it is not read here)
+                    const std::string value = v.get<std::string>();
+                    if (!value.empty() && value.front() == '#') {
+                        const std::vector<std::string>& nested = tagValues(registry, withoutNamespace(value.substr(1)), depth + 1);
+                        values.insert(values.end(), nested.begin(), nested.end());
+                    } else {
+                        values.push_back(value);
+                    }
+                }
+            }
+        }
+    }
+    return tagCache_.emplace(key, std::move(values)).first->second;
+}
+
+// entity_properties in a mob's table. "this" is the dying mob; "attacker" is the entity that dealt the blow (the player, a skeleton, a frog) and
+// "direct_attacker" the one that carried it (the player's arrow's owner is "attacker", the arrow "direct_attacker"). Falcon tracks the dying mob's
+// fields and the attackers' types, frog variants and the smelts_loot of a weapon; any other predicate on them is not met.
+bool BlockLoot::entityMet(const json& condition, Context& c) const {
+    const MobLoot& mob = *c.mob;
+    const std::string who = condition.value("entity", std::string("this"));
+    const bool self = who == "this";
+    const std::string kind = self ? mob.entity : who == "direct_attacker" ? withoutNamespace(mob.directAttacker) : withoutNamespace(mob.attacker);
+    const std::string variant = self ? mob.frogVariant : who == "attacker" ? mob.attackerVariant : std::string();
+    const auto pred = condition.find("predicate");
+    if (kind.empty()) return false;  // (the blow had no such entity)
+    if (pred == condition.end() || !pred->is_object()) return true;
+    for (const auto& [key, value] : pred->items()) {
+        const std::string name = withoutNamespace(key);
+        if (name == "entity_type") {
+            if (!typeMatches(value, kind)) return false;
+        } else if (name == "flags") {  // EntityFlagsPredicate: is_baby and is_on_fire are the dying mob's
+            if (!value.is_object()) return false;
+            for (const auto& [flag, want] : value.items()) {
+                bool has = false;
+                if (flag == "is_baby") has = self && mob.baby;
+                else if (flag == "is_on_fire") has = self && mob.onFire;
+                else return false;
+                if (!want.is_boolean() || has != want.get<bool>()) return false;
+            }
+        } else if (name == "vehicle") {  // the entity it rides (a chicken under a baby zombie, a zombie horse, a camel husk)
+            const json* type = entityTypeOf(value);
+            if (!self || type == nullptr || !typeMatches(*type, mob.vehicle)) return false;
+        } else if (name == "components") {  // the component predicates of a sheep's colour and a frog's climate
+            if (!value.is_object()) return false;
+            for (const auto& [component, want] : value.items()) {
+                const std::string name2 = withoutNamespace(component);
+                std::string have;
+                if (name2 == "sheep/color" && self) have = mob.sheepColour;
+                else if (name2 == "mooshroom/variant" && self) have = mob.mooshroomVariant;
+                else if (name2 == "frog/variant") have = variant;
+                else return false;
+                if (!want.is_string() || have != want.get<std::string>()) return false;
+            }
+        } else if (name == "type_specific/sheep") {  // SheepPredicate: sheared (and its colour, above)
+            if (!self || !value.is_object()) return false;
+            if (const auto sheared = value.find("sheared"); sheared != value.end() && (!sheared->is_boolean() || sheared->get<bool>() != mob.sheared)) return false;
+        } else if (name == "type_specific/cube_mob") {  // the size of a slime or a magma cube: one number, or a {min, max} range
+            if (!self || !value.is_object()) return false;
+            if (const auto s = value.find("size"); s != value.end()) {
+                if (s->is_number()) {
+                    if (s->get<int>() != mob.size) return false;
+                } else if (s->is_object()) {
+                    if (mob.size < s->value("min", 0) || mob.size > s->value("max", 1 << 30)) return false;
+                }
+            }
+        } else if (name == "type_specific/raider") {  // RaiderPredicate: is_captain (a raid's leader, who drops the ominous bottle)
+            if (!self || !value.is_object()) return false;
+            if (const auto captain = value.find("is_captain"); captain != value.end() && (!captain->is_boolean() || captain->get<bool>() != mob.captain)) return false;
+        } else if (name == "equipment") {  // the killer's weapon: its enchantments must hold smelts_loot (the tables' furnace_smelt of a smelting weapon)
+            if (self || !value.is_object()) return false;
+            const auto hand = value.find("mainhand");
+            if (hand == value.end() || !hand->is_object()) return false;
+            const auto preds = hand->find("predicates");
+            if (preds == hand->end() || !preds->is_object()) return false;
+            const auto enchants = preds->find("minecraft:enchantments");
+            bool smelts = false;
+            if (enchants != preds->end() && enchants->is_array()) {
+                for (const json& e : *enchants) smelts = smelts || (e.is_object() && e.value("enchantments", std::string()) == "#minecraft:smelts_loot");
+            }
+            if (!smelts || !mob.smeltingWeapon) return false;
+        } else {  // (a predicate Falcon does not track, the fishing hook's among them, is not met)
+            return false;
+        }
+    }
+    return true;
+}
+
+// damage_source_properties: the blow's tags, the attacker (source_entity) and the direct attacker (direct_entity).
+bool BlockLoot::damageMet(const json& predicate, Context& c) const {
+    const MobLoot& mob = *c.mob;
+    if (!predicate.is_object()) return true;
+    for (const auto& [key, value] : predicate.items()) {
+        const std::string name = withoutNamespace(key);
+        if (name == "tags") {  // each tag (#minecraft:is_projectile) is there, or not, as expected
+            if (!value.is_array()) return false;
+            for (const json& t : value) {
+                if (!t.is_object()) return false;
+                std::string id = t.value("id", std::string());
+                if (!id.empty() && id.front() == '#') id.erase(0, 1);
+                const bool has = std::find(mob.damageTags.begin(), mob.damageTags.end(), withoutNamespace(id)) != mob.damageTags.end();
+                if (has != t.value("expected", true)) return false;
+            }
+        } else if (name == "source_entity") {  // the attacker: its type, and a frog's climate
+            if (mob.attacker.empty() || !value.is_object()) return false;
+            if (const json* type = entityTypeOf(value); type != nullptr && !typeMatches(*type, mob.attacker)) return false;
+            if (const auto comps = value.find("minecraft:components"); comps != value.end()) {
+                if (!comps->is_object()) return false;
+                for (const auto& [component, want] : comps->items()) {
+                    if (withoutNamespace(component) != "frog/variant" || !want.is_string() || want.get<std::string>() != mob.attackerVariant) return false;
+                }
+            }
+        } else if (name == "direct_entity") {  // the arrow, the fireball ...
+            if (mob.directAttacker.empty() || !value.is_object()) return false;
+            if (const json* type = entityTypeOf(value); type != nullptr && !typeMatches(*type, mob.directAttacker)) return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A mob's death: the entity table (entities/<entity>, shearing/sheep, charged_creeper/root ...) rolled with the dying mob and its blow.
+std::vector<ItemStack> BlockLoot::rollMob(const std::string& path, const MobLoot& mob, std::mt19937& random) const {
+    std::vector<ItemStack> out;
+    const json* doc = tableAt(path);
+    if (doc == nullptr) return out;
+    static const ItemStack kNoTool;
+    Context c{Block::Air, kNoTool, random};
+    c.mob = &mob;
     runPools(*doc, c, out, 1);
     return out;
 }
