@@ -1224,7 +1224,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                 entity = mul(rotZ(180.0 * static_cast<double>(kDegrees)), entity);
                 entity = mul(translation({0.0, (boxHeight + 0.1) / static_cast<double>(pose.scale), 0.0}), entity);
             }
-            entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw)) * static_cast<double>(kDegrees)), entity);
+            // LivingEntityRenderer.setupRotations: a body that is shaking is turned by cos(floor(age) * 3.25) * pi * 0.4 (the game adds it to its body rotation as it is).
+            double shake = 0.0;
+            if (pose.shaking) shake = std::cos(std::floor(pose.ageTicks) * 3.25) * 3.14159265358979 * 0.4;
+            entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw) - shake) * static_cast<double>(kDegrees)), entity);
         }
     }
     {  // (the outside transform, if any: the model as its renderer has it is turned and moved by it, then placed in the world)
@@ -1612,6 +1615,22 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                 trimFound = armorTextures_.emplace(trimKey, std::move(made)).first;
             }
             if (trimFound->second) draw(list, *trimFound->second, 1.0f, 1.0f, 1.0f);
+        }
+    }
+    // WingsLayer: an armour stand with an elytra in its chest slot has its wings out. The layer does not pose them, so they are the model's own pose, drawn from
+    // the stand's root with the layer's 0.125 forward (the player's wings are drawn the same way).
+    if (type == "armor_stand" && pose.armor[1] == "elytra") {
+        if (!elytraTried_) {
+            elytraTried_ = true;
+            std::string error;
+            elytraModel_ = loadEntityModel(dataDir_, "minecraft:elytra#main", error);
+        }
+        const Texture2D* wingTexture = entityPicture("equipment/wings/elytra", false);
+        if (elytraModel_ && wingTexture != nullptr) {
+            EntityPart wings = *elytraModel_;
+            std::vector<Vertex> list;
+            collect(wings, Xf{}, mul(entity, translation({0.0, 0.0, 0.125})), all, list);
+            draw(list, *wingTexture, 1.0f, 1.0f, 1.0f);
         }
     }
     if (!pose.bodyArmor.empty() && (type == "horse" || type == "wolf") && !pose.baby) {  // HorseArmorModel, or WolfArmorLayer's model for a wolf: drawn like any armour layer

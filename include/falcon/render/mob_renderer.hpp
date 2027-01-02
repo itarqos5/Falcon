@@ -51,6 +51,8 @@ struct MobPose {
     // are submitted whatever the body does). `invisibleToViewer` is Entity.isInvisibleTo the local player; when it is false the body is drawn translucent.
     bool invisible = false;
     bool invisibleToViewer = false;
+    // The body shivers (LivingEntityRenderer.isShaking: a zombie villager being cured, ZombieVillager.isConverting): it is turned by a small swing each tick.
+    bool shaking = false;
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of the model started on (Mob.animStart); stopped when not set
     bool swimming = false;  // in water (Entity.isInWater): a frog's walk is its swimming one (FrogRenderState.isSwimming)
     // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is
@@ -274,6 +276,8 @@ private:
     std::map<std::string, std::optional<EntityPart>> chestModels_;
     std::map<std::string, std::optional<EntityPart>> skullModels_;  // the skull a mob wears on its head, by the game's model name (read the first time)
     std::optional<EntityPart> leashKnotModel_;  // LeashKnotRenderer's model, read the first time a knot is drawn
+    std::optional<EntityPart> elytraModel_;  // the elytra's wings (minecraft:elytra#main), read the first time an armour stand wears one
+    bool elytraTried_ = false;
     std::unique_ptr<Texture2D> leashKnotTexture_;
     bool leashKnotTried_ = false;
     struct FrameFace {
