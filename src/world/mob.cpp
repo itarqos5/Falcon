@@ -1531,6 +1531,21 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
                 }
             }
         }
+        // HurtByTargetGoal.alertOthers (setAlertOthers on Blaze, Endermite, Silverfish, the illagers, Ravager, Vex, Shulker, Drowned and Zombie):
+        // a hostile hit by a player sets every other of its kind within its follow range (ten blocks up and down) on that player, if it has no
+        // target yet. Instances of the class: a zombie's kin are every zombie-family mob but a zombified piglin (Zombie.class instances, and the
+        // piglin is ignored by name); a husk, drowned or other kind alerts only its own kind.
+        if (byPlayer && m->species->kind == MobKind::Hostile && (m->species->traits & kMobAngryWhenHurt) == 0) {
+            const std::string_view kind = m->species->id;
+            const double reach = static_cast<double>(m->species->follow);
+            for (Mob& other : mobs_) {
+                if (&other == m || other.dead() || other.target != 0 || other.tamed || other.playerCreated) continue;
+                const std::string_view s = other.species->id;
+                const bool sameKind = kind == "zombie" ? (s == "zombie" || s == "husk" || s == "drowned" || s == "zombie_villager") : s == kind;
+                if (!sameKind || std::abs(other.x - m->x) >= reach || std::abs(other.z - m->z) >= reach || std::abs(other.y - m->y) >= 10.0) continue;
+                other.target = 1;
+            }
+        }
     }
     // Zombie.hurtServer: a blow with a target behind it may call a reinforcement in (after the blow, and it is the last thing here: spawning
     // may move the mob list).
