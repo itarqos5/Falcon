@@ -127,6 +127,62 @@ std::string_view horizontalFacingName(float yawDegrees) {
     static constexpr std::string_view kName[4] = {"south", "west", "north", "east"};
     return kName[static_cast<int>(std::floor(yawDegrees / 90.0f + 0.5f)) & 3];
 }
+
+// DebugStickItem.handleInteraction: what the stick does to the block it is used on. A right click (`cycle`) moves the block's selected property's
+// value on to the next one (back with sneaking, and the block takes the new state); a left click selects the block's next property (back with
+// sneaking). The choice is kept on the stick, for each block (its debug_stick_state). The caller shows the message (a language key and its arguments).
+struct DebugStickResult {
+    bool changed = false;  // a right click: the block takes `state`
+    Block state{};
+    std::string key;  // "" for none
+    std::vector<std::string> args;
+};
+
+DebugStickResult debugStickClick(const BlockRegistry& registry, ItemStack& stick, Block block, bool cycle, bool backward) {
+    DebugStickResult result;
+    const BlockType& type = registry.type(block);
+    if (type.properties.empty()) {  // (the block has no properties: its name is said, and nothing changes)
+        result.key = "item.minecraft.debug_stick.empty";
+        result.args = {"minecraft:" + type.name};
+        return result;
+    }
+    // Util.findNextInIterable / findPreviousInIterable: the entry after (before) `current`, wrapping round; with no `current` (or one not in the
+    // list) the first going on, the last going back.
+    const auto relative = [](std::size_t count, std::size_t current, bool back) -> std::size_t {
+        if (current >= count) return back ? count - 1 : 0;
+        return back ? (current + count - 1) % count : (current + 1) % count;
+    };
+    const auto entry = std::find_if(stick.debugSelection.begin(), stick.debugSelection.end(), [&](const auto& e) { return e.first == type.name; });
+    std::size_t selected = std::string::npos;  // the index of the property the stick has chosen for this block
+    if (entry != stick.debugSelection.end()) {
+        for (std::size_t i = 0; i < type.properties.size(); ++i) {
+            if (type.properties[i].name == entry->second) selected = i;
+        }
+    }
+    if (cycle) {  // (DebugStickItem: no property chosen yet means the first one, whichever way the click goes)
+        const BlockProperty& property = type.properties[selected >= type.properties.size() ? 0 : selected];
+        std::size_t valueIndex = std::string::npos;
+        const std::string_view value = registry.get(block, property.name);
+        for (std::size_t i = 0; i < property.values.size(); ++i) {
+            if (property.values[i] == value) valueIndex = i;
+        }
+        const std::string next = property.values[relative(property.values.size(), valueIndex, backward)];
+        result.state = registry.with(block, property.name, next);
+        result.changed = true;
+        result.key = "item.minecraft.debug_stick.update";
+        result.args = {property.name, std::string(registry.get(result.state, property.name))};
+        return result;
+    }
+    const std::string& name = type.properties[relative(type.properties.size(), selected, backward)].name;
+    if (entry != stick.debugSelection.end()) {
+        entry->second = name;
+    } else {
+        stick.debugSelection.emplace_back(type.name, name);
+    }
+    result.key = "item.minecraft.debug_stick.select";
+    result.args = {name, std::string(registry.get(block, name))};
+    return result;
+}
 }  // namespace
 
 // Player.attack's numbers from the world's state (world/melee.cpp holds the arithmetic): the item's attack damage (with the strength
@@ -1523,7 +1579,16 @@ void GameSession::interact(double dt, bool active) {
         breakCooldown_ = kRepeatDelay;
         // (the bedrock floor too: under it is the void)
         if (remote_) remote_->sendDig(net::kActionStartDestroy, target_->x, target_->y, target_->z, target_->face);
-        breakBlockAt(target_->x, target_->y, target_->z, false);
+        ItemStack& stick = inventory_.selectedItem();
+        if (stick.type().name == "debug_stick") {  // DebugStickItem.canDestroyBlock: the stick never breaks a block; a left click selects the block's next property
+            if (!remote_ && (info_.allowCommands || permissionLevel_ >= 2)) {
+                const Block struck = renderer_.level().block(target_->x, target_->y, target_->z);
+                const DebugStickResult r = debugStickClick(*registry_, stick, struck, false, player_.sneaking);
+                if (!r.key.empty()) overlays_.showActionBar(plainStyledText(formatLanguageString(services_.language.get(r.key), r.args)));
+            }
+        } else {
+            breakBlockAt(target_->x, target_->y, target_->z, false);
+        }
         target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);
     }
     if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach, holdingLight);  // (a block that was dug is gone: aim past it)
@@ -1619,6 +1684,18 @@ void GameSession::interact(double dt, bool active) {
             if (usedItem.starts_with("music_disc_")) useFacts.insert("jukebox_playable");
             advancementEventAt("item_used_on_block", usedItem, usedBlock, useFacts, locationAround(target_->x, target_->y, target_->z));
             swingArm(useOffHand);
+            return;
+        }
+        // DebugStickItem.useOn: a stick in the hand takes the click instead of the block (a chest does not open). Only a game master in creative
+        // (canUseGameMasterBlocks) gets anything from it: a right click moves the block's property on, back with sneaking.
+        if (useStack.type().name == "debug_stick") {
+            if (!remote_ && creative() && (info_.allowCommands || permissionLevel_ >= 2)) {
+                const Block struck = renderer_.level().block(target_->x, target_->y, target_->z);
+                const DebugStickResult r = debugStickClick(*registry_, useStack, struck, true, player_.sneaking);
+                if (r.changed) setBlock(target_->x, target_->y, target_->z, r.state);
+                if (!r.key.empty()) overlays_.showActionBar(plainStyledText(formatLanguageString(services_.language.get(r.key), r.args)));
+                swingArm(useOffHand);
+            }
             return;
         }
         // A crafting table, chest, furnace ...: its window opens (sneaking with something in the hand puts the item down instead).

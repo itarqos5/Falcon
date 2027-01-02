@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace falcon {
@@ -103,6 +104,9 @@ struct ItemStack {
     // The bundle's cursor (BundleContents.selectedItem): the index in contents the hovered bundle has selected, or -1. Not saved and not part
     // of what makes two stacks alike (the game does not write it to the component's codec either).
     int bundleSelected = -1;
+    // The debug stick's memory (the game's debug_stick_state component): the property the stick has selected for each block, by the block's
+    // name ("stone" -> "facing"). Part of what makes two stacks alike, as that component is.
+    std::vector<std::pair<std::string, std::string>> debugSelection;
 
     ItemStack() = default;
     explicit ItemStack(Item i, int n = 1) : item(i), count(n) {}
@@ -212,6 +216,7 @@ struct ItemStack {
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
     if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData || a.weaponComponent != b.weaponComponent || a.hideTooltip != b.hideTooltip) return false;
     if (a.toolComponent != b.toolComponent || a.attackComponent != b.attackComponent || a.hiddenTooltip != b.hiddenTooltip) return false;
+    if (a.debugSelection != b.debugSelection) return false;  // (debug_stick_state: a stick that selected other properties is another stack)
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))
