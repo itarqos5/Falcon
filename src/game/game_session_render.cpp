@@ -1044,7 +1044,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
 // Player.getCurrentItemAttackStrengthDelay: 1 / attack speed, in ticks (a bare hand has 4, so 5 ticks; the haste and mining fatigue of the effects count).
 float GameSession::attackDelayTicks() {
     const ItemStack& held = inventory_.selectedItem();
-    const float speed = (held.isEmpty() ? 4.0f : held.type().attackSpeed()) * effectAttackSpeedMultiplier(effectAmplifier("haste"), effectAmplifier("mining_fatigue"));
+    const float speed = (held.isEmpty() ? 4.0f : held.attackSpeed()) * effectAttackSpeedMultiplier(effectAmplifier("haste"), effectAmplifier("mining_fatigue"));
     return 20.0f / speed;
 }
 
