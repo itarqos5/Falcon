@@ -2169,6 +2169,25 @@ struct MobBrain final : MobActs {
         return options;
     }
 
+    // RestrictSunGoal (AbstractSkeleton, priority 2): a skeleton of any kind, with no helmet, in daylight, has its navigation set to avoid the sun
+    // (GroundPathNavigation.setAvoidSun), and trimPath cuts each path it is given at the first node that sees the sky, unless the mob is under the
+    // sky already. Every path search made for it passes here (PathNavigation.createPath).
+    void trimSunPath(MobPathResult& found) const {
+        if (found.cells.empty()) return;
+        const std::string_view id = sp().id;
+        if (!(id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton" || id == "parched")) return;
+        if (in.darkSteps >= 4.0f || !m.equipment[kMobHead].isEmpty() || !mobs.host().surfaceY) return;
+        const auto skyAt = [&](int x, int y, int z) { return y > mobs.host().surfaceY(x, z); };  // (Level.canSeeSky: above the column's top block)
+        if (skyAt(fl(m.x), fl(m.y + 0.5), fl(m.z))) return;  // (trimPath: a mob that sees the sky keeps its path)
+        for (std::size_t i = 0; i < found.cells.size(); ++i) {
+            const auto& c = found.cells[i];
+            if (!skyAt(c[0], c[1], c[2])) continue;
+            found.cells.resize(i);  // (Path.truncateNodes: the nodes before the first one in the sun stay)
+            if (found.kinds.size() > i) found.kinds.resize(i);
+            return;
+        }
+    }
+
     // GroundPathNavigation.createPath(BlockPos, reachRange): an unloaded goal chunk yields null, then findSurfacePosition runs unless
     // canPathToTargetsBelowSurface was set (TransportItemsBetweenContainers). PathNavigation's own y guard is checked by the callers.
     [[nodiscard]] std::optional<std::array<int, 3>> createPathTarget(const std::array<int, 3>& goal) const {
@@ -2542,6 +2561,7 @@ struct MobBrain final : MobActs {
                     MobPathResult found;
                     if (const auto adjusted = createPathTarget(m.pathGoal)) {
                         found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), opts);
+                        trimSunPath(found);
                     }
                     if (!found.cells.empty()) {
                         m.path = std::move(found.cells);
@@ -2644,6 +2664,7 @@ struct MobBrain final : MobActs {
             return;
         }
         MobPathResult found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), pathOptions());
+        trimSunPath(found);
         if (found.cells.empty()) {  // moveTo(null, speed) drops the path
             stop();
             return;
@@ -2676,6 +2697,7 @@ struct MobBrain final : MobActs {
         MobPathOptions options = pathOptions();
         options.reachRange = reachRange;
         MobPathResult found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), options);
+        trimSunPath(found);
         if (found.cells.empty()) {  // createPath returned null: PathNavigation.moveTo(Entity) does not touch the old path
             follow();
             return false;
@@ -2743,6 +2765,7 @@ struct MobBrain final : MobActs {
                         MobPathOptions options = pathOptions();
                         options.reachRange = 0;  // (MeleeAttackGoal: navigation.createPath(target, 0))
                         MobPathResult found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), options);
+                        trimSunPath(found);
                         if (!found.cells.empty()) hasPath = installPath(std::move(found), speed, 0);
                     }
                 }
