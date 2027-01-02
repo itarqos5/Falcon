@@ -470,7 +470,7 @@ void GameSession::splashPotion(const LocalPotion& potion) {
                       distance);  // (a test aid)
 }
 
-// ThrowableItemProjectile.onHit for the four things that are not a bottle. A snowball and an egg hurt a blaze and the ender dragon for
+// ThrowableItemProjectile.onHit for the four things that are not a bottle. A snowball hurts a blaze for
 // three points and nothing else (Snowball.onHitEntity, ThrownEgg.onHitEntity: any other body is pushed, not hurt); an ender pearl takes
 // its thrower after it (ThrownEnderpearl.hitEntity); and a wind charge bursts, pushing what stands within 1.2 blocks of it away without
 // hurting it (WindCharge's explosion, which breaks no block but triggers wind-charge blocks).
@@ -525,7 +525,7 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         if (!remote_) awardExperienceOrbs(3 + static_cast<int>(randomFloat() * 5.0f) + static_cast<int>(randomFloat() * 5.0f), shot.x, shot.y, shot.z);
         return;
     }
-    // A snowball or an egg. The game's own rule: three points against a blaze or the ender dragon, nothing against any other body, and
+    // A snowball or an egg. The game's own rule: three points against a blaze (a snowball only), nothing against any other body, and
     // every body it meets is pushed away from it.
     // (Snowball and ThrownEgg.handleEntityEvent: eight bits of what broke.)
     const int bits = static_cast<int>(models_.layerFor("item/" + kind));
@@ -549,7 +549,8 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
             continue;
         }
         const std::string species = m.species != nullptr ? m.species->id : std::string();
-        if (species == "blaze" || species == "ender_dragon") {
+        // Snowball.onHitEntity: three points to a blaze and nothing to anything else (ThrownEgg.onHitEntity hurts for nothing at all).
+        if (kind == "snowball" && species == "blaze") {
             mobSim_->hurt(m.id, projectiles::kThrowableHurt, player_.x, player_.z, 0.5f, true, false, killerLooting());
         } else {
             mobSim_->push(m.id, 0.5f, shot.x - m.x, shot.z - m.z);
