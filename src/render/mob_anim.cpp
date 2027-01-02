@@ -140,6 +140,9 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
             arm->rotation[1] = 0.0f;
             arm->rotation[2] = armIdleBobAmount;
         }
+    } else if (type == "bat") {  // BatModel.setupAnim: the flying wings, and the resting ones while it hangs (one of the two plays at a time)
+        playKeyed(anim::bat::BAT_FLYING(), pose, kAnimBatFly, model);
+        playKeyed(anim::bat::BAT_RESTING(), pose, kAnimBatRest, model);
     } else if (type == "breeze") {  // BreezeModel: the rods turn about it (the wind is a layer of its own)
         std::erase_if(model.children, [](const EntityPart& part) { return part.name == "wind_body"; });
         turn("rods", 1, age * 0.35f);

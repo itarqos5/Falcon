@@ -577,6 +577,14 @@ bool armadillo(MobActs& a) {
 // (isRedstoneConductor is approximated by mobBlocks, the solid test the mobs use.)
 void bat(MobActs& a) {
     Mob& m = a.m;
+    // Bat.setupAnimationStates: one of the two animations plays at a time, each from the tick it last started (startIfStopped)
+    if (m.stateTicks != 0) {
+        m.animStart[kAnimBatFly] = kAnimNotStarted;
+        if (m.animStart[kAnimBatRest] == kAnimNotStarted) m.animStart[kAnimBatRest] = m.age;
+    } else {
+        m.animStart[kAnimBatRest] = kAnimNotStarted;
+        if (m.animStart[kAnimBatFly] == kAnimNotStarted) m.animStart[kAnimBatFly] = m.age;
+    }
     const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
     const bool ceiling = mobBlocks(a.level.block(bx, by + 1, bz));
     if (m.stateTicks != 0) {  // resting (Bat.FLAG_RESTING): it hangs with its top against the ceiling and does not move
