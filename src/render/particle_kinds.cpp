@@ -632,6 +632,17 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "bubble_pop") {  // BubblePopParticle: four ticks of the fall at 0.008 a tick squared, with no friction
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.lifetime = 4.0;
+        p.gameGravity = 0.2f;  // (gravity 0.008 is 0.2 of the 0.04 a tick)
+        p.drag = 1.0f;         // (its tick has no friction, and no ground damping either)
+        p.restDrag = 1.0f;
+        p.lifeFrames = true;
+        return true;
+    }
     if (name == "totem_of_undying") {  // TotemParticle: flung at its speed, heavy (gravity 1.25), slowed by friction 0.6; a quarter are brighter gold
         p.vx = xs;
         p.vy = ys;
