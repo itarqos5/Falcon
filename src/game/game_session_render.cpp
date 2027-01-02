@@ -128,6 +128,15 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         MobPose pose;
         pose.position = {m.xo + (m.x - m.xo) * partialTick_, m.yo + (m.y - m.yo) * partialTick_, m.zo + (m.z - m.zo) * partialTick_};
         if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
+        // Enderman.getRenderOffset (EndermanRenderer): an angry enderman shakes a little in x and z every frame, a Gaussian of 0.02 times its scale.
+        // The renderer's own generator, not the game's: a picture must not change what the world does.
+        if (std::string_view(m.species->id) == "enderman" && m.target != 0) {
+            static std::mt19937 shakeRandom{std::random_device{}()};
+            std::normal_distribution<double> unit(0.0, 1.0);
+            const double d = 0.02 * static_cast<double>(m.renderScale());
+            pose.position[0] += unit(shakeRandom) * d;
+            pose.position[2] += unit(shakeRandom) * d;
+        }
         pose.bodyYaw = m.yawo + wrap(m.yaw - m.yawo) * partial;
         pose.headYaw = m.headYaw;
         pose.headPitch = m.headPitch;
@@ -160,6 +169,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.aggressive = m.target != 0 && !m.dead();
         pose.angry = m.angry > 0 && !m.dead();
         pose.carrying = m.carried != Block::Air;
+        pose.creepy = m.target != 0 && std::string_view(m.species->id) == "enderman";  // Enderman.isCreepy: it has a target
         pose.healthFraction = m.health / std::max(1.0f, m.healthValue());
         pose.casting = pose.aggressive && std::string_view(m.species->id) == "evoker" && (m.stateTicks > 240 || m.shootCooldown > 60);  // (the summon, or fangs just cast)
         pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
