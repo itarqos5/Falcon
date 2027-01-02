@@ -67,6 +67,7 @@ inline constexpr int kBrewingPerPowder = 20;
 struct BrewingState {
     int brewTime = 0;  // ticks left of the brew that is going (400 when it starts, 0 when none is)
     int fuel = 0;      // brews left of the powder in the fuel slot (20 when a piece is lit)
+    std::string ingredient;  // the item that started the brew (BrewingStandBlockEntity.ingredient): a different one in the slot stops it
 };
 
 // What a beacon keeps (BeaconBlockEntity): the four layers of its pyramid that are whole (0..4) and the powers chosen for it (the effect ids

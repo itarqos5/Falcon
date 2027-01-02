@@ -545,12 +545,14 @@ BrewingTickResult tickBrewingStand(BlockStorage& storage, const RecipeManager* r
                 doBrew(*recipes, items);
                 result.brewed = true;
             }
-        } else if (recipe == nullptr) {
+        } else if (recipe == nullptr || items.item(3).type().name != b.ingredient) {
+            // BrewingStandBlockEntity.serverTick: a brew stops when its ingredient goes or another one is put in (nothing is made).
             b.brewTime = 0;
         }
     } else if (recipe != nullptr && b.fuel > 0) {
         --b.fuel;
         b.brewTime = kBrewingTicks;
+        b.ingredient = items.item(3).type().name;  // (BrewingStandBlockEntity.ingredient, set when the brew starts)
     }
     return result;
 }
