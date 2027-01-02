@@ -230,6 +230,9 @@ struct Mob {
     int hurtTime = 0, invulnerable = 0, deathTime = 0;
     bool wolfWet = false, wolfShaking = false;  // Wolf.isWet and isShaking: in water or rain it is wet, and it shakes the water off on the ground
     float shakeAnim = 0.0f, shakeAnimO = 0.0f;  // Wolf.shakeAnim and shakeAnimO: 0 to 2 over one shake
+    bool interested = false;  // Wolf.isInterested: a player with bone or its food is near (BegGoal); the head tilts to them
+    int begTicks = 0;         // BegGoal.lookTime: how long the wolf keeps begging, 40 to 80 ticks
+    float interestedAngle = 0.0f, interestedAngleO = 0.0f;  // Wolf.interestedAngle: eased towards 1 while interested, which tilts the head (getHeadRollAngle)
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     struct Effect {
         std::string id;
@@ -553,6 +556,7 @@ struct MobTick {
     bool playerWokeLongSleep = false;  // the player got up this tick after a full night's sleep (Player.isSleepingLongEnough)
     std::array<double, 3> playerBed{};  // the top of the bed the player lies in
     std::array<Item, 2> playerHolds{Item::Air, Item::Air};  // what is in the player's two hands: an animal comes after its food
+    Item boneItem = Item::Air;  // the bone, which a wolf begs for (BegGoal: Items.BONE); Air when the items are not loaded
     int difficulty = 2;              // 0 peaceful .. 3 hard
     long long dayTime = 0;
     long long gameTime = 0;          // the ticks the world has run (when a villager restocked)

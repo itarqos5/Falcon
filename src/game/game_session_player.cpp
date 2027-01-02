@@ -556,6 +556,7 @@ void GameSession::tickMobs() {
     if (!mobSim_) return;
     MobTick in;
     in.playerHolds = {inventory_.selectedItem().item, inventory_.offhand().item};
+    if (const auto bone = itemRegistry().find("bone")) in.boneItem = *bone;
     in.level = &renderer_.level();
     in.tags = blockTags_.get();
     in.player = {player_.x, player_.y, player_.z};

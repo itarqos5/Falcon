@@ -128,6 +128,7 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         };
         if (EntityPart* body = model.find("body")) body->rotation[2] = roll(-0.16f);
         if (!pose.baby) {
+            if (EntityPart* head = model.find("real_head")) head->rotation[2] = pose.headRoll + roll(0.0f);  // (and the tilt as it begs)
             if (EntityPart* upper = model.find("upper_body")) upper->rotation[2] = roll(-0.08f);
             if (EntityPart* tail = model.find("real_tail")) tail->rotation[2] = roll(-0.2f);
         }

@@ -3510,6 +3510,9 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.wolfWet = m.wolfShaking = false;
             m.shakeAnim = m.shakeAnimO = 0.0f;
         } else {
+            // Wolf.tick: the interest eases towards 1 while it begs and back to 0 after, at 0.4 of the gap each tick.
+            m.interestedAngleO = m.interestedAngle;
+            m.interestedAngle += ((m.interested ? 1.0f : 0.0f) - m.interestedAngle) * 0.4f;
             const bool pathing = m.pathIndex < m.path.size();
             if (m.wolfWet && !m.wolfShaking && !pathing && m.onGround) {  // Wolf.aiStep: it starts to shake
                 m.wolfShaking = true;

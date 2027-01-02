@@ -323,10 +323,32 @@ static bool foxStalk(MobActs& a, Mob& prey) {
     return true;
 }
 
+// Wolf.registerGoals' BegGoal (priority 9, 8 blocks): a player within eight blocks holding bone or what a wolf eats makes it sit up interested, its
+// head tilted and its eyes on them, for 40 to 80 ticks (adjustedTickDelay). It stops when they let go, step off, or the time runs out, and starts
+// again if they are still holding it. Interest is what tilts the head (Wolf.isInterested, interestedAngle in mob.cpp).
+static void wolfBegs(MobActs& a) {
+    Mob& m = a.m;
+    const bool near = a.in.playerTargetable && a.distSq <= 64.0;
+    bool holds = false;
+    for (const Item held : a.in.playerHolds) {
+        if (held != Item::Air && (held == a.in.boneItem || (a.in.foods != nullptr && a.in.foods->isFood("wolf", held)))) holds = true;
+    }
+    if (m.interested && (!near || !holds || m.begTicks <= 0)) m.interested = false;  // (canContinueToUse)
+    if (!m.interested && near && holds) {                                           // (canUse, then start: the look time)
+        m.interested = true;
+        m.begTicks = 40 + a.randomInt(40);
+    }
+    if (m.interested) {  // (tick: look at the player, and count the time down)
+        a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+        --m.begTicks;
+    }
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
     if (id == "snow_golem") snowGolem(a);
+    if (id == "wolf" && !m.dead()) wolfBegs(a);
     if (id == "enderman" && m.target == 0) endermanBlocks(a);
     // PiglinAi.admireGoldItem: it stands over the ingot for six seconds, then throws something back for it.
     if (id == "piglin" && m.stateTicks > 0) {
