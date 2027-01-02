@@ -1785,10 +1785,23 @@ void GameSession::drawTitles(GuiGraphics& g, int guiWidth, int guiHeight) {
     const float alpha = state.alpha(partialTick_);
     if (alpha <= 0.0f) return;
     const std::uint32_t alphaBits = static_cast<std::uint32_t>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)) << 24;
+    // Hud.extractTitle uses textWithBackdrop: a box behind each line, the "text background" colour, when that option reaches the HUD (Everywhere).
+    const bool boxed = !services_.options.backgroundForChatOnly && services_.options.textBackgroundOpacity > 0.0;
     const auto scaled = [&](const StyledText& text, float scale, float centreY) {
         const int textWidth = styledWidth(g, text);
+        const float centreX = static_cast<float>(guiWidth) / 2.0f;
+        if (boxed) {  // (the box is 2 units outside the text, in the scaled units of the line, and its alpha is the text's)
+            const float half = static_cast<float>(textWidth) / 2.0f + 2.0f;
+            const float top = -static_cast<float>(Font::kLineHeight) / 2.0f - 2.0f;
+            const float bottom = -static_cast<float>(Font::kLineHeight) / 2.0f + static_cast<float>(Font::kLineHeight) + 2.0f;
+            const int x0 = static_cast<int>(std::lround(centreX - half * scale)), x1 = static_cast<int>(std::lround(centreX + half * scale));
+            const int y0 = static_cast<int>(std::lround(centreY + top * scale)), y1 = static_cast<int>(std::lround(centreY + bottom * scale));
+            const double textAlpha = static_cast<double>(alphaBits >> 24) / 255.0;  // (ARGB.multiply of the background with the text's colour)
+            const auto background = static_cast<std::uint32_t>(std::lround(static_cast<double>(services_.options.textBackgroundOpacity) * 255.0 * textAlpha));
+            g.fill(x0, y0, x1, y1, background << 24);
+        }
         g.pushPose();
-        g.pose().translate(static_cast<float>(guiWidth) / 2.0f, centreY);
+        g.pose().translate(centreX, centreY);
         g.pose().scale(scale);
         drawStyled(g, text, -static_cast<float>(textWidth) / 2.0f, -static_cast<float>(Font::kLineHeight) / 2.0f, 0xFFFFFF, true, alphaBits);
         g.popPose();
