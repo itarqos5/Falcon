@@ -327,6 +327,11 @@ struct Mob {
     float flyAngle = 0.0f;
     double flyTargetX = 0.0, flyTargetY = 0.0, flyTargetZ = 0.0;
     int flyTimer = 0;
+    // A bee (game_session_bees.cpp): its hive, the flower it is at, how long it has been at it, its load and the crops that load has grown.
+    std::optional<std::array<int, 3>> hive, flower;
+    int pollinating = 0;
+    int cropsGrown = 0;
+    bool nectar = false;
     int burst = 0;  // blaze: fireballs left in this volley
     // The Ender Dragon (EnderDragon's phase manager): the phase (0 holding, 1 strafing, 2 landing approach, 3 landing, 4 takeoff, 5 sitting flaming, 6 sitting scanning,
     // 7 sitting attacking, 8 charging, 9 dying), its clock, the damage taken while perched (25 % of its health sends it back up), the crystal that heals it, the tint of the

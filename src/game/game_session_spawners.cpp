@@ -126,6 +126,7 @@ void GameSession::tickSpawners() {
     // (the trial chambers' two blocks are found by the same walk)
     const std::uint16_t trialBlock = registry_->state(registry_->parse("trial_spawner").value_or(Block::Air)).block;
     const std::uint16_t vaultBlock = registry_->state(registry_->parse("vault").value_or(Block::Air)).block;
+    const std::uint16_t nestBlock = registry_->state(registry_->parse("bee_nest").value_or(Block::Air)).block;
     // Search newly loaded chunks a few at a time. Only the heights where structures put spawners are walked.
     if (gameTime_ % 10 == 0) {
         const int pcx = chunkOf(static_cast<int>(std::floor(player_.x))), pcz = chunkOf(static_cast<int>(std::floor(player_.z)));
@@ -146,9 +147,16 @@ void GameSession::tickSpawners() {
                 sec->decode(decoded.data());
                 for (int idx = 0; idx < kSectionVolume; ++idx) {
                     const std::uint16_t found = registry_->state(decoded[static_cast<std::size_t>(idx)]).block;
-                    if (found != spawnerBlock && found != trialBlock && found != vaultBlock) continue;
+                    if (found != spawnerBlock && found != trialBlock && found != vaultBlock && found != nestBlock) continue;
                     const int lx = idx & 15, lz = (idx >> 4) & 15, ly = idx >> 8;
                     const std::array<int, 3> pos{cp.x * 16 + lx, kMinY + sy * 16 + ly, cp.z * 16 + lz};
+                    // BeehiveDecorator: a nest the world grew has two or three bees in it (one already seen keeps what it has).
+                    if (found == nestBlock) {
+                        if (storages_.find(pos) != nullptr) continue;
+                        BlockStorage& nest = storages_.ensure(pos, StorageKind::Beehive);
+                        for (int bee = 2 + randomInt(2); bee > 0; --bee) nest.bees.push_back({randomInt(599), 600, false});
+                        continue;
+                    }
                     if (found != spawnerBlock) {
                         storages_.ensure(pos, found == trialBlock ? StorageKind::TrialSpawner : StorageKind::Vault);
                         continue;

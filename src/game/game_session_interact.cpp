@@ -142,6 +142,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
         setBlock(x, y, z, registry_->with(clicked, "honey_level", "0"));
+        if (!smokedFromBelow({x, y, z})) releaseBees({x, y, z}, true);  // (without smoke the bees are not having it)
         return true;
     }
     // HoneycombItem.useOn: waxing copper keeps it from weathering further.

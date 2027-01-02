@@ -7,6 +7,7 @@
 
 #include "falcon/world/block_render.hpp"
 #include "falcon/world/components.hpp"
+#include "falcon/world/enchantments.hpp"
 #include "falcon/world/loot.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/util/log.hpp"
@@ -247,6 +248,11 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
         }
     }
     if (registry_ && storages_.find({x, y, z}) != nullptr) prepareLootStorage(*storages_.find({x, y, z}));  // (a chest broken unopened still spills its loot)
+    // BeehiveBlock: the bees of a hive that goes come out of it, angry unless a campfire has them quiet or silk touch took it.
+    if (kind == StorageKind::Beehive) {
+        const bool gently = smokedFromBelow({x, y, z}) || enchantmentLevel(inventory_.selectedItem(), "minecraft:silk_touch") > 0;
+        releaseBees({x, y, z}, !gently);
+    }
     const auto storage = storages_.take({x, y, z});
     // JukeboxBlockEntity.preRemoveSideEffects: the song stops with the box.
     if (storage && kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) services_.sounds.stopWhere("music_disc." + storage->items.item(0).type().name.substr(11), "");
@@ -633,6 +639,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Spawner:  // (a spawner opens no window)
         case StorageKind::TrialSpawner:
         case StorageKind::Vault:    // (a vault is opened with its key: GameSession::useTrialBlock)
+        case StorageKind::Beehive:  // (a hive has no window)
         case StorageKind::ChiseledBookshelf:  // (books go in and out by hand: GameSession::useShelf)
         case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
         case StorageKind::Jukebox:            // (and a jukebox's disc: GameSession::useJukebox)

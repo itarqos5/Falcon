@@ -508,6 +508,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_) tickTrials();
         if (ready_) tickRaid();
         if (ready_) tickSculk();
+        if (ready_) tickBees();
         if (ready_ && !remote_) tickCreakingHearts();
         if (ready_ && !remote_) tickEndGateways();
         if (ready_) tickBeacons();  // every 80 ticks a beacon hands its powers to whoever stands in its reach

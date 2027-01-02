@@ -34,6 +34,7 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "spawner") return StorageKind::Spawner;
     if (name == "trial_spawner") return StorageKind::TrialSpawner;
     if (name == "vault") return StorageKind::Vault;
+    if (name == "beehive" || name == "bee_nest") return StorageKind::Beehive;
     if (name == "chiseled_bookshelf") return StorageKind::ChiseledBookshelf;
     if (name == "decorated_pot") return StorageKind::DecoratedPot;
     if (name == "jukebox") return StorageKind::Jukebox;
@@ -69,7 +70,8 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Crafter: return 9;       // its 3 x 3 grid
         case StorageKind::Spawner: return 0;       // (a spawner keeps no slots)
         case StorageKind::TrialSpawner:
-        case StorageKind::Vault: return 0;
+        case StorageKind::Vault:
+        case StorageKind::Beehive: return 0;
         case StorageKind::EndGateway: return 0;    // (a gateway keeps no items; its age and cooldown are the block's)
         case StorageKind::Brushable: return 1;     // the item the first brush stroke turned up
         case StorageKind::Shelf: return 3;         // ShelfBlockEntity.MAX_ITEMS: one row of three places
@@ -150,7 +152,7 @@ NbtTag BlockStorages::toNbt() const {
             !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0) &&  // (an empty hopper still pulls)
             !(storage->kind == StorageKind::DecoratedPot && !storage->sherds.empty()) &&
             !(storage->kind == StorageKind::EndGateway && (storage->gatewayAge > 0 || storage->gatewayCooldown > 0)) &&
-            !(storage->kind == StorageKind::Brushable && storage->brushRolled) && storage->kind != StorageKind::TrialSpawner &&
+            !(storage->kind == StorageKind::Brushable && storage->brushRolled) && storage->kind != StorageKind::TrialSpawner && storage->kind != StorageKind::Beehive &&
             !(storage->kind == StorageKind::Vault && (storage->vault.rewarded || !storage->vault.eject.empty()))) {
             continue;
         }
@@ -202,6 +204,15 @@ NbtTag BlockStorages::toNbt() const {
             t.put("config", NbtTag::ofString(s.config)).put("mob", NbtTag::ofString(s.mob)).put("ejecting", NbtTag::ofString(s.ejecting));
             t.put("cooldownEndsAt", NbtTag::ofInteger(NbtTag::Type::Long, s.cooldownEndsAt)).put("detected", NbtTag::ofBool(s.detected));
         }
+        if (storage->kind == StorageKind::Beehive) {
+            std::vector<NbtTag> inside;
+            for (const HiveBee& bee : storage->bees) {
+                NbtTag b = NbtTag::compound();
+                b.put("ticks", integer(bee.ticks)).put("minTicks", integer(bee.minTicks)).put("nectar", NbtTag::ofBool(bee.nectar));
+                inside.push_back(std::move(b));
+            }
+            t.put("bees", NbtTag::ofList(std::move(inside)));
+        }
         if (storage->kind == StorageKind::Vault) {
             const VaultData& v = storage->vault;
             std::vector<NbtTag> waiting;
@@ -218,7 +229,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Vault)) continue;  // (the last kind)
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Beehive)) continue;  // (the last kind)
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -283,6 +294,13 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             s.ejecting = t.getString("ejecting");
             s.cooldownEndsAt = t.getInt("cooldownEndsAt", 0);
             s.detected = t.getBool("detected", false);
+        }
+        if (kind == StorageKind::Beehive) {
+            if (const NbtTag* inside = t.get("bees"); inside != nullptr) {
+                for (const NbtTag& b : inside->items) {
+                    storage.bees.push_back({static_cast<int>(b.getInt("ticks")), static_cast<int>(b.getInt("minTicks", 600)), b.getBool("nectar", false)});
+                }
+            }
         }
         if (kind == StorageKind::Vault) {
             VaultData& v = storage.vault;

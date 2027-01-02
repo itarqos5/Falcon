@@ -1245,6 +1245,12 @@ private:
     };
     std::vector<OminousDrop> ominousDrops_;
 
+    // Bees and their hives (game_session_bees.cpp).
+    void tickBees();
+    [[nodiscard]] bool smokedFromBelow(const std::array<int, 3>& pos) const;
+    // Everything in the hive comes out; with `angry`, they and the bees about go for the player.
+    void releaseBees(const std::array<int, 3>& pos, bool angry);
+
     // The sculk shrieker (game_session_sculk.cpp): the ones crying and when each stops, and the warden's warning level.
     std::map<std::array<int, 3>, std::int64_t> shriekers_;
     std::int64_t wardenCooldownUntil_ = 0, wardenDecayAt_ = 0;

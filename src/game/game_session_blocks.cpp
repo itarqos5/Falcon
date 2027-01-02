@@ -1684,6 +1684,8 @@ void GameSession::interact(double dt, bool active) {
             // A sculk sensor within eight blocks hears the block go down (VibrationSystem: BLOCK_PLACE).
             if (redstone_) redstone_->vibrate(place[0], place[1], place[2], vibration::blockPlace);
             if (!remote_) connectChest(place[0], place[1], place[2]);  // a chest next to a single chest makes a double one
+            // (a hive put down has its block entity from the start, and is empty: only a nest the world grew comes with bees)
+            if (!remote_ && storageKindOf(registry_->type(placed).name) == StorageKind::Beehive) storages_.ensure({place[0], place[1], place[2]}, StorageKind::Beehive);
             // SignItem.updateCustomBlockEntityTag: a sign put down opens to be written on.
             if (!remote_ && isSignBlockName(registry_->type(placed).name)) openSignEditor({place[0], place[1], place[2]}, true);
             swingArm(offhand);

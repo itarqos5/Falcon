@@ -20,7 +20,7 @@ namespace falcon {
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
 // Lectern is one slot with a book on it; Crafter is the nine-slot grid a redstone pulse crafts from.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire, EndGateway, Brushable, Shelf, TrialSpawner, Vault };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire, EndGateway, Brushable, Shelf, TrialSpawner, Vault, Beehive };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -132,6 +132,13 @@ struct CampfireState {
     int total[4] = {0, 0, 0, 0};
 };
 
+// One bee at home (BeehiveBlockEntity.Occupant): how long it has been in, how long it stays, and whether it came with honey.
+struct HiveBee {
+    int ticks = 0;
+    int minTicks = 600;
+    bool nectar = false;
+};
+
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
@@ -148,6 +155,7 @@ struct BlockStorage {
     CampfireState campfire;
     TrialState trial;
     VaultData vault;
+    std::vector<HiveBee> bees;  // a beehive's or a bee nest's occupants
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
     std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
     // TheEndGatewayBlockEntity: the ticks it has lived (its Age, which makes it spawn for the first 200) and the ticks it is dark after carrying someone

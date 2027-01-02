@@ -28,6 +28,7 @@ bool holdsPlainItems(StorageKind kind) {
         case StorageKind::Spawner:
         case StorageKind::TrialSpawner:
         case StorageKind::Vault:
+        case StorageKind::Beehive:
         case StorageKind::ChiseledBookshelf:
         case StorageKind::DecoratedPot:
         case StorageKind::Jukebox:
