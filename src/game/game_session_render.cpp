@@ -557,7 +557,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             frame.yaw = viewYaw();
             frame.pitch = player_.pitch;
             frame.player = {player_.x, player_.y, player_.z};
-            frame.spawn = spawn_;
+            frame.spawn = worldSpawn_;  // (a compass with no lodestone points at the world's spawn, not at the player's bed: CompassAngleState)
             frame.lastDeath = lastDeath_;
             frame.dimension = dimension_;
             frame.rightHanded = services_.options.mainHandRight;
