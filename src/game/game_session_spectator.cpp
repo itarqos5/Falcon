@@ -31,7 +31,7 @@ std::uint32_t greyArgb(float alpha, float brightness) {
 
 // ARGB.scaleRGB(rgb, factor): each channel times the factor, opaque.
 std::uint32_t scaleRgb(std::uint32_t rgb, float factor) {
-    const auto channel = [factor](std::uint32_t shift) {
+    const auto channel = [factor, rgb](std::uint32_t shift) {
         return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(static_cast<float>((rgb >> shift) & 0xFFu) * factor)), 0, 255));
     };
     return 0xFF000000u | (channel(16) << 16) | (channel(8) << 8) | channel(0);

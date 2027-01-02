@@ -49,6 +49,7 @@ class SimpleContainer : public Container {
 public:
     explicit SimpleContainer(int size = 0) : items_(static_cast<std::size_t>(size)) {}
     [[nodiscard]] int size() const override { return static_cast<int>(items_.size()); }
+    using Container::item;  // (the read-only one too, which the override below would hide)
     ItemStack& item(int slot) override {
         if (slot < 0 || slot >= size()) {
             scratch_ = ItemStack();

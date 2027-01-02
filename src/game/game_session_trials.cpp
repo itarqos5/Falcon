@@ -102,7 +102,7 @@ void GameSession::tossUpward(const std::array<int, 3>& pos, ItemStack stack) {
 
 // PlayerDetector: a survival or adventure player within the range, with no block between (the spawner's and the vault's).
 bool GameSession::trialSeesPlayer(const std::array<int, 3>& pos, double range) const {
-    if (!survivalBars() || health_ <= 0.0f) return false;
+    if (!survivalBars() || vitals_.health <= 0.0f) return false;
     const std::array<double, 3> eye{player_.x, player_.eyeY(), player_.z};
     std::array<double, 3> to{pos[0] + 0.5 - eye[0], pos[1] + 0.5 - eye[1], pos[2] + 0.5 - eye[2]};
     const double distance = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);

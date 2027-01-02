@@ -86,6 +86,8 @@ std::set<std::string> blockStateFacts(const BlockRegistry& registry, Block block
     return facts;
 }
 
+}  // namespace
+
 // The advancement criteria that look at the blocks next to the event (AdvancementTree::LocationLookup): the block, its state and its biome, read from the
 // world at the offset from (x, y, z). Falcon's biome is the generator's, as the F3 screen shows it.
 LocationLookup GameSession::locationAround(int x, int y, int z) {
@@ -108,6 +110,8 @@ void GameSession::advancementEventAt(const char* trigger, const std::string& ite
         grantAdvancement(d.id);
     }, {}, {}, {}, -1, -1.0, {}, facts, around);
 }
+
+namespace {
 
 // Blocks.java's noTerrainParticles(): nothing flies off these when they are hit or broken.
 bool throwsBits(const BlockRegistry& registry, Block block) {
@@ -1907,7 +1911,6 @@ void GameSession::interact(double dt, bool active) {
             // A bed is two blocks along the way it faces; the head is put in beside the foot, or the whole bed stays out.
             std::array<int, 3> bedHead{};
             bool bed = false;
-            const std::string& placedName = registry_->type(placed).name;
             if (placedName.size() > 4 && placedName.compare(placedName.size() - 4, 4, "_bed") == 0) {
                 const std::string_view facing = registry_->get(placed, "facing");
                 const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0;

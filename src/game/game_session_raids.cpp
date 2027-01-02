@@ -125,7 +125,7 @@ void GameSession::spawnRaidWave(const std::array<int, 3>& at) {
 
 void GameSession::tickRaid() {
     if (remote_ || !mobSim_) return;
-    const bool plays = survivalBars() && health_ > 0.0f;
+    const bool plays = survivalBars() && vitals_.health > 0.0f;
     // BadOmenMobEffect: in a village, bad omen turns into raid omen.
     if (plays && difficulty_ != 0 && dimension_ == 0 && gameTime_ % 20 == 0 && !raid_ && hasEffect("bad_omen")) {
         std::array<int, 3> middle{};

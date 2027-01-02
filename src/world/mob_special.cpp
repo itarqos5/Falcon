@@ -3,6 +3,7 @@
 
 #include "falcon/world/sulfur_cube.hpp"
 #include "falcon/world/block_registry.hpp"
+#include "falcon/world/block_tags.hpp"
 
 #include <algorithm>
 #include <cmath>

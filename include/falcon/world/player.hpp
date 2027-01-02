@@ -222,6 +222,8 @@ private:
         int x = 0, y = 0, z = 0;
     };
 public:
+    // Player.move(MoverType.SELF, ...) for a push the session gives with collision (the riptide's lift off the ground).
+    void moveBy(double dx, double dy, double dz) { moveSelf(Vec3{dx, dy, dz}); }
     std::vector<Aabb> solidBoxes;  // entities the player cannot walk into and can stand on (boats)
     // A tick as a passenger: nothing is walked, so the view's bob dies away.
     void restBob() {

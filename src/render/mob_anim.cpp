@@ -1,7 +1,7 @@
 #include "mob_anim.hpp"
 
-#include "falcon/render/mob_animation_tables.hpp"
 #include "keyframe_animation.hpp"
+#include "mob_animation_tables.hpp"
 
 #include <algorithm>
 #include <cmath>

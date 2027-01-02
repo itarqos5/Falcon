@@ -805,6 +805,10 @@ bool hasEffectId(const std::vector<std::string>& effects, std::string_view id) {
     return std::find(effects.begin(), effects.end(), id) != effects.end();
 }
 
+bool hasEffectId(const std::vector<Mob::Effect>& effects, std::string_view id) {
+    return std::any_of(effects.begin(), effects.end(), [id](const Mob::Effect& e) { return e.id == id; });
+}
+
 }  // namespace
 
 // OozingMobEffect.onMobRemoved: a killed body with the effect leaves two slimes of size 2, fewer when the slimes already within two blocks would
@@ -3166,7 +3170,7 @@ struct MobBrain final : MobActs {
     // 200 + nextInt(200)). Reached (within one block of the air above the sand), it digs for 200 ticks (adjustedTickDelay(200) is not halved
     // here: MoveToBlockGoal updates every tick) and lays one to four eggs there, and is in love for 600 ticks after. Returns true while it runs.
     bool turtleLayEgg() {
-        TurtleMove& g = m.turtleEgg;
+        Mob::TurtleMove& g = m.turtleEgg;
         if (g.spot) {
             const std::array<int, 3> s = *g.spot;
             if (!turtleAirAt(s[0], s[1] + 1, s[2]) || !turtleSandAt(s[0], s[1], s[2]) || g.tries > 1200) g.spot.reset();  // (canContinueToUse)
@@ -3216,7 +3220,7 @@ struct MobBrain final : MobActs {
     // water: a MoveToBlockGoal for water two blocks under its feet, within twenty-four blocks, re-pathed every 160 ticks and given up after 1200.
     // A baby walks at 2.0.
     bool turtleGoToWater() {
-        TurtleMove& g = m.turtleWater;
+        Mob::TurtleMove& g = m.turtleWater;
         if (m.inWater) {  // (canContinueToUse: no longer needed once it is in the water)
             g.spot.reset();
             return false;
@@ -3255,7 +3259,7 @@ struct MobBrain final : MobActs {
     // 350 (reducedTickDelay(700)). It stops within seven blocks of home, when it cannot find a way on, or after 300 ticks within sixteen of home
     // without getting there (adjustedTickDelay(600)). On its way it walks to a random place towards home, from its own cone (getPosTowards).
     bool turtleGoHome() {
-        TurtleMove& g = m.turtleHomeMove;
+        Mob::TurtleMove& g = m.turtleHomeMove;
         if (m.baby()) {
             m.goingHome = false;
             return false;

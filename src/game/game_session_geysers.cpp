@@ -133,7 +133,7 @@ void GameSession::tickGeysers() {
         };
         if (!player_.flying && !riding() && gameType() != 3 && inJet(player_.x, player_.y, player_.z, 0.3, 1.8) && player_.vy < limit) {
             player_.vy += 0.2;
-            player_.resetFallDistance();
+            player_.fallDistance = 0.0;
         }
         if (mobSim_) {
             for (Mob& m : mobSim_->mobs()) {

@@ -676,10 +676,13 @@ private:
     void playWorldSound(const std::string& event, SoundSource source, float volume, float pitch, const std::array<double, 3>* at = nullptr);
     // A sound of a block ("break", "place", "step", "fall") with the volume and pitch already worked out.
     void playBlockSound(Block block, const char* kind, SoundMix mix, SoundSource source, const std::array<double, 3>* at = nullptr);
+public:  // (the client's music manager asks these two)
     // The music this world asks for now (Minecraft.getSituationalMusic), checked every tick (game_session_music.cpp).
     [[nodiscard]] MusicTrack musicTrack();
     // Minecraft.getMusicVolume in a world: the biome's music_volume at the camera (1 when it has none; the pale garden's 0 silences it).
     [[nodiscard]] float musicVolume();
+
+private:
     // The biome of a block (its chunk's biome cell) with the biome's data, or null when it is not known (game_session_music.cpp).
     [[nodiscard]] const worldgen::BiomeInfo* biomeInfoAt(int x, int y, int z);
     // BiomeAmbientSoundsHandler.tick: the cave mood of the dark, a sound now and then from a block near the player (game_session_music.cpp).

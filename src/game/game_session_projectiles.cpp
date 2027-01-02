@@ -243,7 +243,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         player_.vy += look[1] * speed;
         player_.vz += look[2] * speed;
         // TridentItem.releaseUsing: a thrower on the ground is moved 1.2 blocks up with collision (Player.move SELF), not given a velocity.
-        if (player_.onGround) player_.moveSelf(Player::Vec3{0.0, projectiles::kRiptideLift, 0.0});
+        if (player_.onGround) player_.moveBy(0.0, projectiles::kRiptideLift, 0.0);
         player_.fallDistance = 0.0;
         // TridentItem.releaseUsing: player.startAutoSpinAttack(20, 8.0F, stack) once the push is given.
         spinTicks_ = 20;
