@@ -375,7 +375,18 @@ void GameSession::tickPotionClouds() {
             used(id);
         }
     }
-    std::erase_if(clouds_, [](const PotionCloud& c) { return c.age >= 610 || c.radius < 0.5f; });
+    std::erase_if(clouds_, [](const PotionCloud& c) { return c.age >= c.life || c.radius < 0.5f; });
+}
+
+void GameSession::dragonFlame(bool on, double x, double y, double z) {
+    std::erase_if(clouds_, [](const PotionCloud& c) { return c.flame; });
+    if (!on) return;
+    PotionContents breath;
+    breath.effects.push_back(MobEffectSpec{"instant_damage", 1, 0});
+    PotionCloud cloud{breath, x, y, z, 5.0f, 0, dimension_, {}, 0.0f, true};
+    cloud.life = 210;
+    cloud.flame = true;
+    clouds_.push_back(std::move(cloud));
 }
 
 // ThrownSplashPotion.onHitAsWater: fire, campfires and candles around go out, a burning player is put out, and the water stings the

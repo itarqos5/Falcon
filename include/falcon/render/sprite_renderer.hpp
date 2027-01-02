@@ -37,6 +37,13 @@ public:
     // `layer` of the block pictures (a block's own bits).
     void quad(const std::array<float, 3>& p0, const std::array<float, 3>& p1, const std::array<float, 3>& p2, const std::array<float, 3>& p3, float u0, float v0, float u1, float v1,
               const std::array<float, 3>& tint, float alpha, float layer = 0.0f, bool fromBlocks = false);
+    // A triangle whose corners each have their own colour and opacity (the dragon's death rays, the shaded end of a crystal's beam).
+    struct Corner {
+        std::array<float, 3> position{};
+        float u = 0.0f, v = 0.0f;
+        std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
+    };
+    void triangle(const Corner& a, const Corner& b, const Corner& c);
     // Draws what was added (blended, tested against the depth buffer, not writing it: the world is already drawn) and puts the GL state back. `writeDepth` is for the clouds,
     // which go over the terrain drawn before them and under the terrain drawn after: they are what says how far away they are. `blend` is how the quads are put over the world:
     // the usual alpha, or added to it (the particle engine's sparks and flames).

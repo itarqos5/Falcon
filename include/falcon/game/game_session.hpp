@@ -646,12 +646,16 @@ private:
         float radiusPerTick = -3.0f / 600.0f;
         // A dragon's breath cloud draws the game's dragon breath particle, not a tinted potion cloud (AreaEffectCloud.setCustomParticle).
         bool dragonBreath = false;
+        int life = 610;  // its wait and its duration together, in ticks
+        bool flame = false;  // the perched dragon's own breath, which goes when its phase ends
     };
     std::vector<PotionCloud> clouds_;
     // /summon area_effect_cloud: an empty cloud at the game's default radius, which lasts as an AreaEffectCloud does.
     void summonAreaEffectCloud(double x, double y, double z);
     // DragonFireball.onHit: a breath cloud where the fireball went off, or at the living thing it struck (the nearest within four blocks).
     void dragonFireballBreath(double x, double y, double z);
+    // DragonSittingFlamingPhase's cloud (five blocks wide, ten seconds, a dose of instant damage to what stands in it); off takes it away.
+    void dragonFlame(bool on, double x, double y, double z);
     void tickPotionClouds();
     void biomeParticle(int x, int y, int z);
     // HugeExplosionSeedParticle: the big bangs still going off.
@@ -1460,7 +1464,9 @@ private:
     [[nodiscard]] float attackStrengthScale();
     void mobHitsPlayer(float amount, double fromX, double fromZ, float knockback);
     void renderLocalMobs(const std::array<double, 3>& camPos);
-    void renderDragonBeams(const std::array<double, 3>& camPos);  // the beam from the crystal that heals the dragon to the dragon (EnderDragonRenderer.submitCrystalBeams)
+    void renderDragonBeams(const std::array<double, 3>& camPos);  // the beam from the crystal that heals the dragon, and a dying dragon's light
+    void renderCrystalBeam(const std::array<double, 3>& camPos, const std::array<double, 3>& from, const std::array<double, 3>& delta, float ageTicks);
+    void renderDragonRays(const std::array<double, 3>& camPos, const Mob& dragon);
     // The entity visibility cull of this frame (started at the top of renderWorld, taken back before the entities are drawn): the
     // conservative bounding spheres of the local mobs and projectiles (or the server's entities) are tested against the view
     // frustum on a worker thread. Indices are those of the lists rendered, in order: the mobs first, then projectiles, or the
@@ -2074,6 +2080,7 @@ private:
     bool gatewayBeamTried_ = false;
     Texture2D crystalBeamTexture_;                  // textures/entity/end_crystal/end_crystal_beam.png: the healing beam of the end crystals
     bool crystalBeamTried_ = false;
+    Texture2D whiteTexture_;  // one white pixel, for shapes that are all colour
     Texture2D lecternBookTexture_;                  // textures/entity/enchantment/enchanting_table_book.png: the book lying on a lectern
     bool lecternBookTried_ = false;
     std::vector<std::string> menuTypeNames_;  // the names of the menu types by their number in the server's registry

@@ -648,6 +648,7 @@ add_library(falcon_core
     src/world/villager_breeding.cpp
     src/world/mob_spawn.cpp
     src/world/mob_special.cpp
+    src/world/mob_dragon.cpp
     src/world/mob_goals.cpp
     src/world/spawn_tables.cpp
     src/world/wither_summon.cpp

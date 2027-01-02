@@ -70,8 +70,7 @@ void GameSession::startDragonFight() {
     // EnderDragonFight.createNewDragon: at the origin, 128 blocks up, facing a random way, in the holding pattern. The first fight's experience is 12000 (a later one 500).
     if (Mob* dragon = mobSim_->spawn("ender_dragon", 0.0, 128.0, 0.0, true)) {
         dragon->yaw = dragon->yawo = randomFloat() * 360.0f;
-        dragon->dragonPhase = 0;
-        dragon->dragonPhaseTicks = 0;
+        mobSim_->setDragonPhase(*dragon, kDragonHolding);
         dragon->dragonXp = 12000;
     }
     if (!wasStarted || countCrystals(*mobSim_) == 0) {
@@ -401,20 +400,12 @@ void GameSession::tickDragonFight() {
     if (!exitPortalBuilt_ || (!dragonStarted_ && !dragonDead_)) startDragonFight();
     if (!exitPortalBuilt_) return;
     const Mob* dragon = findDragon(*mobSim_);
-    if (dragon != nullptr && dragon->dead() && (dragon->species->traits & kMobDragon) != 0 && dragon->dragonPhase == 9 && dragon->deathTime >= 180 && dragon->deathTime <= 200) {
-        // EnderDragon.tickDeath: the explosions all round it over the last second.
+    if (dragon != nullptr && dragon->dead() && dragon->deathTime >= 180 && dragon->deathTime <= 200) {
+        // EnderDragon.tickDeath: a big bang somewhere on it every tick of the last second.
         const double px = dragon->x + (static_cast<double>(randomFloat()) - 0.5) * 8.0;
         const double py = dragon->y + 2.0 + (static_cast<double>(randomFloat()) - 0.5) * 4.0;
         const double pz = dragon->z + (static_cast<double>(randomFloat()) - 0.5) * 8.0;
-        particles_.spawnNamed("explosion", px, py, pz, 0.0, 0.0, 0.0, true);
-    }
-    if (dragon != nullptr && !dragon->dead() && dragon->dragonPhase == 5 && dragon->dragonPhaseTicks >= 10 && dragon->dragonPhaseTicks < 210) {
-        // DragonSittingFlamingPhase.doClientTick: the breath cloud's particles round the point it was breathed at.
-        for (int i = 0; i < 3; ++i) {
-            const double ox = (static_cast<double>(randomFloat()) - 0.5) * 2.0, oy = (static_cast<double>(randomFloat()) - 0.5) * 2.0, oz = (static_cast<double>(randomFloat()) - 0.5) * 2.0;
-            particles_.spawnNamed("dragon_breath", dragon->dragonBreathX + ox, dragon->dragonBreathY + 1.0 + oy, dragon->dragonBreathZ + oz,
-                                  (static_cast<double>(randomFloat()) - 0.5) * 0.1, static_cast<double>(randomFloat()) * 0.2, (static_cast<double>(randomFloat()) - 0.5) * 0.1, true);
-        }
+        explosionParticles(px, py, pz, 6.0f);
     }
     if (dragonDead_ && exitPortalY_ >= 0) {
         // EndPortalBlock.animateTick: a portal swirl over a block of the open exit portal's ring.
@@ -446,8 +437,139 @@ void GameSession::tickDragonFight() {
     }
 }
 
-// EnderDragonRenderer.submitCrystalBeams: the beam from the crystal nearest the dragon (the one healing it) to the dragon, drawn as two crossed additive faces of
-// the game's beam picture, full of its white-violet streaks.
+namespace {
+
+// A rotation as the renderer's PoseStack composes them (column vectors, the last applied first).
+struct Turn {
+    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    [[nodiscard]] Turn operator*(const Turn& o) const {
+        Turn r;
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) r.m[i][j] = m[i][0] * o.m[0][j] + m[i][1] * o.m[1][j] + m[i][2] * o.m[2][j];
+        }
+        return r;
+    }
+    [[nodiscard]] std::array<double, 3> apply(const std::array<double, 3>& v) const {
+        return {m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2], m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]};
+    }
+    static Turn x(double a) { return {{{1, 0, 0}, {0, std::cos(a), -std::sin(a)}, {0, std::sin(a), std::cos(a)}}}; }
+    static Turn y(double a) { return {{{std::cos(a), 0, std::sin(a)}, {0, 1, 0}, {-std::sin(a), 0, std::cos(a)}}}; }
+    static Turn z(double a) { return {{{std::cos(a), -std::sin(a), 0}, {std::sin(a), std::cos(a), 0}, {0, 0, 1}}}; }
+};
+
+// java.util.Random's generator, which the death rays are seeded with.
+struct RaySeed {
+    std::uint64_t state = (432ULL ^ 0x5DEECE66DULL) & ((1ULL << 48) - 1);
+    float next() {
+        state = (state * 0x5DEECE66DULL + 0xBULL) & ((1ULL << 48) - 1);
+        return static_cast<float>(state >> 24) * 5.9604645e-8f;
+    }
+};
+
+}  // namespace
+
+// EnderDragonRenderer.submitCrystalBeams: an eight-sided tube from two blocks over `from` along `delta`, dark and thin at this end and white and wide at
+// the far one, with the streaks of the beam picture running along it.
+void GameSession::renderCrystalBeam(const std::array<double, 3>& camPos, const std::array<double, 3>& from, const std::array<double, 3>& delta, float ageTicks) {
+    const double flat = std::sqrt(delta[0] * delta[0] + delta[2] * delta[2]);
+    const double length = std::sqrt(flat * flat + delta[1] * delta[1]);
+    if (length < 1.0e-3) return;
+    if (!crystalBeamTried_) {
+        crystalBeamTried_ = true;
+        if (const auto image = TextureManager::decode(resources_, "entity/end_crystal/end_crystal_beam.png")) {
+            crystalBeamTexture_ = Texture2D(*image, FilterMode::Nearest);
+            crystalBeamTexture_.bind(0);  // (its streaks run on past the picture's end)
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
+        }
+    }
+    if (crystalBeamTexture_.id() == 0) return;
+    const Turn turn = Turn::y(-std::atan2(delta[2], delta[0]) - kPiD / 2.0) * Turn::x(-std::atan2(flat, delta[1]) - kPiD / 2.0);
+    const auto corner = [&](double x, double y, double z, float u, float v, float shade) {
+        const std::array<double, 3> p = turn.apply({x, y, z});
+        SpriteRenderer::Corner out;
+        out.position = {static_cast<float>(from[0] + p[0] - camPos[0]), static_cast<float>(from[1] + 2.0 + p[1] - camPos[1]), static_cast<float>(from[2] + p[2] - camPos[2])};
+        out.u = u;
+        out.v = v;
+        out.color = {shade, shade, shade, 1.0f};
+        return out;
+    };
+    const float v0 = -ageTicks * 0.01f, v1 = static_cast<float>(length / 32.0) - ageTicks * 0.01f;
+    SpriteRenderer& sprites = renderer_.sprites();
+    sprites.begin(renderer_.viewProjection(), renderer_.fogColor(), renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f), crystalBeamTexture_, nullptr,
+                  renderer_.lightmapTexture(), /*fullbright=*/true);
+    double lastSin = 0.0, lastCos = 0.75;
+    float lastU = 0.0f;
+    for (int i = 1; i <= 8; ++i) {
+        const double sin = std::sin(i * 2.0 * kPiD / 8.0) * 0.75, cos = std::cos(i * 2.0 * kPiD / 8.0) * 0.75;
+        const float u = static_cast<float>(i) / 8.0f;
+        const auto a = corner(lastSin * 0.2, lastCos * 0.2, 0.0, lastU, v0, 0.0f);
+        const auto b = corner(lastSin, lastCos, length, lastU, v1, 1.0f);
+        const auto c = corner(sin, cos, length, u, v1, 1.0f);
+        const auto d = corner(sin * 0.2, cos * 0.2, 0.0, u, v0, 0.0f);
+        sprites.triangle(a, b, c);
+        sprites.triangle(a, c, d);
+        lastSin = sin;
+        lastCos = cos;
+        lastU = u;
+    }
+    sprites.end(true, SpriteBlend::Alpha);
+}
+
+// EnderDragonRenderer.submitRays: the light that breaks out of a dying dragon, more rays and longer the further gone it is.
+void GameSession::renderDragonRays(const std::array<double, 3>& camPos, const Mob& dragon) {
+    if (!dragon.dragonState) return;
+    const float partial = partialTick_;
+    const float death = (static_cast<float>(dragon.deathTime) + partial) / 200.0f;
+    if (dragon.deathTime <= 0 || death <= 0.0f) return;
+    const DragonFlightHistory& flight = dragon.dragonState->history;
+    const double heading = flight.get(7, 0.0f).yRot, climb = flight.get(5, 0.0f).y - flight.get(10, 0.0f).y;
+    const Turn body = Turn::y(-heading * kPiD / 180.0) * Turn::x(climb * 10.0 * kPiD / 180.0);
+    const std::array<double, 3> at = {dragon.xo + (dragon.x - dragon.xo) * partial, dragon.yo + (dragon.y - dragon.yo) * partial, dragon.zo + (dragon.z - dragon.zo) * partial};
+    const auto world = [&](const std::array<double, 3>& v) {
+        const double x = v[0], y = v[1] - 1.0 - 1.501, z = v[2] - 2.0;
+        const std::array<double, 3> p = body.apply({-x, -y, z + 1.0});
+        return std::array<float, 3>{static_cast<float>(at[0] + p[0] - camPos[0]), static_cast<float>(at[1] + p[1] - camPos[1]), static_cast<float>(at[2] + p[2] - camPos[2])};
+    };
+    if (whiteTexture_.id() == 0) {
+        Image white;
+        white.width = white.height = 1;
+        white.rgba = {255, 255, 255, 255};
+        whiteTexture_ = Texture2D(white, FilterMode::Nearest);
+    }
+    const float overDrive = std::clamp(death > 0.8f ? (death - 0.8f) / 0.2f : 0.0f, 0.0f, 1.0f);
+    const int count = static_cast<int>(std::floor((death + death * death) / 2.0f * 60.0f));
+    SpriteRenderer& sprites = renderer_.sprites();
+    sprites.begin(renderer_.viewProjection(), renderer_.fogColor(), renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f), whiteTexture_, nullptr,
+                  renderer_.lightmapTexture(), /*fullbright=*/true);
+    RaySeed random;
+    Turn pose;
+    constexpr float kTau = 6.2831855f;
+    constexpr double kHalfRoot3 = 0.8660254037844386;
+    for (int i = 0; i < count; ++i) {
+        const float a = random.next() * kTau, b = random.next() * kTau, c = random.next() * kTau;
+        const float d = random.next() * kTau, e = random.next() * kTau, f = random.next() * kTau + death * (kTau / 4.0f);
+        pose = pose * Turn::x(a) * Turn::y(b) * Turn::z(c) * Turn::x(d) * Turn::y(e) * Turn::z(f);
+        const double length = random.next() * 20.0f + 5.0f + overDrive * 10.0f;
+        const double width = random.next() * 2.0f + 1.0f + overDrive * 2.0f;
+        const auto corner = [&](const std::array<double, 3>& v, const std::array<float, 4>& color) {
+            SpriteRenderer::Corner out;
+            out.position = world(pose.apply(v));
+            out.color = color;
+            return out;
+        };
+        const std::array<float, 4> inner = {1.0f, 1.0f, 1.0f, 1.0f - overDrive}, outer = {1.0f, 0.0f, 1.0f, 0.0f};
+        const auto origin = corner({0.0, 0.0, 0.0}, inner);
+        const auto left = corner({-kHalfRoot3 * width, length, -0.5 * width}, outer);
+        const auto right = corner({kHalfRoot3 * width, length, -0.5 * width}, outer);
+        const auto bottom = corner({0.0, length, width}, outer);
+        sprites.triangle(origin, left, right);
+        sprites.triangle(origin, right, bottom);
+        sprites.triangle(origin, bottom, left);
+    }
+    sprites.end(false, SpriteBlend::Additive);
+}
+
+// The beam from the crystal that is healing the dragon, and the light of a dying one.
 void GameSession::renderDragonBeams(const std::array<double, 3>& camPos) {
     if (!mobSim_ || dimension_ != 2) return;
     const Mob* dragon = nullptr;
@@ -457,55 +579,20 @@ void GameSession::renderDragonBeams(const std::array<double, 3>& camPos) {
             break;
         }
     }
-    if (dragon == nullptr || dragon->dead() || dragon->dragonCrystalId < 0) return;
+    if (dragon == nullptr) return;
+    if (dragon->dead()) {
+        renderDragonRays(camPos, *dragon);
+        return;
+    }
+    if (dragon->dragonCrystalId < 0) return;
     const Mob* crystal = mobSim_->find(dragon->dragonCrystalId);
     if (crystal == nullptr || crystal->dead()) return;
-    if (!crystalBeamTried_) {
-        crystalBeamTried_ = true;
-        if (const auto image = TextureManager::decode(resources_, "entity/end_crystal/end_crystal_beam.png")) crystalBeamTexture_ = Texture2D(*image, FilterMode::Linear);
-    }
-    if (crystalBeamTexture_.id() == 0) return;
-    const double sx = crystal->x, sy = crystal->y + 1.0 + std::sin(static_cast<double>(crystal->age) * 0.2) * 0.1, sz = crystal->z;
-    const double ex = dragon->x, ey = dragon->y + 2.0, ez = dragon->z;
-    double dx = ex - sx, dy = ey - sy, dz = ez - sz;
-    const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
-    if (length < 1.0e-3) return;
-    dx /= length;
-    dy /= length;
-    dz /= length;
-    double ux, uy, uz;
-    if (std::abs(dy) > 0.9) {  // cross(dir, (1, 0, 0))
-        ux = 0.0;
-        uy = dz;
-        uz = -dy;
-    } else {  // cross(dir, (0, 1, 0))
-        ux = -dz;
-        uy = 0.0;
-        uz = dx;
-    }
-    {
-        const double ul = std::sqrt(ux * ux + uy * uy + uz * uz);
-        ux /= ul;
-        uy /= ul;
-        uz /= ul;
-    }
-    const double vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux;
-    constexpr double kHalf = 0.25;
-    const auto rel = [&](double x, double y, double z) {
-        return std::array<float, 3>{static_cast<float>(x - camPos[0]), static_cast<float>(y - camPos[1]), static_cast<float>(z - camPos[2])};
-    };
-    const Matrix4f viewProj = renderer_.viewProjection();
-    const std::array<float, 3> fogColor = renderer_.fogColor();
-    const std::array<float, 2> fogRange = renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f);
-    SpriteRenderer& sprites = renderer_.sprites();
-    sprites.begin(viewProj, fogColor, fogRange, crystalBeamTexture_, nullptr, renderer_.lightmapTexture(), /*fullbright=*/true);
-    for (int plane = 0; plane < 2; ++plane) {
-        const double px = plane == 0 ? ux : vx, py = plane == 0 ? uy : vy, pz = plane == 0 ? uz : vz;
-        sprites.quad(rel(sx + px * kHalf, sy + py * kHalf, sz + pz * kHalf), rel(sx - px * kHalf, sy - py * kHalf, sz - pz * kHalf),
-                     rel(ex - px * kHalf, ey - py * kHalf, ez - pz * kHalf), rel(ex + px * kHalf, ey + py * kHalf, ez + pz * kHalf),
-                     0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 0.62f, 1.0f}, 0.8f);
-    }
-    sprites.end(false, SpriteBlend::Additive);
+    const float partial = partialTick_;
+    const std::array<double, 3> at = {dragon->xo + (dragon->x - dragon->xo) * partial, dragon->yo + (dragon->y - dragon->yo) * partial, dragon->zo + (dragon->z - dragon->zo) * partial};
+    const float age = static_cast<float>(crystal->age) + partial;
+    const float h = std::sin(age * 0.2f) / 2.0f + 0.5f;  // EndCrystalRenderer.getY
+    const double lift = static_cast<double>((h * h + h) * 0.4f - 1.4f);
+    renderCrystalBeam(camPos, at, {crystal->x - at[0], crystal->y + lift - at[1], crystal->z - at[2]}, age);
 }
 
 // BossHealthOverlay.render: every boss bar, twelve units from the top and nineteen apart, its name centred over it and its fill drawn as far as the
@@ -528,7 +615,7 @@ void GameSession::drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight) {
         }
         if (!withDragon.empty()) bars = &withDragon;
     }
-    if (dragon != nullptr && !dragon->dead() && dragon->dragonPhase != 9) {
+    if (dragon != nullptr) {  // (the fight's bar goes only once the dragon is gone)
         BossBar bar;
         bar.id = "falcon:ender_dragon";
         bar.name = plainStyledText(services_.language.get("entity.minecraft.ender_dragon"));

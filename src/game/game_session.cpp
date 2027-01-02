@@ -549,7 +549,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 };
                 host.hurtEntity = [this](int id, float damage, double pushX, double pushY, double pushZ) {
                     if (!mobSim_) return;
-                    mobSim_->hurt(id, damage, 0.0, 0.0, 0.0f, false);  // (not a player's blow: it does not make the mob come for them)
+                    mobSim_->hurtByExplosion(id, damage);  // (not a player's blow: it does not make the mob come for them)
                     if (Mob* mob = mobSim_->find(id); mob != nullptr && !mob->dead()) {
                         mob->vx += pushX;
                         mob->vy += pushY;
@@ -797,7 +797,16 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             // is dropped even when it is off)
             mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
             mobHost.entityDied = [this](double x, double y, double z) { catalystsBloom(x, y, z); };
-            mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) { particles_.spawnNamed(name, x, y, z, vx, vy, vz); };
+            mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) {
+                if (std::string_view(name) == "explosion_emitter") explosionParticles(x, y, z, 6.0f);
+                else particles_.spawnNamed(name, x, y, z, vx, vy, vz);
+            };
+            mobHost.dragonFlame = [this](bool on, double x, double y, double z) { dragonFlame(on, x, y, z); };
+            mobHost.pushPlayer = [this](double vx, double vy, double vz) {
+                player_.vx += vx;
+                player_.vy += vy;
+                player_.vz += vz;
+            };
             mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
             mobHost.barter = [this](double x, double y, double z) {  // (data/minecraft/loot_table/gameplay/piglin_bartering)
                 if (!loot_) return;

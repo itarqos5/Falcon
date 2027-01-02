@@ -526,6 +526,7 @@ void GameSession::tickMobs() {
     MobTick in;
     in.playerHolds = {inventory_.selectedItem().item, inventory_.offhand().item};
     in.level = &renderer_.level();
+    in.tags = blockTags_.get();
     in.player = {player_.x, player_.y, player_.z};
     in.playerEyeY = player_.eyeY();
     in.playerYaw = player_.yaw;

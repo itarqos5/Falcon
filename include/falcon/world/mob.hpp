@@ -11,6 +11,7 @@
 #include "falcon/world/breeding.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/collision_shapes.hpp"
+#include "falcon/world/dragon.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/mount.hpp"
@@ -30,6 +31,8 @@
 #include <vector>
 
 namespace falcon {
+
+class BlockTags;
 
 enum class MobKind : std::uint8_t { Passive, Neutral, Hostile };
 
@@ -322,12 +325,10 @@ struct Mob {
     // 7 sitting attacking, 8 charging, 9 dying), its clock, the damage taken while perched (25 % of its health sends it back up), the crystal that heals it, the tint of the
     // breath attack and its wing beat (flapTime, eased from oFlapTime each frame).
     int dragonPhase = 0;
-    int dragonPhaseTicks = 0;
     float sittingDamageReceived = 0.0f;
     int dragonCrystalId = -1;
     int dragonFlameCount = 0;
-    double dragonTargetX = 0.0, dragonTargetY = 0.0, dragonTargetZ = 0.0;  // the point a charge or the dying flight is heading for
-    double dragonBreathX = 0.0, dragonBreathY = 0.0, dragonBreathZ = 0.0;
+    std::shared_ptr<DragonState> dragonState;  // the flight record, the parts and the phase's own state (made on its first tick)
     int dragonXp = 12000;  // EnderDragon.tickDeath: 12000 the first kill, 500 after (hasPreviouslyKilledDragon)
     float oFlapTime = 0.0f, flapTime = 0.0f;
     // A chicken's wing beat (Chicken.flap, flapSpeed, flapping and their old values): not saved, as the game does not save them.
@@ -457,6 +458,10 @@ struct MobsHost {
     std::function<void(const char* effect, int ticks, int amplifier)> effectPlayer;
     // DragonFireball.onHit: a dragon's fireball went off at that place (no blast): a breath cloud goes there.
     std::function<void(double x, double y, double z)> dragonBreath;
+    // The perched dragon's flames (DragonSittingFlamingPhase): the breath cloud goes up at (x, y, z), and out again when the phase ends.
+    std::function<void(bool on, double x, double y, double z)> dragonFlame;
+    // A shove that is no blow (the dragon's wings, Entity.push), added to the player's motion.
+    std::function<void(double vx, double vy, double vz)> pushPlayer;
     std::function<void(int x, int y, int z)> lightFire;  // a fire where one can stand, at that cell (a small fireball that hit a block)
     std::function<int(int x, int z)> surfaceY;                                  // the highest block of a column that is not air
     std::function<void(int x, int y, int z, int& sky, int& block)> light;      // the light stored at a cell (the sky light as it is by day)
@@ -503,12 +508,15 @@ struct MobTick {
     const TradeData* trades = nullptr;  // the game's villager offers; null: villagers keep whatever profession they were saved with and make none
     const EnchantmentRegistry* enchantments = nullptr;  // for the offers that come enchanted (may be null: those offers are not made)
     const AnimalFoods* foods = nullptr;  // what each species eats (world/breeding.hpp); null: nothing is food and no animal breeds
+    const BlockTags* tags = nullptr;     // dragon_immune and dragon_transparent; null: the dragon breaks nothing
     std::function<bool(int chunkX, int chunkZ)> isChunkVisible;
     std::function<bool(int chunkX, int chunkZ)> isChunkRendered;
     const SpawnTables* spawns = nullptr;  // the biomes' spawn lists; null: a short list of the common ones
     std::function<bool(int x, int y, int z, std::string& name)> biomeAt;  // Level.getBiome
     std::function<bool(int x, int y, int z)> rainsAt;  // Level.isRainingAt
 };
+
+struct DragonTick;
 
 class Mobs {
 public:
@@ -538,6 +546,10 @@ public:
     // `bypassArmor` is what the game's damage type tags say (`#minecraft:bypasses_armor`: fire, lava, falling, the void): those blows go through
     // a kit untouched, as they go through the player's armour.
     bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false, int looting = 0);
+    // A blast's damage: the one kind besides the player's blows that the dragon takes, and one that does not set an end crystal off again.
+    void hurtByExplosion(int id, float amount, int dragonPart = kDragonBody);
+    // Starts a dragon phase (EnderDragonPhaseManager.setPhase).
+    void setDragonPhase(Mob& m, int phase);
     // NeutralMob.playerDied (forgive_dead_players): the neutral mobs angry at the player who just died stop being angry and forget them.
     void forgiveDeadPlayers();
     // LivingEntity.knockback on its own: a push of this strength away from the direction (towardX, towardZ) (the blow of a sprinting player pushes a second time, along where they look).
@@ -604,6 +616,12 @@ public:
 
 private:
     friend struct MobBrain;
+    friend struct DragonTick;
+    [[nodiscard]] DragonState& dragonState(Mob& m);
+    void tickDragon(Mob& m, const MobTick& in);
+    void dragonCrystalDestroyed(int crystalId, double x, double z, bool byPlayer);
+    [[nodiscard]] bool sightLine(const Level& level, double x0, double y0, double z0, double x1, double y1, double z1) const;
+    bool explosionDamage_ = false;  // the blow in hand comes from a blast
     struct PendingSpawn {
         std::string type;
         double x = 0.0, y = 0.0, z = 0.0;

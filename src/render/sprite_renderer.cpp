@@ -140,6 +140,12 @@ void SpriteRenderer::quad(const std::array<float, 3>& p0, const std::array<float
     pushQuad(p0, p1, p2, p3, u0, v0, u1, v1, tint[0], tint[1], tint[2], alpha, layer, fromBlocks ? 1.0f : 0.0f);
 }
 
+void SpriteRenderer::triangle(const Corner& a, const Corner& b, const Corner& c) {
+    for (const Corner* k : {&a, &b, &c}) {
+        vertices_.push_back(Vertex{k->position[0], k->position[1], k->position[2], k->u, k->v, k->color[0], k->color[1], k->color[2], k->color[3], 0.0f, 0.0f});
+    }
+}
+
 void SpriteRenderer::pushQuad(const std::array<float, 3>& p0, const std::array<float, 3>& p1, const std::array<float, 3>& p2, const std::array<float, 3>& p3, float u0, float v0,
                               float u1, float v1, float r, float g, float b, float a, float layer, float fromBlocks) {
     const auto add = [&](const std::array<float, 3>& p, float u, float v) {
