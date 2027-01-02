@@ -500,9 +500,9 @@ void BlockPhysics::growChorus(int x, int y, int z, Block b) {
 }
 
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
-    if (registry_.type(b).name == "ice") {  // IceBlock.randomTick: a lamp close by melts it
+    if (registry_.type(b).name == "ice") {  // IceBlock.randomTick: the block light in the ice's own cell (not the one above) melts it
         int sky = 0, lamp = 0;
-        if (host_.light) host_.light(x, y + 1, z, sky, lamp);
+        if (host_.light) host_.light(x, y, z, sky, lamp);
         if (lamp > 11 - registry_.state(b).dampening) meltIce(x, y, z);
         return true;
     }
