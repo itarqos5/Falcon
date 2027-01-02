@@ -634,10 +634,17 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             if (!readCount(r, 256, n)) return false;
             for (int i = 0; i < n && r.ok; ++i) r.varint();
             return r.ok;
-        case ComponentKind::Lore:
+        case ComponentKind::Lore: {  // ItemLore: the lines, each merged with LORE_STYLE (italic unless the line says otherwise)
             if (!readCount(r, 256, n)) return false;
-            for (int i = 0; i < n && r.ok; ++i) (void)readComponent(r);
+            std::vector<StyledText> lines;
+            for (int i = 0; i < n && r.ok; ++i) {
+                StyledText line = readComponent(r);
+                for (TextSpan& span : line) span.italic = true;
+                lines.push_back(std::move(line));
+            }
+            if (stack != nullptr && r.ok) stack->lore = std::move(lines);
             return r.ok;
+        }
         case ComponentKind::AttributeModifiers:
             if (!readCount(r, 256, n)) return false;
             for (int i = 0; i < n && r.ok; ++i) {

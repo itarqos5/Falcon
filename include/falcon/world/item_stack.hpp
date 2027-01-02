@@ -34,6 +34,8 @@ struct ItemStack {
     int count = 0;
     int damage = 0;           // wear (the damage component), 0..maxDamage
     StyledText customName;    // an anvil name or a server's custom_name: shown in italics, with the colours it was sent with
+    // The game's lore component: one styled line per entry, shown under the item's own tooltip lines in dark purple and italic.
+    std::vector<StyledText> lore;
     std::string components;   // other components as the game wrote them (SNBT); "" for none
     std::string variantName;  // the name those components give it ("Potion of Healing"); not part of what makes stacks alike
     bool charged = false;     // a crossbow with something loaded (the charged_projectiles component is there and not empty); not part of what makes stacks alike
@@ -112,7 +114,7 @@ struct ItemStack {
 [[nodiscard]] inline bool isSameItemSameComponents(const ItemStack& a, const ItemStack& b) {
     if (a.item != b.item) return false;
     if (a.isEmpty() && b.isEmpty()) return true;
-    if (a.damage != b.damage || a.customName != b.customName || a.components != b.components) return false;
+    if (a.damage != b.damage || a.customName != b.customName || a.lore != b.lore || a.components != b.components) return false;
     if (a.potion.type != b.potion.type) return false;  // (potion_contents is a component: two kinds of tipped arrow do not stack)
     if (a.contents.size() != b.contents.size()) return false;
     for (std::size_t i = 0; i < a.contents.size(); ++i) {

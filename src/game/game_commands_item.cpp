@@ -69,6 +69,12 @@ std::optional<ItemStack> CommandRunner::itemArgument(const std::string& text) {
             for (const auto& [enchantment, level] : (levels != nullptr ? *levels : *value).fields) {
                 if (level.isInteger()) applyEnchantment(stack, "minecraft:" + stripNamespace(enchantment), static_cast<int>(level.integer));
             }
+        } else if (name == "lore" && value->type == NbtTag::Type::List) {
+            // ItemLore: a list of chat components, each written as a string (JSON or plain text).
+            stack.lore.clear();
+            for (const NbtTag& line : value->items) {
+                if (line.type == NbtTag::Type::String) stack.lore.push_back(component(line.text));
+            }
         } else if (name == "potion_contents") {
             const std::string potion = value->type == NbtTag::Type::String ? value->text : value->getString("potion");
             stack.potion = makePotionContents(stripNamespace(potion));

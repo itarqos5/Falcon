@@ -9,11 +9,13 @@
 #include "falcon/world/mob.hpp"
 #include "falcon/world/potions.hpp"
 
+#include <nlohmann/json.hpp>
 #include <stb_image.h>  // (only the declarations: stbi_zlib_decode_malloc)
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -447,10 +449,35 @@ std::filesystem::path editsDirectory(const std::filesystem::path& saveFile) {
 // ---------------------------------------------------------------------------------------------------------------
 // Items
 
+// A lore line keeps its colours (plainText would lose them): the chat component form, an array of the styled pieces, which
+// parseChatComponentJson reads back.
+std::string loreLineToJson(const StyledText& line) {
+    nlohmann::json pieces = nlohmann::json::array();
+    for (const TextSpan& span : line) {
+        nlohmann::json piece = {{"text", span.text}};
+        if (span.hasColor) {
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "#%06x", span.rgb & 0xFFFFFFu);
+            piece["color"] = hex;
+        }
+        if (span.bold) piece["bold"] = true;
+        if (span.italic) piece["italic"] = true;
+        if (span.underlined) piece["underlined"] = true;
+        if (span.strikethrough) piece["strikethrough"] = true;
+        pieces.push_back(std::move(piece));
+    }
+    return pieces.dump();
+}
+
 NbtTag stackToNbt(const ItemStack& stack) {
     NbtTag t = NbtTag::compound();
     t.put("id", NbtTag::ofString(stack.type().name)).put("count", integer(stack.count)).put("damage", integer(stack.damage));
     if (!stack.customName.empty()) t.put("name", NbtTag::ofString(plainText(stack.customName)));
+    if (!stack.lore.empty()) {  // (the game's lore component: one chat component a line)
+        std::vector<NbtTag> lines;
+        for (const StyledText& line : stack.lore) lines.push_back(NbtTag::ofString(loreLineToJson(line)));
+        t.put("lore", NbtTag::ofList(std::move(lines)));
+    }
     if (stack.workPenalty != 0) t.put("repairCost", integer(stack.workPenalty));  // (what it has been through at an anvil: the game's repair_cost)
     if (!stack.components.empty()) t.put("components", NbtTag::ofString(stack.components));
     if (!stack.variantName.empty()) t.put("variant", NbtTag::ofString(stack.variantName));
@@ -487,6 +514,9 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     ItemStack stack(*item, static_cast<int>(tag.getInt("count", 1)));
     stack.damage = static_cast<int>(tag.getInt("damage", 0));
     stack.customName = parseLegacyFormatting(tag.getString("name"));
+    if (const NbtTag* lore = tag.get("lore"); lore != nullptr && lore->type == NbtTag::Type::List) {
+        for (const NbtTag& line : lore->items) stack.lore.push_back(parseChatComponentJson(line.text));
+    }
     stack.workPenalty = static_cast<int>(tag.getInt("repairCost", 0));
     stack.components = tag.getString("components");
     stack.variantName = tag.getString("variant");

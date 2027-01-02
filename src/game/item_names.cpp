@@ -108,6 +108,9 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
         }
     }
     appendDyedTooltip(lines, stack, language, advanced);
+    // LORE in ItemStack.addDetailsToTooltip comes after the dyed colour and before the attribute lines. A line's own colour wins;
+    // the rest is ItemLore's LORE_STYLE (dark purple).
+    for (const StyledText& line : stack.lore) lines.push_back({plainText(line), kTooltipDarkPurple, line});
 
     if (type.hasAttackModifiers) {
         lines.push_back({"", kTooltipGray});
