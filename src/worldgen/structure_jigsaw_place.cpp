@@ -630,8 +630,14 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
         // so the chunk's first play rolls it, as the game's LootTable.fill does.
         target.setBlockEntity = [&out, &piece, drape, this](int x, int y, int z, const NbtTag& nbt) {
             std::string table = nbt.getString("LootTable");
-            if (table.empty()) return;
             if (table.rfind("minecraft:", 0) == 0) table.erase(0, 10);
+            // (a trial spawner's normal_config rides along the same way, named so that it is not taken for a loot table)
+            if (std::string config = nbt.getString("normal_config"); table.empty() && !config.empty()) {
+                if (config.rfind("minecraft:", 0) == 0) config.erase(0, 10);
+                if (config.size() > 7 && config.compare(config.size() - 7, 7, "/normal") == 0) config.resize(config.size() - 7);
+                table = "spawner_config:" + config;
+            }
+            if (table.empty()) return;
             if (drape) y = spec_.firstFreeHeight(x, z) - 1 + (y - piece.y);
             for (auto it = out.blocks.rbegin(); it != out.blocks.rend(); ++it) {
                 if (it->x == x && it->y == y && it->z == z) {

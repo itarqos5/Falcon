@@ -32,6 +32,8 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "lectern") return StorageKind::Lectern;
     if (name == "crafter") return StorageKind::Crafter;
     if (name == "spawner") return StorageKind::Spawner;
+    if (name == "trial_spawner") return StorageKind::TrialSpawner;
+    if (name == "vault") return StorageKind::Vault;
     if (name == "chiseled_bookshelf") return StorageKind::ChiseledBookshelf;
     if (name == "decorated_pot") return StorageKind::DecoratedPot;
     if (name == "jukebox") return StorageKind::Jukebox;
@@ -66,6 +68,8 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Lectern: return 1;       // the book on it
         case StorageKind::Crafter: return 9;       // its 3 x 3 grid
         case StorageKind::Spawner: return 0;       // (a spawner keeps no slots)
+        case StorageKind::TrialSpawner:
+        case StorageKind::Vault: return 0;
         case StorageKind::EndGateway: return 0;    // (a gateway keeps no items; its age and cooldown are the block's)
         case StorageKind::Brushable: return 1;     // the item the first brush stroke turned up
         case StorageKind::Shelf: return 3;         // ShelfBlockEntity.MAX_ITEMS: one row of three places
@@ -146,7 +150,8 @@ NbtTag BlockStorages::toNbt() const {
             !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0) &&  // (an empty hopper still pulls)
             !(storage->kind == StorageKind::DecoratedPot && !storage->sherds.empty()) &&
             !(storage->kind == StorageKind::EndGateway && (storage->gatewayAge > 0 || storage->gatewayCooldown > 0)) &&
-            !(storage->kind == StorageKind::Brushable && storage->brushRolled)) {
+            !(storage->kind == StorageKind::Brushable && storage->brushRolled) && storage->kind != StorageKind::TrialSpawner &&
+            !(storage->kind == StorageKind::Vault && (storage->vault.rewarded || !storage->vault.eject.empty()))) {
             continue;
         }
         NbtTag t = NbtTag::compound();
@@ -192,6 +197,17 @@ NbtTag BlockStorages::toNbt() const {
             t.put("mob", NbtTag::ofString(s.mob)).put("delay", integer(s.delay)).put("spawnCount", integer(s.spawnCount));
             t.put("maxNearby", integer(s.maxNearby)).put("spawnRange", integer(s.spawnRange)).put("playerRange", integer(s.requiredPlayerRange));
         }
+        if (storage->kind == StorageKind::TrialSpawner) {
+            const TrialState& s = storage->trial;
+            t.put("config", NbtTag::ofString(s.config)).put("mob", NbtTag::ofString(s.mob)).put("ejecting", NbtTag::ofString(s.ejecting));
+            t.put("cooldownEndsAt", NbtTag::ofInteger(NbtTag::Type::Long, s.cooldownEndsAt)).put("detected", NbtTag::ofBool(s.detected));
+        }
+        if (storage->kind == StorageKind::Vault) {
+            const VaultData& v = storage->vault;
+            std::vector<NbtTag> waiting;
+            for (const ItemStack& stack : v.eject) waiting.push_back(stackToNbt(stack));
+            t.put("eject", NbtTag::ofList(std::move(waiting))).put("total", integer(v.total)).put("rewarded", NbtTag::ofBool(v.rewarded));
+        }
         list.push_back(std::move(t));
     }
     return NbtTag::ofList(std::move(list));
@@ -202,7 +218,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Shelf)) continue;  // (the last kind)
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Vault)) continue;  // (the last kind)
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -259,6 +275,24 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             c.craftingTicks = static_cast<int>(t.getInt("craftingTicks"));
             c.crafting = t.getBool("crafting", false);
             c.triggered = t.getBool("triggered", false);
+        }
+        if (kind == StorageKind::TrialSpawner) {
+            TrialState& s = storage.trial;
+            s.config = t.getString("config");
+            s.mob = t.getString("mob");
+            s.ejecting = t.getString("ejecting");
+            s.cooldownEndsAt = t.getInt("cooldownEndsAt", 0);
+            s.detected = t.getBool("detected", false);
+        }
+        if (kind == StorageKind::Vault) {
+            VaultData& v = storage.vault;
+            if (const NbtTag* waiting = t.get("eject"); waiting != nullptr) {
+                for (const NbtTag& s : waiting->items) {
+                    if (ItemStack stack = stackFromNbt(s); !stack.isEmpty()) v.eject.push_back(std::move(stack));
+                }
+            }
+            v.total = static_cast<int>(t.getInt("total"));
+            v.rewarded = t.getBool("rewarded", false);
         }
         if (kind == StorageKind::Spawner) {
             SpawnerState& s = storage.spawner;

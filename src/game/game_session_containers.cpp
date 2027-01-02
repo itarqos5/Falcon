@@ -130,6 +130,14 @@ void GameSession::adoptChunkLoot(const Chunk& chunk) {
     adoptSavedBlockEntities(chunk);
     for (const PendingLoot& loot : chunk.pendingLoot) {
         const Block block = level.block(loot.x, loot.y, loot.z);
+        // A trial spawner's template carries its config's name the same way a chest carries its loot table.
+        if (loot.table.rfind("spawner_config:", 0) == 0) {
+            if (registry_->type(block).name == "trial_spawner") {
+                TrialState& trial = storages_.ensure({loot.x, loot.y, loot.z}, StorageKind::TrialSpawner).trial;
+                if (trial.config.empty()) trial.config = loot.table.substr(15);
+            }
+            continue;
+        }
         const StorageKind kind = storageKindOf(registry_->type(block).name);
         if (kind == StorageKind::None || kind == StorageKind::EnderChest) continue;
         const std::array<int, 3> pos{loot.x, loot.y, loot.z};
@@ -619,6 +627,8 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Lectern:  // (a lectern's window is opened above too: its slot is the book and its page is the block's)
         case StorageKind::Crafter:  // (and the crafter's: its grid is the block's and its switches are the window's)
         case StorageKind::Spawner:  // (a spawner opens no window)
+        case StorageKind::TrialSpawner:
+        case StorageKind::Vault:    // (a vault is opened with its key: GameSession::useTrialBlock)
         case StorageKind::ChiseledBookshelf:  // (books go in and out by hand: GameSession::useShelf)
         case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
         case StorageKind::Jukebox:            // (and a jukebox's disc: GameSession::useJukebox)

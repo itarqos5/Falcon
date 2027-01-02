@@ -123,6 +123,9 @@ void GameSession::tickSpawners() {
     const Block spawnerState = registry_->parse("spawner").value_or(Block::Air);
     if (spawnerState == Block::Air) return;
     const std::uint16_t spawnerBlock = registry_->state(spawnerState).block;
+    // (the trial chambers' two blocks are found by the same walk)
+    const std::uint16_t trialBlock = registry_->state(registry_->parse("trial_spawner").value_or(Block::Air)).block;
+    const std::uint16_t vaultBlock = registry_->state(registry_->parse("vault").value_or(Block::Air)).block;
     // Search newly loaded chunks a few at a time. Only the heights where structures put spawners are walked.
     if (gameTime_ % 10 == 0) {
         const int pcx = chunkOf(static_cast<int>(std::floor(player_.x))), pcz = chunkOf(static_cast<int>(std::floor(player_.z)));
@@ -142,9 +145,14 @@ void GameSession::tickSpawners() {
                 if (sec == nullptr || sec->isUniform()) continue;
                 sec->decode(decoded.data());
                 for (int idx = 0; idx < kSectionVolume; ++idx) {
-                    if (registry_->state(decoded[static_cast<std::size_t>(idx)]).block != spawnerBlock) continue;
+                    const std::uint16_t found = registry_->state(decoded[static_cast<std::size_t>(idx)]).block;
+                    if (found != spawnerBlock && found != trialBlock && found != vaultBlock) continue;
                     const int lx = idx & 15, lz = (idx >> 4) & 15, ly = idx >> 8;
                     const std::array<int, 3> pos{cp.x * 16 + lx, kMinY + sy * 16 + ly, cp.z * 16 + lz};
+                    if (found != spawnerBlock) {
+                        storages_.ensure(pos, found == trialBlock ? StorageKind::TrialSpawner : StorageKind::Vault);
+                        continue;
+                    }
                     BlockStorage& storage = storages_.ensure(pos, StorageKind::Spawner);
                     if (storage.spawner.mob.empty()) storage.spawner.mob = defaultSpawnerMob(pos[0], pos[1], pos[2]);
                 }

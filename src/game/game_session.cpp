@@ -612,7 +612,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     if (const int own = stateAnalogSignal(*registry_, block); own >= 0) return own;
                     // CopperBulbBlock.getAnalogOutputSignal: fifteen while the bulb is lit, and it has no block entity of its own.
                     if (registry_->type(block).name.find("copper_bulb") != std::string::npos) return registry_->get(block, "lit") == "true" ? 15 : 0;
-                    if (storage == nullptr || storage->kind == StorageKind::EnderChest || storage->kind == StorageKind::Beacon || storage->kind == StorageKind::Spawner) return -1;
+                    if (storage == nullptr || storage->kind == StorageKind::EnderChest || storage->kind == StorageKind::Beacon || storage->kind == StorageKind::Spawner ||
+                        storage->kind == StorageKind::TrialSpawner || storage->kind == StorageKind::Vault) return -1;
                     // JukeboxSong's comparator_output: each disc has a number of its own.
                     if (storage->kind == StorageKind::Jukebox) {
                         const ItemStack& disc = const_cast<SimpleContainer&>(storage->items).item(0);

@@ -1227,6 +1227,25 @@ private:
         int dimension = 0;
     };
     std::vector<LocalPotion> potions_;  // (not saved with the world: a bottle in the air is the moment's, like the bobber)
+
+    // OminousItemSpawner: what an ominous trial is about to throw down, and how long it still waits (not saved).
+    struct OminousDrop {
+        ItemStack item;
+        double x = 0.0, y = 0.0, z = 0.0;
+        int delay = 0;
+        int dimension = 0;
+    };
+    std::vector<OminousDrop> ominousDrops_;
+    void tickTrials();  // the trial spawners and vaults (game_session_trials.cpp)
+    bool useTrialBlock(ItemStack& stack, const BlockHit& hit);
+    [[nodiscard]] Block tickTrialSpawner(TrialState& trial, const std::array<int, 3>& pos, Block block);
+    [[nodiscard]] Block tickVault(VaultData& vault, const std::array<int, 3>& pos, Block block);
+    int spawnTrialMob(TrialState& trial, const std::array<int, 3>& pos, bool ominous);
+    void startOminousDrop(TrialState& trial, const std::array<int, 3>& pos, const std::string& table);
+    void tickOminousDrops();
+    [[nodiscard]] bool trialSeesPlayer(const std::array<int, 3>& pos, double range) const;
+    void trialBurst(const std::array<int, 3>& pos, const char* first, const char* second, int count, double spread);
+    void tossUpward(const std::array<int, 3>& pos, ItemStack stack);
     void tickPotions();  // one game tick of every bottle in the air: its flight, and what it breaks on
     void splashMobs(const PotionContents& contents, double x, double y, double z);
     void splashPotion(const LocalPotion& potion);

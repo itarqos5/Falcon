@@ -20,7 +20,7 @@ namespace falcon {
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
 // Lectern is one slot with a book on it; Crafter is the nine-slot grid a redstone pulse crafts from.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire, EndGateway, Brushable, Shelf };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire, EndGateway, Brushable, Shelf, TrialSpawner, Vault };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -105,6 +105,27 @@ struct SpawnerState {
     double oSpin = 0.0;
 };
 
+// What a trial spawner keeps (TrialSpawner and TrialSpawnerStateData): the config its structure gave it and where its trial stands.
+struct TrialState {
+    std::string config;  // "trial_chamber/melee/husk" (data/minecraft/trial_spawner/<config>/normal.json and ominous.json); empty for a placed one
+    std::string mob;     // the mob a spawn egg set, which takes the config's place
+    std::vector<int> mobs;  // current_mobs, by Mob::id (not saved: the trial starts over)
+    int spawned = 0;        // total_mobs_spawned (not saved either)
+    std::int64_t nextSpawnAt = 0;
+    std::int64_t cooldownEndsAt = 0;
+    bool detected = false;  // the player is registered, and owed a reward
+    std::string ejecting;   // ejecting_loot_table
+};
+
+// What a vault keeps (VaultServerData): what it is still to throw out, and whether it has already paid the player.
+struct VaultData {
+    std::vector<ItemStack> eject;
+    int total = 0;  // how many there were, for the rising pitch
+    std::int64_t resumeAt = 0;
+    std::int64_t failSoundAt = 0;
+    bool rewarded = false;
+};
+
 // What a campfire keeps (CampfireBlockEntity): how long each of its four places has been cooking, and how long it needs.
 struct CampfireState {
     int progress[4] = {0, 0, 0, 0};
@@ -125,6 +146,8 @@ struct BlockStorage {
     CrafterState crafter;
     SpawnerState spawner;
     CampfireState campfire;
+    TrialState trial;
+    VaultData vault;
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
     std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
     // TheEndGatewayBlockEntity: the ticks it has lived (its Age, which makes it spawn for the first 200) and the ticks it is dark after carrying someone
