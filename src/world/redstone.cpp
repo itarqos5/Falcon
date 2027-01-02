@@ -1870,9 +1870,9 @@ void Redstone::evaluate(int x, int y, int z) {
         case kLightPlate:
         case kHeavyPlate: plates_.insert({x, y, z}); return;
         case kDaylight:
-            // DaylightDetectorBlock: the block entity's ticker reads the sky twenty ticks at a time (see tick()). The detector is put in the list
-            // the first time it is looked at, and read once right away so a detector placed in daylight answers before those twenty ticks are up.
-            if (detectors_.insert({x, y, z}).second) daylightCheck(x, y, z);
+            // DaylightDetectorBlock: the block entity's ticker reads the sky twenty ticks at a time (see tick()), and nothing reads it when it
+            // is placed (onPlace is not overridden), so a new detector keeps power 0 until the next such tick. The detector joins the list here.
+            detectors_.insert({x, y, z});
             return;
         case kTarget:
             // TargetBlock has no neighbourChanged of its own: its power comes from what a projectile did to it (projectileHit), and its own
