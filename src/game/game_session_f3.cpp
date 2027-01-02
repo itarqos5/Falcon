@@ -1,5 +1,6 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
+#include "falcon/world/difficulty.hpp"
 
 #include "falcon/assets/image.hpp"
 #include "falcon/platform/clipboard.hpp"
@@ -186,17 +187,10 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
             renderer_.lightAt(bx, static_cast<int>(std::floor(player_.eye()[1])), bz, sky, block);
             out.group("light", format("Client Light: %d (%d sky, %d block)", std::max(sky, block), sky, block));
         } else if (id == "local_difficulty") {
-            // DifficultyInstance: harder the longer the world has run, and by the moon. (Falcon does not keep how long each chunk has been lived in.)
-            float effective = 0.0f;
-            if (difficulty_ > 0) {
-                static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-                const float aged = std::clamp((static_cast<float>(gameTime_) - 72000.0f) / 1440000.0f, 0.0f, 1.0f) * 0.25f;
-                float local = std::clamp(kMoon[(dayTime_ / 24000) % 8] * 0.25f, 0.0f, aged);
-                if (difficulty_ == 1) local *= 0.5f;
-                effective = static_cast<float>(difficulty_) * (0.75f + aged + local);
-            }
-            const float special = effective < 2.0f ? 0.0f : effective > 4.0f ? 1.0f : (effective - 2.0f) / 2.0f;
-            out.lines.push_back(format("Local Difficulty: %.2f // %.2f", static_cast<double>(effective), static_cast<double>(special)));
+            // DifficultyInstance at the player's block (ServerLevel.getCurrentDifficultyAt): the world's difficulty, the overworld clock, the time the
+            // chunk has been lived in near a player, and the moon.
+            const DifficultyInstance local = falcon::difficultyAt(difficulty_, dayTime_, dimension_, &inhabited_[static_cast<std::size_t>(dimension_)], bx, bz);
+            out.lines.push_back(format("Local Difficulty: %.2f // %.2f", static_cast<double>(local.effectiveDifficulty()), static_cast<double>(local.specialMultiplier())));
         } else if (id == "looking_at_block_state") {
             if (target_ && !reduced) describeBlock("Targeted Block", target_->x, target_->y, target_->z, "looking_at_block");
         } else if (id == "looking_at_fluid_state") {
