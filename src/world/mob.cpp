@@ -4090,6 +4090,12 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         std::string biome;
         if (in.biomeAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)), biome)) {
             rollLook(m, biome, daycycle::moonPhase(in.dayTime) == 0, [this](int bound) { return randomInt(bound); });
+            // Frog.finalizeSpawn: VariantUtils.selectVariantToSpawn over the frog variant files, by the spawns_warm_variant_frogs and spawns_cold_variant_frogs biome
+            // tags (temperate otherwise). Every new frog takes it here, a spawn or a tadpole that grew up (Tadpole.ageUp runs the same finalizeSpawn).
+            if (std::string_view(m.species->id) == "frog" && in.biomeInTag) {
+                const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+                m.variant = in.biomeInTag(bx, by, bz, "minecraft:spawns_warm_variant_frogs") ? 1 : in.biomeInTag(bx, by, bz, "minecraft:spawns_cold_variant_frogs") ? 2 : 0;
+            }
             m.needsLook = false;
         }
     }

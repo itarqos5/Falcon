@@ -348,11 +348,7 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 made->equipmentDropChance[kMobHead] = 0.0f;
             }
             if (id == "zombie_nautilus" && biome.ends_with("warm_ocean")) made->variant = 1;  // (ZombieNautilusVariants: coral in warm oceans)
-            if (id == "frog") {  // (FrogVariants.selectVariant: by the biome's warmth)
-                const bool warm = biome.ends_with("mangrove_swamp") || biome.ends_with("desert") || biome.find("jungle") != std::string::npos || biome.find("savanna") != std::string::npos;
-                const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos;
-                made->variant = warm ? 1 : cold ? 2 : 0;
-            }
+            // (a frog's variant is set on its first tick, by its biome's tags: Mobs::tickMob)
             if (id == "chicken") {  // (Chicken.finalizeSpawn: VariantUtils.selectVariantToSpawn with the farm animals' warm and cold biome tags, else temperate)
                 // The two tags, written out: #is_jungle, #is_savanna, #is_nether, #is_badlands and the desert, the warm and lukewarm oceans and
                 // the mangrove swamp are warm; the snowy and frozen ones, the taigas, the windswept hills and forest, the dark deep, the ends and the cold oceans are cold.
