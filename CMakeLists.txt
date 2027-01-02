@@ -834,6 +834,7 @@ add_library(falcon_core
     src/game/game_session_dimensions.cpp
     src/game/game_session_portals.cpp
     src/game/game_session_dragon.cpp
+    src/game/game_session_music.cpp
     src/game/game_session_brush.cpp
     src/game/game_session_buckets.cpp
     src/game/game_session_creaking.cpp

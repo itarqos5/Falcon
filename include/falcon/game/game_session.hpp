@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "falcon/assets/resource_manager.hpp"
+#include "falcon/audio/music_track.hpp"
 #include "falcon/game/advancements.hpp"
 #include "falcon/game/chat.hpp"
 #include "falcon/game/debug_entries.hpp"
@@ -590,6 +591,8 @@ private:
     void playWorldSound(const std::string& event, SoundSource source, float volume, float pitch, const std::array<double, 3>* at = nullptr);
     // A sound of a block ("break", "place", "step", "fall") with the volume and pitch already worked out.
     void playBlockSound(Block block, const char* kind, SoundMix mix, SoundSource source, const std::array<double, 3>* at = nullptr);
+    // The music this world asks for now (Minecraft.getSituationalMusic), checked every tick (game_session_music.cpp).
+    [[nodiscard]] MusicTrack musicTrack();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);

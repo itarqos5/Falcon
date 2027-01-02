@@ -1314,6 +1314,7 @@ int Client::run() {
             if (kind == "throw") throw std::runtime_error("a test error (FALCON_TEST_CRASH=throw)");
             if (kind == "thread") std::thread([] { throw std::logic_error("a test exception on a worker thread"); }).join();
         }
+        if (session != nullptr) music.setTrack(session->musicTrack());  // a world asks for its own music (the biome, the End's fight), as Minecraft.getSituationalMusic does
         music.update(deltaTicks);
         if (!silent && !audioReported && (audio.available() || !audio.error().empty())) {
             audioReported = true;

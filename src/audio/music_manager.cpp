@@ -12,14 +12,12 @@ MusicManager::MusicManager(SoundSystem& sounds, const GameOptions& options, std:
 
 int MusicManager::nextMenuDelay() {
     if (options_.musicFrequency == MusicFrequency::Constant) return kConstantDelay;
-    if (situation_ != Situation::Menu) {  // Musics.GAME / CREATIVE: 12000..24000 ticks (10 to 20 minutes). MusicFrequency.FREQUENT caps both
-                                          // ends at 10 minutes (12000), so it is always 12000 then (getNextSongDelay).
-        if (options_.musicFrequency == MusicFrequency::Frequent) return 12000;
-        std::uniform_int_distribution<int> world(12000, 24000);
-        return world(rng_);
-    }
-    // DEFAULT / FREQUENT cap delays at 24000 / 12000 ticks, far above the menu's 600.
-    std::uniform_int_distribution<int> dist(kMenuMinDelay, kMenuMaxDelay);
+    // MusicFrequency.getNextSongDelay: the track's min and max delays, each capped by the frequency (20 minutes by default, 10 if frequent).
+    // Menu: 20..600 ticks, far under either cap. Game and creative: 12000..24000, so FREQUENT is always 12000.
+    const int cap = options_.musicFrequency == MusicFrequency::Frequent ? 12000 : 24000;
+    const int lo = std::min(track_.minDelay, cap);
+    const int hi = std::max(lo, std::min(track_.maxDelay, cap));
+    std::uniform_int_distribution<int> dist(lo, hi);
     return dist(rng_);
 }
 
@@ -36,20 +34,38 @@ void MusicManager::update(float deltaTicks) {
 
 void MusicManager::frequencyChanged() { nextSongDelay_ = nextMenuDelay(); }
 
-int MusicManager::maxDelay() const {
-    if (situation_ == Situation::Menu) return kMenuMaxDelay;
-    return 24000;  // Musics.GAME / CREATIVE's max_delay: the frequency setting only shortens the draw, it never caps the wait (MusicManager.tick)
-}
+int MusicManager::maxDelay() const { return track_.maxDelay; }  // (the track's own max_delay: the frequency only shortens the draw, MusicManager.tick)
 
 void MusicManager::setSituation(Situation situation) {
     if (situation == situation_) return;
     situation_ = situation;
+    switch (situation) {  // Musics.MENU, Musics.GAME and Musics.CREATIVE (a world's own track replaces these in setTrack)
+        case Situation::Menu: track_ = MusicTrack{"music.menu", 20, 600, true}; break;
+        case Situation::Survival: track_ = MusicTrack{"music.game", 12000, 24000, false}; break;
+        case Situation::Creative: track_ = MusicTrack{"music.creative", 12000, 24000, false}; break;
+    }
     sounds_.stopMusic();  // the old situation's track ends
     currentMusic_ = false;
     nextSongDelay_ = kStartingDelay;  // the first song comes a few seconds in
 }
 
+void MusicManager::setTrack(const MusicTrack& track) {
+    const bool changed = track.event != track_.event;
+    track_ = track;
+    if (changed && track.replaceCurrent && currentMusic_) {
+        // MusicManager.tick: a track that replaces the one playing stops it, and its own next play comes within half its minimum delay.
+        sounds_.stopMusic();
+        currentMusic_ = false;
+        std::uniform_int_distribution<int> soon(0, track.minDelay / 2);
+        nextSongDelay_ = soon(rng_);
+    }
+}
+
 void MusicManager::tick() {
+    if (track_.event.empty()) {  // no music in this situation (Minecraft.getSituationalMusic returned null): nothing plays, and nothing is counted
+        nextSongDelay_ = std::max(nextSongDelay_, 100);
+        return;
+    }
     if (currentMusic_ && !sounds_.musicActive()) {
         // The track finished (or never started): schedule the next one.
         currentMusic_ = false;
@@ -60,8 +76,7 @@ void MusicManager::tick() {
 }
 
 void MusicManager::startPlaying() {
-    const char* event = situation_ == Situation::Menu ? "music.menu" : situation_ == Situation::Creative ? "music.creative" : "music.game";
-    const auto status = sounds_.startMusic(event);
+    const auto status = sounds_.startMusic(track_.event);
     currentMusic_ = true;  // the game keeps the instance even if it failed to start
     if (status != SoundSystem::MusicStatus::NotStarted) ++tracksStarted_;
     falcon::log::line("music: %s (%s)\n", sounds_.currentMusicTrack().c_str(),

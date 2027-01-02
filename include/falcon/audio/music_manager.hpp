@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/audio/music_track.hpp"
 #include "falcon/audio/sound_system.hpp"
 #include "falcon/game/game_options.hpp"
 
@@ -39,7 +40,12 @@ public:
     void setSituation(Situation situation);
     [[nodiscard]] Situation situation() const { return situation_; }
 
-    // MusicFrequency.getNextSongDelay for the menu music.
+    // The track the current situation plays (Minecraft.getSituationalMusic). A world asks for its own every tick, from its biome and dimension,
+    // and a track that replaces the one playing (replaceCurrentMusic) stops it at once; any other waits for the one playing to end.
+    void setTrack(const MusicTrack& track);
+    [[nodiscard]] const MusicTrack& track() const { return track_; }
+
+    // MusicFrequency.getNextSongDelay for the track that is due.
     [[nodiscard]] int nextMenuDelay();
 
     // Called when a track actually starts playing (not when it starts silently), with its sound
@@ -58,6 +64,7 @@ private:
     bool currentMusic_ = false;  // a track was started and has not been seen to end yet
     int tracksStarted_ = 0;
     Situation situation_ = Situation::Menu;
+    MusicTrack track_{"music.menu", 20, 600, true};  // Musics.MENU until a situation says otherwise
 };
 
 }  // namespace falcon
