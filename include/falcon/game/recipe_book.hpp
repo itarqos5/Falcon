@@ -25,8 +25,8 @@ struct RecipeBookState {
 // The recipe book of a crafting screen (the game's RecipeBookComponent without its picture): the recipes this grid can hold, grouped into
 // the buttons of the page as the game's RecipeCollections are, the tabs, the search, the filter, and putting a recipe into the grid.
 //
-// Which recipes are listed is the game's "known" set, approximated: a recipe is unlocked once the player is seen holding one of the things
-// it takes (the game unlocks it through an advancement when an ingredient is picked up), and stays unlocked.
+// Which recipes are listed is the game's "known" set: the session fills it from the recipe advancements (data/minecraft/advancement/recipes, their
+// rewards.recipes, unlocked when an ingredient is picked up) and from the recipes the player was given; a recipe stays unlocked.
 class RecipeBook {
 public:
     struct Entry {

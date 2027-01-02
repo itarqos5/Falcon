@@ -40,6 +40,7 @@ struct AdvancementDef {
         std::set<std::string> lootTables;  // player_generates_container_loot: the loot tables it is about
         std::set<std::string> biomes;      // location: the biomes the player is in (empty: any); the dimension is `dimension` as for changed_dimension
         std::set<std::string> feetItems, steppingOn;  // location: the item on the feet, and the block the player stands on (both must be named; empty: not asked)
+        int slotsMin = 0;  // inventory_changed: how many slots must hold something (conditions.slots.occupied.min; 0: not asked)
         bool hasY = false;                 // location (and fall_from_height's player): position.y is bounded by yMin and yMax
         bool hasStartY = false;            // fall_from_height: the fall began at or above startYMin
         double startYMin = 0.0;
@@ -58,6 +59,7 @@ struct AdvancementDef {
     };
     std::map<std::string, Criterion> criteria;
     std::vector<std::vector<std::string>> requirements;  // all of these groups, in each one of its criteria
+    std::vector<std::string> rewardRecipes;  // recipe advancements only: the recipes it unlocks, by their path ("blaze_powder", rewards.recipes)
     float x = 0.0f, y = 0.0f;  // where it stands in its tab (x: how far from the root, y: the row)
     std::vector<int> children;
 
@@ -74,6 +76,8 @@ struct AdvancementContext {
     double y = 0.0;     // the player's feet
     std::string feet;        // the item in the feet slot, without its namespace ("leather_boots"); "" for none
     std::string steppingOn;  // the block the player stands on, without its namespace ("powder_snow"); "" when they do not stand on the ground
+    int occupiedSlots = 0;   // how many inventory slots hold something (inventory_changed's slots)
+    bool inWater = false;    // the body touches water (enter_block with water: the boat recipes)
 };
 
 class AdvancementTree {
@@ -107,6 +111,11 @@ public:
     void traded(std::set<std::string>& progress, double y, const std::function<void(const AdvancementDef&)>& onDone) const;
     // A fall that ended (FallFromHeightTrigger): from the height it began at, to the height it ended at, `distance` blocks down.
     void fell(std::set<std::string>& progress, double startY, double endY, double distance, const std::function<void(const AdvancementDef&)>& onDone) const;
+    // The recipe advancements (data/minecraft/advancement/recipes): checks the ones not done yet against `context`, as evaluate() does. They are kept apart from
+    // the tabs: a recipe is not shown as an advancement, it is unlocked (see unlockedRecipes).
+    void evaluateRecipes(std::set<std::string>& progress, const AdvancementContext& context) const;
+    // The recipes (by path) that the done recipe advancements unlock (rewards.recipes).
+    [[nodiscard]] std::set<std::string> unlockedRecipes(const std::set<std::string>& progress) const;
     // Whether the advancement shows in its tab: a root does, a done one does, and so do the ones next to what is done (vanilla shows two steps ahead).
     [[nodiscard]] bool visible(int index, const std::set<std::string>& progress) const;
     // How many of the tab's advancements are done, and how many there are.
@@ -115,6 +124,7 @@ public:
 private:
     void complete(std::set<std::string>& progress, const AdvancementDef& d, const std::function<void(const AdvancementDef&)>& onDone) const;
     std::vector<AdvancementDef> defs_;
+    std::vector<AdvancementDef> recipes_;  // the recipe advancements, "recipes/brewing/blaze_powder" (not in defs_: they have no tab)
     std::vector<int> roots_;
 };
 

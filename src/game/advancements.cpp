@@ -442,8 +442,10 @@ bool met(const AdvancementDef::Criterion& c, const AdvancementContext& context) 
         return !c.hasY || (context.y >= c.yMin && context.y <= c.yMax);
     }
     if (c.trigger == "minecraft:changed_dimension") return !c.dimension.empty() && c.dimension == context.dimension;
+    if (c.trigger == "minecraft:enter_block") return context.inWater && c.blocks.count("water") != 0;  // (EnterBlockTrigger: the body in water, the boat recipes)
     if (c.trigger == "minecraft:inventory_changed") {
-        if (c.itemSets.empty()) return false;
+        if (c.itemSets.empty() && c.slotsMin == 0) return false;
+        if (context.occupiedSlots < c.slotsMin) return false;  // (the slots asked for, occupied: the chest recipe's ten)
         for (const std::set<std::string>& wanted : c.itemSets) {
             bool found = false;
             for (const std::string& item : context.items) {
@@ -457,6 +459,48 @@ bool met(const AdvancementDef::Criterion& c, const AdvancementContext& context) 
         return true;
     }
     return false;  // a trigger Falcon has no events for
+}
+
+// The criteria of an advancement or a recipe (its trigger and what it asks for) and its requirements (each group needs one of its names; with no list,
+// every criterion is needed).
+void readCriteria(const nlohmann::json& json, const std::filesystem::path& base, AdvancementDef& d) {
+    if (json.contains("criteria") && json["criteria"].is_object()) {
+        for (const auto& [name, criterion] : json["criteria"].items()) {
+            AdvancementDef::Criterion c;
+            c.trigger = criterion.value("trigger", std::string());
+            if (criterion.contains("conditions") && criterion["conditions"].is_object()) {
+                const nlohmann::json& conditions = criterion["conditions"];
+                if (conditions.contains("items") && conditions["items"].is_array()) {
+                    for (const auto& predicate : conditions["items"]) {
+                        if (!predicate.is_object() || !predicate.contains("items")) continue;
+                        std::set<std::string> set;
+                        collectItemsOf(base, predicate["items"], set);
+                        if (!set.empty()) c.itemSets.push_back(std::move(set));
+                    }
+                }
+                // (inventory_changed's slots: how many are occupied, at least this many)
+                if (conditions.contains("slots") && conditions["slots"].is_object() && conditions["slots"].contains("occupied") && conditions["slots"]["occupied"].is_object()) {
+                    c.slotsMin = conditions["slots"]["occupied"].value("min", 0);
+                }
+                if (conditions.contains("to") && conditions["to"].is_string()) c.dimension = withoutNamespace(conditions["to"].get<std::string>());
+                if (c.trigger != "minecraft:inventory_changed" && c.trigger != "minecraft:changed_dimension") readEventConditions(base, conditions, c);
+            }
+            d.criteria[name] = std::move(c);
+        }
+    }
+    if (json.contains("requirements") && json["requirements"].is_array()) {
+        for (const auto& group : json["requirements"]) {
+            std::vector<std::string> names;
+            if (group.is_array()) {
+                for (const auto& n : group) {
+                    if (n.is_string()) names.push_back(n.get<std::string>());
+                }
+            }
+            d.requirements.push_back(std::move(names));
+        }
+    } else {
+        for (const auto& [name, c] : d.criteria) d.requirements.push_back({name});  // (no list: every criterion is needed)
+    }
 }
 
 // The tidy layout of a tree: a leaf takes the next row, a parent stands in the middle of its first and last child, and every step down is one column across.
@@ -514,40 +558,30 @@ std::shared_ptr<const AdvancementTree> AdvancementTree::load(const std::filesyst
             if (display.contains("background") && display["background"].is_string()) d.background = withoutNamespace(display["background"].get<std::string>());
             d.hidden = display.value("hidden", false);
             d.showToast = display.value("show_toast", true);
-            if (json->contains("criteria") && (*json)["criteria"].is_object()) {
-                for (const auto& [name, criterion] : (*json)["criteria"].items()) {
-                    AdvancementDef::Criterion c;
-                    c.trigger = criterion.value("trigger", std::string());
-                    if (criterion.contains("conditions") && criterion["conditions"].is_object()) {
-                        const nlohmann::json& conditions = criterion["conditions"];
-                        if (conditions.contains("items") && conditions["items"].is_array()) {
-                            for (const auto& predicate : conditions["items"]) {
-                                if (!predicate.is_object() || !predicate.contains("items")) continue;
-                                std::set<std::string> set;
-                                collectItemsOf(base, predicate["items"], set);
-                                if (!set.empty()) c.itemSets.push_back(std::move(set));
-                            }
-                        }
-                        if (conditions.contains("to") && conditions["to"].is_string()) c.dimension = withoutNamespace(conditions["to"].get<std::string>());
-                        if (c.trigger != "minecraft:inventory_changed" && c.trigger != "minecraft:changed_dimension") readEventConditions(base, conditions, c);
-                    }
-                    d.criteria[name] = std::move(c);
-                }
-            }
-            if (json->contains("requirements") && (*json)["requirements"].is_array()) {
-                for (const auto& group : (*json)["requirements"]) {
-                    std::vector<std::string> names;
-                    if (group.is_array()) {
-                        for (const auto& n : group) {
-                            if (n.is_string()) names.push_back(n.get<std::string>());
-                        }
-                    }
-                    d.requirements.push_back(std::move(names));
-                }
-            } else {
-                for (const auto& [name, c] : d.criteria) d.requirements.push_back({name});  // (no list: every criterion is needed)
-            }
+            readCriteria(*json, base, d);
             tree->defs_.push_back(std::move(d));
+        }
+    }
+    // The recipe advancements: no display, and rewards.recipes. Their criteria unlock the recipes (evaluateRecipes), they are not shown in a tab.
+    const std::filesystem::path recipeFolder = root / "recipes";
+    if (std::filesystem::is_directory(recipeFolder, ec)) {
+        std::vector<std::filesystem::path> files;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(recipeFolder, ec)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".json") files.push_back(entry.path());
+        }
+        std::sort(files.begin(), files.end());
+        for (const std::filesystem::path& file : files) {
+            const auto json = readJson(file);
+            if (!json || !json->contains("rewards") || !(*json)["rewards"].is_object() || !(*json)["rewards"].contains("recipes") || !(*json)["rewards"]["recipes"].is_array()) continue;
+            AdvancementDef d;
+            d.id = std::filesystem::relative(file, root, ec).generic_string();
+            d.id = d.id.substr(0, d.id.size() - 5);
+            d.tab = "recipes";
+            for (const auto& recipe : (*json)["rewards"]["recipes"]) {
+                if (recipe.is_string()) d.rewardRecipes.push_back(withoutNamespace(recipe.get<std::string>()));
+            }
+            readCriteria(*json, base, d);
+            tree->recipes_.push_back(std::move(d));
         }
     }
     // The links: children in file order, and a tab for every root.
@@ -595,6 +629,25 @@ void AdvancementTree::evaluate(std::set<std::string>& progress, const Advancemen
         }
         complete(progress, d, onDone);
     }
+}
+
+void AdvancementTree::evaluateRecipes(std::set<std::string>& progress, const AdvancementContext& context) const {
+    for (const AdvancementDef& d : recipes_) {
+        if (progress.count(d.id) != 0) continue;
+        for (const auto& [name, criterion] : d.criteria) {
+            const std::string key = d.id + "#" + name;
+            if (progress.count(key) == 0 && met(criterion, context)) progress.insert(key);
+        }
+        complete(progress, d, {});  // (a recipe is no tab's advancement: nothing is told)
+    }
+}
+
+std::set<std::string> AdvancementTree::unlockedRecipes(const std::set<std::string>& progress) const {
+    std::set<std::string> out;
+    for (const AdvancementDef& d : recipes_) {
+        if (progress.count(d.id) != 0) out.insert(d.rewardRecipes.begin(), d.rewardRecipes.end());
+    }
+    return out;
 }
 
 void AdvancementTree::complete(std::set<std::string>& progress, const AdvancementDef& d, const std::function<void(const AdvancementDef&)>& onDone) const {

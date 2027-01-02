@@ -1254,8 +1254,7 @@ void GameSession::tickStatistics(bool jumped) {
     }
     statPosition_ = now;
     statPositionKnown_ = true;
-    if (gameTime_ % 20 == 0) checkAdvancements();
-    checkRecipeUnlocks();
+    if (gameTime_ % 20 == 0) checkAdvancements();  // (the recipes are unlocked there too: checkRecipeUnlocks)
 }
 
 // Every second: what the player holds and where they are, against the advancements that are not done.
@@ -1275,6 +1274,10 @@ void GameSession::checkAdvancements() {
         context.steppingOn = registry_->type(renderer_.level().block(bx, by, bz)).name;
     }
     for (const ActiveEffect& effect : effects_) context.effects.insert(effect.id);
+    for (int slot = 0; slot < Inventory::kSize; ++slot) {
+        if (!inventory_.item(slot).isEmpty()) ++context.occupiedSlots;
+    }
+    context.inWater = player_.inWater;
     if (const worldgen::OverworldGenerator* generator = activeGenerator(); generator != nullptr) {  // (Level.getBiome at the feet)
         const std::string_view biome = generator->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
         context.biome = biome.starts_with("minecraft:") ? std::string(biome.substr(10)) : std::string(biome);
@@ -1283,6 +1286,8 @@ void GameSession::checkAdvancements() {
         advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
         grantAdvancement(d.id);
     });
+    advancementTree_->evaluateRecipes(advancements_, context);
+    checkRecipeUnlocks();
 }
 
 // RecipeToast.addOrUpdate (the game's ClientPacketListener.handleRecipeBookAdd, for each entry that asks for a notification): a recipe the player
@@ -1291,10 +1296,17 @@ void GameSession::checkAdvancements() {
 // packet asks for no notification), and creative or spectator players already have every recipe, so they are told nothing.
 void GameSession::checkRecipeUnlocks() {
     if (remote_) return;
+    // The known recipes are the ones the game unlocks by advancement (the recipe advancements' rewards.recipes, evaluated in checkAdvancements), and the
+    // ones a knowledge book gave (kept in the progress as "recipe:<path>", so they survive a reload).
+    std::set<std::string> known = advancementTree_ ? advancementTree_->unlockedRecipes(advancements_) : std::set<std::string>();
+    for (const std::string& done : advancements_) {
+        if (done.starts_with("recipe:")) known.insert(done.substr(7));
+    }
     const RecipeBook::Stock stock = RecipeBook::stockOf(inventory_);
-    if (recipeToastsReady_ && stock == recipeStock_) return;
+    if (recipeToastsReady_ && stock == recipeStock_ && known == recipeUnlocks_.state().known) return;
     recipeStock_ = stock;
     const std::set<std::string> before = recipeUnlocks_.state().known;
+    recipeUnlocks_.state().known = known;
     recipeUnlocks_.refresh(stock);
     const bool announce = recipeToastsReady_ && !creative() && info_.gameType != 3;
     recipeToastsReady_ = true;

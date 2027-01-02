@@ -111,18 +111,7 @@ void RecipeBook::refresh(const Stock& stock) {
     craftable_.assign(all_.size(), 0);
     for (std::size_t i = 0; i < all_.size(); ++i) {
         const Entry& entry = all_[i];
-        bool holds = false;
-        for (const Ingredient& ingredient : entry.ingredients) {
-            for (const std::uint16_t id : ingredient.items) {
-                if (stock.count(static_cast<Item>(id)) != 0) {
-                    holds = true;
-                    break;
-                }
-            }
-            if (holds) break;
-        }
-        if (!holds) continue;  // (and nothing of it can be made)
-        state().known.insert(entry.id);
+        if (state().known.count(entry.id) == 0) continue;  // (not unlocked: the game's advancement has not been done, so nothing of it is listed)
         if (fits(entry)) craftable_[i] = chooseItems(entry, stock, 1).empty() ? 0 : 1;
     }
     applyView();

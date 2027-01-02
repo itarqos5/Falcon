@@ -1327,7 +1327,10 @@ void GameSession::interact(double dt, bool active) {
             }
             useUpOne(useStack);
             if (ids.empty()) return;
-            for (const std::string& id : ids) recipeBookState().known.insert(id);
+            for (const std::string& id : ids) {
+                recipeBookState().known.insert(id);
+                advancements_.insert("recipe:" + id);  // (kept with the progress, so that it is still known after a reload: checkRecipeUnlocks)
+            }
             addStat("used/knowledge_book");
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;
