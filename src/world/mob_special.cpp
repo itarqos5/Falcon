@@ -635,7 +635,15 @@ bool sniffer(MobActs& a) {
     return false;
 }
 
-// Allay: flies to the items it is gathering (mob.cpp's pickUpItems finds them), brings them to the player, and otherwise hovers near (AllayAi).
+// One item out of the allay's hand: AllayAi.throwItem removes one (removeItem(0, 1)), and GoAndGiveItemsToTarget sets the pickup cooldown to 60 after it.
+static void allayThrowsOne(Mob& m) {
+    if (--m.equipment[kMobHand].count <= 0) m.equipment[kMobHand] = ItemStack();
+    m.shootCooldown = 60;
+}
+
+// Allay: flies to the items it is gathering (mob.cpp's pickUpItems finds them), brings them to the note block or the player it likes, and throws one
+// item a tick while it is within three blocks of its target (AllayAi, GoAndGiveItemsToTarget.tick). The sound plays on every seventh game tick, nine
+// times in ten (AllayAi.throwItem).
 void allay(MobActs& a) {
     Mob& m = a.m;
     if (m.shootCooldown > 0) --m.shootCooldown;
@@ -643,11 +651,13 @@ void allay(MobActs& a) {
     if (m.likedNoteblockCooldown > 0) --m.likedNoteblockCooldown;  // (CountDownCooldownTicks for LIKED_NOTEBLOCK_COOLDOWN_TICKS)
     if (m.age % 10 == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
     const bool holds = !m.equipment[kMobHand].isEmpty();
+    const std::string held = holds ? m.equipment[kMobHand].type().name : std::string();
     // AllayAi.getItemDepositPosition: what it holds goes to the note block it likes while that is still a note block and the liking has not run out;
-    // otherwise to the player it likes. A liking that no longer holds is forgotten.
+    // otherwise to the player it likes (getLikedPlayer: the one that gave it its items). A liking that no longer holds is forgotten.
     const bool noteBlock = holds && m.likedNoteblock && m.likedNoteblockCooldown > 0 &&
                            blockRegistry().type(a.level.block((*m.likedNoteblock)[0], (*m.likedNoteblock)[1], (*m.likedNoteblock)[2])).name == "note_block";
     if (holds && m.likedNoteblock && !noteBlock) m.likedNoteblock.reset();
+    const bool toPlayer = holds && m.likedPlayer && a.distSq < 64.0 * 64.0;
     double tx = m.x, ty = m.y, tz = m.z;
     if (holds && m.flyTimer > 0) {
         --m.flyTimer;
@@ -661,21 +671,19 @@ void allay(MobActs& a) {
         ty = nb[1] + 1.0;
         tz = nb[2] + 0.5;
         const double dx = tx - m.x, dy = ty - m.y, dz = tz - m.z;
-        if (dx * dx + dy * dy + dz * dz < 9.0 && m.stateTicks > 0) {
-            a.depositOnBlock(m.equipment[kMobHand].type().name.c_str(), m.stateTicks, nb[0], nb[1], nb[2], m.likedPlayer && a.distSq < 64.0 * 64.0);
-            a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
-            m.stateTicks = 0;
-            m.shootCooldown = 60;  // (ITEM_PICKUP_COOLDOWN_DURATION, as for a throw to the player)
+        if (dx * dx + dy * dy + dz * dz < 9.0) {
+            a.depositOnBlock(held.c_str(), 1, nb[0], nb[1], nb[2], m.likedPlayer && a.distSq < 64.0 * 64.0);
+            if (m.age % 7 == 0 && a.random() < 0.9f) a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
+            allayThrowsOne(m);
         }
-    } else if (holds && a.distSq < 64.0 * 64.0) {
+    } else if (toPlayer) {
         tx = a.in.player[0];
         ty = a.in.player[1] + 1.2;
         tz = a.in.player[2];
-        if (a.distSq < 9.0 && m.stateTicks > 0) {
-            a.drop(m.equipment[kMobHand].type().name.c_str(), m.stateTicks);
-            a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
-            m.stateTicks = 0;
-            m.shootCooldown = 60;  // (AllayAi: the item-pickup cooldown after a throw is ITEM_PICKUP_COOLDOWN_DURATION, 60 ticks)
+        if (a.distSq < 9.0) {
+            a.drop(held.c_str(), 1);
+            if (m.age % 7 == 0 && a.random() < 0.9f) a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
+            allayThrowsOne(m);
         }
     } else {
         tx = m.x + std::sin(static_cast<double>(m.age) * 0.03) * 2.0;

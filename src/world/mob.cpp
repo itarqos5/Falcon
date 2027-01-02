@@ -1605,10 +1605,11 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
             // Allay.ITEM_PICKUP_REACH: one block on every side (Mob.ITEM_PICKUP_REACH is the generic one, a block across and none up and down).
             const Aabb reach{at.minX - 1.0, at.minY - 1.0, at.minZ - 1.0, at.maxX + 1.0, at.maxY + 1.0, at.maxZ + 1.0};
             for (ItemEntity& item : items) {
-                if (item.stack.isEmpty() || item.pickupDelay > 0 || item.stack.item != m.equipment[kMobHand].item || m.stateTicks >= 64) continue;
+                // The allay's inventory is the stack in its hand (AllayAi: up to 64 of one item), so a pickup grows that count.
+                if (item.stack.isEmpty() || item.pickupDelay > 0 || item.stack.item != m.equipment[kMobHand].item || m.equipment[kMobHand].count >= 64) continue;
                 if (item.box().intersects(reach)) {
-                    const int take = std::min(item.stack.count, 64 - m.stateTicks);
-                    m.stateTicks += take;
+                    const int take = std::min(item.stack.count, 64 - m.equipment[kMobHand].count);
+                    m.equipment[kMobHand].count += take;
                     item.stack.shrink(take);
                     if (item.stack.isEmpty()) item.stack = ItemStack();
                     if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
