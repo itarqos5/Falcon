@@ -259,6 +259,12 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
     if (storage && kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) services_.sounds.stopWhere("music_disc." + storage->items.item(0).type().name.substr(11), "");
     if (openStoragePos_ && *openStoragePos_ == std::array<int, 3>{x, y, z}) containerCloseRequested_ = true;
     if (!storage) return;
+    // AbstractFurnaceBlockEntity.preRemoveSideEffects: a furnace that goes still pops the experience it owes for what it made, as orbs in the
+    // middle of its block (getRecipesToAwardAndPopExperience at the block's centre); the recipes are not awarded then.
+    if (isFurnaceKind(kind)) {
+        const auto recipes = currentRecipeManager();
+        awardExperienceOrbs(collectFurnaceExperience(storage->furnace, recipes.get(), randomFloat()), x + 0.5, y + 0.5, z + 0.5);
+    }
     // A shulker box does not spill: what it holds goes with the box (packBrokenShulkers, once the box's own drop is in the world).
     if (kind == StorageKind::Shulker) {
         std::vector<ItemStack> held;
