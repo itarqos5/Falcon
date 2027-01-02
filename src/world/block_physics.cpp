@@ -719,7 +719,10 @@ void BlockPhysics::lavaRandomTick(int x, int y, int z) {
 // ---------------------------------------------------------------------------------------------------------------
 // TNT and explosions
 
-void BlockPhysics::primeTnt(int x, int y, int z, int fuse, bool byPlayer) { spawnTnt(x + 0.5, y, z + 0.5, fuse, byPlayer); }
+// TntBlock.prime and wasExploded: a block of TNT is lit (by fire, a redstone signal, a blast, a dispenser...) only while the game rule tnt_explodes is on.
+void BlockPhysics::primeTnt(int x, int y, int z, int fuse, bool byPlayer) {
+    if (tntExplodes_) spawnTnt(x + 0.5, y, z + 0.5, fuse, byPlayer);
+}
 
 int BlockPhysics::killTnt(const std::function<bool(const PrimedTnt&)>& which) {
     int n = 0;
@@ -745,8 +748,8 @@ int BlockPhysics::killFalling(const std::function<bool(const FallingBlock&)>& wh
     return n;
 }
 
+// The entity itself (EntityType.TNT, what /summon makes): it is made whatever tnt_explodes says, and explodes only when the rule is on.
 void BlockPhysics::spawnTnt(double x, double y, double z, int fuse, bool byPlayer) {
-    if (!tntExplodes_) return;
     PrimedTnt e;
     e.byPlayer = byPlayer;
     const double angle = static_cast<double>(nextFloat()) * std::numbers::pi * 2.0;
@@ -791,7 +794,8 @@ void BlockPhysics::tickTnt(PrimedTnt& e) {
         e.id = -1;
         tntBlast_ = true;
         tntByPlayer_ = byPlayer;
-        explode(x, y, z, 4.0f);
+        // PrimedTnt.explode: the blast happens only while tnt_explodes is on (the entity is gone either way).
+        if (tntExplodes_) explode(x, y, z, 4.0f);
         tntBlast_ = false;
         tntByPlayer_ = false;
     }

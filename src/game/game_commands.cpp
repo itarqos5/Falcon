@@ -1073,7 +1073,8 @@ void CommandRunner::summon() {
     if (std::abs(at.x) >= kWorldEdge * 1.5 || std::abs(at.z) >= kWorldEdge * 1.5 || std::abs(at.y) >= kWorldEdge) return fail(tr("commands.summon.invalidPosition"));
     const std::string nbt = arg("nbt");
     if (entity == "tnt") {
-        if (!s.physics_ || !s.physics_->tntExplodes()) return fail("TNT cannot be summoned: the game rule tnt_explodes is off");
+        // (EntityType.TNT is made whatever tnt_explodes says: with the rule off it just does not blow up)
+        if (!s.physics_) return fail(tr("commands.summon.failed"));
         int fuse = 80;
         if (const std::size_t f = nbt.find("fuse:"); f != std::string::npos) fuse = std::atoi(nbt.c_str() + f + 5);
         s.physics_->spawnTnt(at.x, at.y, at.z, fuse);
