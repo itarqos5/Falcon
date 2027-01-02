@@ -161,7 +161,8 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
     // DispenserBlock.getDispenseMethod: an item with no behaviour of its own that can be worn is put on whoever is in front.
     const EquipSlot slot = stack.type().armorSlot;
     if (!dropper && kind == DispenseKind::Drop && !stack.type().spawnEntityOrDerived().empty()) kind = DispenseKind::SpawnMob;
-    if (!dropper && kind == DispenseKind::Drop && (slot == EquipSlot::Head || slot == EquipSlot::Chest || slot == EquipSlot::Legs || slot == EquipSlot::Feet)) {
+    if (!dropper && kind == DispenseKind::Drop &&
+        (slot == EquipSlot::Head || slot == EquipSlot::Chest || slot == EquipSlot::Legs || slot == EquipSlot::Feet || slot == EquipSlot::Body || slot == EquipSlot::Saddle)) {
         kind = DispenseKind::Equip;
     }
     const int cx = plan.cell[0], cy = plan.cell[1], cz = plan.cell[2];

@@ -42,5 +42,5 @@ Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.6
 - **Multiplayer**: tested against one Paper server in offline mode only; online mode, containers, combat, riding, trading and signed chat are untested.
 - **Shader packs**: compute programs need OpenGL 4.3; of 14 tested packs, Nostalgia, Mellow and Sundial Lite draw wrongly; on Vulkan, programs that write their own images or buffers are refused; on OpenGL ES (phones) compute programs do not run.
 - **Resource packs**: no drag and drop; the incompatible-pack confirmation is skipped.
-- **Potions and dispensers**: splash potions do not break on water, thrown potions and lingering clouds are not saved, dispensers cannot equip horses.
+- **Potions and dispensers**: thrown potions and lingering clouds are not saved.
 - **Weather**: multiplayer ignores the server's weather.

@@ -556,6 +556,38 @@ bool GameSession::equipFromDispenser(const ItemStack& stack, const std::array<in
         const std::array<double, 3> at = {cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5};
         playWorldSound(equipSound, SoundSource::Blocks, 1.0f, 1.0f, &at);
     };
+    // A saddle or an animal's body wear: AbstractHorse, Pig, Strider, HappyGhast and AbstractNautilus say who takes it from a dispenser.
+    // (A wolf takes none: it has no slot a dispenser may fill.)
+    if (slot == EquipSlot::Saddle || slot == EquipSlot::Body) {
+        if (mobSim_ == nullptr) return false;
+        const std::string& item = stack.type().name;
+        for (Mob& m : mobSim_->mobs()) {
+            if (m.dead() || m.species == nullptr || !space.intersects(m.box())) continue;
+            const std::string_view species = m.species->id;
+            std::string heard;
+            if (slot == EquipSlot::Saddle) {
+                if (!canSaddle(m)) continue;
+                m.mount.saddled = true;
+                heard = species == "pig" || species == "strider" || species == "camel" || species == "camel_husk" ? "entity." + std::string(species) + ".saddle"
+                        : species.ends_with("nautilus")                                                          ? "item.nautilus_saddle_equip"
+                                                                                                                  : "entity.horse.saddle";
+            } else {
+                const bool armor = species == "horse" && !horseArmorMaterial(item).empty() && m.tamed;
+                const bool carpet = (species == "llama" || species == "trader_llama") && !llamaCarpetMaterial(item).empty() && m.tamed;
+                const bool shell = species == "nautilus" && !nautilusArmorMaterial(item).empty() && m.tamed;
+                const bool harness = species == "happy_ghast" && item.ends_with("_harness");
+                if (!(armor || carpet || shell || harness) || m.baby() || !m.mount.bodyArmor.isEmpty()) continue;
+                m.mount.bodyArmor = stack;
+                m.mount.bodyArmor.count = 1;
+                heard = shell ? "item.armor.equip_nautilus" : carpet ? "entity.llama.swag" : harness ? "entity.happy_ghast.equip" : "entity.horse.armor";
+            }
+            m.persistent = true;
+            const std::array<double, 3> at = {cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5};
+            playWorldSound(heard, SoundSource::Blocks, 0.5f, 1.0f, &at);
+            return true;
+        }
+        return false;
+    }
     if (!dead_ && info_.gameType != 3 && space.intersects(player_.boundingBox())) {
         const int own = slot == EquipSlot::Head ? Inventory::kHead : slot == EquipSlot::Chest ? Inventory::kChest : slot == EquipSlot::Legs ? Inventory::kLegs : Inventory::kFeet;
         if (inventory_.item(own).isEmpty()) {
