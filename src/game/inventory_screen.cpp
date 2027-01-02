@@ -6,6 +6,7 @@
 #include "falcon/game/item_render.hpp"
 #include "falcon/ui/text_edit.hpp"
 #include "falcon/util/text_util.hpp"
+#include "falcon/world/bundle.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -246,6 +247,7 @@ void CreativeScreen::drawLabels(GuiGraphics& g, int, int) {
 }
 
 void CreativeScreen::slotClicked(const SlotView* view, int slotId, int button, ClickType type) {
+    unselectBundleOnClick(view, type);
     logic_->slotClicked(view, slotId, button, type, slotId == kOutsideSlot);
 }
 
@@ -307,7 +309,11 @@ void CreativeScreen::mouseDragged(double, double y) {
     if (scrolling_) scrollTo(y);
 }
 
-bool CreativeScreen::mouseScrolled(double, double, double dy) { return logic_->scrollBy(dy); }
+bool CreativeScreen::mouseScrolled(double x, double y, double dy) {
+    // A bundle under the cursor takes the wheel first (ContainerScreen); the tab list gets the rest.
+    if (hovered() != nullptr && hovered()->slot->hasItem() && bundle::isBundle(hovered()->slot->getItem())) return ContainerScreen::mouseScrolled(x, y, dy);
+    return logic_->scrollBy(dy);
+}
 
 void CreativeScreen::syncSearch() {
     // The inventory owns the text (it empties it when another tab opens): follow any change that did not come from the box.

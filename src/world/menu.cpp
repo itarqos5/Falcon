@@ -234,6 +234,9 @@ bool ContainerMenu::bundleClick(Slot& slot, bool primary) {
         setCarried(std::move(out));
         player_.bundleSound(BundleSound::RemoveOne);
     } else {
+        // BundleItem.overrideOtherStackedOnMe: a click that takes nothing off the bundle clears its selection, then the click goes on as an
+        // ordinary one.
+        if (slotBundle) bundle::toggleSelected(slot.getItem(), -1);
         return false;
     }
     slot.setChanged();

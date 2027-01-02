@@ -60,6 +60,9 @@ struct ItemStack {
     // What a shulker box (slot by slot, empty ones included) or a bundle (the newest first) holds: the game's container and
     // bundle_contents components. Part of what makes two stacks alike.
     std::vector<ItemStack> contents;
+    // The bundle's cursor (BundleContents.selectedItem): the index in contents the hovered bundle has selected, or -1. Not saved and not part
+    // of what makes two stacks alike (the game does not write it to the component's codec either).
+    int bundleSelected = -1;
 
     ItemStack() = default;
     explicit ItemStack(Item i, int n = 1) : item(i), count(n) {}

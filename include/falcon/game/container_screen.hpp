@@ -23,6 +23,8 @@ public:
     bool mouseClicked(double x, double y, int button) override;
     void mouseReleased(double x, double y, int button) override;
     bool keyPressed(int key, int mods) override;
+    // BundleMouseActions.onMouseScrolled: over a bundle the wheel moves its selection, one stack a notch; elsewhere the widgets have it.
+    bool mouseScrolled(double x, double y, double dy) override;
     // The inventory does not stop the game: the world goes on behind it.
     [[nodiscard]] bool keepsWorldTicking() const override { return true; }
     void onClose() override;
@@ -54,6 +56,8 @@ protected:
     // A click on a slot (null: outside any slot, id -999 outside the window): the menu works it out; the creative screen overrides
     // this with its own rules.
     virtual void slotClicked(const SlotView* view, int slotId, int button, ClickType type);
+    // BundleMouseActions.onSlotClicked: a shift-click or a swap on a bundle clears its selection (every screen's slot clicks call this).
+    void unselectBundleOnClick(const SlotView* view, ClickType type);
     [[nodiscard]] virtual bool hasClickedOutside(double x, double y) const;
     // The lines of the tooltip of a stack in a slot (the creative screen adds the blue tab names).
     [[nodiscard]] virtual std::vector<TooltipLine> tooltipLines(const SlotView& view);
@@ -85,6 +89,10 @@ private:
 
     std::vector<SlotView> views_;  // rebuilt every frame
     const SlotView* hovered_ = nullptr;
+    // The slot the cursor was over last frame (views_ is rebuilt, so only the Slot itself is kept): leaving a bundle clears its selection.
+    Slot* lastHovered_ = nullptr;
+    // ScrollWheelHandler's notches towards the next stack of the bundle under the cursor.
+    double bundleScroll_ = 0.0;
     // The click state of AbstractContainerScreen.
     bool quickCrafting_ = false;
     int quickCraftButton_ = 0;

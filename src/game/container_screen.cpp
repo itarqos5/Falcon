@@ -4,6 +4,7 @@
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/bundle.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -62,7 +63,39 @@ bool ContainerScreen::hasClickedOutside(double x, double y) const {
     return x < leftPos_ || y < topPos_ || x >= leftPos_ + imageWidth_ || y >= topPos_ + imageHeight_;
 }
 
-void ContainerScreen::slotClicked(const SlotView*, int slotId, int button, ClickType type) { menu().clicked(slotId, button, type); }
+void ContainerScreen::unselectBundleOnClick(const SlotView* view, ClickType type) {
+    // ItemSlotMouseAction.onSlotClicked, for a QUICK_MOVE or SWAP click (AbstractContainerScreen.slotClicked).
+    if (view == nullptr || !view->slot->hasItem() || !bundle::isBundle(view->slot->getItem())) return;
+    if (type == ClickType::QuickMove || type == ClickType::Swap) bundle::toggleSelected(view->slot->getItem(), -1);
+}
+
+void ContainerScreen::slotClicked(const SlotView* view, int slotId, int button, ClickType type) {
+    unselectBundleOnClick(view, type);
+    menu().clicked(slotId, button, type);
+}
+
+bool ContainerScreen::mouseScrolled(double x, double y, double dy) {
+    // BundleMouseActions.onMouseScrolled: the wheel moves the selection of the bundle under the cursor, one stack for each whole notch
+    // (ScrollWheelHandler), wrapping at either end; a bundle with nothing in it lets the wheel go on to the widgets.
+    if (hovered_ == nullptr || !hovered_->slot->hasItem() || !bundle::isBundle(hovered_->slot->getItem())) return Screen::mouseScrolled(x, y, dy);
+    ItemStack& held = hovered_->slot->getItem();
+    const int shown = bundle::numberOfItemsToShow(held);
+    if (shown == 0 || dy == 0.0) return Screen::mouseScrolled(x, y, dy);
+    const double step = (services_.options.discreteMouseScroll ? (dy > 0 ? 1.0 : -1.0) : dy) * services_.options.mouseWheelSensitivity;
+    if (bundleScroll_ != 0.0 && (step > 0) != (bundleScroll_ > 0)) bundleScroll_ = 0.0;
+    bundleScroll_ += step;
+    const int whole = static_cast<int>(bundleScroll_);
+    if (whole == 0) return true;
+    bundleScroll_ -= whole;
+    // BundleMouseActions: ScrollWheelHandler.getNextScrollWheelSelection(notches, selected, shown). A step up goes back one, from the first
+    // stack to the last; with nothing selected a step up is the last stack and a step down the first.
+    const int current = held.bundleSelected;
+    int next = std::max(-1, current - (whole > 0 ? 1 : -1));
+    while (next < 0) next += shown;
+    while (next >= shown) next -= shown;
+    if (next != current) bundle::toggleSelected(held, next);
+    return true;
+}
 
 std::vector<TooltipLine> ContainerScreen::tooltipLines(const SlotView& view) {
     return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips(), {}, session().loadedEnchantments());
@@ -163,6 +196,12 @@ void ContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const Frame
     mouseY_ = mouseY;
     views_ = slotViews();
     hovered_ = slotsCovered(mouseX, mouseY) ? nullptr : hoveredSlot(mouseX, mouseY);
+    // ItemSlotMouseAction.onStopHovering (AbstractContainerScreen.extractRenderState): a bundle the cursor has left loses its selection.
+    if (lastHovered_ != nullptr && (hovered_ == nullptr || hovered_->slot != lastHovered_) && lastHovered_->hasItem() &&
+        bundle::isBundle(lastHovered_->getItem())) {
+        bundle::toggleSelected(lastHovered_->getItem(), -1);
+    }
+    lastHovered_ = hovered_ != nullptr ? hovered_->slot : nullptr;
     // A drag over slots adds the slot under the cursor when the cursor has moved (AbstractContainerScreen.mouseDragged runs on a motion
     // event, so a slot under a cursor that stays put is not added, and neither is the slot the press was on).
     const bool moved = mouseX != dragMouseX_ || mouseY != dragMouseY_;
