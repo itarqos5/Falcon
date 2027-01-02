@@ -1065,6 +1065,15 @@ void GameSession::interact(double dt, bool active) {
         if (!use || dead_ || info_.gameType == 3 || held.isEmpty() || held.type().name != "spyglass") {
             stopUsingSpyglass();
         } else {
+            if (mobSim_ != nullptr && !remote_) {  // UsingItemTrigger: a spyglass held on a parrot, a ghast or the dragon
+                const YawDir dir = yawDirection(player_.yaw);
+                const double pitch = player_.pitch * 3.14159265358979 / 180.0, flat = std::cos(pitch);
+                const std::array<double, 3> eye{player_.x, player_.eyeY(), player_.z};
+                const std::array<double, 3> look{-dir.sin * flat, -std::sin(pitch), dir.cos * flat};
+                if (const Mob* seen = mobSim_->find(mobSim_->pick(eye, look, 100.0)); seen != nullptr && seen->species != nullptr) {
+                    advancementEvent("using_item", seen->species->id, "spyglass");
+                }
+            }
             return;
         }
     }
