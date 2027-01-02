@@ -2060,15 +2060,15 @@ std::string GameSession::hotbarText(const char* translation, const char* activat
 void GameSession::actionPress(const KeyId& id, int mods) {
     const HeldSends held(remote_.get());  // (a key's packets leave with the next tick: see update)
     for (int slot = 0; slot < 9; ++slot) {
+        if (info_.gameType == 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {  // a spectator's number key opens or chooses in its menu
+            spectatorHotbarSlot(slot);
+            continue;
+        }
         if (info_.gameType != 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {
             const bool saving = isDown("key.saveToolbarActivator"), loading = isDown("key.loadToolbarActivator");
             if (!creative() || (!saving && !loading)) {
                 inventory_.setSelected(slot);  // (a spectator has no inventory to choose from)
                 syncHeldSlot();
-        if (info_.gameType == 3 && keyIs(format("key.hotbar.%d", slot + 1).c_str(), id)) {  // a spectator's number key opens or chooses in its menu
-            spectatorHotbarSlot(slot);
-            continue;
-        }
                 continue;
             }
             // CreativeModeInventoryScreen.handleHotbarLoadOrSave
@@ -2088,12 +2088,12 @@ void GameSession::actionPress(const KeyId& id, int mods) {
     if (services_.options.toggleCrouch && keyIs("key.sneak", id)) sneakLatched_ = !sneakLatched_;
     if (services_.options.toggleSprint && keyIs("key.sprint", id)) sprintLatched_ = !sprintLatched_;
     if (keyIs("key.pickItem", id)) pickBlockOrEntity((mods & GLFW_MOD_CONTROL) != 0);
+    if (info_.gameType == 3 && keyIs("key.spectatorHotbar", id)) spectatorHotbarAction();  // the middle button: opens the menu, or chooses in it
     // Q throws the held item (Ctrl + Q the whole stack) out in front of the player.
     if (keyIs("key.drop", id) && ready_ && info_.gameType != 3 && !dead_ && remote_) {  // on a server it takes the item (DROP_ITEM, DROP_ALL_ITEMS)
         // LocalPlayer.drop: what is in the hand leaves it here at once (the server's answer is what puts it back if it refuses),
         // and the packet goes out whether the hand held anything or not.
         const ItemStack thrown = inventory_.removeFromSelected((mods & GLFW_MOD_CONTROL) != 0);
-    if (info_.gameType == 3 && keyIs("key.spectatorHotbar", id)) spectatorHotbarAction();  // the middle button: opens the menu, or chooses in it
         remote_->sendAction((mods & GLFW_MOD_CONTROL) != 0 ? net::kActionDropAll : net::kActionDropItem);
         if (!thrown.isEmpty()) swingArm();
     } else if (keyIs("key.drop", id) && ready_ && info_.gameType != 3 && !dead_) {
@@ -2294,15 +2294,15 @@ void GameSession::onScroll(double dy) {
     const int whole = static_cast<int>(scrollAccumulator_);
     if (whole == 0) return;
     scrollAccumulator_ -= whole;
+    if (info_.gameType == 3) {  // SpectatorGui.onMouseScrolled: the wheel moves the menu's selection (the hotbar is not there)
+        spectatorScroll(whole > 0 ? 1 : -1);
+        return;
+    }
     inventory_.setSelected(inventory_.selected - (whole > 0 ? 1 : -1));
     const HeldSends held(remote_.get());
     syncHeldSlot();
 }
 
-    if (info_.gameType == 3) {  // SpectatorGui.onMouseScrolled: the wheel moves the menu's selection (the hotbar is not there)
-        spectatorScroll(whole > 0 ? 1 : -1);
-        return;
-    }
 void GameSession::addChatMessage(const std::string& text) {
     // FALCON_CHAT_LOG=1: every line the chat is given, in the log. A scripted run is captured rather than read, and a command's answer is
     // in the chat and nowhere else (the same aid FALCON_SOUND_LOG gives the sounds).
