@@ -162,7 +162,9 @@ void GameSession::tickPortal() {
             }
         }
     }
-    const int delay = creative() ? std::atoi(gameRules_.count("players_nether_portal_creative_delay") ? gameRules_.at("players_nether_portal_creative_delay").c_str() : "0")
+    // NetherPortalBlock.getPortalTransitionTime: the creative delay goes to whoever has abilities.invulnerable, which a spectator has too
+    // (GameType.SPECTATOR.updatePlayerAbilities), not only a creative player.
+    const int delay = (creative() || info_.gameType == 3) ? std::atoi(gameRules_.count("players_nether_portal_creative_delay") ? gameRules_.at("players_nether_portal_creative_delay").c_str() : "0")
                                  : std::atoi(gameRules_.count("players_nether_portal_default_delay") ? gameRules_.at("players_nether_portal_default_delay").c_str() : "80");
     if (inNether || inEnd) {
         if (portalLocked_) {  // (just arrived through a portal: it does not work again until the player has stepped out)
