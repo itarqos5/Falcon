@@ -954,6 +954,9 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
     std::shuffle(order.begin(), order.end(), rng_);
     int cleared = 0;
     if (host_.beginBatch) host_.beginBatch();
+    // ServerExplosion.interactWithBlocks: the drops of every block go into piles (StackCollector): a drop joins the first pile it can, up to 16 of
+    // one item (ItemEntity.merge with 16), and each pile is popped where the first block of it stood, once every block has been hit.
+    std::vector<std::pair<std::array<int, 3>, ItemStack>> piles;
     for (const std::array<int, 3>& pos : order) {
         const Block b = block(pos[0], pos[1], pos[2]);
         if (registry_.isAir(b)) continue;
@@ -965,13 +968,26 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
             // LootContext's explosion_radius, with the rule on: the tables' survives_explosion and explosion_decay then decide what is left (BlockLoot::drops).
             const bool decay = host_.explosionDecay && host_.explosionDecay(sourceOfBlast());
             for (ItemStack drop : host_.drops(b, decay ? radius : 0.0f)) {
-                const auto jitter = [this] { return static_cast<double>(nextFloat()) * 0.5 - 0.25; };
-                items_.spawn(drop, pos[0] + 0.5 + jitter(), pos[1] + 0.5 + jitter() - 0.125, pos[2] + 0.5 + jitter(), static_cast<double>(nextFloat()) * 0.2 - 0.1, 0.2,
-                             static_cast<double>(nextFloat()) * 0.2 - 0.1, 10, nextFloat() * 6.2831855f);
+                for (auto& entry : piles) {
+                    ItemStack& pile = entry.second;
+                    if (drop.isEmpty()) break;
+                    // ItemEntity.areMergable: the same item and components, and the pile plus the drop still fits one stack.
+                    if (!isSameItemSameComponents(pile, drop) || pile.count + drop.count > pile.maxStackSize()) continue;
+                    const int delta = std::min(std::min(pile.maxStackSize(), 16) - pile.count, drop.count);
+                    pile.grow(delta);
+                    drop.shrink(delta);
+                }
+                if (!drop.isEmpty()) piles.push_back({pos, drop});
             }
         }
         if (host_.setBlock) host_.setBlock(pos[0], pos[1], pos[2], Block::Air);
         ++cleared;
+    }
+    // Block.popResource: each pile appears at the middle of its block, jittered by a quarter of a block, and is thrown a little.
+    for (const auto& [pos, pile] : piles) {
+        const auto jitter = [this] { return static_cast<double>(nextFloat()) * 0.5 - 0.25; };
+        items_.spawn(pile, pos[0] + 0.5 + jitter(), pos[1] + 0.5 + jitter() - 0.125, pos[2] + 0.5 + jitter(), static_cast<double>(nextFloat()) * 0.2 - 0.1, 0.2,
+                     static_cast<double>(nextFloat()) * 0.2 - 0.1, 10, nextFloat() * 6.2831855f);
     }
     // The fire it leaves (Explosion.finalizeExplosion): a third of the cells it cleared, with something solid under them, burn. It goes through the
     // world's own block change, so a fire that cannot stand there does not stay (the neighbours are told either way).
