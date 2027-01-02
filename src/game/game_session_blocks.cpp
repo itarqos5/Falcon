@@ -1517,6 +1517,7 @@ void GameSession::interact(double dt, bool active) {
                 BlockStorage& storage = storages_.ensure({target_->x, target_->y, target_->z}, StorageKind::Spawner);
                 storage.spawner.mob = egg;
                 storage.spawner.delay = 20;
+                addStat("used/" + useStack.type().name);  // SpawnEggItem.useOn: a success on a spawner is Stats.ITEM_USED for the egg
                 const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
                 playWorldSound("block.spawner.place", SoundSource::Blocks, 1.0f, 1.0f, &where);
                 swingArm(useOffHand);
@@ -1537,6 +1538,7 @@ void GameSession::interact(double dt, bool active) {
                 if (mob == nullptr) return;  // (no species for it: the egg is not used up)
                 mob->yaw = mob->yawo = static_cast<float>(randomFloat() * 360.0f - 180.0f);
                 playWorldSound("entity." + egg + ".ambient", SoundSource::Neutral, 1.0f, 1.0f, &where);
+                addStat("used/" + useStack.type().name);  // SpawnEggItem.useOn: the mob is spawned, so the egg is Stats.ITEM_USED
                 swingArm(useOffHand);
                 if (!creative()) {
                     useStack.shrink(1);
