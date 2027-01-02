@@ -599,6 +599,8 @@ private:
     void tickAmbientMood();
     // BubbleColumnAmbientSoundHandler.tick: the inside sound of a bubble column, once on entering it (game_session_music.cpp).
     void tickBubbleColumnSound();
+    // LocalPlayer.updateIsUnderwater: the enter and exit sounds of the eyes going under water (game_session_music.cpp).
+    void tickUnderwaterSounds();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1787,6 +1789,7 @@ private:
     int dimension_ = 0;
     float moodiness_ = 0.0f;  // BiomeAmbientSoundsHandler.moodiness: charged in the dark, a mood sound is due at 1 (not saved)
     bool inBubbleColumn_ = false, bubbleFirstTick_ = true;  // BubbleColumnAmbientSoundHandler's state (not saved)
+    bool eyesWereInWater_ = false;                          // LocalPlayer.wasUnderwater (not saved)
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;

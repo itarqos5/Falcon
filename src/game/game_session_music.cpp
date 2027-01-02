@@ -126,4 +126,14 @@ void GameSession::tickBubbleColumnSound() {
     bubbleFirstTick_ = false;
 }
 
+// LocalPlayer.updateIsUnderwater: the eyes going under water play the enter sound, and coming up the exit one, both at the player, in the
+// ambient category. A spectator keeps the state it had (the game returns before it is set again).
+void GameSession::tickUnderwaterSounds() {
+    if (player_.spectator) return;
+    const bool now = player_.isUnderWater();
+    if (now && !eyesWereInWater_) playWorldSound("ambient.underwater.enter", SoundSource::Ambient, 1.0f, 1.0f);
+    if (!now && eyesWereInWater_) playWorldSound("ambient.underwater.exit", SoundSource::Ambient, 1.0f, 1.0f);
+    eyesWereInWater_ = now;
+}
+
 }  // namespace falcon
