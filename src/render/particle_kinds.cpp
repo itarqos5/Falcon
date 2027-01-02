@@ -135,7 +135,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
-    if (name == "enchant") {  // FlyTowardsPositionParticle: from (x + speed) to (x)
+    if (name == "enchant" || name == "nautilus") {  // FlyTowardsPositionParticle (EnchantProvider, and NautilusProvider, the same): from (x + speed) to (x)
         p.ox = p.x;
         p.oy = p.y;
         p.oz = p.z;
