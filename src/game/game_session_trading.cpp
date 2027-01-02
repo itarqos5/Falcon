@@ -17,6 +17,9 @@ using namespace session;
 
 namespace {
 
+// LivingEntity.getAmbientSoundInterval for a villager (an AbstractVillager is a Mob, which keeps 80): its ambient timer is reset to minus this.
+constexpr int kVillagerAmbientInterval = 80;
+
 // The name the game gives a villager of that profession ("entity.minecraft.villager.farmer"); a plain "Villager" before it has a job.
 std::string villagerName(const Language& language, const std::string& profession) {
     if (profession.empty()) return language.get("entity.minecraft.villager.none");
@@ -152,6 +155,14 @@ void GameSession::selectVillagerTrade(int index) {
     if (mob == nullptr || index < 0 || index >= static_cast<int>(mob->trader->offers.size())) return;
     tradeSelection_ = index;
     refreshTradeSlots();
+    // MerchantContainer.setSelectionHint -> updateSellItem -> Villager.notifyTradeUpdated: a result the player can take means the villager says
+    // yes, an empty result no. It sounds only once the ambient timer has run 20 ticks since the villager's last sound (the game's check).
+    if (mob->ambientTimer > -kVillagerAmbientInterval + 20) {
+        mob->ambientTimer = -kVillagerAmbientInterval;
+        const std::array<double, 3> where = {mob->x, mob->y, mob->z};
+        playWorldSound(tradeSlots_.item(2).isEmpty() ? "entity.villager.no" : "entity.villager.yes", SoundSource::Neutral, 1.0f,
+                       0.9f + randomFloat() * 0.2f, &where);
+    }
 }
 
 void GameSession::refreshTradeSlots() {
@@ -220,7 +231,9 @@ void GameSession::takeVillagerTrade() {
         }
     }
     if (trader.level > before) playWorldSound("entity.player.levelup", SoundSource::Neutral, 1.0f, 1.0f, &where);
-    playWorldSound("entity.villager.trade", SoundSource::Neutral, 1.0f, 0.9f + randomFloat() * 0.2f, &where);
+    // Villager.notifyTrade: the ambient timer starts again. Taking a result plays no sound in the game (entity.villager.trade is the villager's
+    // ambient while its window is open, which Falcon does not make yet).
+    mob->ambientTimer = -kVillagerAmbientInterval;
     // Villager.customServerAiStep's TRADE event (ReputationEventType.TRADE, a tick after the trade): the villager remembers the trade as a
     // TRADING gossip of 2 about the player, and its prices for this player are worked out again (Villager.onReputationEventFrom).
     addVillagerGossip(trader.gossip, gameTime_, kPlayerGossipTarget, GossipType::Trading, 2);
