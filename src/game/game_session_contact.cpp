@@ -101,7 +101,10 @@ void GameSession::tickContact() {
         }
     }
     if (cactus) hurt(1.0f, false, false, DamageKind::Generic, "cactus");  // CactusBlock.entityInside
-    if (witherRose && difficulty_ != 0) addEffect("wither", 40, 0);  // WitherRoseBlock.entityInside (not in peaceful)
+    // WitherRoseBlock.entityInside: not in peaceful, and not to a player who cannot be hurt (isInvulnerableTo: a creative or spectator player,
+    // whose abilities say invulnerable: GameType.updatePlayerAbilities).
+    const bool witherImmune = info_.gameType == 1 || info_.gameType == 3;
+    if (witherRose && difficulty_ != 0 && !witherImmune) addEffect("wither", 40, 0);
     // SweetBerryBushBlock.entityInside: a bush past its first stage scratches whoever moves through it (0.003 of a block a tick is enough).
     const bool moved = std::abs(player_.x - player_.xo) >= 0.003 || std::abs(player_.z - player_.zo) >= 0.003;
     if (berries && moved) hurt(1.0f, false, false, DamageKind::Generic, "sweetBerryBush");
