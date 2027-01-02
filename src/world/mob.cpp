@@ -4719,7 +4719,7 @@ bool Mobs::addTrades(Mob& m, int level, const MobTick& in) {
 
 // The job of a villager, once a second: a free workstation within sixteen blocks gives it a profession and the two offers of a novice
 // (Villager.assignProfessionWhenSpawned and the "acquire_job" behaviour, PoiManager's sixteen-block search); a workstation that is gone takes
-// the job and its offers away; and a used-up offer comes back twice a day (Villager.restock, its restock timer and its two a day).
+// the job and its offers away. (A used-up offer comes back at the job site: see villagerWork in mob_goals.cpp.)
 void Mobs::tickVillager(Mob& m, const MobTick& in) {
     if (!m.trader || in.level == nullptr || m.dead() || m.baby()) return;  // (a child has no job)
     tickVillagerLove(m, in);
@@ -4774,21 +4774,6 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
             }
         }
     }
-
-    if (trader.offers.empty()) return;
-    // Restock: twice a day, 2400 ticks apart, and only when something has been used (Villager.shouldRestock / restock).
-    const int day = static_cast<int>(in.gameTime / 24000);
-    if (trader.lastRestockDay != day) {
-        trader.lastRestockDay = day;
-        trader.restocksToday = 0;
-    }
-    if (trader.restocksToday >= 2 || in.gameTime - trader.lastRestock < 2400) return;
-    const bool used = std::any_of(trader.offers.begin(), trader.offers.end(), [](const MerchantOffer& offer) { return offer.uses > 0; });
-    if (!used) return;
-    for (MerchantOffer& offer : trader.offers) offer.resetUses();
-    ++trader.restocksToday;
-    trader.lastRestock = static_cast<int>(in.gameTime);
-    falcon::log::line("villager #%d restocked (%d of 2 today)\n", m.id, trader.restocksToday);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

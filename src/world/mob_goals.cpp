@@ -210,6 +210,26 @@ static const char* villagerWorkSound(std::string_view job) {
     return nullptr;
 }
 
+// Villager.shouldRestock and Villager.restock, run when the work starts (WorkAtPoi.start): a new day (more than 12000 ticks since the last
+// restock, or the day counter has gone up) clears the count of restocks; then a villager with a used-up offer puts its offers back in stock, at
+// most twice a day and 2400 ticks apart (allowedToRestock).
+static void villagerRestockAtWork(Mob& m, long long gameTime) {
+    VillagerTrader& trader = *m.trader;
+    const int day = static_cast<int>(gameTime / 24000);
+    const bool isNewDay = gameTime > static_cast<long long>(trader.lastRestock) + 12000 || (trader.lastRestockDay > 0 && day > trader.lastRestockDay);
+    trader.lastRestockDay = day;
+    if (isNewDay) {
+        trader.lastRestock = static_cast<int>(gameTime);
+        trader.restocksToday = 0;
+    }
+    const bool allowed = trader.restocksToday == 0 || (trader.restocksToday < 2 && gameTime > static_cast<long long>(trader.lastRestock) + 2400);
+    const bool needs = std::any_of(trader.offers.begin(), trader.offers.end(), [](const MerchantOffer& offer) { return offer.uses > 0; });
+    if (!allowed || !needs) return;
+    for (MerchantOffer& offer : trader.offers) offer.resetUses();
+    ++trader.restocksToday;
+    trader.lastRestock = static_cast<int>(gameTime);
+}
+
 // WorkAtPoi.lastCheck, by villager id: the game keeps it on the behaviour (not saved), and Falcon's Mob has no field for it yet. A time ahead of
 // the world's clock is from an earlier world, so that one starts again.
 std::unordered_map<int, long long> villagerWorkChecks;
@@ -217,7 +237,7 @@ std::unordered_map<int, long long> villagerWorkChecks;
 // The work activity (villager_schedule.json's villager_activity track: work from 2000 to 9000 of the day). A villager with a job site walks to it
 // (SetWalkTargetFromBlockMemory for JOB_SITE, at 0.5) and stands by it once within 1.73 blocks of its centre (WorkAtPoi.checkExtraStartConditions).
 // There, every 300 ticks and on a coin flip, it plays its profession's work sound (WorkAtPoi.start, Villager.playWorkSound).
-// (The restock that goes with the work, Villager.shouldRestock, is still on the villager's timer in Mobs::tickVillager.)
+// The restock that goes with the work (WorkAtPoi.start: Villager.shouldRestock, then restock) is made here too, not on a timer.
 static bool villagerWork(MobActs& a) {
     Mob& m = a.m;
     if (!m.trader || m.trader->workstation[0] < 0) return false;
@@ -242,6 +262,7 @@ static bool villagerWork(MobActs& a) {
         const float second = a.random();
         a.sound(sound, 1.0f, (first - second) * 0.2f + 1.0f);  // (Villager.getVoicePitch)
     }
+    villagerRestockAtWork(m, a.in.gameTime);
     return true;
 }
 
