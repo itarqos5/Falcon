@@ -76,6 +76,16 @@ void GameSession::tickContact() {
         }
         if (buried) hurt(1.0f, false, true, DamageKind::Generic, "inWall");
     }
+    // LivingEntity.pushEntities: the mobs pressing on the body (not the ones riding something) are counted every tick; with max_entity_cramming of them
+    // or more, a quarter of the ticks the body takes six points (DamageSources.cramming). 0 in the rule turns it off.
+    if (const int maxCramming = std::atoi(gameRuleValue("max_entity_cramming").c_str()); maxCramming > 0 && mobSim_) {
+        const Aabb body = player_.boundingBox();
+        int pressing = 0;
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.dead() && m.vehicle == 0 && body.intersects(m.box())) ++pressing;
+        }
+        if (pressing >= maxCramming && randomInt(4) == 0) hurt(6.0f, false, false, DamageKind::Generic, "cramming");
+    }
     // Entity.checkInsideBlocks: every cell the body overlaps (a hair inside its faces) gets a say.
     const Aabb box = player_.boundingBox().deflated(1.0E-5);
     bool cactus = false;
