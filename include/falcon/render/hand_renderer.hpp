@@ -134,6 +134,13 @@ public:
     // heads, decorated pots, conduits and copper golem statues -- from the game's entity models and textures (BlockEntityRenderer).
     // What each chunk holds is cached and scanned again only when the chunk is reloaded or edited; `openStorage` is the position
     // of the container the player has open, whose lid is raised.
+    // A block a piston is sliding: its state, the cell it is bound for (which its tint and light are read at) and where its corner is now.
+    struct SlidingBlock {
+        Block state = Block::Air;
+        std::array<int, 3> cell{};
+        double x = 0.0, y = 0.0, z = 0.0;
+    };
+    void renderSlidingBlocks(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<SlidingBlock>& blocks, const std::array<double, 3>& cam);
     // A bell that is swinging: where it hangs, the Face it was struck on (Face enum of world/block_render.hpp), and how long it has swung.
     struct BellSwing {
         int x = 0, y = 0, z = 0;

@@ -159,7 +159,55 @@ bool GameSession::shulkerLidClear(const std::array<int, 3>& at) {
     return true;
 }
 
+void GameSession::startMovingBlocks(const PistonPush& push) {
+    // PistonBaseBlock.moveBlocks: each moving block belongs to the cell it is on its way to (the game puts a moving_piston there).
+    const auto start = [this](const MovingBlock& moving) {
+        std::erase_if(movingBlocks_, [&](const MovingBlock& other) { return other.cell == moving.cell && other.base == moving.base; });
+        movingBlocks_.push_back(moving);
+        renderer_.setHidden(moving.cell, true);
+    };
+    for (const PistonMover& m : push.movers) {
+        const std::array<int, 3> to = {m.from[0] + push.unit[0], m.from[1] + push.unit[1], m.from[2] + push.unit[2]};
+        start({to, push.unit, m.block, m.head, false, 0});
+        // A drawing-back piston is its own moving block: the extended base stays put while the head comes home over it (PistonHeadRenderer).
+        if (m.head == PistonMover::Head::Retracting) {
+            const Block base = registry_->with(renderer_.level().block(to[0], to[1], to[2]), "extended", "true");
+            start({to, push.unit, base, PistonMover::Head::None, true, 0});
+        }
+    }
+}
+
+void GameSession::tickMovingBlocks() {
+    // PistonMovingBlockEntity.tick: the progress goes up by half a block each tick, and the block is put down once it is whole.
+    std::vector<std::array<int, 3>> landed;
+    std::erase_if(movingBlocks_, [&](MovingBlock& moving) {
+        if (++moving.age < 2) return false;
+        landed.push_back(moving.cell);
+        return true;
+    });
+    for (const std::array<int, 3>& cell : landed) {
+        const bool stillMoving = std::any_of(movingBlocks_.begin(), movingBlocks_.end(), [&](const MovingBlock& m) { return m.cell == cell; });
+        if (!stillMoving) renderer_.setHidden(cell, false);
+    }
+}
+
+void GameSession::renderMovingBlocks(const std::array<double, 3>& camPos) {
+    std::vector<HandRenderer::SlidingBlock> sliding;
+    for (const MovingBlock& moving : movingBlocks_) {
+        const float progress = std::min(1.0f, (static_cast<float>(moving.age) + static_cast<float>(partialTick_)) * 0.5f);
+        Block state = moving.state;
+        // PistonHeadRenderer.extractRenderState: the head going out is short for the first half of the way, the one coming home for the second.
+        if (moving.head == PistonMover::Head::Extending) state = registry_->with(state, "short", progress <= 0.5f ? "true" : "false");
+        if (moving.head == PistonMover::Head::Retracting) state = registry_->with(state, "short", progress >= 0.5f ? "true" : "false");
+        const double behind = moving.base ? 0.0 : 1.0 - static_cast<double>(progress);  // (PistonMovingBlockEntity.getXOff)
+        sliding.push_back({state, moving.cell, moving.cell[0] - moving.unit[0] * behind, moving.cell[1] - moving.unit[1] * behind,
+                           moving.cell[2] - moving.unit[2] * behind});
+    }
+    if (!sliding.empty()) hand_.renderSlidingBlocks(renderer_, renderer_.viewProjection(), sliding, camPos);
+}
+
 void GameSession::pushEntitiesForPiston(const PistonPush& push) {
+    startMovingBlocks(push);
     const Level& level = renderer_.level();
     const std::array<int, 3>& unit = push.unit;
     const int axis = axisOf(unit);

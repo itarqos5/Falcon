@@ -1342,6 +1342,28 @@ void HandRenderer::renderBlockEntities(WorldRenderer& world, const Matrix4f& vie
     }
 }
 
+void HandRenderer::renderSlidingBlocks(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<SlidingBlock>& blocks, const std::array<double, 3>& cam) {
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Enable(gl::CULL_FACE);
+    gl::CullFace(gl::BACK);
+    gl::FrontFace(gl::CCW);
+    const BlendedPass blended;
+    for (const SlidingBlock& block : blocks) {
+        if (!world.isChunkVisible(chunkOf(block.cell[0]), chunkOf(block.cell[2]))) continue;
+        const DisplayModel model = blockDisplayModel(block.state, block.cell[0], block.cell[1], block.cell[2]);
+        if (model.empty) continue;
+        int sky = 15, glow = 0;
+        world.lightAtWithCarried(block.cell[0], block.cell[1], block.cell[2], sky, glow);
+        std::vector<MeshVertex> vertices = model.vertices;
+        for (MeshVertex& v : vertices) {
+            v.sky = static_cast<std::uint8_t>(sky * 17);
+            v.block = static_cast<std::uint8_t>(glow * 17);
+        }
+        const M4 pose = translate(block.x - cam[0], block.y - cam[1], block.z - cam[2]);
+        world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Block, vertices, fogColor_, fogRange_, envFog_, model.texture, model.sheet);
+    }
+}
+
 namespace {
 
 enum SpecialKind : std::uint8_t { kSpecialNone = 0, kSpecialShulker, kSpecialBanner, kSpecialSkull, kSpecialPot, kSpecialConduit, kSpecialBell, kSpecialGolem };

@@ -198,6 +198,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         // (tickHud) fell out of step on a server, which ticks the player while the world loads, and the hand then jumped back and forth whenever it moved.
         hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
         playerAgeTicks_ += 1.0;
+        tickMovingBlocks();
         tickChestLids();
         if (dead_) ++deathTime_;  // (LivingEntity.tickDeath: the fall-over runs while the death screen is up)
         for (int slot = 0; slot < inventory_.size(); ++slot) {

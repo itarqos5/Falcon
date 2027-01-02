@@ -48,20 +48,31 @@ void WorldRenderer::meshNow(const SectionKey& key) {
 
 SectionNeighborhood WorldRenderer::meshSnapshot(const SectionKey& key) const {
     SectionNeighborhood around = snapshotNeighborhood(level_, key.x, key.y, key.z);
-    SectionPtr& middle = around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(0, 0, 0))];
+    // (a hidden block is air to the sections round it too, or they would leave out the faces it covers)
     for (const std::array<int, 3>& at : hidden_) {
-        if ((at[0] >> 4) != key.x || (at[2] >> 4) != key.z || ((at[1] - kMinY) >> 4) != key.y) continue;
+        const int dx = (at[0] >> 4) - key.x, dy = ((at[1] - kMinY) >> 4) - key.y, dz = (at[2] >> 4) - key.z;
+        if (std::abs(dx) > 1 || std::abs(dy) > 1 || std::abs(dz) > 1) continue;
+        SectionPtr& section = around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(dx, dy, dz))];
+        if (!section) continue;
         SectionBuilder builder;
-        builder.load(middle);
+        builder.load(section);
         builder.set(at[0] & 15, (at[1] - kMinY) & 15, at[2] & 15, Block::Air);
-        middle = builder.build();
+        section = builder.build();
     }
     return around;
 }
 
 void WorldRenderer::setHidden(const std::array<int, 3>& at, bool hidden) {
     if (hidden ? !hidden_.insert(at).second : hidden_.erase(at) == 0) return;
-    meshNow(SectionKey{at[0] >> 4, at[2] >> 4, (at[1] - kMinY) >> 4});
+    const SectionKey key{at[0] >> 4, at[2] >> 4, (at[1] - kMinY) >> 4};
+    meshNow(key);
+    // A cell on the edge of its section is also seen by the section beside it.
+    const int local[3] = {at[0] & 15, (at[1] - kMinY) & 15, at[2] & 15};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (local[axis] != 0 && local[axis] != 15) continue;
+        const int step = local[axis] == 0 ? -1 : 1;
+        meshNow(SectionKey{key.x + (axis == 0 ? step : 0), key.z + (axis == 2 ? step : 0), key.y + (axis == 1 ? step : 0)});
+    }
 }
 
 void WorldRenderer::meshLater(const SectionKey& key) {

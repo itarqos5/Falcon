@@ -825,6 +825,19 @@ private:
     // ---- pistons: what a move does to the entities in its way (game_session_pistons.cpp) ----
     // PistonMovingBlockEntity.moveCollidedEntities and moveStuckEntities for one piston move, run before the blocks are written.
     void pushEntitiesForPiston(const PistonPush& push);
+    // PistonMovingBlockEntity on the client: a block a piston is sliding, drawn over the two ticks of its move while its cell is left out of the chunk mesh.
+    struct MovingBlock {
+        std::array<int, 3> cell{};  // where it ends up
+        std::array<int, 3> unit{};  // the way it travels
+        Block state = Block::Air;
+        PistonMover::Head head = PistonMover::Head::None;
+        bool base = false;  // a retracting piston's own base, which stays still under its head
+        int age = 0;        // ticks since the move
+    };
+    std::vector<MovingBlock> movingBlocks_;
+    void startMovingBlocks(const PistonPush& push);
+    void tickMovingBlocks();
+    void renderMovingBlocks(const std::array<double, 3>& camPos);
     std::vector<PushableEntity> pushableEntities();
     // ShulkerBoxBlockEntity.moveCollidedEntities: the lid going from progress `progressFrom` to `progressTo` pushes what it sweeps (the box faces `facing`).
     void pushEntitiesForShulker(const std::array<int, 3>& at, float progressFrom, float progressTo);
