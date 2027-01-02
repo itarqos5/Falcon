@@ -397,7 +397,9 @@ void GameSession::tickPotionClouds() {
         // cloud (ThrownLingeringPotion) and a creeper's. While it waits it puts its particles out small and still and gives no effect.
         const bool potionCloud = !cloud.dragonBreath && !cloud.flame && !cloud.contents.effects.empty();
         const bool waiting = cloud.age < (potionCloud ? 10 : 20);
-        cloud.radius += cloud.radiusPerTick;
+        // AreaEffectCloud.serverTick: the radius is only worked on once the wait is over (it returns first while isWaiting), so the cloud holds its
+        // radius for the whole wait.
+        if (!waiting) cloud.radius += cloud.radiusPerTick;
         const std::uint32_t colour = cloud.contents.color;
         const std::array<float, 3> rgb = {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f,
                                           static_cast<float>(colour & 0xFFu) / 255.0f};
