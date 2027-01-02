@@ -3195,7 +3195,7 @@ ExplodeKnockback readExplodeKnockback(const Bytes& body) {
     (void)r.f64();
     (void)r.f64();
     (void)r.f32();   // its radius
-    (void)r.varint();  // how many blocks it broke (the game's own count, for a statistic)
+    (void)r.i32();     // how many blocks it broke: ByteBufCodecs.INT, a fixed 4-byte int (not a varint), so the knockback after it is read at the right place
     if (r.boolean() && r.ok) {  // the optional: absent when the blast did not reach this player
         out.vx = r.f64();
         out.vy = r.f64();
