@@ -47,21 +47,22 @@ bool GameSession::findPortalFrame(int x, int y, int z, int axis, PortalFrame& ou
     int width = 1;
     while (width < 22 && empty(lx + width * dx, y0, lz + width * dz) && frameBlock(lx + width * dx, y0 - 1, lz + width * dz)) ++width;
     if (width < 2 || width > 21 || !frameBlock(lx + width * dx, y0, lz + width * dz)) return false;
-    // The height: each row is empty between two frame blocks, up to a row that is frame all the way across.
+    // The height: each row is empty between two frame blocks, up to the top frame row.
+    // (PortalShape.getDistanceUntilTop: a row stops the interior where a side is not frame or a cell is not empty. The top frame row's
+    // corners need not be obsidian: a 4 by 5 frame is ten blocks, so a side that is not frame there is simply the top.)
     int height = 0;
-    for (; height < 22; ++height) {
+    for (; height < 21; ++height) {
         const int ry = y0 + height;
-        if (!frameBlock(lx - dx, ry, lz - dz) || !frameBlock(lx + width * dx, ry, lz + width * dz)) return false;
-        bool allFrame = true, allEmpty = true;
-        for (int i = 0; i < width; ++i) {
-            const bool f = frameBlock(lx + i * dx, ry, lz + i * dz), e = empty(lx + i * dx, ry, lz + i * dz);
-            allFrame = allFrame && f;
-            allEmpty = allEmpty && e;
-        }
-        if (allFrame) break;
-        if (!allEmpty) return false;
+        if (!frameBlock(lx - dx, ry, lz - dz) || !frameBlock(lx + width * dx, ry, lz + width * dz)) break;
+        bool allEmpty = true;
+        for (int i = 0; i < width && allEmpty; ++i) allEmpty = empty(lx + i * dx, ry, lz + i * dz);
+        if (!allEmpty) break;
     }
+    // (PortalShape.hasTopFrame: the row that stopped it is frame across)
     if (height < 3 || height > 21) return false;
+    for (int i = 0; i < width; ++i) {
+        if (!frameBlock(lx + i * dx, y0 + height, lz + i * dz)) return false;
+    }
     out = {lx, y0, lz, axis, width, height};
     return true;
 }
