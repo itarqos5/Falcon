@@ -41,6 +41,7 @@ struct GLFWwindow {
     GLFWcharfun character = nullptr;
     GLFWscrollfun scroll = nullptr;
     GLFWdropfun drop = nullptr;
+    GLFWwindowclosefun closeRequest = nullptr;
 };
 
 namespace falcon::android {
@@ -331,7 +332,10 @@ void glfwPollEvents() {
             s.changed.wait(lock, [&] { return s.surfaceChanged || s.closeAsked; });
             falcon::android::adoptSurface();
         }
-        if (s.closeAsked && s.window != nullptr) s.window->close = true;
+        if (s.closeAsked && s.window != nullptr && !s.window->close) {
+            s.window->close = true;
+            if (s.window->closeRequest != nullptr) s.window->closeRequest(s.window);  // (after the flag, as GLFW does: it can take it back)
+        }
         events.swap(s.events);
     }
     falcon::android::readSize();
@@ -396,6 +400,10 @@ GLFWcharfun glfwSetCharCallback(GLFWwindow* window, GLFWcharfun callback) {
 }
 GLFWscrollfun glfwSetScrollCallback(GLFWwindow* window, GLFWscrollfun callback) {
     window->scroll = callback;
+    return nullptr;
+}
+GLFWwindowclosefun glfwSetWindowCloseCallback(GLFWwindow* window, GLFWwindowclosefun callback) {
+    window->closeRequest = callback;
     return nullptr;
 }
 GLFWdropfun glfwSetDropCallback(GLFWwindow* window, GLFWdropfun callback) {
