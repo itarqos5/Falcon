@@ -1176,6 +1176,7 @@ void GameSession::die() {
         if (entry.second.criteria == "deathCount") ++entry.second.scores[services_.playerName];
     }
     stats_["custom/time_since_death"] = 0;
+    stats_["custom/time_since_rest"] = 0;  // (ServerPlayer.die resets TIME_SINCE_REST too: the phantoms' count starts again)
     dead_ = true;
     deathTime_ = 0;
     deathRequested_ = true;
