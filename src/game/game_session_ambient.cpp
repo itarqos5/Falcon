@@ -973,6 +973,16 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
         case 3004: sparkleFaces("wax_off", x, y, z); break;
         case 3005: sparkleFaces("scrape", x, y, z); break;
         case 3006: sculkChargeParticles(x, y, z, data); break;  // LevelEventHandler 3006: the sculk charge
+        case 3007: {  // LevelEventHandler 3007 (PARTICLES_SCULK_SHRIEK): ten ShriekParticles at the block's centre (the shape's top is half a block up), the
+                      // k-th given a delay of 5k ticks (ShriekParticleOption). A particle with a delay neither moves nor shows until the delay has run out,
+                      // so the later ones are made at their own tick, from the same place: the same ring, staggered.
+            particles_.spawnNamed("shriek", x + 0.5, y + 0.5, z + 0.5, 0.0, 0.0, 0.0);
+            particles_.addTimed([this, x, y, z](int age) {
+                if (age > 0 && age % 5 == 0) particles_.spawnNamed("shriek", x + 0.5, y + 0.5, z + 0.5, 0.0, 0.0, 0.0);
+                return age < 45;
+            });
+            break;
+        }
         case 2011:    // a bee's growth of a crop
         case 2012: {  // a turtle egg clutch's change (TurtleEggBlock.onPlace, when it comes from a server)
             // LevelEventHandler 2011/2012: ParticleUtils.spawnParticleInBlock(level, pos, data, HAPPY_VILLAGER). `data` is the count: that many

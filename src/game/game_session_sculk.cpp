@@ -41,7 +41,7 @@ void GameSession::shriek(const std::array<int, 3>& pos) {
     shriekers_[pos] = gameTime_ + kShriekTicks;
     const std::array<double, 3> at = {pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
     playWorldSound("block.sculk_shrieker.shriek", SoundSource::Blocks, 2.0f, 0.6f + randomFloat() * 0.4f, &at);
-    particles_.spawnNamed("shriek", pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5, 0.0, 0.0, 0.0);
+    levelEventParticles(3007, pos[0], pos[1], pos[2], 0);  // SculkShriekerBlockEntity.tryShriek's levelEvent 3007: the ring of ten
 }
 
 // SculkShriekerBlock.tick and SculkShriekerBlockEntity.tryRespond: when the cry ends, the dark falls and something answers.
