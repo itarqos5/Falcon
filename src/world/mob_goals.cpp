@@ -393,7 +393,9 @@ bool tickGoals(MobActs& a) {
     if (id == "rabbit" || id == "fox" || id == "ocelot") {
         const double wary = id == "rabbit" ? 8.0 : id == "fox" ? 16.0 : 10.0;
         const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
-        if (!m.tamed && !offered && a.in.playerTargetable && a.distSq < wary * wary) {
+        // Fox.registerGoals' AvoidEntityGoal on Player: not from a player it trusts (Fox.trusts).
+        const bool trusted = id == "fox" && m.trustsPlayer;
+        if (!m.tamed && !offered && !trusted && a.in.playerTargetable && a.distSq < wary * wary) {
             fleeFrom(a, a.in.player[0], a.in.player[2], 1.6f);
             return true;
         }

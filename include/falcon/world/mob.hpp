@@ -369,6 +369,8 @@ struct Mob {
     int sneezeCounter = 0;  // Panda.getSneezeCounter: the ticks into it (past 20 it is over)
     int breedPartner = 0;    // BreedGoal.partner (entity id, 0: none)
     int breedLoveTime = 0;   // BreedGoal.loveTime (goal ticks spent walking to the partner)
+    bool loveFromPlayer = false;  // the love a player's food gave (Animal.setInLove(player), its loveCause): a fox bred from it trusts that player
+    bool trustsPlayer = false;    // a fox that trusts the player who fed its parent (Fox.trusts, the Trusted list): it does not run from that player
     // TamableAnimal: tamed ones keep near the player, sit down when told to, and wear a collar; a sheep's wool is its dye and whether it was shorn.
     bool tamed = false;
     bool sitting = false;

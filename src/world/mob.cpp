@@ -1670,6 +1670,7 @@ Mobs::Fed Mobs::feed(int id) {
     }
     if (!animalCanFallInLove(m->growingAge, m->love)) return Fed::Nothing;
     m->love = kAnimalLoveTicks;
+    m->loveFromPlayer = true;  // (Animal.setInLove(player): the food came from a player, who is the love cause a baby trusts)
     emitAround(*m, "heart", 7);  // (Animal.setInLove: entity event 18)
     falcon::log::line("animal: %s #%d is in love\n", m->species->id, m->id);
     return Fed::InLove;
@@ -1775,9 +1776,14 @@ void Mobs::finishBirths() {
         const float speed = animalInherit(a->speedValue(), b->speedValue(), random());
         const float healthMax = animalInherit(a->healthValue(), b->healthValue(), random());
         const double x = (a->x + b->x) * 0.5, y = a->y, z = (a->z + b->z) * 0.5;
+        // FoxBreedGoal.breed: the baby trusts the player that fed either parent (the love cause of each), and the parents' love is used up.
+        const bool trusted = a->loveFromPlayer || b->loveFromPlayer;
         Mob* baby = spawn(type, x, y, z);
         if (baby == nullptr) continue;
         baby->growingAge = kAnimalBabyAge;
+        baby->trustsPlayer = trusted && type == "fox";
+        if (Mob* pa = find(idA); pa != nullptr) pa->loveFromPlayer = false;
+        if (Mob* pb = find(idB); pb != nullptr) pb->loveFromPlayer = false;
         if (const Mob* parent = find(random() < 0.5f ? idA : idB); parent != nullptr) {  // (the young take after one of the two)
             baby = find(baby->id);
             baby->variant = parent->variant;
