@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -210,29 +211,38 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visu
         burnTicks_ = std::max(burnTicks_, 160);
     }
     if (!mobSim_) return;
-    struct Changed {
-        int id = 0;
-        std::string into;
-        double x = 0.0, y = 0.0, z = 0.0;
-    };
-    std::vector<Changed> changes;
     bool struckVillager = false;
     for (Mob& mob : mobSim_->mobs()) {
         if (mob.dead() || !mob.box().intersects(reach)) continue;
+        const std::string type = mob.species != nullptr ? mob.species->id : std::string();
+        if (type == "villager") struckVillager = true;
+        // Each mob overrides Entity.thunderHit (the blow of 5 and eight seconds of fire) in its own way.
+        // MushroomCow.thunderHit: neither blow nor fire; the red and the brown swap, once for each bolt, with the MOOSHROOM_CONVERT sound.
+        if (type == "mooshroom") {
+            mob.variant = mob.variant == 1 ? 0 : 1;
+            const std::array<double, 3> spot = {mob.x, mob.y + 0.5, mob.z};
+            playWorldSound("entity.mooshroom.convert", SoundSource::Neutral, 2.0f, 1.0f, &spot);
+            continue;
+        }
+        // Turtle.thunderHit: hurtServer with Float.MAX_VALUE, which kills it outright; it leaves a bowl (killedByLightning), and no fire.
+        if (type == "turtle") {
+            mob.killedByLightning = true;
+            mobSim_->hurt(mob.id, std::numeric_limits<float>::max(), x + 0.5, z + 0.5, 0.0f, false);
+            mob.killedByLightning = false;
+            continue;
+        }
+        // Pig.thunderHit and Villager.thunderHit: off Peaceful the mob is converted and takes nothing more (no blow, no fire); on Peaceful
+        // the ordinary bolt hits it.
+        if ((type == "pig" || type == "villager") && difficulty_ != 0) {
+            mobSim_->lightningConvert(mob, type == "pig" ? "zombified_piglin" : "witch");
+            falcon::log::line("lightning turned a %s into a %s at %.1f %.1f %.1f\n", type.c_str(), mob.species->id, mob.x, mob.y, mob.z);
+            continue;
+        }
         mob.burn = std::max(mob.burn, 160);
         mob.killedByLightning = true;  // (the bolt's damage source is tagged is_lightning, which turtle.json's bowl asks for)
         mobSim_->hurt(mob.id, 5.0f, x + 0.5, z + 0.5, 0.0f, false);
         mob.killedByLightning = false;
-        const std::string type = mob.species != nullptr ? mob.species->id : std::string();
-        if (type == "creeper") mob.charged = true;  // (Creeper.thunderHit)
-        if (type == "villager") struckVillager = true;
-        if (type == "mooshroom") {  // (MushroomCow.thunderHit: the red and the brown swap, with the MOOSHROOM_CONVERT sound)
-            mob.variant = mob.variant == 1 ? 0 : 1;
-            const std::array<double, 3> spot = {mob.x, mob.y + 0.5, mob.z};
-            playWorldSound("entity.mooshroom.convert", SoundSource::Neutral, 2.0f, 1.0f, &spot);
-        }
-        if (type == "pig") changes.push_back({mob.id, "zombified_piglin", mob.x, mob.y, mob.z});
-        else if (type == "villager") changes.push_back({mob.id, "witch", mob.x, mob.y, mob.z});
+        if (type == "creeper") mob.charged = true;  // (Creeper.thunderHit, after the ordinary bolt)
     }
     if (channeled && struckVillager) advancementEvent("channeled_lightning", "villager");  // (LightningBolt: the victims of a channelled bolt)
     // LightningStrikeTrigger (Surge Protector): a villager the bolt missed, within 15 blocks of it, and a bolt that started no fire.
@@ -244,11 +254,6 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visu
             advancementEvent("lightning_strike", "villager", "", "", "", "", "", firesSet);
             break;
         }
-    }
-    for (const Changed& change : changes) {  // (after the sweep: a mob put in the world while it is walked over would move the list)
-        mobSim_->remove([&change](const Mob& mob) { return mob.id == change.id; });
-        mobSim_->spawn(change.into, change.x, change.y, change.z);
-        falcon::log::line("lightning turned a mob into %s at %.1f %.1f %.1f\n", change.into.c_str(), change.x, change.y, change.z);
     }
 }
 

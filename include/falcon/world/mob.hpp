@@ -725,6 +725,9 @@ public:
     void setCubeSize(Mob& m, int size) const;
     // Mob.convertTo: the same body as another species (a drowned zombie, a cured villager): it keeps its place, what it wears, its name and its age.
     void convert(Mob& m, const char* into);
+    // Pig.thunderHit and Villager.thunderHit (off Peaceful): the mob converts in place and is kept (setPersistenceRequired), and a zombified
+    // piglin gets its kit rolled (populateDefaultEquipmentSlots). It takes no blow and no fire: the conversion is all the bolt does to it.
+    void lightningConvert(Mob& m, const char* into);
 
 private:
     friend struct MobBrain;
