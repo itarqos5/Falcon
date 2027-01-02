@@ -1325,6 +1325,7 @@ public:
         std::array<std::array<float, 3>, 6> pose{{{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-10, 0, 10}, {-1, 0, -1}, {1, 0, 1}}};
         std::array<ItemStack, 6> slots{};
         long long lastHit = -100;  // the game tick of the last blow (ArmorStand.lastHit): a second one within five ticks breaks it
+        double vy = 0.0;  // how fast it is falling
     };
 private:
     struct LocalHanging {
@@ -1366,6 +1367,7 @@ private:
     bool interactLocalStand(int id, bool offhand, double hitY);
     // A left click on a stand (ArmorStand.hurtServer): see game_session_stands.cpp.
     void hitLocalStand(int id);
+    void tickStands();  // an armour stand has weight: it falls when what held it is gone
     void renderLocalStands(const std::array<double, 3>& camPos);  // (game_session_stands.cpp)
     void renderCampfireFood(const std::array<double, 3>& camPos);  // (game_session_hanging.cpp, with the other pictures of items)
     void renderSpawnerMobs(const std::array<double, 3>& camPos);   // (game_session_spawners.cpp: the mob turning in each spawner)

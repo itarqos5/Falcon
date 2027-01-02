@@ -458,6 +458,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && redstone_) redstone_->tick();
         if (ready_ && !remote_) tickLocalHangings();
         if (ready_ && !remote_) tickFishing();
+        if (ready_ && !remote_) tickStands();
         if (ready_ && !remote_) tickPotions();
         if (ready_ && !remote_) tickPotionClouds();
         if (ready_ && !remote_) pickUpArrows();

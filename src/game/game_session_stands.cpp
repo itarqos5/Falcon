@@ -103,6 +103,43 @@ bool GameSession::placeArmorStand(ItemStack& stack) {
     return true;
 }
 
+// LivingEntity.travel for a stand: gravity 0.08 a tick with a drag of 0.98, until its feet meet a block.
+void GameSession::tickStands() {
+    for (LocalStand& stand : localStands_) {
+        const int cx = static_cast<int>(std::floor(stand.x)), cz = static_cast<int>(std::floor(stand.z));
+        if (!renderer_.level().isLoaded(cx, cz)) continue;
+        const auto rests = [&](double y) {  // whether a stand with its feet at y is into a block
+            const Aabb feet{stand.x - 0.25, y, stand.z - 0.25, stand.x + 0.25, y + 0.001, stand.z + 0.25};
+            for (int bx = static_cast<int>(std::floor(feet.minX)); bx <= static_cast<int>(std::floor(feet.maxX)); ++bx) {
+                for (int bz = static_cast<int>(std::floor(feet.minZ)); bz <= static_cast<int>(std::floor(feet.maxZ)); ++bz) {
+                    for (int by = static_cast<int>(std::floor(y)) - 1; by <= static_cast<int>(std::floor(y)); ++by) {  // (a fence stands up into the cell above)
+                        if (by < kMinY || by >= kMaxY) continue;
+                        const VoxelShape shape = collisionShapes().shape(renderer_.level().block(bx, by, bz));
+                        if (!shape.empty() && shape.intersects(feet, bx, by, bz)) return true;
+                    }
+                }
+            }
+            return false;
+        };
+        if (rests(stand.y - 0.002)) {
+            stand.vy = 0.0;
+            continue;
+        }
+        stand.vy = (stand.vy - 0.08) * 0.98;
+        double left = -stand.vy;
+        while (left > 0.0) {
+            const double step = std::min(left, 1.0 / 32.0);
+            if (rests(stand.y - step)) {
+                stand.vy = 0.0;
+                break;
+            }
+            stand.y -= step;
+            left -= step;
+        }
+    }
+    std::erase_if(localStands_, [](const LocalStand& stand) { return stand.y < kMinY - 64; });  // (the void takes it)
+}
+
 // ArmorStandRenderer: the stand is lit where its feet are, and drawn with its pose, flags, worn armour and held item.
 void GameSession::renderLocalStands(const std::array<double, 3>& camPos) {
     if (remote_ || !mobs_ || localStands_.empty()) return;
