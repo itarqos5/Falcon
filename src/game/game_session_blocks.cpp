@@ -1416,6 +1416,13 @@ void GameSession::interact(double dt, bool active) {
                 swingArm(useOffHand);
                 return;
             }
+            // A light block: a game master (cheats, or permission level 2) right-clicks it to cycle its level 0 to 15 (LightBlock.useWithoutItem).
+            if (isBlockNamed(clicked, "light") && !remote_ && (info_.allowCommands || permissionLevel_ >= 2)) {
+                const int level = std::atoi(std::string(registry_->get(clicked, "level")).c_str());
+                setBlock(target_->x, target_->y, target_->z, registry_->with(clicked, "level", std::to_string(level >= 15 ? 0 : level + 1)));
+                swingArm(useOffHand);
+                return;
+            }
             // A jukebox: a disc goes in, or the one that is in comes out.
             if (!remote_ && useJukebox(useStack, target_->x, target_->y, target_->z)) {
                 swingArm(useOffHand);
