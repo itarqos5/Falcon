@@ -135,7 +135,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
-    if (name == "enchant" || name == "nautilus") {  // FlyTowardsPositionParticle (EnchantProvider, and NautilusProvider, the same): from (x + speed) to (x)
+    if (name == "enchant" || name == "nautilus" || name == "vault_connection") {  // FlyTowardsPositionParticle (EnchantProvider, NautilusProvider, and the vault's link, which is lit and scaled 1.5)
         p.ox = p.x;
         p.oy = p.y;
         p.oz = p.z;
@@ -151,6 +151,12 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = static_cast<double>(static_cast<int>(r() * 10.0f) + 30);
         p.motion = Motion::ToTarget;
         p.collide = false;
+        if (name == "vault_connection") {  // VaultConnectionProvider: glowing, fading in over the last three quarters, at 1.5 size
+            p.size *= 1.5f;
+            p.blockLit = true;
+            p.block = 15;
+            p.alphaCurve = Curve::Ramp;
+        }
         randomFrame();
         return true;
     }
