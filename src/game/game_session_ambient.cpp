@@ -401,15 +401,18 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             const float roll = randomFloat();
             if (roll > 0.12f) break;
             // getFluidAboveStalactite: up the column of dripstone to its root (eleven blocks at most), then the block above that root. Mud drips
-            // water (the overworld's WATER_EVAPORATES is off there).
+            // water only where water does not evaporate (the overworld); in the Nether mud has no fluid at all.
             const Level& level = renderer_.level();
             int root = y;
             while (root - y < 11 && registry_->type(level.block(x, root + 1, z)).name == "pointed_dripstone" && registry_->get(level.block(x, root + 1, z), "tip_direction") == "down") ++root;
             const std::string& fluid = registry_->type(level.block(x, root + 1, z)).name;
             const bool lava = fluid == "lava";
-            if (roll >= 0.02f && !lava && fluid != "water" && fluid != "mud") break;  // (the filter: canFillCauldron holds for water and lava)
+            const bool water = fluid == "water" || (fluid == "mud" && dimension_ != 1);
+            if (roll >= 0.02f && !lava && !water) break;  // (the filter: canFillCauldron holds for water and lava)
+            // getDripParticle: with no fluid above, the dimension's own drip (its DEFAULT_DRIPSTONE_PARTICLE: lava in the Nether, water in the overworld).
+            const bool lavaDrip = lava || (!water && dimension_ == 1);
             // spawnDripParticle: the drip starts under the tip (its shape's bottom pixel, 5 of 16, less a sixteenth), with no speed.
-            particles_.spawnNamed(lava ? "dripping_dripstone_lava" : "dripping_dripstone_water", x + 0.5, y + 0.25, z + 0.5, 0.0, 0.0, 0.0);
+            particles_.spawnNamed(lavaDrip ? "dripping_dripstone_lava" : "dripping_dripstone_water", x + 0.5, y + 0.25, z + 0.5, 0.0, 0.0, 0.0);
             break;
         }
         case kMycelium:
