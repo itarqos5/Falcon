@@ -279,6 +279,8 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
     if (type == "rabbit") return pick("rabbit/rabbit_", {"brown", "white", "white_splotched", "gold", "salt", "black", "caerbannog"});  // (7: the killer bunny)
     if (type == "cat") return pick("cat/cat_", {"tabby", "black", "red", "siamese", "british_shorthair", "calico", "persian", "ragdoll", "white", "jellie", "all_black"});
     if (type == "parrot") return pick("parrot/parrot_", {"red_blue", "blue", "green", "yellow_blue", "grey"});
+    // (Panda.Gene ids 1..6 after the normal one: PandaRenderer.TEXTURES; a baby has its own names, in load)
+    if (type == "panda") return pick("panda/panda_", {"lazy", "worried", "playful", "brown", "weak", "aggressive"});
     if (type == "fox") return pick("fox/fox_", {"snow"});
     if (type == "wolf") return pick("wolf/wolf_", {"ashen", "black", "chestnut", "rusty", "spotted", "striped", "woods", "snowy"});
     if (type == "wither" && variant == 1) return "wither/wither_invulnerable";
@@ -649,7 +651,12 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     if (!model) return entry;
     const std::string picture = type == "tropical_fish" ? std::string(tropicalLarge ? "fish/tropical_b" : "fish/tropical_a") : variantPicture(type, variant, spec->texture);
     std::optional<Image> image;
-    if (baby) image = readPicture("textures/entity/" + picture + "_baby.png");
+    if (baby && type == "panda") {  // PandaRenderer.BABY_TEXTURES: a baby's names are not the adult's with "_baby" added (lazy_panda_baby, brown_panda_baby ...)
+        static const char* const kBabyNames[7] = {"panda_baby", "lazy_panda_baby", "worried_panda_baby", "playful_panda_baby", "brown_panda_baby", "weak_panda_baby", "aggressive_panda_baby"};
+        image = readPicture(std::string("textures/entity/panda/") + kBabyNames[std::clamp(variant, 0, 6)] + ".png");
+    } else if (baby) {
+        image = readPicture("textures/entity/" + picture + "_baby.png");
+    }
     if (!image) image = readPicture("textures/entity/" + picture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);

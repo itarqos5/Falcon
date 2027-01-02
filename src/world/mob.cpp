@@ -1864,6 +1864,7 @@ static int pandaVariant(int mainGene, int hiddenGene) {
 // Panda.setAttributes: a weak panda has ten health and a lazy one walks at 0.07 (the panda's 0.15 otherwise).
 static void pandaAttributes(Mob& m) {
     const int variant = pandaVariant(m.mainGene, m.hiddenGene);
+    m.variant = variant;  // (Panda.getVariant: the picture the renderer draws, 0 normal to 6 aggressive; a panda's genes are its only look)
     if (variant == 5) {
         m.baseHealth = 10.0f;
         m.health = std::min(m.health, 10.0f);
