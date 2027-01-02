@@ -195,7 +195,7 @@ void GameSession::renderShelfItems(const std::array<double, 3>& camPos) {
         const double dx = pos[0] + 0.5 - camPos[0], dy = pos[1] + 0.5 - camPos[1], dz = pos[2] + 0.5 - camPos[2];
         if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;  // (BlockEntityRenderer.getViewDistance)
         const Block shelf = renderer_.level().block(pos[0], pos[1], pos[2]);
-        if (registry_->type(shelf).name != "shelf") continue;
+        if (!registry_->type(shelf).name.ends_with("_shelf")) continue;  // (the wooden shelves: oak_shelf and the rest)
         const std::string_view facing = registry_->get(shelf, "facing");
         // The front: the plane the items lie in (a fixed z for a north or south front, a fixed x for an east or west one), and the cell outside it.
         const bool northOrSouth = facing == "north" || facing == "south";
