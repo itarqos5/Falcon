@@ -520,6 +520,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
                 };
                 host.coldAt = [this](int x, int y, int z) { return precipitationAt(x, y, z) == weather::Precipitation::Snow; };
+                host.waterEvaporates = [this](int, int, int) { return dimension_ == 1; };  // (the Nether: gameplay/water_evaporates, as the buckets read it)
                 host.increasedFireBurnout = [this](int x, int y, int z) {  // Biome gameplay/increased_fire_burnout, read as precipitationAt reads the biome
                     if (dimension_ != 0) return false;
                     const worldgen::OverworldGenerator* generator = activeGenerator();

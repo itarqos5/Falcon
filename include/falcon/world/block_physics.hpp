@@ -122,6 +122,9 @@ public:
         // The last hours before dawn, when turtle eggs crack readily, and the baby turtles that come out of them. Unset: they never hatch.
         std::function<bool()> beforeDawn;
         std::function<bool()> nightTime;  // (the hours closed eyeblossoms open in) unset: they never change
+        // EnvironmentAttributes.WATER_EVAPORATES at a cell (the Nether's): ice that melts there is taken away, not turned to water (IceBlock.melt).
+        // Unset: the water stays.
+        std::function<bool(int, int, int)> waterEvaporates;
         std::function<int()> skyDarken;   // Level.getSkyDarken now: how far the night dims the sky light (0 by day). Unset: 0.
         // An eyeblossom has just turned open (true) or shut (false) at (x, y, z): the mote that goes out of it (EyeblossomBlock.Type.spawnTransformParticle).
         std::function<void(int x, int y, int z, bool open)> eyeblossomTurned;

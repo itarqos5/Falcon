@@ -125,8 +125,12 @@ void BlockPhysics::lightningCleansCopper(int x, int y, int z) {
     }
 }
 
-// IceBlock.melt: ice turns back to water.
+// IceBlock.melt: ice turns back to water, or where water evaporates (the Nether) it is simply gone.
 void BlockPhysics::meltIce(int x, int y, int z) {
+    if (host_.waterEvaporates && host_.waterEvaporates(x, y, z)) {
+        if (host_.setBlock) host_.setBlock(x, y, z, Block::Air);
+        return;
+    }
     if (const auto water = registry_.find("water"); water && host_.setBlock) host_.setBlock(x, y, z, *water);
 }
 
