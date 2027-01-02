@@ -367,6 +367,8 @@ int eatAnimTick = 0;  // Sheep.eatAnimationTick: the head dip, 40 when a graze s
     // What a baby took from its parents (Animal's attribute inheritance); 0 means "the species' own".
     float baseSpeed = 0.0f;
     float baseHealth = 0.0f;
+    // Zombie.SPAWN_REINFORCEMENTS_CHANCE: the chance a blow on it on Hard calls a zombie to its side (a leader has more).
+    float reinforcementChance = 0.0f;
     MountState mount;  // what a horse, a donkey, a mule or a llama has beyond that (world/mount.hpp)
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }

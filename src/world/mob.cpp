@@ -974,6 +974,17 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     rollEquipment(m);
+    // Zombie.handleAttributes: every zombie draws a reinforcement chance under 0.1. Then, with the difficulty's special multiplier times 0.05, it is a
+    // leader: 0.5 to 0.75 more chance, and its health multiplied by 2 to 5 (an ADD_MULTIPLIED_TOTAL of 1 to 4 on the base).
+    if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") {
+        m.reinforcementChance = random() * 0.1f;
+        const float special = kitDifficulty_ <= 0 ? 0.0f : kitDifficulty_ == 1 ? 0.75f : kitDifficulty_ == 2 ? 1.0f : 1.5f;
+        if (random() < special * 0.05f) {
+            m.reinforcementChance += 0.5f + random() * 0.25f;
+            m.baseHealth = species->health * (2.0f + random() * 3.0f);
+            m.health = m.baseHealth;
+        }
+    }
     if ((species->traits & kMobCube) != 0) setCubeSize(m, std::string_view(species->id) == "sulfur_cube" ? 2 : 1 << randomInt(3));  // (Slime.finalizeSpawn: 1, 2 or 4)
     mobs_.push_back(std::move(m));
     return &mobs_.back();
