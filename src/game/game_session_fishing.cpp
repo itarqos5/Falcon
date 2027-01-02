@@ -200,7 +200,10 @@ void GameSession::reelInFishingRod(ItemStack& stack) {
     }
     playWorldSound("entity.fishing_bobber.retrieve", SoundSource::Neutral, 1.0f, bobberSoundPitch(randomFloat()));
     if (!creative() && wear > 0 && !stack.isEmpty() && stack.isDamageable()) {
-        stack.damage += wear;
+        // FishingRodItem.use: hurtAndBreak(wear), so unbreaking takes its share of the points first.
+        int points = 0;
+        for (int i = 0; i < wear; ++i) points += wearSkipped(stack) ? 0 : 1;
+        stack.damage += points;
         if (stack.damage >= stack.maxDamage()) {  // worn out: it breaks, with its sound
             breakItem(stack.type());  // worn out
             stack = ItemStack();
