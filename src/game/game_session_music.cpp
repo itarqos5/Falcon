@@ -129,8 +129,21 @@ void GameSession::tickBubbleColumnSound() {
 // LocalPlayer.updateIsUnderwater: the eyes going under water play the enter sound, and coming up the exit one, both at the player, in the
 // ambient category. A spectator keeps the state it had (the game returns before it is set again).
 void GameSession::tickUnderwaterSounds() {
-    if (player_.spectator) return;
     const bool now = player_.isUnderWater();
+    // UnderwaterAmbientSoundHandler.tick (no spectator check there): under water each tick rolls once for an addition, a common one at 1 in
+    // 100, a rare one at 1 in 1000 and an ultra rare one at 1 in 10000 (the rarer ones are the same roll, lower). The game's sound stops when
+    // the player leaves the water; here it plays out.
+    if (now) {
+        const float roll = randomFloat();
+        if (roll < 1.0e-4f) {
+            playWorldSound("ambient.underwater.loop.additions.ultra_rare", SoundSource::Ambient, 1.0f, 1.0f);
+        } else if (roll < 1.0e-3f) {
+            playWorldSound("ambient.underwater.loop.additions.rare", SoundSource::Ambient, 1.0f, 1.0f);
+        } else if (roll < 1.0e-2f) {
+            playWorldSound("ambient.underwater.loop.additions", SoundSource::Ambient, 1.0f, 1.0f);
+        }
+    }
+    if (player_.spectator) return;
     if (now && !eyesWereInWater_) playWorldSound("ambient.underwater.enter", SoundSource::Ambient, 1.0f, 1.0f);
     if (!now && eyesWereInWater_) playWorldSound("ambient.underwater.exit", SoundSource::Ambient, 1.0f, 1.0f);
     eyesWereInWater_ = now;
