@@ -799,6 +799,19 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // Wolf.registerGoals (priority 3, above the hunting): a wild wolf keeps from a llama (a trader llama too) within 24 blocks, at 1.5 walking and
+    // 1.5 sprinting within seven blocks. WolfAvoidEntityGoal.canUse runs the llama's strength against a roll of 0 to 4 (so a strength 5 llama always
+    // scares it, a strength 1 one one time in five), and the goal drops the wolf's target when it starts. The roll is made when the wolf is not
+    // already on its run (canUse is polled only while the goal is not running); a run ends when its path does.
+    if (id == "wolf" && !m.tamed && m.pathIndex >= m.path.size()) {
+        if (const Mob* llama = nearest(a, 24.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "llama" || s == "trader_llama"; }, 3.0)) {
+            if (llama->mount.strength >= a.randomInt(5)) {
+                m.target = 0;
+                fleeFrom(a, llama->x, llama->z, 1.5f, 1.5f);
+                return true;
+            }
+        }
+    }
     // OwnerHurtTargetGoal: a tamed wolf that is not sitting goes for what its owner hits.
     if (id == "wolf" && m.tamed && !m.sitting && a.mobs.ownerFoe() != 0) {
         Mob* foe = a.mobs.find(a.mobs.ownerFoe());
