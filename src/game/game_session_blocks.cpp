@@ -539,7 +539,8 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
             });
         }
     }
-    if (survival) causeExhaustion(0.005f);  // (Player.destroyBlock's food exhaustion)
+    // (Block.playerDestroy's food exhaustion: it runs only when the tool in the hand is the right one for the block, as the mined/ statistic above)
+    if (survival && (!mining_ || mining_->correctForDrops(inventory_.selectedItem(), broken))) causeExhaustion(0.005f);
     {  // the break sound of the block, heard where it was (a fire put out hisses instead)
         const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
         const BlockType& type = registry_->type(broken);
