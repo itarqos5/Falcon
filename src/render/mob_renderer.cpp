@@ -1295,7 +1295,18 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         };
         const Xf root = mul(entity, partTransform(model));
         if (const EntityPart* rightArm = model.find("right_arm")) {
-            column(mul(root, partTransform(*rightArm)), hands->right);
+            if (type == "allay") {  // AllayModel.translateToHand (ItemInHandLayer): the body's space, not the arm's pivot: a sixteenth up, three forward, the right arm's X turn, 0.7 of the size, a sixteenth to the side
+                Xf body;
+                if (findPartWorld(model, Xf{}, entity, "body", body)) {
+                    Xf at = mul(body, translation({0.0, 0.0625, 0.1875}));
+                    at = mul(at, rotX(static_cast<double>(rightArm->rotation[0])));
+                    at = mul(at, scaling({0.7, 0.7, 0.7}));
+                    at = mul(at, translation({0.0625, 0.0, 0.0}));
+                    column(at, hands->right);
+                }
+            } else {
+                column(mul(root, partTransform(*rightArm)), hands->right);
+            }
             hands->valid = true;
         }
         if (const EntityPart* leftArm = model.find("left_arm")) column(mul(root, partTransform(*leftArm)), hands->left);
