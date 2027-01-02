@@ -9,6 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <random>
+#include <set>
 
 // GameSession: the paintings and item frames hung on the blocks of a world of this computer. A picture or a frame is put on a wall face
 // the player looks at (PaintingItem.useOn / ItemFrameItem.useOn); a right click on a frame puts an item in it or turns what is in it, a
@@ -34,6 +35,23 @@ int facingOfFace(int face) {
 }
 
 bool isFrameItem(const std::string& name) { return name == "item_frame" || name == "glow_item_frame"; }
+
+// PaintingVariantTags.PLACEABLE: the pictures a player may put down, read from the game's tag file (its values are the variants' names, with
+// the minecraft: namespace). Empty when the file cannot be read, and then every picture may be put down.
+std::set<std::string> placeablePaintings(const fs::path& dataRoot) {
+    std::set<std::string> names;
+    std::ifstream in(dataRoot / "data" / "minecraft" / "tags" / "painting_variant" / "placeable.json");
+    if (!in) return names;
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return names;
+    for (const auto& value : doc["values"]) {
+        if (!value.is_string()) continue;
+        std::string name = value.get<std::string>();
+        if (name.compare(0, 10, "minecraft:") == 0) name.erase(0, 10);
+        names.insert(name);
+    }
+    return names;
+}
 
 // Where the line from `origin` along `direction` first enters `box`, within `reach` (a slab test). False when it misses. (The same
 // test game_session_boats.cpp makes for a boat.)
@@ -133,10 +151,14 @@ bool GameSession::placeHanging(ItemStack& stack) {
     if (registry_->isAir(wall) || registry_->state(wall).has(kStateReplaceable)) return false;
     const std::array<double, 3> soundAt = {at[0] + 0.5, at[1] + 0.5, at[2] + 0.5};
     if (painting) {
-        std::vector<PaintingVariant> variants = paintingVariants();
+        const std::vector<PaintingVariant>& variants = paintingVariants();
         if (variants.empty()) return false;
-        std::shuffle(variants.begin(), variants.end(), rng_);  // (Painting.create: Collections.shuffle of every variant, the first that fits)
+        const std::set<std::string> placeable = placeablePaintings(dataRoot_);
+        // Painting.create: of the placeable pictures that fit this place, only those of the largest area (width times height) are kept, and one
+        // of them is chosen by chance.
+        std::vector<PaintingVariant> fitting;
         for (const PaintingVariant& variant : variants) {
+            if (!placeable.empty() && placeable.count(variant.asset) == 0) continue;
             const PaintingPlacement place = placePainting(at[0], at[1], at[2], facing, variant.width, variant.height);
             bool fits = true;
             for (const std::array<int, 3>& cell : place.cells) {
@@ -145,7 +167,14 @@ bool GameSession::placeHanging(ItemStack& stack) {
                     break;
                 }
             }
-            if (!fits) continue;
+            if (fits) fitting.push_back(variant);
+        }
+        if (fitting.empty()) return false;  // (no picture of the game's fits here: nothing is used up)
+        int largest = 0;
+        for (const PaintingVariant& variant : fitting) largest = std::max(largest, variant.width * variant.height);
+        std::erase_if(fitting, [largest](const PaintingVariant& variant) { return variant.width * variant.height < largest; });
+        const PaintingVariant& variant = fitting[static_cast<std::size_t>(randomInt(static_cast<int>(fitting.size())))];
+        {
             LocalHanging placed;
             placed.variant = variant.asset;
             placed.width = variant.width;
@@ -164,7 +193,6 @@ bool GameSession::placeHanging(ItemStack& stack) {
             }
             return true;
         }
-        return false;  // (no picture of the game's fits here: nothing is used up)
     }
     if (!canHangOver(at[0], at[1], at[2]) || hangingCovers(at[0], at[1], at[2])) return false;
     LocalHanging placed;
