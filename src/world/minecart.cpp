@@ -406,13 +406,19 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     // NewMinecartBehavior.getMaxSpeed: a plain cart's top speed is halved in water; MinecartFurnace.getMaxSpeed halves it again on dry rail
     // and takes three quarters of it in water.
     const double base = inWater ? maxSpeed * 0.5 : maxSpeed;
-    speed = std::min(speed, furnace ? base * (inWater ? 0.75 : 0.5) : base);
+    // OldMinecartBehavior.moveAlongTrack: only the distance moved is held to the top speed, and a cart with a rider moves 0.75 of its speed. The
+    // speed the cart keeps (the next tick's) is not capped, so a cart that comes down a hill faster than the top speed slows from there.
+    const double cap = furnace ? base * (inWater ? 0.75 : 0.5) : base;
+    const double moved = std::min(speed * (ridden ? 0.75 : 1.0), cap);
 
     // It rides the rail: no fall, and the block under it carries it up the ramp of a slope.
     vy = 0.0;
-    vx = speed * dirX;
-    vz = speed * dirZ;
+    vx = moved * dirX;
+    vz = moved * dirZ;
     move(level);
+    // A wall that stopped the cart has taken its speed along that axis (move zeroes it); otherwise the speed it keeps goes on.
+    if (vx != 0.0) vx = speed * dirX;
+    if (vz != 0.0) vz = speed * dirZ;
     onGround = true;  // (the rail holds it up, whether or not the move was stopped by a wall)
     // Past an end of this rail, it goes on the way that end faces and is put on the line of the rail it has entered.
     if (const int nx = mthFloor(x), nz = mthFloor(z); (nx != rx || nz != rz) && speed > 0.0 && !horizontalCollision) {
