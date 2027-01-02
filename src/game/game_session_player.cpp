@@ -1318,6 +1318,11 @@ void GameSession::checkAdvancements() {
         const std::string_view biome = generator->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
         context.biome = biome.starts_with("minecraft:") ? std::string(biome.substr(10)) : std::string(biome);
     }
+    // (LocationPredicate.structure: StructureManager.getStructureWithPieceAt at the feet, the block the player is in)
+    if (const Structures* structures = dims_[static_cast<std::size_t>(dimension_)].structures; structures != nullptr) {
+        const auto here = structures->structuresAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
+        for (const Structures::StructureHit& hit : here) context.structures.insert(hit.structure);
+    }
     advancementTree_->evaluate(advancements_, context, [this](const AdvancementDef& d) {
         advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
         grantAdvancement(d.id);

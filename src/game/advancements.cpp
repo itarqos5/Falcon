@@ -302,11 +302,14 @@ bool locationOnly(const std::filesystem::path& base, const nlohmann::json& playe
                 else return false;
             }
             c.hasY = true;
+        } else if (key == "structures") {  // LocationPredicate.structure: one structure (a #tag of them is not known here)
+            if (!value.is_string() || value.get<std::string>().rfind('#', 0) == 0) return false;
+            c.structures.insert(withoutNamespace(value.get<std::string>()));
         } else {
             return false;
         }
     }
-    return !c.biomes.empty() || !c.dimension.empty() || c.hasY;
+    return !c.biomes.empty() || !c.dimension.empty() || c.hasY || !c.structures.empty();
 }
 
 // A damage condition: what the blow came from directly (its entity type, and what that holds), how much was dealt (read as the event's
@@ -571,9 +574,15 @@ bool met(const AdvancementDef::Criterion& c, const AdvancementContext& context) 
     if (c.trigger == "minecraft:location") {  // (an unchecked one asks for something Falcon cannot see, so it is never met)
         // LocationTrigger with minecraft:stepping_on: the boots on the feet and the block under them (the player on the ground, as Entity.mainSupportingBlockPos).
         if (!c.steppingOn.empty()) return !c.unchecked && c.feetItems.count(context.feet) != 0 && c.steppingOn.count(context.steppingOn) != 0;
-        if (c.unchecked || (c.biomes.empty() && c.dimension.empty() && !c.hasY)) return false;
+        if (c.unchecked || (c.biomes.empty() && c.dimension.empty() && !c.hasY && c.structures.empty())) return false;
         if (!c.biomes.empty() && c.biomes.count(context.biome) == 0) return false;
         if (!c.dimension.empty() && c.dimension != context.dimension) return false;
+        // LocationPredicate.structure: a piece of the structure holds the player's feet (StructureManager.getStructureWithPieceAt)
+        if (!c.structures.empty()) {
+            bool inStructure = false;
+            for (const std::string& name : c.structures) inStructure = inStructure || context.structures.count(name) != 0;
+            if (!inStructure) return false;
+        }
         return !c.hasY || (context.y >= c.yMin && context.y <= c.yMax);
     }
     if (c.trigger == "minecraft:changed_dimension") return !c.dimension.empty() && c.dimension == context.dimension;

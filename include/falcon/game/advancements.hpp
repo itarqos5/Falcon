@@ -59,6 +59,7 @@ struct AdvancementDef {
         std::set<std::string> enchantments;       // bee_nest_destroyed: the enchantments the tool must have (each at level 1 or more)
         std::set<std::string> lootTables;  // player_generates_container_loot: the loot tables it is about
         std::set<std::string> biomes;      // location: the biomes the player is in (empty: any); the dimension is `dimension` as for changed_dimension
+        std::set<std::string> structures;  // location: a structure the player stands in (its pieces hold the feet), without namespace (empty: not asked)
         std::set<std::string> feetItems, steppingOn;  // location: the item on the feet, and the block the player stands on (both must be named; empty: not asked)
         int slotsMin = 0;  // inventory_changed: how many slots must hold something (conditions.slots.occupied.min; 0: not asked)
         bool hasY = false;                 // location (and fall_from_height's player): position.y is bounded by yMin and yMax
@@ -94,6 +95,7 @@ struct AdvancementContext {
     std::string dimension = "overworld";
     std::set<std::string> effects;  // the status effects on the player, without their namespace ("levitation")
     std::string biome;  // the biome at the player's feet, without its namespace ("plains")
+    std::set<std::string> structures;  // the structures whose pieces hold the player's feet, without namespace ("bastion_remnant")
     double y = 0.0;     // the player's feet
     std::string feet;        // the item in the feet slot, without its namespace ("leather_boots"); "" for none
     std::string steppingOn;  // the block the player stands on, without its namespace ("powder_snow"); "" when they do not stand on the ground
