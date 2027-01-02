@@ -98,6 +98,7 @@ struct RemotePlayer {
     float swing = 0.0f, swingO = 0.0f;
     bool swinging = false, swingOffHand = false;
     int swingTicks = 0;
+    int swingLength = 6;  // how many ticks this swing takes: SwingAnimation.duration of swing_animation (a spear's stab is longer), six for an animate
     // What the entity data says of a player (and of other living things): its pose (Entity.Pose by number: 1 gliding, 2 sleeping, 3 swimming, 5 crouching), the flags of entity data 0
     // (on fire 1, crouching 2, sprinting 8, swimming 16, invisible 32, glowing 64, gliding 128), of 8 (using an item 1, in the off hand 2), the parts of the skin that are shown (16)
     // and the arm that is the main one (15).

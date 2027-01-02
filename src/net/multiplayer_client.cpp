@@ -949,17 +949,17 @@ void MultiplayerClient::tickPlayers() {
         const bool player = isPlayerEntity(p);
         p.usingTicks = (p.livingFlags & 1) != 0 ? p.usingTicks + 1 : 0;
         if (player) p.cloak.tick(p.x, p.y, p.z, dx, dz, p.onGround && (p.entityFlags & 0x80) == 0 && p.pose != 3);  // ClientAvatarState.tick: the cape
-        // A swing takes six ticks
+        // A swing takes its length in ticks: six, or the duration the server sent with swing_animation (LivingEntity.swing)
         p.swingO = p.swing;
         if (p.swinging) {
-            if (++p.swingTicks >= 6) {
+            if (++p.swingTicks >= p.swingLength) {
                 p.swingTicks = 0;
                 p.swinging = false;
             }
         } else {
             p.swingTicks = 0;
         }
-        p.swing = static_cast<float>(p.swingTicks) / 6.0f;
+        p.swing = static_cast<float>(p.swingTicks) / static_cast<float>(p.swingLength);
         if (player) {  // The body turns toward the way it walks (backwards when the walk is more against the look than with it),
                        // at three tenths of the way a tick, and never more than 50 degrees from where they look; an arm swing turns it to the look
             float target = p.bodyYaw;
@@ -2275,16 +2275,35 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
+        case 123: {  // swing_animation (ClientboundSwingAnimationPacket): the entity, the hand (1 is the off hand), then the SwingAnimation: its
+                     // type (0 none, 1 whack, 2 stab) and its duration in ticks. LivingEntity.swing starts it, a spear's stab taking longer
+            const int id = r.varint();
+            const int hand = r.varint();
+            (void)r.varint();  // the type is read past, not kept: the body draws the swing arm the same way for each type
+            const int duration = r.varint();
+            const auto it = players_.find(id);
+            if (it != players_.end() && r.ok) {
+                RemotePlayer& e = it->second;
+                if (!e.swinging || e.swingTicks >= e.swingLength / 2 || e.swingTicks < 0) {  // (a swing past its middle starts over)
+                    e.swingTicks = -1;
+                    e.swinging = true;
+                    e.swingOffHand = hand == 1;
+                    e.swingLength = duration > 0 ? duration : 6;
+                }
+            }
+            break;
+        }
         case 2: {  // animate: 0 and 3 are an arm swing; 1 and 2 are a critical / enchanted hit (the particles the game shows round the target: crit / enchanted_hit)
             const int id = r.varint();
             const int action = r.u8();
             const auto it = players_.find(id);
             if (it != players_.end() && (action == 0 || action == 3)) {  // A swing that is past its middle (or none) starts over
                 RemotePlayer& e = it->second;
-                if (!e.swinging || e.swingTicks >= 3 || e.swingTicks < 0) {
+                if (!e.swinging || e.swingTicks >= e.swingLength / 2 || e.swingTicks < 0) {
                     e.swingTicks = -1;
                     e.swinging = true;
                     e.swingOffHand = action == 3;
+                    e.swingLength = 6;
                 }
             }
             if (r.ok && (action == 1 || action == 2) && h.attackParticles) {
