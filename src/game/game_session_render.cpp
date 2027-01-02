@@ -1212,9 +1212,27 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         }
     }
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.
-    if (showsJumpBar()) {  // (on a saddled horse the jump bar stands where the experience does)
+    // Gui.nextContextualInfoState: one bar in this place. A saddled horse's jump bar stands where the experience does, except that with waypoints in range
+    // (the locator) it yields to them unless the jump is charging or cooling (Gui.willPrioritizeJumpInfo); otherwise the locator shows while there are
+    // waypoints in range, and the experience bar when there are none.
+    bool waypointsNear = false;
+    if (mobSim_ != nullptr && gameRuleOn("locator_bar")) {
+        const auto eye = player_.eye();
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.dead() || m.waypointRange <= 0.0) continue;
+            const double dx = m.x - eye[0], dy = m.y - eye[1], dz = m.z - eye[2];
+            if (std::sqrt(dx * dx + dy * dy + dz * dz) < m.waypointRange) {
+                waypointsNear = true;
+                break;
+            }
+        }
+    }
+    const bool jumpPrioritized = jumpRidingScale_ > 0.0f || jumpRidingTicks_ < 0;  // (LocalPlayer.getJumpRidingScale, and the mount's cooldown)
+    if (showsJumpBar() && (!waypointsNear || jumpPrioritized)) {
         drawJumpBar(g, guiWidth, guiHeight);
-    } else if (!drawLocatorBar(g, guiWidth, l.xpLeft, l.xpTop)) {
+    } else if (waypointsNear) {
+        drawLocatorBar(g, guiWidth, l.xpLeft, l.xpTop);
+    } else {
         g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);
         if (const int filled = experienceFillWidth(vitals_.progress); filled > 0) {
             g.pushScissor(l.xpLeft, l.xpTop, l.xpLeft + filled, l.xpTop + 5);
