@@ -126,6 +126,8 @@ struct SavedBoat {
     double vx = 0.0, vy = 0.0, vz = 0.0;
     float deltaRotation = 0.0f;
     std::vector<std::pair<int, ItemStack>> items;  // (a chest boat's chest: slot, stack)
+    int portalCooldown = 0;       // Entity.portalCooldown (300 after a portal)
+    bool portalArrival = false;   // came through a portal: put at the matching portal once its dimension is entered
 };
 
 // A minecart that was put down in a dimension: what it is ("minecart", "chest_minecart"), where, which way it points and how it was moving.
@@ -141,6 +143,8 @@ struct SavedMinecart {
     std::string command;              // a command block cart's command
     bool hopperEnabled = true;        // a hopper cart is off while its rail is lit (MinecartHopper.isEnabled)
     std::vector<ItemStack> items;  // a chest cart's slots, by slot number (empty ones included; none for the other carts)
+    int portalCooldown = 0;        // Entity.portalCooldown (300 after a portal)
+    bool portalArrival = false;    // came through a portal: put at the matching portal once its dimension is entered
 };
 
 // A mod's own data for a world (falcon/game/mod_player.hpp is the player's half of the mod API): by mod id, a small key/value store of strings. It is

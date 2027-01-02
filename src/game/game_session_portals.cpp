@@ -15,6 +15,9 @@ namespace {
 
 int fl(double v) { return static_cast<int>(std::floor(v)); }
 
+// Entity.getDimensionChangingDelay's default for what is not a player: 300 ticks after a thing has been through a portal.
+constexpr int kEntityPortalDelay = 300;
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -232,69 +235,188 @@ void GameSession::tickPortal() {
 // exit's own place (the item comes out where it went in, with its height kept, rather than at a built portal).
 void GameSession::tickEntityPortals() {
     if (remote_ || !ready_ || dead_) return;
-    constexpr int kEntityPortalDelay = 300;  // (Entity.getDimensionChangingDelay's default for what is not a player)
     std::vector<ItemEntity>& items = itemEntities_.items();
     for (std::size_t i = 0; i < items.size();) {
         ItemEntity& e = items[i];
-        if (e.stack.isEmpty()) {
-            ++i;
-            continue;
-        }
-        // (the box shrunk by 0.001 as Entity.handleInsidePortals does, so an item lying on the portal's edge is not taken)
-        const Aabb raw = e.box();
-        const Aabb box{raw.minX + 0.001, raw.minY + 0.001, raw.minZ + 0.001, raw.maxX - 0.001, raw.maxY - 0.001, raw.maxZ - 0.001};
-        const char* portal = nullptr;
-        for (int bx = fl(box.minX); bx <= fl(box.maxX) && portal == nullptr; ++bx) {
-            for (int by = fl(box.minY); by <= fl(box.maxY) && portal == nullptr; ++by) {
-                for (int bz = fl(box.minZ); bz <= fl(box.maxZ) && portal == nullptr; ++bz) {
-                    const Block b = renderer_.level().block(bx, by, bz);
-                    if (isBlockNamed(b, "nether_portal")) portal = "nether_portal";
-                    else if (isBlockNamed(b, "end_portal")) portal = "end_portal";
-                }
-            }
-        }
-        if (portal == nullptr) {
-            if (e.portalCooldown > 0) --e.portalCooldown;
-            ++i;
-            continue;
-        }
-        if (e.portalCooldown > 0) {
-            e.portalCooldown = kEntityPortalDelay;
-            ++i;
-            continue;
-        }
-        // NetherPortalBlock.getPortalDestination / EndPortalBlock.getPortalDestination: the Nether is entered only when the gamerule lets
-        // the ones who are not players use portals too (ServerLevel.isAllowedToEnterPortal), the End from the Overworld and back to it.
         int target = -1;
-        if (std::string_view(portal) == "nether_portal" && dimension_ == 0 && gameRuleOn("allow_entering_nether_using_portals")) target = 1;
-        else if (std::string_view(portal) == "nether_portal" && dimension_ == 1) target = 0;
-        else if (std::string_view(portal) == "end_portal") target = dimension_ == 2 ? 0 : 2;
-        if (target < 0 || target == dimension_) {
-            ++i;
-            continue;
-        }
-        if (target != 0 && !prepareDimension(target)) {  // (the saved list of that dimension is read before an item is put in it)
+        if (e.stack.isEmpty() || !stepEntityPortal(e.box(), e.portalCooldown, target)) {
             ++i;
             continue;
         }
         ItemEntity moved = e;
-        moved.portalCooldown = kEntityPortalDelay;
-        if (target == 2) {
-            moved.x = 100.5;  // (the End's platform: where EndPortalBlock puts an entity that is not a player)
-            moved.y = 49.0;
-            moved.z = 0.5;
-        } else if (dimension_ == 2) {  // back to the Overworld at the spawn
-            moved.x = spawn_[0];
-            moved.y = spawn_[1];
-            moved.z = spawn_[2];
-        } else {  // the Nether: x and z scaled by eight, as the player's are (DimensionType.getTeleportationScale)
-            const double scale = target == 1 ? 1.0 / 8.0 : 8.0;
-            moved.x = std::clamp(e.x * scale, -2.9999984e7, 2.9999984e7);
-            moved.z = std::clamp(e.z * scale, -2.9999984e7, 2.9999984e7);
-        }
         moved.vx = moved.vy = moved.vz = 0.0;
+        moved.portalArrival = portalDestinationOf(target, moved.x, moved.y, moved.z);
         dims_[static_cast<std::size_t>(target)].items.push_back(moved);
         items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+// Boats and minecarts that stand in a portal go through as the items do: into the other dimension's saved list, with the cooldown and the
+// arrival flag. A boat or a cart with someone in it (the player or a creature) stays: the rider would have to go with it, which is not made.
+void GameSession::tickVehiclePortals() {
+    if (remote_ || !ready_ || dead_) return;
+    for (std::size_t i = 0; i < localBoats_.size();) {
+        LocalBoat& boat = localBoats_[i];
+        int target = -1;
+        if (boat.id == ridingBoatId_ || !boat.mobs.empty() || !stepEntityPortal(boat.body.boundingBox(), boat.portalCooldown, target)) {
+            ++i;
+            continue;
+        }
+        SavedBoat saved;
+        saved.type = boat.type;
+        saved.x = boat.body.x;
+        saved.y = boat.body.y;
+        saved.z = boat.body.z;
+        saved.yaw = boat.body.yaw;
+        saved.vx = saved.vy = saved.vz = 0.0;
+        saved.deltaRotation = boat.body.deltaRotation;
+        if (boat.chest) {
+            for (int slot = 0; slot < boat.chest->size(); ++slot) {
+                if (!boat.chest->item(slot).isEmpty()) saved.items.emplace_back(slot, boat.chest->item(slot));
+            }
+        }
+        saved.portalCooldown = boat.portalCooldown;
+        saved.portalArrival = portalDestinationOf(target, saved.x, saved.y, saved.z);
+        dims_[static_cast<std::size_t>(target)].boats.push_back(std::move(saved));
+        localBoats_.erase(localBoats_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    for (std::size_t i = 0; i < localMinecarts_.size();) {
+        LocalMinecart& cart = localMinecarts_[i];
+        int target = -1;
+        if (cart.id == ridingMinecartId_ || !stepEntityPortal(cart.body.boundingBox(), cart.portalCooldown, target)) {
+            ++i;
+            continue;
+        }
+        SavedMinecart saved;
+        saved.type = cart.type;
+        saved.x = cart.body.x;
+        saved.y = cart.body.y;
+        saved.z = cart.body.z;
+        saved.yaw = cart.body.yaw;
+        saved.vx = saved.vy = saved.vz = 0.0;
+        for (int slot = 0; slot < cart.items.size(); ++slot) saved.items.push_back(static_cast<const Container&>(cart.items).item(slot));
+        saved.fuel = cart.fuel;
+        saved.fuse = cart.fuse;
+        saved.command = cart.command;
+        saved.hopperEnabled = cart.hopperEnabled;
+        saved.pushX = cart.body.pushX;
+        saved.pushZ = cart.body.pushZ;
+        saved.portalCooldown = cart.portalCooldown;
+        saved.portalArrival = portalDestinationOf(target, saved.x, saved.y, saved.z);
+        dims_[static_cast<std::size_t>(target)].minecarts.push_back(std::move(saved));
+        localMinecarts_.erase(localMinecarts_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+// The portal a thing whose box is `raw` stands in, the Nether's or the End's: its box shrunk by 0.001 as Entity.handleInsidePortals does, so a
+// thing lying on the portal's edge is not taken. Null for none.
+const char* GameSession::entityPortalUnder(const Aabb& raw) const {
+    const Aabb box{raw.minX + 0.001, raw.minY + 0.001, raw.minZ + 0.001, raw.maxX - 0.001, raw.maxY - 0.001, raw.maxZ - 0.001};
+    for (int bx = fl(box.minX); bx <= fl(box.maxX); ++bx) {
+        for (int by = fl(box.minY); by <= fl(box.maxY); ++by) {
+            for (int bz = fl(box.minZ); bz <= fl(box.maxZ); ++bz) {
+                const Block b = renderer_.level().block(bx, by, bz);
+                if (isBlockNamed(b, "nether_portal")) return "nether_portal";
+                if (isBlockNamed(b, "end_portal")) return "end_portal";
+            }
+        }
+    }
+    return nullptr;
+}
+
+// The dimension that a portal takes a thing that is not a player to, or -1 for none. NetherPortalBlock.getPortalDestination /
+// EndPortalBlock.getPortalDestination: the Nether is entered only when the gamerule lets the ones who are not players use portals too
+// (ServerLevel.isAllowedToEnterPortal), the End from the Overworld and back to it.
+int GameSession::entityPortalDestination(const char* portal) const {
+    if (std::string_view(portal) == "nether_portal" && dimension_ == 0 && gameRuleOn("allow_entering_nether_using_portals")) return 1;
+    if (std::string_view(portal) == "nether_portal" && dimension_ == 1) return 0;
+    if (std::string_view(portal) == "end_portal") return dimension_ == 2 ? 0 : 2;
+    return -1;
+}
+
+// Entity.handleInsidePortals and Entity.setAsInsidePortal / processPortalCooldown for a thing that is not a player. It stands in a portal with
+// the cooldown at zero: it goes through (`target` is then the dimension, and the cooldown is 300 again). With the cooldown still running it is
+// kept at 300 while it stands in a portal, and counts down outside one. False when it does not go through now.
+bool GameSession::stepEntityPortal(const Aabb& box, int& cooldown, int& target) {
+    const char* portal = entityPortalUnder(box);
+    if (portal == nullptr) {
+        if (cooldown > 0) --cooldown;
+        return false;
+    }
+    if (cooldown > 0) {
+        cooldown = kEntityPortalDelay;
+        return false;
+    }
+    target = entityPortalDestination(portal);
+    if (target < 0 || target == dimension_) return false;
+    if (target != 0 && !prepareDimension(target)) return false;  // (the saved list of that dimension is read before a thing is put in it)
+    cooldown = kEntityPortalDelay;
+    return true;
+}
+
+// Where a thing that went through a portal is put in the dimension `target`, from where it stood in this one. The End's platform and the
+// Overworld's spawn are the places EndPortalBlock and the dimension give. The Nether's (and the Overworld's portal back) is the matching portal,
+// found when that dimension is entered (placePortalTravellers): the thing keeps the scaled x and z, and true is returned for that.
+bool GameSession::portalDestinationOf(int target, double& x, double& y, double& z) const {
+    if (target == 2) {
+        x = 100.5;  // (the End's platform: where EndPortalBlock puts an entity that is not a player)
+        y = 49.0;
+        z = 0.5;
+        return false;
+    }
+    if (dimension_ == 2) {  // back to the Overworld at the spawn
+        x = spawn_[0];
+        y = spawn_[1];
+        z = spawn_[2];
+        return false;
+    }
+    // the Nether: x and z scaled by eight, as the player's are (DimensionType.getTeleportationScale)
+    const double scale = target == 1 ? 1.0 / 8.0 : 8.0;
+    x = std::clamp(x * scale, -2.9999984e7, 2.9999984e7);
+    z = std::clamp(z * scale, -2.9999984e7, 2.9999984e7);
+    return true;
+}
+
+// The place a thing that came through a portal stands at in this dimension: the portal the player would be put at, found the same way (the
+// radius of PortalForcer.findClosestPortal, and a new portal made where none is near: PortalForcer.createPortal), at the bottom middle of its
+// opening. Changes x, y and z.
+void GameSession::portalArrivalSpot(double& x, double& y, double& z) {
+    PortalFrame frame;
+    const int radius = dimension_ == 1 ? 16 : 128;
+    if (!findClosestPortal(x, z, radius, frame)) createPortalAt(x, y, z, dimension_, frame);
+    const int dx = frame.axis == 0 ? 1 : 0, dz = frame.axis == 0 ? 0 : 1;
+    x = frame.x + 0.5 + (frame.width - 1) * 0.5 * dx;
+    y = frame.y;
+    z = frame.z + 0.5 + (frame.width - 1) * 0.5 * dz;
+}
+
+// Once a dimension is entered and its chunks are there: everything that came through a portal into it is put at the matching portal.
+void GameSession::placePortalTravellers() {
+    for (ItemEntity& e : itemEntities_.items()) {
+        if (!e.portalArrival) continue;
+        portalArrivalSpot(e.x, e.y, e.z);
+        e.xo = e.x;
+        e.yo = e.y;
+        e.zo = e.z;
+        e.portalArrival = false;
+    }
+    for (LocalBoat& boat : localBoats_) {
+        if (!boat.portalArrival) continue;
+        portalArrivalSpot(boat.body.x, boat.body.y, boat.body.z);
+        boat.body.vx = boat.body.vy = boat.body.vz = 0.0;
+        boat.xo = boat.body.x;
+        boat.yo = boat.body.y;
+        boat.zo = boat.body.z;
+        boat.portalArrival = false;
+    }
+    for (LocalMinecart& cart : localMinecarts_) {
+        if (!cart.portalArrival) continue;
+        portalArrivalSpot(cart.body.x, cart.body.y, cart.body.z);
+        cart.body.vx = cart.body.vy = cart.body.vz = 0.0;
+        cart.xo = cart.body.x;
+        cart.yo = cart.body.y;
+        cart.zo = cart.body.z;
+        cart.portalArrival = false;
     }
 }
 

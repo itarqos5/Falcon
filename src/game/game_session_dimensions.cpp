@@ -223,6 +223,7 @@ void GameSession::completeArrival() {
     } else {  // arriving where the world says (the saved place, /execute in ...): out of the ground if it is inside it
         liftOutOfBlocks();
     }
+    placePortalTravellers();  // (after the player: the portal the player made is one they find)
     if (dimension == 2) startDragonFight();
 }
 

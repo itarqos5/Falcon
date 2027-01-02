@@ -482,6 +482,8 @@ std::vector<SavedBoat> GameSession::savedBoats() const {
         b.vy = boat.body.vy;
         b.vz = boat.body.vz;
         b.deltaRotation = boat.body.deltaRotation;
+        b.portalCooldown = boat.portalCooldown;
+        b.portalArrival = boat.portalArrival;
         if (boat.chest) {
             for (int slot = 0; slot < boat.chest->size(); ++slot) {
                 if (!boat.chest->item(slot).isEmpty()) b.items.emplace_back(slot, boat.chest->item(slot));
@@ -508,6 +510,8 @@ void GameSession::loadBoats(const std::vector<SavedBoat>& boats) {
         boat.body.vz = saved.vz;
         boat.body.deltaRotation = saved.deltaRotation;
         boat.type = saved.type;
+        boat.portalCooldown = saved.portalCooldown;
+        boat.portalArrival = saved.portalArrival;
         boat.id = nextBoatId_++;
         boat.xo = boat.body.x;
         boat.yo = boat.body.y;

@@ -1125,6 +1125,8 @@ private:
         float yawo = 0.0f;
         std::shared_ptr<SimpleContainer> chest;  // a chest boat's or chest raft's 27 slots
         std::vector<int> mobs;                   // the creatures sitting in it
+        int portalCooldown = 0;                  // Entity.portalCooldown: 300 after a portal, kept while it stands in one (tickEntityPortals' rule)
+        bool portalArrival = false;              // came through a portal: put at the matching portal once its dimension is entered
     };
     bool placeBoat(ItemStack& stack);  // BoatItem.use: one on the water, ice or ground the player looks at
     // The boat under the crosshair (its id, or -1): the one a right click boards, or a left click hits. `distance` is where the line met it.
@@ -1205,6 +1207,8 @@ private:
         // MinecartCommandBlock: the command it runs when a powered rail activates it (BaseCommandBlock.command), and the game time it last ran it.
         std::string command;
         long long lastActivated = -1000;
+        int portalCooldown = 0;     // Entity.portalCooldown: 300 after a portal, kept while it stands in one
+        bool portalArrival = false;  // came through a portal: put at the matching portal once its dimension is entered
     };
     bool placeMinecart(ItemStack& stack);  // MinecartItem.use: a cart on the rail the player looks at
     [[nodiscard]] int localMinecartUnderCrosshair(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance = nullptr) const;
@@ -1592,6 +1596,13 @@ private:
     void drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight);
     void tickPortal();
     void tickEntityPortals();  // the items that stand in a portal go to the other dimension (Entity.handleInsidePortals)
+    [[nodiscard]] const char* entityPortalUnder(const Aabb& raw) const;
+    [[nodiscard]] int entityPortalDestination(const char* portal) const;
+    bool stepEntityPortal(const Aabb& box, int& cooldown, int& target);  // whether a thing that is not a player goes through now (see the definition)
+    bool portalDestinationOf(int target, double& x, double& y, double& z) const;  // where a thing goes in `target`; true: the matching portal on arrival
+    void tickVehiclePortals();  // the boats and carts that stand in a portal go to the other dimension (the items' rule)
+    void portalArrivalSpot(double& x, double& y, double& z);
+    void placePortalTravellers();  // the things that came through a portal are put at the matching portal, once their dimension is entered
     void tickDragonFight();
     void attackMob(int id);  // the player hits a mob: Player.attack's blow, the extra knockback, sweep, mace smash, post-attack effects, sounds
     // LivingEntity.postPiercingAttack -> EnchantmentHelper.doPostPiercingAttackEffects: after each attack, the held weapon's lunge (the spear's

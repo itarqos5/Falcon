@@ -658,6 +658,8 @@ NbtTag saveToNbt(const WorldSave& save) {
         NbtTag t = stackToNbt(e.stack);
         t.put("x", dbl(e.x)).put("y", dbl(e.y)).put("z", dbl(e.z)).put("vx", dbl(e.vx)).put("vy", dbl(e.vy)).put("vz", dbl(e.vz));
         t.put("age", integer(e.age)).put("pickupDelay", integer(e.pickupDelay)).put("bob", flt(static_cast<double>(e.bobOffset)));
+        if (e.portalCooldown > 0) t.put("portalCooldown", integer(e.portalCooldown));  // (Entity.portalCooldown: 300 after a portal)
+        if (e.portalArrival) t.put("portalArrival", NbtTag::ofBool(true));           // (not yet put at the matching portal)
         items.push_back(std::move(t));
     }
     root.put("items", NbtTag::ofList(std::move(items)));
@@ -681,6 +683,8 @@ NbtTag saveToNbt(const WorldSave& save) {
             t.put("yaw", flt(static_cast<double>(b.yaw)));
             t.put("vx", dbl(b.vx)).put("vy", dbl(b.vy)).put("vz", dbl(b.vz));
             t.put("deltaRotation", flt(static_cast<double>(b.deltaRotation)));
+            if (b.portalCooldown > 0) t.put("portalCooldown", integer(b.portalCooldown));
+            if (b.portalArrival) t.put("portalArrival", NbtTag::ofBool(true));
             if (!b.items.empty()) {
                 std::vector<NbtTag> items;
                 for (const auto& [slot, stack] : b.items) {
@@ -713,6 +717,8 @@ NbtTag saveToNbt(const WorldSave& save) {
             t.put("fuel", integer(c.fuel)).put("pushX", dbl(c.pushX)).put("pushZ", dbl(c.pushZ)).put("fuse", integer(c.fuse));
             t.put("command", NbtTag::ofString(c.command));
             t.put("Enabled", NbtTag::ofBool(c.hopperEnabled));
+            if (c.portalCooldown > 0) t.put("portalCooldown", integer(c.portalCooldown));
+            if (c.portalArrival) t.put("portalArrival", NbtTag::ofBool(true));
             minecarts.push_back(std::move(t));
         }
         root.put("minecarts", NbtTag::ofList(std::move(minecarts)));
@@ -952,6 +958,8 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
             e.age = static_cast<int>(t.getInt("age", 0));
             e.pickupDelay = static_cast<int>(t.getInt("pickupDelay", 0));
             e.bobOffset = static_cast<float>(t.getDouble("bob"));
+            e.portalCooldown = static_cast<int>(t.getInt("portalCooldown", 0));
+            e.portalArrival = t.getBool("portalArrival");
             loaded.items.push_back(std::move(e));
         }
     }
@@ -990,6 +998,8 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
                     if (!stack.isEmpty()) b.items.emplace_back(static_cast<int>(slot.getInt("slot", 0)), std::move(stack));
                 }
             }
+            b.portalCooldown = static_cast<int>(t.getInt("portalCooldown", 0));
+            b.portalArrival = t.getBool("portalArrival");
             loaded.boats.push_back(std::move(b));
         }
     }
@@ -1019,6 +1029,8 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
                     c.items[static_cast<std::size_t>(slot)] = stackFromNbt(item);
                 }
             }
+            c.portalCooldown = static_cast<int>(t.getInt("portalCooldown", 0));
+            c.portalArrival = t.getBool("portalArrival");
             loaded.minecarts.push_back(std::move(c));
         }
     }
