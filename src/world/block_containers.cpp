@@ -149,7 +149,7 @@ NbtTag BlockStorages::toNbt() const {
             s.put("slot", integer(i));
             slots.push_back(std::move(s));
         }
-        if (slots.empty() && storage->lootTable.empty() && !isFurnaceKind(storage->kind) &&  // (an empty chest is the same as none)
+        if (slots.empty() && storage->lootTable.empty() && storage->customName.empty() && !isFurnaceKind(storage->kind) &&  // (an empty chest is the same as none)
             !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0)) &&
             !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
@@ -165,6 +165,7 @@ NbtTag BlockStorages::toNbt() const {
         NbtTag t = NbtTag::compound();
         t.put("x", integer(pos[0])).put("y", integer(pos[1])).put("z", integer(pos[2])).put("kind", integer(static_cast<int>(storage->kind)));
         t.put("items", NbtTag::ofList(std::move(slots)));
+        if (!storage->customName.empty()) t.put("name", NbtTag::ofString(storage->customName));
         if (!storage->lootTable.empty()) {
             t.put("lootTable", NbtTag::ofString(storage->lootTable));
             t.put("lootSeed", NbtTag::ofInteger(NbtTag::Type::Long, storage->lootSeed));
@@ -247,6 +248,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
                 if (!stack.isEmpty() && slot >= 0 && slot < storage.items.size()) storage.items.item(slot) = std::move(stack);
             }
         }
+        storage.customName = t.getString("name");
         storage.lootTable = t.getString("lootTable");
         storage.lootSeed = t.getInt("lootSeed", 0);
         storage.lootRolled = t.getBool("lootRolled", false);

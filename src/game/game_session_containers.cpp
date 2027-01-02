@@ -281,8 +281,12 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
             any = any || !held.back().isEmpty();
         }
         const Item box = itemRegistry().itemOfBlock(registry_->state(old).block);
-        if (any && box != Item::Air) brokenShulkers_.push_back({{x, y, z}, box, std::move(held), {}});
+        if ((any || !storage->customName.empty()) && box != Item::Air) brokenShulkers_.push_back({{x, y, z}, box, any ? std::move(held) : std::vector<ItemStack>(), {}, storage->customName});
         return;
+    }
+    if (!storage->customName.empty()) {
+        const Item own = itemRegistry().itemOfBlock(registry_->state(old).block);
+        if (own != Item::Air) brokenShulkers_.push_back({{x, y, z}, own, {}, {}, storage->customName});
     }
     // DecoratedPotBlock's loot table, copy_components: a pot taken whole keeps its four sides.
     if (kind == StorageKind::DecoratedPot && !storage->sherds.empty()) {
@@ -317,8 +321,11 @@ void GameSession::packBrokenShulkers() {
             if (dropped != nullptr) dropped->stack.components = withComponent({}, "pot_decorations", broken.sherds);
             continue;
         }
+        // (only a box that holds something is dropped where nothing dropped one; a name alone is put on whatever did drop)
+        if (dropped == nullptr && broken.contents.empty()) continue;
         if (dropped == nullptr) dropped = &itemEntities_.spawn(ItemStack(broken.box, 1), x + 0.5, y + 0.5, z + 0.5, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         dropped->stack.contents = std::move(broken.contents);
+        if (!broken.name.empty()) dropped->stack.customName = parseLegacyFormatting(broken.name);
     }
     brokenShulkers_.clear();
 }
@@ -596,6 +603,8 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
     const Block block = renderer_.level().block(x, y, z);
     const std::string& name = registry_->type(block).name;
     const auto text = [this](const std::string& key) { return services_.language.get(key); };
+    // BaseContainerBlockEntity.getName: a renamed container titles its window with its own name.
+    const auto titleOf = [&text](const BlockStorage& storage, const std::string& key) { return storage.customName.empty() ? text(key) : storage.customName; };
     if (name == "crafting_table") {
         addStat("custom/interact_with_crafting_table");
         openLocalMenu(RemoteMenuKind::Crafting, 0, nullptr, true, text("container.crafting"), StorageKind::None, nullptr);
@@ -732,24 +741,24 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             return true;
         case StorageKind::Hopper:
             addStat("custom/inspect_hopper");
-            openLocalMenu(RemoteMenuKind::Hopper, 0, &containerStorage(pos, kind).items, false, text("container.hopper"), kind, &pos);
+            openLocalMenu(RemoteMenuKind::Hopper, 0, &containerStorage(pos, kind).items, false, titleOf(containerStorage(pos, kind), "container.hopper"), kind, &pos);
             return true;
         case StorageKind::Dispenser:
             addStat(name == "dropper" ? "custom/inspect_dropper" : "custom/inspect_dispenser");
-            openLocalMenu(RemoteMenuKind::Dispenser, 0, &containerStorage(pos, kind).items, false, text(name == "dropper" ? "container.dropper" : "container.dispenser"), kind, &pos);
+            openLocalMenu(RemoteMenuKind::Dispenser, 0, &containerStorage(pos, kind).items, false, titleOf(containerStorage(pos, kind), name == "dropper" ? "container.dropper" : "container.dispenser"), kind, &pos);
             return true;
         case StorageKind::Furnace:
         case StorageKind::BlastFurnace:
         case StorageKind::Smoker: {
             const RemoteMenuKind menuKind = kind == StorageKind::Furnace ? RemoteMenuKind::Furnace : kind == StorageKind::BlastFurnace ? RemoteMenuKind::BlastFurnace : RemoteMenuKind::Smoker;
             addStat(kind == StorageKind::Furnace ? "custom/interact_with_furnace" : kind == StorageKind::BlastFurnace ? "custom/interact_with_blast_furnace" : "custom/interact_with_smoker");
-            openLocalMenu(menuKind, 0, &containerStorage(pos, kind).items, false, text(kind == StorageKind::Furnace ? "container.furnace" : kind == StorageKind::BlastFurnace ? "container.blast_furnace" : "container.smoker"),
+            openLocalMenu(menuKind, 0, &containerStorage(pos, kind).items, false, titleOf(containerStorage(pos, kind), kind == StorageKind::Furnace ? "container.furnace" : kind == StorageKind::BlastFurnace ? "container.blast_furnace" : "container.smoker"),
                           kind, &pos);
             return true;
         }
         case StorageKind::BrewingStand:  // BrewingStandBlock.useWithoutItem: no sound of its own, the window just opens
             addStat("custom/interact_with_brewingstand");
-            openLocalMenu(RemoteMenuKind::BrewingStand, 0, &containerStorage(pos, kind).items, false, text("container.brewing"), kind, &pos);
+            openLocalMenu(RemoteMenuKind::BrewingStand, 0, &containerStorage(pos, kind).items, false, titleOf(containerStorage(pos, kind), "container.brewing"), kind, &pos);
             return true;
         case StorageKind::ModContainer: {
             // A block a mod registered that holds items: as many rows as its slots need, titled by the key its behaviour gave.

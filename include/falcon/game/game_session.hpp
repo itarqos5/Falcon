@@ -2471,6 +2471,7 @@ private:
         Item box;
         std::vector<ItemStack> contents;
         std::string sherds;
+        std::string name;  // a renamed container's, which its drop keeps (the loot tables' copy_components of custom_name)
     };
     std::vector<BrokenShulker> brokenShulkers_;
     void packBrokenShulkers();
