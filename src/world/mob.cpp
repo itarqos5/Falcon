@@ -5299,11 +5299,24 @@ void Mobs::tick(const MobTick& in) {
             if (!m.dead() && in.playerTargetable && dx * dx + dy * dy + dz * dz <= 100.0) sprung.push_back(m.id);
             continue;
         }
+        // ShoulderRidingEntity.tick counts the cooldown every tick; LandOnOwnersShoulderGoal then settles a tamed parrot that is not sitting, not on a lead
+        // and touching the player's box on the player's shoulder (landOnShoulder), and it leaves the world.
+        if (std::string_view(m.species->id) == "parrot") {
+            ++m.rideCooldown;
+            if (m.tamed && !m.sitting && !m.leashed && m.rideCooldown > 100 && in.playerShoulderOk && !m.dead()) {
+                const Aabb box = m.box();
+                const double hw = in.playerWidth / 2.0;
+                const bool touching = box.maxX >= in.player[0] - hw && box.minX <= in.player[0] + hw && box.maxZ >= in.player[2] - hw &&
+                                      box.minZ <= in.player[2] + hw && box.maxY >= in.player[1] && box.minY <= in.player[1] + in.playerHeight;
+                if (touching && landOnShoulder(m, in)) continue;
+            }
+        }
         tickMob(m, in);
         if (m.leashed) tickLead(m, in);
     }
     for (const int id : sprung) springTrap(id);
     // SkeletonHorse.tick: a trap that nothing sprang in 18000 ticks goes (no drops: it is discarded, not killed).
+    remove([](const Mob& m) { return m.onShoulder; });  // (it settled on the player's shoulder: it is not in the world any more)
     remove([](const Mob& m) { return m.trapped && m.trapTime > 18000; });
     seatRiders();
     // LivingEntity.pushEntities and the max_entity_cramming rule: a mob squeezed in with that many others takes six points now and then (0 turns it off).
