@@ -542,21 +542,23 @@ void brute(MobActs& a) {
     }
     m.target = hunting && other == nullptr ? 1 : 0;
     const double reach = static_cast<double>(m.width) * 0.5 + 1.0;
+    // Zoglin.ATTACK_INTERVAL 40, and a baby's 15 with an attack of 0.5 (Zoglin.ageBoundaryReached sets ATTACK_DAMAGE to BABY_ATTACK_DAMAGE).
+    const float blow = !ravager && m.baby() ? 0.5f : m.species->attack;
     if (other != nullptr) {
         a.walkToEntity(other->x, other->y, other->z, 1.0f);
         const double x = other->x - m.x, z = other->z - m.z;
         if (x * x + z * z < reach * reach && std::abs(other->y - m.y) < 2.0 && m.attackCooldown <= 0) {
-            m.attackCooldown = 40;
+            m.attackCooldown = !ravager && m.baby() ? 15 : 40;
             const int id = other->id;
-            a.mobs.hurt(id, m.species->attack, m.x, m.z, 1.0f, false);
+            a.mobs.hurt(id, blow, m.x, m.z, 1.0f, false);
             a.sound("entity.zoglin.attack", 1.0f, 1.0f);
         }
     } else if (hunting) {
         a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
         a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
         if (a.distSq < reach * reach && m.attackCooldown <= 0) {
-            m.attackCooldown = ravager ? 20 : 40;
-            a.hurtPlayer(m.species->attack, ravager ? 1.5f : 1.0f);
+            m.attackCooldown = ravager ? 20 : m.baby() ? 15 : 40;
+            a.hurtPlayer(blow, ravager ? 1.5f : 1.0f);
             a.sound(ravager ? "entity.ravager.attack" : "entity.zoglin.attack", 1.0f, 1.0f);
         }
     } else {
