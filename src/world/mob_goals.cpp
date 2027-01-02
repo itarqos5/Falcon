@@ -206,6 +206,63 @@ static std::string heroGiftTable(const Mob& m) {
     return "gameplay/hero_of_the_village/unemployed_gift";
 }
 
+// Fox.isPathClear: the way from the fox to its prey is open. At six points along the line between them, the blocks from one to three above the
+// fox's feet can all be replaced (air, water, grass).
+static bool foxPathClear(MobActs& a, const Mob& prey) {
+    const Mob& m = a.m;
+    const BlockRegistry& registry = blockRegistry();
+    const double xd = prey.x - m.x, zd = prey.z - m.z;
+    for (int i = 0; i < 6; ++i) {
+        const double t = static_cast<double>(i) / 6.0;
+        const int x = static_cast<int>(std::floor(m.x + xd * t)), z = static_cast<int>(std::floor(m.z + zd * t));
+        for (int j = 1; j < 4; ++j) {
+            if (!registry.state(a.level.block(x, static_cast<int>(std::floor(m.y + j)), z)).has(kStateReplaceable)) return false;
+        }
+    }
+    return true;
+}
+
+// Fox.StalkPreyGoal and Fox.FoxPounceGoal, for the chicken or rabbit a fox hunts: within six blocks of it, with a clear way, the fox crouches and
+// stands still (its crouch grows a fifth a tick, up to five). Fully crouched, it leaps at the prey (0.8 towards it and 0.9 up, added to its
+// motion) and bites each tick it is within two blocks, until it lands. Not ported: the prey's facing check in FoxPounceGoal.canUse.
+// True when it took the tick; false leaves the chase to the caller.
+static bool foxStalk(MobActs& a, Mob& prey) {
+    Mob& m = a.m;
+    if (m.foxPounce > 0) {  // FoxPounceGoal.tick
+        ++m.foxPounce;
+        a.lookAt(prey.x, prey.eyeY(), prey.z);
+        const double dx = prey.x - m.x, dy = prey.y - m.y, dz = prey.z - m.z;
+        if (dx * dx + dy * dy + dz * dz <= 4.0) a.mobs.hurt(prey.id, 2.0f, m.x, m.z, 0.4f, false);  // (doHurtTarget: the fox's 2 points)
+        if (m.onGround && m.foxPounce > 1) {  // canContinueToUse fails once it has landed
+            m.foxPounce = 0;
+            m.foxCrouching = false;
+            m.foxCrouch = 0.0f;
+        }
+        return true;
+    }
+    const double dx = prey.x - m.x, dy = prey.y - m.y, dz = prey.z - m.z;
+    const double distSq = dx * dx + dy * dy + dz * dz;
+    // StalkPreyGoal.canUse: from six blocks, and not while the way is blocked (its stop() then leaves it standing up).
+    if (distSq > 36.0 || !foxPathClear(a, prey)) {
+        m.foxCrouching = false;
+        m.foxCrouch = 0.0f;
+        return false;
+    }
+    m.foxCrouching = true;
+    m.foxCrouch = std::min(5.0f, m.foxCrouch + 0.2f);  // Fox.aiStep: crouchAmount grows 0.2 a tick, to 5
+    a.stop();
+    a.lookAt(prey.x, prey.eyeY(), prey.z);
+    if (m.foxCrouch < 5.0f) return true;  // (isFullyCrouched: the pounce waits for it)
+    const double len = std::sqrt(distSq);
+    if (len > 1.0e-6) {  // FoxPounceGoal.start: setDeltaMovement(delta + (uv.x * 0.8, 0.9, uv.z * 0.8))
+        m.vx += dx / len * 0.8;
+        m.vy += 0.9;
+        m.vz += dz / len * 0.8;
+    }
+    m.foxPounce = 1;
+    return true;
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -418,10 +475,17 @@ bool tickGoals(MobActs& a) {
                 return wild && (s == "rabbit" || s == "chicken") && (s != "chicken" || std::string_view(a.m.species->id) == "ocelot");
             });
             if (prey != nullptr) {
+                // A fox stalks and pounces on a chicken or a rabbit before it strikes (foxStalk); the rest is a chase and a bite.
+                if (fox && (std::string_view(prey->species->id) == "chicken" || std::string_view(prey->species->id) == "rabbit") && foxStalk(a, *prey)) return true;
                 // (the ATTACK_DAMAGE of each: wolf 4, fox 2, cat and ocelot 3, from their createAttributes)
                 strike(a, *prey, wolf ? 4.0f : fox ? 2.0f : 3.0f);
                 return true;
             }
+        }
+        if (id == "fox") {  // not hunting now: the crouch and the pounce are over
+            m.foxCrouching = false;
+            m.foxCrouch = 0.0f;
+            m.foxPounce = 0;
         }
     }
     // PiglinAi: it keeps away from the rotting (zombified piglins and zoglins), and with no one else to fight goes for wither skeletons and hoglins.
