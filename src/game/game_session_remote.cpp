@@ -948,6 +948,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         const double eyeY = player_.y + Player::kEyeHeight;
         if (event == 0) {  // NO_RESPAWN_BLOCK_AVAILABLE: the bed or anchor is gone, said in the chat
             addChatMessage(services_.language.get("block.minecraft.spawn.not_valid"));
+        } else if (event == 4) {  // WIN_GAME: the end credits (ClientPacketListener.handleGameEvent: a WinScreen, whose close sends PERFORM_RESPAWN).
+            // The respawn goes now rather than when the credits close, so the server has the player back at its spawn while they run, as
+            // GameSession::returnFromEnd does for a singleplayer world. The frame opens the credits, as it does for the exit portal.
+            if (remote_) remote_->sendRespawn();
+            winRequested_ = true;
         } else if (event == 6) {  // PLAY_ARROW_HIT_SOUND: an arrow hit the player, at the eyes, quietly
             const std::array<double, 3> at = {player_.x, eyeY, player_.z};
             playWorldSound("entity.arrow.hit_player", SoundSource::Players, 0.18f, 0.45f, &at);
