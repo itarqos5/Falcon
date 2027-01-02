@@ -70,14 +70,10 @@ std::vector<std::uint32_t> readTints(const json& node, const BlockModels* colors
 // on the 24th to the 26th).
 std::string localMonthDay() {
     const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    char buffer[8];
-    std::snprintf(buffer, sizeof buffer, "%02d-%02d", local.tm_mon + 1, local.tm_mday);
+    const std::tm* local = std::localtime(&now);  // (the same call the client uses for its screenshot and log names)
+    if (local == nullptr) return "";
+    char buffer[16];
+    std::snprintf(buffer, sizeof buffer, "%02d-%02d", local->tm_mon + 1, local->tm_mday);
     return buffer;
 }
 
