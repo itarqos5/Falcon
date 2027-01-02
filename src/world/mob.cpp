@@ -3856,17 +3856,16 @@ struct MobBrain final : MobActs {
                 mobs.shoot(Projectile::Kind::LargeFireball, sx, sy, sz, vx / l * 0.1, vy / l * 0.1, vz / l * 0.1, 6.0f, m.id);
                 if (mobs.host_.sound) mobs.host_.sound("entity.ghast.shoot", m.x, m.y, m.z, 10.0f, 1.0f, true);
             }
-        } else {  // blaze: volleys of three small fireballs, a few seconds apart
-            if (dist > 40.0) return;
+        } else {  // blaze: a charge of three seconds, then three small fireballs six ticks apart, then a rest (Blaze.BlazeAttackGoal: attackTime 60, 6, 100)
+            if (dist > static_cast<double>(sp().follow)) return;  // (the blaze's FOLLOW_RANGE, 48)
             if (m.attackCooldown > 0) --m.attackCooldown;
             if (m.burst == 0 && m.attackCooldown <= 0) {
                 m.burst = 3;
-                m.attackCooldown = 100;
-                m.shootCooldown = 0;
+                m.shootCooldown = 60;  // the charge: the first fireball is thrown 60 ticks after it starts (attackStep 1 to 2)
             }
             if (m.burst > 0 && --m.shootCooldown <= 0) {
                 m.shootCooldown = 6;
-                --m.burst;
+                if (--m.burst == 0) m.attackCooldown = 6 + 100;  // the last one's six ticks, then the rest of 100 (attackStep 4 to 0)
                 // Blaze.BlazeAttackGoal: the shot is thrown wide, the more the further off its target is (RandomSource.triangle).
                 const double spread = 2.297 * std::sqrt(dist) * 0.5;
                 const auto triangle = [&](double mean) { return mean + spread * static_cast<double>(mobs.random() - mobs.random()); };
