@@ -691,7 +691,7 @@ bool Mobs::setUpSiege(const MobTick& in) {
 
 // VillageSiege.findRandomSpawnPos: ten tries at a column within eight blocks of the ring point, on the ground of its top (the world surface), where the
 // spot is in a village and a zombie may stand: Monster.checkMonsterSpawnRules, which is isDarkEnoughToSpawn and the ground and air of checkMobSpawnRules.
-bool Mobs::siegeSpot(const MobTick& in, int cx, int cy, int cz, std::array<int, 3>& out) {
+bool Mobs::siegeSpot(const MobTick& in, int cx, int /*cy*/, int cz, std::array<int, 3>& out) {
     if (in.level == nullptr) return false;
     const Level& level = *in.level;
     for (int i = 0; i < 10; ++i) {

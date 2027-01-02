@@ -201,7 +201,7 @@ std::string formatTickDuration(int ticks) {
     return buffer;
 }
 
-void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool advanced, bool withPicture) {
+void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool /*advanced*/, bool withPicture) {
     const std::string& name = stack.type().name;
     if (isPotionBottle(stack.item) || name == "tipped_arrow") {
         // (the potion_duration_scale of the item: a lingering cloud's share and a tipped arrow's)

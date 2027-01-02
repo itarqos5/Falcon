@@ -302,8 +302,8 @@ struct MobBrain final : MobActs {
             const float sp = m.speedValue();
             const float f = sp >= 1.0f ? sp : sp * sp;
             const float g = f * 100.0f * 0.25f;
-            const double dx = pos.x - m.lastStuckCheckX, dy = pos.y - m.lastStuckCheckY, dz = pos.z - m.lastStuckCheckZ;
-            if (dx * dx + dy * dy + dz * dz < static_cast<double>(g) * static_cast<double>(g)) {
+            const double ox = pos.x - m.lastStuckCheckX, oy = pos.y - m.lastStuckCheckY, oz = pos.z - m.lastStuckCheckZ;
+            if (ox * ox + oy * oy + oz * oz < static_cast<double>(g) * static_cast<double>(g)) {
                 m.navStuck = true;
                 stop();
             } else {
@@ -321,8 +321,8 @@ struct MobBrain final : MobActs {
             m.timeoutTimer += now - m.lastTimeoutCheck;
         } else {
             m.timeoutCachedNode = node;
-            const double dx = pos.x - (node[0] + 0.5), dy = pos.y - node[1], dz = pos.z - (node[2] + 0.5);
-            const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const double ox = pos.x - (node[0] + 0.5), oy = pos.y - node[1], oz = pos.z - (node[2] + 0.5);
+            const double dist = std::sqrt(ox * ox + oy * oy + oz * oz);
             const float sp = m.speedValue();
             m.timeoutLimit = sp > 0.0f ? dist / static_cast<double>(sp) * 20.0 : 0.0;
         }
@@ -348,8 +348,8 @@ struct MobBrain final : MobActs {
     void followThePath(const TempPos& pos) {
         const float waypoint = m.width > 0.75f ? m.width / 2.0f : 0.75f - m.width / 2.0f;
         const auto node = m.path[m.pathIndex];
-        const double dx = std::abs(m.x - (node[0] + 0.5)), dy = std::abs(m.y - node[1]), dz = std::abs(m.z - (node[2] + 0.5));
-        const bool reached = dx < static_cast<double>(waypoint) && dz < static_cast<double>(waypoint) && dy < 1.0;
+        const double ox = std::abs(m.x - (node[0] + 0.5)), oy = std::abs(m.y - node[1]), oz = std::abs(m.z - (node[2] + 0.5));
+        const bool reached = ox < static_cast<double>(waypoint) && oz < static_cast<double>(waypoint) && oy < 1.0;
         if (reached || (canCutCorner(pathKindAt(m.pathIndex)) && shouldTargetNextNodeInDirection(pos))) {
             ++m.pathIndex;
             resetStuckCheck();
@@ -393,8 +393,8 @@ struct MobBrain final : MobActs {
         const double cx = door[0] + 0.5, cy = door[1] + 0.5, cz = door[2] + 0.5;
         for (const Mob& other : mobs.mobs_) {
             if (&other == &m || other.dead() || other.species != m.species) continue;
-            const double dx = cx - other.x, dy = cy - other.y, dz = cz - other.z;
-            if (dx * dx + dy * dy + dz * dz >= 4.0) continue;
+            const double ox = cx - other.x, oy = cy - other.y, oz = cz - other.z;
+            if (ox * ox + oy * oy + oz * oz >= 4.0) continue;
             if (other.path.empty() || other.pathIndex >= other.path.size() || other.pathIndex == 0) continue;
             const auto& prev = other.path[other.pathIndex - 1];
             const auto& next = other.path[other.pathIndex];
@@ -469,11 +469,11 @@ struct MobBrain final : MobActs {
         const double mx = (static_cast<double>(target[0]) + m.x) / 2.0;
         const double my = (static_cast<double>(target[1]) + m.y) / 2.0;
         const double mz = (static_cast<double>(target[2]) + m.z) / 2.0;
-        const double dx = (static_cast<double>(pos[0]) + 0.5) - mx;
-        const double dy = (static_cast<double>(pos[1]) + 0.5) - my;
-        const double dz = (static_cast<double>(pos[2]) + 0.5) - mz;
+        const double ox = (static_cast<double>(pos[0]) + 0.5) - mx;
+        const double oy = (static_cast<double>(pos[1]) + 0.5) - my;
+        const double oz = (static_cast<double>(pos[2]) + 0.5) - mz;
         const double distance = static_cast<double>(m.path.size() - m.pathIndex);
-        return dx * dx + dy * dy + dz * dz < distance * distance;
+        return ox * ox + oy * oy + oz * oz < distance * distance;
     }
 
     // PathNavigation.recomputePath: at most every 21 ticks, rebuild the path towards the retained targetPos/reachRange; otherwise mark the
@@ -1004,22 +1004,22 @@ struct MobBrain final : MobActs {
     [[nodiscard]] bool turtleAirAt(int x, int y, int z) const { return blockRegistry().isAir(level.block(x, y, z)); }
     // Turtle.homePos.closerToCenterThan(position, r): within r of the middle of its home block.
     [[nodiscard]] bool turtleHomeWithin(double r) const {
-        const double dx = m.turtleHome[0] + 0.5 - m.x, dy = m.turtleHome[1] + 0.5 - m.y, dz = m.turtleHome[2] + 0.5 - m.z;
-        return dx * dx + dy * dy + dz * dz < r * r;
+        const double ox = m.turtleHome[0] + 0.5 - m.x, oy = m.turtleHome[1] + 0.5 - m.y, oz = m.turtleHome[2] + 0.5 - m.z;
+        return ox * ox + oy * oy + oz * oz < r * r;
     }
     // DefaultRandomPos.getPosTowards: a random place within `h` across and `v` up of the mob that lies in the cone of `angle` either side of the way
     // to (tx, tz). Ten tries; none in the cone gives false.
     bool turtleTowards(double tx, double tz, int h, int v, double angle, std::array<double, 3>& out) {
-        double dx = tx - m.x, dz = tz - m.z;
-        const double len = std::sqrt(dx * dx + dz * dz);
+        double tox = tx - m.x, toz = tz - m.z;
+        const double len = std::sqrt(tox * tox + toz * toz);
         if (len < 1.0e-6) return false;
-        dx /= len;
-        dz /= len;
+        tox /= len;
+        toz /= len;
         for (int i = 0; i < 10; ++i) {
             const double px = static_cast<double>(randomInt(2 * h + 1) - h), pz = static_cast<double>(randomInt(2 * h + 1) - h);
             const double py = static_cast<double>(randomInt(2 * v + 1) - v);
             const double pl = std::sqrt(px * px + pz * pz);
-            if (pl < 1.0e-6 || (px * dx + pz * dz) / pl < std::cos(angle)) continue;
+            if (pl < 1.0e-6 || (px * tox + pz * toz) / pl < std::cos(angle)) continue;
             out = {m.x + px, m.y + py, m.z + pz};
             return true;
         }
@@ -1090,8 +1090,8 @@ struct MobBrain final : MobActs {
         }
         const std::array<int, 3> s = *g.spot;
         // MoveToBlockGoal.tick: the target is the air above the sand; it is re-pathed every forty ticks until reached.
-        const double dx = s[0] + 0.5 - m.x, dy = s[1] + 1.5 - m.y, dz = s[2] + 0.5 - m.z;
-        if (dx * dx + dy * dy + dz * dz >= 1.0) {
+        const double ox = s[0] + 0.5 - m.x, oy = s[1] + 1.5 - m.y, oz = s[2] + 0.5 - m.z;
+        if (ox * ox + oy * oy + oz * oz >= 1.0) {
             if (++g.tries % 40 == 0) walkTo(s[0] + 0.5, s[1] + 1.0, s[2] + 0.5, 1.0f);
             return true;
         }
@@ -1145,8 +1145,8 @@ struct MobBrain final : MobActs {
             return true;
         }
         const std::array<int, 3> s = *g.spot;
-        const double dx = s[0] + 0.5 - m.x, dy = s[1] + 1.5 - m.y, dz = s[2] + 0.5 - m.z;
-        if (dx * dx + dy * dy + dz * dz >= 1.0) {
+        const double ox = s[0] + 0.5 - m.x, oy = s[1] + 1.5 - m.y, oz = s[2] + 0.5 - m.z;
+        if (ox * ox + oy * oy + oz * oz >= 1.0) {
             if (++g.tries % 160 == 0) walkTo(s[0] + 0.5, s[1] + 1.0, s[2] + 0.5, speed);
             return true;
         }
@@ -1174,7 +1174,7 @@ struct MobBrain final : MobActs {
             m.goingHome = false;
             return false;
         }
-        const double hx = m.turtleHome[0] + 0.5, hy = m.turtleHome[1] + 0.5, hz = m.turtleHome[2] + 0.5;
+        const double hx = m.turtleHome[0] + 0.5, hz = m.turtleHome[2] + 0.5;
         const bool closeToHome = turtleHomeWithin(16.0);
         if (closeToHome) ++g.tries;
         if (m.pathIndex < m.path.size()) return true;  // (navigation not done: it keeps on)
@@ -1258,9 +1258,9 @@ struct MobBrain final : MobActs {
                 wants = cx * cx + cy * cy + cz * cz >= 4.0;
                 if (wants && m.pathIndex >= m.path.size()) {
                     if (cx * cx + cy * cy + cz * cz >= 100.0) {
-                        const double dx = wx - m.x, dy = wy - m.y, dz = wz - m.z;
-                        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
-                        walkTo(m.x + dx / d * 10.0, m.y + dy / d * 10.0, m.z + dz / d * 10.0, 0.35f);
+                        const double ox = wx - m.x, oy = wy - m.y, oz = wz - m.z;
+                        const double d = std::sqrt(ox * ox + oy * oy + oz * oz);
+                        walkTo(m.x + ox / d * 10.0, m.y + oy / d * 10.0, m.z + oz / d * 10.0, 0.35f);
                     } else {
                         walkTo(wx, wy, wz, 0.35f);
                     }
@@ -2675,9 +2675,9 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 // FarmlandBlock.fallOn: a living thing that lands from more than half a block may trample the farmland under it (a chance of the fall
                 // less a half), when mob griefing is on and its box is over 0.512 in width squared times height; it turns to dirt (turnToBaseBlock).
                 if (fall > 0.5 && in.mobGriefing && m.width * m.width * m.height > 0.512f && host_.setBlock) {
-                    const int fx = fl(m.x), fy = fl(m.y - 0.500001), fz = fl(m.z);
-                    if (random() < fall - 0.5 && registry.type(level.block(fx, fy, fz)).name == "farmland") {
-                        if (const auto dirt = registry.find("dirt")) host_.setBlock(fx, fy, fz, *dirt);
+                    const int footX = fl(m.x), fy = fl(m.y - 0.500001), footZ = fl(m.z);
+                    if (random() < fall - 0.5 && registry.type(level.block(footX, fy, footZ)).name == "farmland") {
+                        if (const auto dirt = registry.find("dirt")) host_.setBlock(footX, fy, footZ, *dirt);
                     }
                 }
                 const bool horse = isHorseKind(sp.id);  // (safe_fall_distance 6 and fall_damage_multiplier 0.5)

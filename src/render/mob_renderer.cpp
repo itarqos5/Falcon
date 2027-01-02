@@ -752,8 +752,8 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
                                                  "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
         for (const char* colour : kColours) {
             const std::string name = std::string(colour) + "_harness";
-            const auto picture = readPicture("textures/entity/equipment/happy_ghast_body/" + name + ".png");
-            entry.harnessTextures[name] = picture && !picture->empty() ? std::make_unique<Texture2D>(*picture, FilterMode::Nearest) : nullptr;
+            const auto harness = readPicture("textures/entity/equipment/happy_ghast_body/" + name + ".png");
+            entry.harnessTextures[name] = harness && !harness->empty() ? std::make_unique<Texture2D>(*harness, FilterMode::Nearest) : nullptr;
         }
     }
     if (type == "breeze") {  // the whirl under it is a second model with its own picture (BreezeWindLayer)
@@ -1575,7 +1575,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             };
             EntityPart eyesOnly = model;
             keepChild(eyesOnly, "body");
-            if (EntityPart* body = eyesOnly.find("body")) keepChild(*body, "head");
+            if (EntityPart* bodyPart = eyesOnly.find("body")) keepChild(*bodyPart, "head");
             if (EntityPart* head = eyesOnly.find("head")) keepChild(*head, "eyes");
             collect(eyesOnly, Xf{}, entity, all, eyeVertices);
         }

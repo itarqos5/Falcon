@@ -390,7 +390,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                     const auto honey = registry_->find("honey_block");
                     if (!honey) return;
                     const int layer = static_cast<int>(models_.render(*honey).particleLayer);
-                    for (int i = 0; i < count; ++i) particles_.spawnTerrainBit(player_.x, player_.y, player_.z, 0.0, 0.0, 0.0, layer, 0xFFFFFFu);
+                    for (int n = 0; n < count; ++n) particles_.spawnTerrainBit(player_.x, player_.y, player_.z, 0.0, 0.0, 0.0, layer, 0xFFFFFFu);
                 };
                 if (!wasOnGround && player_.onGround && !remote_) {  // (the block under the feet: floor(y - 0.500001), as a mob's)
                     const Block under = renderer_.level().block(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y - 0.500001)), static_cast<int>(std::floor(player_.z)));

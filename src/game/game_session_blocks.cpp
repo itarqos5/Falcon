@@ -1276,9 +1276,9 @@ void GameSession::interact(double dt, bool active) {
             if (mobSim_ != nullptr && !remote_) {  // UsingItemTrigger: a spyglass held on a parrot, a ghast or the dragon
                 const YawDir dir = yawDirection(player_.yaw);
                 const double pitch = player_.pitch * 3.14159265358979 / 180.0, flat = std::cos(pitch);
-                const std::array<double, 3> eye{player_.x, player_.eyeY(), player_.z};
-                const std::array<double, 3> look{-dir.sin * flat, -std::sin(pitch), dir.cos * flat};
-                if (const Mob* seen = mobSim_->find(mobSim_->pick(eye, look, 100.0)); seen != nullptr && seen->species != nullptr) {
+                const std::array<double, 3> spyEye{player_.x, player_.eyeY(), player_.z};
+                const std::array<double, 3> spyLook{-dir.sin * flat, -std::sin(pitch), dir.cos * flat};
+                if (const Mob* seen = mobSim_->find(mobSim_->pick(spyEye, spyLook, 100.0)); seen != nullptr && seen->species != nullptr) {
                     advancementEvent("using_item", seen->species->id, "spyglass");
                 }
             }
@@ -1967,8 +1967,8 @@ void GameSession::interact(double dt, bool active) {
                         made->playerCreated = true;
                         if (golem.copperStage >= 0) {  // CopperGolem.spawn: its weather, and the spawn sound
                             made->copperStage = golem.copperStage;
-                            const std::array<double, 3> at = {golem.x, golem.y, golem.z};
-                            playWorldSound("entity.copper_golem.spawn", SoundSource::Neutral, 1.0f, 1.0f, &at);
+                            const std::array<double, 3> golemAt = {golem.x, golem.y, golem.z};
+                            playWorldSound("entity.copper_golem.spawn", SoundSource::Neutral, 1.0f, 1.0f, &golemAt);
                         }
                         advancementEvent("summoned_entity", golem.species);
                     }

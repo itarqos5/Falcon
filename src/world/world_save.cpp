@@ -604,7 +604,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         for (const NbtTag& component : hidden->items) stack.hiddenTooltip.push_back(component.text);
     }
     if (const std::string left = tag.getString("useRemainder"); !left.empty()) {
-        if (const auto item = itemRegistry().find(left)) stack.useRemainderComponent = *item;
+        if (const auto remainder = itemRegistry().find(left)) stack.useRemainderComponent = *remainder;
     }
     if (tag.contains("consumeSeconds")) stack.consumeSecondsComponent = static_cast<float>(tag.getDouble("consumeSeconds", 0.0));
     if (const NbtTag* weapon = tag.get("weapon"); weapon != nullptr && weapon->type == NbtTag::Type::Compound) {

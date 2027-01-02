@@ -1690,7 +1690,7 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             // A burning mob wears the flames (entity data 0: on fire is 1), as a local one does (EntityRenderDispatcher: any burning entity).
             if ((p.entityFlags & 1) != 0 && p.deathTime <= 0) {
                 float flameWidth = 0.6f, flameHeight = 1.8f;
-                MobRenderer::sizeOf(*type, flameWidth, flameHeight);
+                (void)MobRenderer::sizeOf(*type, flameWidth, flameHeight);  // (an unknown type keeps the default size)
                 mobs_->renderFlame(renderer_.viewProjection(), camPos, mob.position, flameWidth, flameHeight, static_cast<long long>(playerAgeTicks_ + partialTick_), fogColor, fogRange, envFog);
             }
             if (mobHands.valid) {  // what it holds: the main hand's item in its main arm (a skeleton's bow, a zombie's sword), the other in the other

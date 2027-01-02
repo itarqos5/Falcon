@@ -147,10 +147,10 @@ void GameSession::tickAmbientParticles() {
         for (const Mob& m : mobSim_->mobs()) {
             if (m.dead() || std::string_view(m.species->id) != "blaze") continue;
             for (int i = 0; i < 2; ++i) {
-                const double px = m.x + (2.0 * randomFloat() - 1.0) * 0.5 * m.width;
-                const double py = m.y + static_cast<double>(randomFloat()) * m.height;
-                const double pz = m.z + (2.0 * randomFloat() - 1.0) * 0.5 * m.width;
-                particles_.spawnNamed("large_smoke", px, py, pz, 0.0, 0.0, 0.0);
+                const double bx = m.x + (2.0 * randomFloat() - 1.0) * 0.5 * m.width;
+                const double by = m.y + static_cast<double>(randomFloat()) * m.height;
+                const double bz = m.z + (2.0 * randomFloat() - 1.0) * 0.5 * m.width;
+                particles_.spawnNamed("large_smoke", bx, by, bz, 0.0, 0.0, 0.0);
             }
         }
     }
