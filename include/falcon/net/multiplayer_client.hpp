@@ -446,6 +446,8 @@ public:
     [[nodiscard]] std::vector<TabEntry> tabList(std::size_t limit = 80) const;
     // The team a player is in by their name, or null (looked up in an index that is rebuilt when the teams change, so thousands of players cost nothing).
     [[nodiscard]] const TeamInfo* teamOfPlayer(const std::string& name) const;
+    // Every team the server has told us about, by name (the spectator's team list).
+    [[nodiscard]] const std::map<std::string, TeamInfo>& teams() const { return teams_; }
     [[nodiscard]] const StyledText& tabHeader() const { return tabHeader_; }
     [[nodiscard]] const StyledText& tabFooter() const { return tabFooter_; }
     // The name of a player as it hangs over the head or stands in the list: the team's prefix and suffix round it, in the team's colour.
@@ -517,6 +519,8 @@ public:
     // block entity's contents into the item - creative only).
     void sendPickItemFromBlock(int x, int y, int z, bool includeData);
     void sendPickItemFromEntity(int entityId, bool includeData);
+    // The spectator's menu: move the player to this one (ServerboundTeleportToEntityPacket: the player's UUID, packet 64 in GameProtocols' list).
+    void sendTeleportToEntity(const Uuid& id);
 
 private:
     void handleLogin(const Packet& p, RemoteHandler& h);

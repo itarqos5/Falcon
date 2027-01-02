@@ -2707,6 +2707,14 @@ void MultiplayerClient::sendPickItemFromEntity(int entityId, bool includeData) {
     connection_.send(37, w.data);
 }
 
+// ServerboundTeleportToEntityPacket: only the UUID (writeUUID, the two longs). The server moves the spectator to that player; the client does not move itself.
+void MultiplayerClient::sendTeleportToEntity(const Uuid& id) {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.uuid(id);
+    connection_.send(64, w.data);
+}
+
 // HashedStack: whether there is one, then its item, its count and the hashes of the components that differ from the item's own. The hashes are not worked out here (a
 // stack with components is told without them and the server answers with what it really holds).
 static void writeHashedStack(Writer& w, const ItemStack& stack) {
