@@ -413,6 +413,15 @@ void GameSession::tickPotionClouds() {
         for (const int id : standing) {
             for (const MobEffectSpec& spec : cloud.contents.effects) mobSim_->addEffect(id, spec.id, spec.duration / 4, spec.amplifier, 0.5f);
             used(id);
+            // A lingering potion's cloud that leaves a creature dead is the player's kill, as a splash is; the dragon's breath is not the player's.
+            if (!cloud.flame) {
+                if (const Mob* killed = mobSim_->find(id); killed != nullptr && killed->dead() && killed->species != nullptr) {
+                    const std::string species(killed->species->id);
+                    ++stats_["custom/mob_kills"];
+                    ++stats_["killed/" + species];
+                    advancementEvent("player_killed_entity", species);
+                }
+            }
         }
     }
     std::erase_if(clouds_, [](const PotionCloud& c) { return c.age >= c.life || c.radius < 0.5f; });
