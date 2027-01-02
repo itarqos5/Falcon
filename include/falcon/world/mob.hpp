@@ -645,6 +645,7 @@ private:
     // Whether another live villager already works at this block (one job site, one villager).
     [[nodiscard]] bool workstationClaimed(int selfId, const std::array<int, 3>& pos) const;
     void tickShots(const MobTick& in);
+    [[nodiscard]] bool shotArrived(const Projectile& p, const MobTick& in);
     void naturalSpawning(const MobTick& in);
     void phantomSpawning(const MobTick& in);  // PhantomSpawner.tick: the night's phantoms for a player who has not slept in three days
     void wanderingTraderSpawning(const MobTick& in);  // WanderingTraderSpawner.tick: a trader and two llamas every so often, chance rising until one comes

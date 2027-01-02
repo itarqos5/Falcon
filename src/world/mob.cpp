@@ -3588,6 +3588,27 @@ void Mobs::shoot(Projectile::Kind kind, double x, double y, double z, double vx,
     shots_.push_back(p);
 }
 
+// Whether a flying shot has just got into somebody: the player, or (for those that can meet one) a creature that is not its shooter. Looked at every step
+// of its way, so a fast one cannot pass from one side of a body to the other between two ticks.
+bool Mobs::shotArrived(const Projectile& p, const MobTick& in) {
+    const auto inPlayer = [&](double x, double y, double z) {
+        const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.2;
+        return std::abs(x - in.player[0]) < hw && std::abs(z - in.player[2]) < hw && y > in.player[1] - 0.2 && y < in.player[1] + static_cast<double>(in.playerHeight) + 0.2;
+    };
+    if (in.playerTargetable && p.ownerId >= 0 && inPlayer(p.x, p.y, p.z) && !inPlayer(p.xo, p.yo, p.zo)) return true;
+    const bool snowball = p.kind == Projectile::Kind::Snowball;
+    const bool meetsCreatures = p.kind == Projectile::Kind::Arrow || (p.ownerId <= 0 && (snowball || p.kind == Projectile::Kind::SmallFireball ||
+                                p.kind == Projectile::Kind::LargeFireball || p.kind == Projectile::Kind::DragonFireball));
+    if (!meetsCreatures) return false;
+    const Aabb now{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
+    const Aabb before{p.xo - 0.25, p.yo - 0.25, p.zo - 0.25, p.xo + 0.25, p.yo + 0.25, p.zo + 0.25};
+    for (const Mob& m : mobs_) {
+        if (m.dead() || m.id == p.ownerId || (snowball && m.species->kind != MobKind::Hostile)) continue;
+        if (shotMeets(m, now) && !shotMeets(m, before) && std::find(p.pierced.begin(), p.pierced.end(), m.id) == p.pierced.end()) return true;
+    }
+    return false;
+}
+
 void Mobs::tickShots(const MobTick& in) {
     const Level& level = *in.level;
     for (Projectile& p : shots_) {
@@ -3656,7 +3677,7 @@ void Mobs::tickShots(const MobTick& in) {
                 p.vx *= gain, p.vy *= gain, p.vz *= gain;
             }
         }
-        // Short steps, so a fast arrow does not jump through a wall, and one that hits stops at the face rather than a block or two short of it.
+        // Short steps, so a fast arrow does not jump through a wall or a body, and one that hits stops there rather than a block or two past it.
         bool hitBlock = false;
         int hitX = 0, hitY = 0, hitZ = 0;  // (the block, once one is met: the arrow is left just outside it)
         const int steps = std::max(1, static_cast<int>(std::ceil(std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz) / 0.1)));
@@ -3669,6 +3690,7 @@ void Mobs::tickShots(const MobTick& in) {
                 hitZ = fl(nextZ);
             } else {
                 p.x = nextX, p.y = nextY, p.z = nextZ;
+                if (shotArrived(p, in)) break;
             }
         }
         // TargetBlock.onProjectileHit: the block it came to, the face it struck (it was flying along the axis of that face), and the point of
