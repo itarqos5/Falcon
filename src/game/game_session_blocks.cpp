@@ -1236,6 +1236,9 @@ void GameSession::interact(double dt, bool active) {
         return;
     }
     if (use && placeCooldown_ <= 0.0 && !remote_ && !useStack.isEmpty()) {  // (on a server the click goes to it)
+        // FoodOnAStickItem.use: a stick that did not boost its mount (not riding one, or it is boosting already) passes, and the use is Stats.ITEM_USED.
+        // A boost that went through returned above (boostMount), so it is not counted here.
+        if (useStack.type().name == "carrot_on_a_stick" || useStack.type().name == "warped_fungus_on_a_stick") addStat("used/" + useStack.type().name);
         // FishingRodItem.use: a rod with a bobber out reels that one in, and a rod without one casts a bobber out from the eye. A block
         // that answers to the click (a chest, a lever) takes it first, as the game's useItemOn does before the item is used.
         if (useStack.type().name == "fishing_rod") {
