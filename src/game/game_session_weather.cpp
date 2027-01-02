@@ -140,6 +140,7 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled) {
     if (registry_->type(renderer_.level().block(x, y, z)).name.ends_with("lightning_rod")) levelEventParticles(3002, x, y, z, 0);
     if (physics_) physics_->lightningCleansCopper(x, y, z);
     // The fire: the block the bolt hit and a third of the eight round it, where the ground can hold a flame.
+    int firesSet = 0;
     if (physics_ && difficulty_ >= 2 && gameRuleValue("fire_spread_radius_around_player") != "0") {  // (LightningBolt: fire on normal and hard only)
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dz = -1; dz <= 1; ++dz) {
@@ -147,7 +148,10 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled) {
                 const int fx = x + dx, fz = z + dz;
                 const int ground = dx == 0 && dz == 0 ? y : weatherTopAt(fx, fz);
                 if (ground < kMinY || ground + 1 >= kMaxY) continue;
-                if (physics_->canPlaceFireAt(fx, ground + 1, fz)) setBlock(fx, ground + 1, fz, physics_->fireStateAt(fx, ground + 1, fz));
+                if (physics_->canPlaceFireAt(fx, ground + 1, fz)) {
+                    setBlock(fx, ground + 1, fz, physics_->fireStateAt(fx, ground + 1, fz));
+                    ++firesSet;
+                }
             }
         }
     }
@@ -184,6 +188,16 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled) {
         else if (type == "villager") changes.push_back({mob.id, "witch", mob.x, mob.y, mob.z});
     }
     if (channeled && struckVillager) advancementEvent("channeled_lightning", "villager");  // (LightningBolt: the victims of a channelled bolt)
+    // LightningStrikeTrigger (Surge Protector): a villager the bolt missed, within 15 blocks of it, and a bolt that started no fire.
+    if (const double pdx = player_.x - (x + 0.5), pdy = player_.y - y, pdz = player_.z - (z + 0.5); pdx * pdx + pdy * pdy + pdz * pdz <= 900.0) {
+        const Aabb around{x - 14.5, y - 15.0, z - 14.5, x + 15.5, y + 21.0, z + 15.5};
+        for (const Mob& mob : mobSim_->mobs()) {
+            if (mob.dead() || mob.species == nullptr || std::string_view(mob.species->id) != "villager") continue;
+            if (!mob.box().intersects(around) || mob.box().intersects(reach)) continue;
+            advancementEvent("lightning_strike", "villager", "", "", "", "", "", firesSet);
+            break;
+        }
+    }
     for (const Changed& change : changes) {  // (after the sweep: a mob put in the world while it is walked over would move the list)
         mobSim_->remove([&change](const Mob& mob) { return mob.id == change.id; });
         mobSim_->spawn(change.into, change.x, change.y, change.z);
