@@ -395,7 +395,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     menuPlayer.inventory = &inventory_;
     menuPlayer.infiniteMaterials = info.gameType == 1;
     menuPlayer.dropHook = [this](const ItemStack& thrown) {
-        if (!remote_) dropFromPlayer(thrown);  // (on a server the click is told to it and it throws the item)
+        if (remote_) return;  // (on a server the click is told to it and it throws the item)
+        dropFromPlayer(thrown);
+        // ServerPlayer.drop with thrownFromHand: Stats.ITEM_DROPPED by the count thrown, and Stats.DROP.
+        addStat("dropped/" + thrown.type().name, thrown.count);
+        addStat("custom/drop");
     };  // (Player.drop: a click outside the menu throws it)
     menuPlayer.craftedHook = [this](const ItemStack& made) {  // ItemStack.onCraftedBy: Stats.ITEM_CRAFTED, by the count taken
         if (!remote_) addStat("crafted/" + made.type().name, made.count);
@@ -2043,6 +2047,9 @@ void GameSession::actionPress(const KeyId& id, int mods) {
         const ItemStack thrown = inventory_.removeFromSelected((mods & GLFW_MOD_CONTROL) != 0);
         if (!thrown.isEmpty()) {
             dropFromPlayer(thrown);
+            // ServerPlayer.drop with thrownFromHand: Stats.ITEM_DROPPED by the count thrown, and Stats.DROP.
+            addStat("dropped/" + thrown.type().name, thrown.count);
+            addStat("custom/drop");
             hand_.swing();
         }
     }

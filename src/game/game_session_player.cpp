@@ -834,7 +834,6 @@ void GameSession::tickHud(double seconds) {
 void GameSession::dropFromPlayer(const ItemStack& stack, bool scatter) {
     if (stack.isEmpty()) return;
     ++droppedCount_;
-    if (!remote_) addStat("dropped/" + stack.type().name, stack.count);  // ServerPlayer.drop: Stats.ITEM_DROPPED, by the count thrown
     double vx, vy, vz;
     if (scatter) {
         const float f = randomFloat() * 0.5f, g = randomFloat() * 6.2831855f;
