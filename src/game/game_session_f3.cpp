@@ -133,12 +133,15 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
             out.group(group, property);
             at = end + 1;
         }
-        if (blockTags_) {  // (DebugEntryLookingAt: every tag that holds it)
-            if (debugTagNames_.empty()) debugTagNames_ = blockTags_->tagNames();
-            const auto index = static_cast<std::size_t>(registry_->state(renderer_.level().block(x, y, z)).block);
-            for (const std::string& tag : debugTagNames_) {
-                if (blockTags_->contains(tag, index)) out.group(group, "#minecraft:" + tag);
-            }
+    };
+    // DebugEntryLookingAt.BlockTagInfo: every tag that holds the targeted block, in an entry of its own (looking_at_block_tags), so that
+    // the options can turn the tags off while the block stays.
+    const auto blockTagLines = [&](int x, int y, int z) {
+        if (!blockTags_) return;
+        if (debugTagNames_.empty()) debugTagNames_ = blockTags_->tagNames();
+        const auto index = static_cast<std::size_t>(registry_->state(renderer_.level().block(x, y, z)).block);
+        for (const std::string& tag : debugTagNames_) {
+            if (blockTags_->contains(tag, index)) out.group("looking_at_block_tags", "#minecraft:" + tag);
         }
     };
 
@@ -193,6 +196,8 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
             out.lines.push_back(format("Local Difficulty: %.2f // %.2f", static_cast<double>(local.effectiveDifficulty()), static_cast<double>(local.specialMultiplier())));
         } else if (id == "looking_at_block_state") {
             if (target_ && !reduced) describeBlock("Targeted Block", target_->x, target_->y, target_->z, "looking_at_block");
+        } else if (id == "looking_at_block_tags") {
+            if (target_ && !reduced) blockTagLines(target_->x, target_->y, target_->z);
         } else if (id == "looking_at_fluid_state") {
             if (ready_ && !reduced) {
                 const auto eye = player_.eye();

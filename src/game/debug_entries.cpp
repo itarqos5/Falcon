@@ -10,7 +10,8 @@ namespace falcon {
 const std::vector<std::string>& DebugEntries::ids() {
     static const std::vector<std::string> kIds = {
         "biome", "chunk_borders", "chunk_render_stats", "day_count", "entity_hitboxes", "entity_render_stats", "falcon_stats", "fps", "game_version",
-        "gpu_utilization", "light_levels", "local_difficulty", "looking_at_block_state", "looking_at_entity", "looking_at_fluid_state", "memory", "particle_render_stats",
+        "gpu_utilization", "light_levels", "local_difficulty", "looking_at_block_state", "looking_at_block_tags", "looking_at_entity", "looking_at_fluid_state", "memory",
+        "particle_render_stats",
         "player_position", "player_section_position", "player_speed", "simple_performance_impactors", "system_specs", "tps"};
     return kIds;
 }
@@ -33,7 +34,7 @@ void DebugEntries::applyProfile(bool performance) {
         // Falcon shows more than the game's default does: frame times, memory, what is drawn and what is looked at.
         for (const char* id : {"game_version", "system_specs", "player_position", "player_section_position", "player_speed", "falcon_stats", "gpu_utilization",
                                "chunk_render_stats", "entity_render_stats", "particle_render_stats", "biome", "light_levels", "day_count", "local_difficulty", "looking_at_block_state",
-                               "looking_at_fluid_state", "looking_at_entity"}) {
+                               "looking_at_block_tags", "looking_at_fluid_state", "looking_at_entity"}) {
             on(id);
         }
     }
