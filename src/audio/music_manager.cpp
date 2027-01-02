@@ -12,9 +12,10 @@ MusicManager::MusicManager(SoundSystem& sounds, const GameOptions& options, std:
 
 int MusicManager::nextMenuDelay() {
     if (options_.musicFrequency == MusicFrequency::Constant) return kConstantDelay;
-    if (situation_ != Situation::Menu) {  // Musics.GAME / CREATIVE: 10 to 20 minutes apart (5 to 1 minutes if frequent)
-        const bool frequent = options_.musicFrequency == MusicFrequency::Frequent;
-        std::uniform_int_distribution<int> world(frequent ? 1200 : 12000, frequent ? 6000 : 24000);
+    if (situation_ != Situation::Menu) {  // Musics.GAME / CREATIVE: 12000..24000 ticks (10 to 20 minutes). MusicFrequency.FREQUENT caps both
+                                          // ends at 10 minutes (12000), so it is always 12000 then (getNextSongDelay).
+        if (options_.musicFrequency == MusicFrequency::Frequent) return 12000;
+        std::uniform_int_distribution<int> world(12000, 24000);
         return world(rng_);
     }
     // DEFAULT / FREQUENT cap delays at 24000 / 12000 ticks, far above the menu's 600.
