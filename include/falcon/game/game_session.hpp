@@ -1807,6 +1807,7 @@ private:
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;
     bool portalLocked_ = false;  // arrived through a portal: it does not work again until the player has stepped out
+    int portalCooldown_ = 0;     // Entity.portalCooldown: 10 ticks after a player's trip through a portal (ServerPlayer.getDimensionChangingDelay)
     bool portalEdit_ = false;    // the portal code is changing blocks itself (their changes are not looked at again)
     bool dragonDead_ = false;
     bool dragonStarted_ = false;
@@ -1862,6 +1863,7 @@ private:
     // ---- eating and drinking (game_session_use.cpp): LivingEntity.startUsingItem / updatingUsingItem / completeUsingItem and Consumable ----
     bool usingItem_ = false;
     bool usingSpyglass_ = false;
+    float scopeScale_ = 0.5f;  // Hud.scopeScale: the spyglass picture grows from half the screen's short side to 1.125 of it over a few ticks
     // The zoom key (Options > Falcon Extras): held, the view narrows to zoomFactor_ and the wheel moves zoomFactor_ between
     // 0.1 (10x, as narrow as a spyglass) and 0.5 (2x). It is read every frame, not every tick, so a pinned camera sees it too.
     bool zoomKeyHeld_ = false;

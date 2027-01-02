@@ -144,8 +144,16 @@ bool GameSession::playerInsideBlock(const char* name) const {
 void GameSession::tickPortal() {
     if (remote_ || !ready_ || dead_) return;
     // ServerLevel.isAllowedToEnterPortal: with allow_entering_nether_using_portals off a nether portal does nothing to someone going to the Nether.
-    const bool inNether = playerInsideBlock("nether_portal") && (dimension_ == 1 || gameRuleOn("allow_entering_nether_using_portals"));
-    const bool inEnd = playerInsideBlock("end_portal");
+    bool inNether = playerInsideBlock("nether_portal") && (dimension_ == 1 || gameRuleOn("allow_entering_nether_using_portals"));
+    bool inEnd = playerInsideBlock("end_portal");
+    // Entity.setAsInsidePortal: while the cooldown runs, a portal only sets it back to 10 and the player is not taken through; otherwise the
+    // cooldown counts down (Entity.processPortalCooldown), and it is set again after every trip (Entity.handlePortal).
+    if (portalCooldown_ > 0 && (inNether || inEnd)) {
+        portalCooldown_ = 10;
+        inNether = inEnd = false;
+    } else if (portalCooldown_ > 0) {
+        --portalCooldown_;
+    }
     if (dimension_ == 2) {  // an End gateway carries the player at once (EndGatewayBlock: getPortalTransitionTime 0)
         const Aabb box = player_.boundingBox();
         for (int bx = fl(box.minX); bx <= fl(box.maxX); ++bx) {
@@ -179,14 +187,17 @@ void GameSession::tickPortal() {
                 if (inEnd) {
                     if (dimension_ == 2) {  // the way home: the fight is won, the exit portal
                         if (!dragonDead_) return;
+                        portalCooldown_ = 10;
                         returnFromEnd();
                     } else {
+                        portalCooldown_ = 10;
                         travelTo(2, 100.5, 49.0, 0.5, false);
                     }
                 } else {
                     const int target = dimension_ == 1 ? 0 : 1;
                     const double scale = target == 1 ? 1.0 / 8.0 : 8.0;
                     const double nx = std::clamp(player_.x * scale, -2.9999984e7, 2.9999984e7), nz = std::clamp(player_.z * scale, -2.9999984e7, 2.9999984e7);
+                    portalCooldown_ = 10;  // (Entity.handlePortal: setPortalCooldown() before the teleport; ServerPlayer's delay is 10)
                     travelTo(target, nx, std::clamp(player_.y, target == 1 ? 33.0 : static_cast<double>(kMinY) + 5.0, target == 1 ? 118.0 : 300.0), nz, true);
                     playWorldSound("block.portal.travel", SoundSource::Players, 0.25f, randomFloat() * 0.4f + 0.8f);
                 }

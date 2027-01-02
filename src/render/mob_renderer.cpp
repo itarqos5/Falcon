@@ -1141,10 +1141,6 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (EntityPart* arm = model.find("right_arm")) arm->rotation = {-0.5f, arm->rotation[1], 0.05f};
         if (EntityPart* arm = model.find("left_arm")) arm->rotation = {-0.5f, arm->rotation[1], -0.05f};
     }
-    if (type == "enderman" && pose.creepy) {  // EndermanModel.setupAnim, isCreepy: the head drops 5 and the hat is lifted 5 in its place, so the hat stays put
-        if (EntityPart* head = model.find("head")) head->offset[1] -= 5.0f;
-        if (EntityPart* hat = model.find("hat")) hat->offset[1] += 5.0f;
-    }
     if (type == "mannequin" && pose.stance == 1) {  // HumanoidModel.setupAnim, crouching
         if (EntityPart* body = model.find("body")) {
             body->rotation[0] = 0.5f;
