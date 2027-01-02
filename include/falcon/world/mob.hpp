@@ -348,6 +348,7 @@ struct Mob {
     int variant = 0;        // which of its species' looks (an axolotl's colour, a frog's climate)
     bool needsLook = false;  // fresh from spawn(): its biome's look is still to be rolled (Mobs::tickMob)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
+    int scuteTime = 0;      // an armadillo's ticks to its next scute (Armadillo.scuteTime); 0 until the first is picked
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
 

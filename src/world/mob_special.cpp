@@ -505,9 +505,13 @@ bool camel(MobActs& a) {
 // about its ordinary business.
 bool armadillo(MobActs& a) {
     Mob& m = a.m;
-    if (!m.baby() && a.randomInt(9000) == 0) {  // (Armadillo.scuteTime: every five to ten minutes)
+    // Armadillo.customServerAiStep: the scute is due after 5 to 10 minutes (pickNextScuteDropTime: 6000 + up to 6000 ticks), counted down every
+    // tick, and it drops only when the armadillo is grown (shouldDropLoot). The countdown is picked the first time it is needed.
+    if (m.scuteTime == 0) m.scuteTime = 6000 + a.randomInt(6000);
+    if (--m.scuteTime <= 0 && !m.baby()) {
         a.drop("armadillo_scute", 1);
         a.sound("entity.armadillo.scute_drop", 1.0f, 1.0f);
+        m.scuteTime = 6000 + a.randomInt(6000);
     }
     const bool scared = m.hurtTime > 0 || nearestMob(a, 7.0, [](const Mob& o) {
                             const std::string_view id = o.species->id;
