@@ -646,7 +646,7 @@ bool tickGoals(MobActs& a) {
         }
     }
     // AbstractSkeleton.registerGoals: the skeleton family keeps away from wolves.
-    if (id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton") {
+    if (id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton" || id == "parched") {
         if (const Mob* wolf = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; }, 3.0)) {
             fleeFrom(a, wolf->x, wolf->z, 1.0f, 1.2f);  // (AbstractSkeleton: AvoidEntityGoal on Wolf, 6 blocks, walk 1.0, sprint 1.2)
             return true;
