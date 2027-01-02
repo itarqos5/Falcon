@@ -129,6 +129,7 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
         mobSim_->projectiles().back().pickup = arrow;
     }
     playWorldSound("entity.arrow.shoot", SoundSource::Players, 1.0f, 1.0f / (randomFloat() * 0.4f + 1.2f) + power * 0.5f);  // (BowItem.releaseUsing: the random pitch, then the power)
+    addStat("used/bow");  // BowItem.releaseUsing: Stats.ITEM_USED for the bow, once an arrow was shot
     if (!creative()) {  // (not in creative, which uses nothing up)
         const int wear = wearSkipped(bow) ? 0 : 1;
         if (wear > 0 && bow.isDamageable()) {
@@ -361,10 +362,14 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
     playWorldSound(name == "ender_eye" ? "entity.ender_eye.launch" : name == "ender_pearl" ? "entity.ender_pearl.throw" : name.ends_with("egg") ? "entity.egg.throw" : name == "experience_bottle" ? "entity.experience_bottle.throw" :
                    name == "wind_charge" ? "entity.wind_charge.throw" : "entity.snowball.throw",
                    name == "ender_eye" ? SoundSource::Neutral : SoundSource::Players, 0.5f, 0.4f / (randomFloat() * 0.4f + 0.8f) + 0.1f);
+    // SnowballItem, EggItem, EnderpearlItem, ExperienceBottleItem and WindChargeItem each award Stats.ITEM_USED for the throw. The eye of
+    // ender (EnderEyeItem) awards it further down, only when it finds a stronghold to fly to.
+    if (name != "ender_eye") addStat("used/" + name);
     if (name == "ender_eye") {
         int sx = 0, sz = 0;
         const Structures* structures = dims_[static_cast<std::size_t>(dimension_)].structures;
         if (structures != nullptr && structures->nearestStronghold(static_cast<int>(std::floor(shot.x)), static_cast<int>(std::floor(shot.z)), &sx, &sz)) {
+            addStat("used/ender_eye");  // EnderEyeItem.use: Stats.ITEM_USED, only once the eye has a stronghold to fly to
             // EyeOfEnder.signalTo: keep the target within twelve blocks when the
             // stronghold is far away, and start with zero velocity. The vanilla
             // entity accelerates from this target on its first tick.
