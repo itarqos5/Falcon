@@ -195,6 +195,13 @@ inline VoxelShape walkShape(Block b) {
     return collisionShapes().shape(b);
 }
 
+// PowderSnowBlock.getCollisionShape for a body falling more than 2.5 blocks (Player::collectColliders picks this one then, whatever its
+// boots): the snow is a floor 0.9 high and the body lands on it. Scaffolding keeps its own rule (walkShape).
+inline VoxelShape fallingSnowShape(Block b) {
+    if ((traitsOf(blockRegistry(), b) & kPowderSnow) != 0) return fallingPowderSnowShapes().shape(b);
+    return walkShape(b);
+}
+
 inline VoxelShape throughScaffoldingShape(Block b) {
     if ((traitsOf(blockRegistry(), b) & kScaffolding) != 0) return {};
     return collisionShapes().shape(b);

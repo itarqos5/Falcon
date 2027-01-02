@@ -607,4 +607,23 @@ const CollisionShapes& collisionShapes() {
     return *g_shapes;
 }
 
+const CollisionShapes& fallingPowderSnowShapes() {
+    static std::shared_ptr<const CollisionShapes> base;  // the table the falling one was made from (kept, so its address cannot come back)
+    static std::shared_ptr<const CollisionShapes> falling;
+    const CollisionShapes& current = collisionShapes();  // (builds or renews g_shapes first)
+    if (!falling || base != g_shapes) {
+        base = g_shapes;
+        std::vector<CollisionShapes::Override> overrides;
+        // PowderSnowBlock.getCollisionShape with a body falling over 2.5 blocks: FALLING_COLLISION_SHAPE, a full block 0.9 high.
+        if (const auto snow = blockRegistry().findBlock("powder_snow")) {
+            const BlockType& type = blockRegistry().type(*snow);
+            for (int i = 0; i < type.stateCount; ++i) {
+                overrides.push_back({static_cast<Block>(type.firstState + i), {Aabb{0.0, 0.0, 0.0, 1.0, 0.9, 1.0}}});
+            }
+        }
+        falling = overrides.empty() ? base : CollisionShapes::withBoxes(current, overrides);
+    }
+    return *falling;
+}
+
 }  // namespace falcon

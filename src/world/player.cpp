@@ -36,7 +36,9 @@ Block Player::inBlockState() {
 Aabb Player::boundingBox() const { return makeBox(x, y, z, dimensionsOf(pose_)); }
 
 void Player::collectColliders(const Aabb& box, std::vector<Collider>& out) const {
-    // (a player in the boots that walk on powder snow stands on that block instead of sinking into it: PowderSnowBlock.getCollisionShape)
+    // (a player in the boots that walk on powder snow stands on that block instead of sinking into it: PowderSnowBlock.getCollisionShape;
+    // one falling more than 2.5 blocks lands on it whatever the boots, FALLING_COLLISION_SHAPE)
+    VoxelShape (*shapeOf)(Block) = fallDistance > 2.5 ? &fallingSnowShape : powderSnowBoots ? &powderSnowWalkableShape : &walkShape;
     forEachCollider<Collider>(
         *level_, box,
         [&](const Collider& c) {
@@ -44,7 +46,7 @@ void Player::collectColliders(const Aabb& box, std::vector<Collider>& out) const
             if (!scaffold || (!keys_.shift && y >= c.y + 1.0 - 1.0E-5)) out.push_back(c);
             return false;
         },
-        powderSnowBoots ? &powderSnowWalkableShape : &walkShape);
+        shapeOf);
 }
 
 bool Player::noCollision(const Aabb& box) const {

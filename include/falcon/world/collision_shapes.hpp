@@ -147,6 +147,9 @@ private:
 // The table the world code uses: installed next to the block registry when a world opens (the game's real shapes) or
 // built on demand from the installed registry (full cubes only, for tests). Main thread only.
 [[nodiscard]] const CollisionShapes& collisionShapes();
+// The same table with every powder snow state given PowderSnowBlock.FALLING_COLLISION_SHAPE (0.9 of a block high), which a body falling
+// more than 2.5 blocks meets instead of the snow's empty shape. Rebuilt when the installed table changes.
+[[nodiscard]] const CollisionShapes& fallingPowderSnowShapes();
 void installCollisionShapes(std::shared_ptr<const CollisionShapes> shapes);
 // Whether the installed table is the game's real one (not the full-cubes-only stand-in).
 [[nodiscard]] bool hasCollisionShapesFromGameData();
