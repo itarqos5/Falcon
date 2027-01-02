@@ -968,6 +968,18 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
         pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
         if (name == "crossbow" && stack.charged && !other && swing < 0.001f) pose = pose * translate(s * -0.641864, 0.0, 0.0) * rotY(s * 10.0);
+    } else if (name == "brush") {
+        // ItemInHandRenderer.applyBrushTransform (ItemUseAnimation.BRUSH): the brush sweeps over the block once every ten ticks. The game's
+        // remaining ticks are whole numbers, so the swipe is read at the tick in that ten, as the game reads it.
+        const double remainingTicks = std::round(static_cast<double>(frame.useRemaining) + frame.partialTick - 1.0);
+        const double inTen = std::fmod(remainingTicks, 10.0);
+        const double scaled = 1.0 - (inTen - frame.partialTick + 1.0) / 10.0;
+        const double swipe = -15.0 + 75.0 * std::cos(scaled * 2.0 * kPi);
+        if (leftHand) {
+            pose = pose * translate(0.1, 0.83, 0.35) * rotX(-80.0) * rotY(-90.0) * rotX(swipe) * translate(-0.3, 0.22, 0.35);
+        } else {
+            pose = pose * translate(-0.25, 0.22, 0.35) * rotX(-80.0) * rotY(90.0) * rotZ(0.0) * rotX(swipe);
+        }
     } else if (stack.type().consumable) {
         const double remaining = frame.useRemaining;
         const double fraction = remaining / static_cast<double>(frame.useDuration);
