@@ -116,12 +116,14 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     // the rest is ItemLore's LORE_STYLE (dark purple).
     for (const StyledText& line : stack.lore) lines.push_back({plainText(line), kTooltipDarkPurple, line});
 
-    if (type.hasAttackModifiers) {
+    // (a stack's attribute_modifiers component replaces the item's own: its attack lines are its own, and none when it gives no attack)
+    const bool attackShown = stack.attackComponent ? (stack.attackComponent->damage != 0.0f || stack.attackComponent->speed != 0.0f) : type.hasAttackModifiers;
+    if (attackShown) {
         lines.push_back({"", kTooltipGray});
         lines.push_back({language.get("item.modifiers.mainhand"), kTooltipGray});
-        lines.push_back({" " + fill2(language.get("attribute.modifier.equals.0"), formatTooltipNumber(type.attackDamage()), language.get("attribute.name.attack_damage")),
+        lines.push_back({" " + fill2(language.get("attribute.modifier.equals.0"), formatTooltipNumber(stack.attackDamage()), language.get("attribute.name.attack_damage")),
                          kTooltipDarkGreen});
-        lines.push_back({" " + fill2(language.get("attribute.modifier.equals.0"), formatTooltipNumber(type.attackSpeed()), language.get("attribute.name.attack_speed")),
+        lines.push_back({" " + fill2(language.get("attribute.modifier.equals.0"), formatTooltipNumber(stack.attackSpeed()), language.get("attribute.name.attack_speed")),
                          kTooltipDarkGreen});
     }
     if (type.armor > 0.0f && type.armorSlot != EquipSlot::None) {
