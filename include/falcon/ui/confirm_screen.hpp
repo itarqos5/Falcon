@@ -51,4 +51,7 @@ private:
 // ConfirmLinkScreen.confirmLinkNow for an address the game itself names: open it in the browser, copy it, or neither.
 [[nodiscard]] std::unique_ptr<Screen> confirmLinkScreen(ScreenNavigator& navigator, const std::string& url);
 
+// ConfirmLinkScreen with its warning (showWarning): the question a link in chat or a dialog asks before it opens, when the Prompt on Links option is on.
+[[nodiscard]] std::unique_ptr<Screen> chatLinkScreen(ScreenNavigator& navigator, const std::string& url);
+
 }  // namespace falcon

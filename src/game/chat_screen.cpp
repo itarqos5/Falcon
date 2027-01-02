@@ -3,6 +3,7 @@
 
 #include "falcon/game/game_session.hpp"
 #include "falcon/platform/clipboard.hpp"
+#include "falcon/ui/confirm_screen.hpp"
 #include "falcon/platform/dialog.hpp"
 #include "falcon/text/styled_text.hpp"
 #include "falcon/ui/gui_graphics.hpp"
@@ -483,8 +484,10 @@ bool ChatScreen::mouseClicked(double x, double y, int button) {
 void ChatScreen::runClick(const ChatClick& click) {
     switch (click.action) {
         case ChatClickAction::OpenUrl:
-            // (the Chat Links option: with it off a link is not followed at all; the game's "are you sure" box is not shown here)
-            if (services_.options.chatLinks) openWebAddress(click.value);
+            // Screen.clickUrlAction: with Chat Links off a link is not followed; with Prompt on Links the game asks first (ConfirmLinkScreen).
+            if (!services_.options.chatLinks) return;
+            if (services_.options.chatLinksPrompt) navigator_.push(chatLinkScreen(navigator_, click.value));
+            else openWebAddress(click.value);
             return;
         case ChatClickAction::RunCommand: {  // typed into the chat and sent, as the game runs what a run_command event says
             std::string command = click.value;

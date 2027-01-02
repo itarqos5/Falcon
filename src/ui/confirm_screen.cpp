@@ -74,6 +74,18 @@ std::unique_ptr<Screen> confirmLinkScreen(ScreenNavigator& navigator, const std:
     return screen;
 }
 
+// ConfirmLinkScreen.confirmMessage(showWarning): "Are you sure you want to open the following website?", the address, then the warning
+// (the game draws the warning in red; this screen has one colour).
+std::unique_ptr<Screen> chatLinkScreen(ScreenNavigator& navigator, const std::string& url) {
+    UiContext& ui = navigator.ui();
+    auto screen = std::make_unique<ConfirmScreen>(navigator, ui.text("chat.link.confirm"), url + " " + ui.text("chat.link.warning"),
+                                                  ui.text("chat.link.open"), ui.text("gui.cancel"), [url](bool open) {
+                                                      if (open) openWebAddress(url);
+                                                  });
+    screen->setMiddle(ui.text("chat.copy"), [url] { setClipboardText(url); });
+    return screen;
+}
+
 void ConfirmScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) {
     ui().drawBackdrop(graphics, width_, height_, time.deltaTicks);
     graphics.text(title_, static_cast<float>(titleX_), static_cast<float>(titleY_), kWhite);

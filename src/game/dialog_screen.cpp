@@ -6,6 +6,7 @@
 #include "falcon/platform/clipboard.hpp"
 #include "falcon/platform/dialog.hpp"
 #include "falcon/text/text_layout.hpp"
+#include "falcon/ui/confirm_screen.hpp"
 #include "falcon/ui/context.hpp"
 #include "falcon/ui/widgets.hpp"
 #include "falcon/world/item_registry.hpp"
@@ -242,7 +243,10 @@ void DialogScreen::press(const DialogButton& button) {
             break;
         case DialogAction::Kind::Copy: setClipboardText(value); break;
         case DialogAction::Kind::OpenUrl:
-            if (services_.options.chatLinks) openWebAddress(value);
+            // The same link rules as a link in chat (Screen.clickUrlAction): Chat Links, then Prompt on Links.
+            if (!services_.options.chatLinks) break;
+            if (services_.options.chatLinksPrompt) navigator_.push(chatLinkScreen(navigator_, value));
+            else openWebAddress(value);
             break;
         case DialogAction::Kind::ShowDialog: services_.session->showDialog(value); break;
         case DialogAction::Kind::None: break;
