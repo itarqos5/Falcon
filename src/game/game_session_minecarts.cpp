@@ -472,7 +472,8 @@ void GameSession::tickLocalMinecarts() {
         // runs into a wall at a speed of 0.1 or more.
         if (cart.type == "tnt_minecart") {
             const double speedSq = cart.body.vx * cart.body.vx + cart.body.vz * cart.body.vz;
-            if (cart.body.onPoweredRail && cart.body.poweredRailLit && cart.fuse < 0 && physics_ && physics_->tntExplodes()) cart.fuse = 80;
+            // MinecartTNT.activateMinecart: a lit activator rail primes it (primeFuse sets the fuse to 80); a powered rail only pushes it.
+            if (activatorLit && cart.fuse < 0 && physics_ && physics_->tntExplodes()) cart.fuse = 80;
             if (cart.fuse > 0) {
                 --cart.fuse;
                 // MinecartTNT.tick: a lit cart puts out a smoke puff at its middle as the fuse burns.
