@@ -95,13 +95,15 @@ YawDir yawDirection(float yawDegrees) {
 // Player.attack's numbers from the world's state (world/melee.cpp holds the arithmetic): the item's attack damage (with the strength
 // effect's own addition) and speed, the attack cooldown, the weapon's enchantments (sharpness/smite/bane against this victim, density
 // on a mace), a falling mace's smash, the crit and the sweep test. No side effects: the caller does the hurts, sounds, wear and pushes.
-MeleeResult GameSession::blowDamage(bool targetLiving, std::string_view victimSpecies) {
+MeleeResult GameSession::blowDamage(bool targetLiving, std::string_view victimSpecies, float attackDamageOverride) {
     const ItemStack& held = inventory_.selectedItem();
     const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
     MeleeAttacker attacker;
     // MobEffects.DAMAGE_BOOST puts +3 on the ATTACK_DAMAGE attribute a level (the "effect.strength" modifier): it is part of the base the cooldown scales.
     attacker.attackDamage = (held.isEmpty() ? 1.0f : held.type().attackDamage()) + effectAttackDamageBonus(effectAmplifier("strength"));
     attacker.attackDamage = std::max(0.0f, attacker.attackDamage - effectAttackDamagePenalty(effectAmplifier("weakness")));
+    // Player.attack: a riptide spin's base is LivingEntity.autoSpinAttackDmg instead of the attribute (the effects do not touch it).
+    if (attackDamageOverride >= 0.0f) attacker.attackDamage = attackDamageOverride;
     attacker.attackSpeed = (held.isEmpty() ? 4.0f : held.type().attackSpeed()) * effectAttackSpeedMultiplier(effectAmplifier("haste"), effectAmplifier("mining_fatigue"));
     attacker.ticksSinceAttack = sinceAttack_;
     attacker.fallDistance = player_.fallDistance;

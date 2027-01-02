@@ -233,6 +233,9 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         // TridentItem.releaseUsing: a thrower on the ground is moved 1.2 blocks up with collision (Player.move SELF), not given a velocity.
         if (player_.onGround) player_.moveSelf(Player::Vec3{0.0, projectiles::kRiptideLift, 0.0});
         player_.fallDistance = 0.0;
+        // TridentItem.releaseUsing: player.startAutoSpinAttack(20, 8.0F, stack) once the push is given.
+        spinTicks_ = 20;
+        spinDamage_ = 8.0f;
         playWorldSound("item.trident.riptide_" + std::to_string(std::clamp(riptide, 1, 3)), SoundSource::Players, 1.0f, 1.0f);
         log::line("trident: riptide %d launched the player at %.2f blocks a tick\n", riptide, speed);  // (a test aid)
     } else {
@@ -270,6 +273,42 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
     }
     if (!wearSkipped(trident)) wearTool(trident, 1);  // (a riptide trident stays in the hand and wears)
     return true;
+}
+
+// LivingEntity.baseTick's auto spin: the count goes down each tick, and the body's box over the tick (before and after its move) is
+// searched for a living body. The first one found takes a blow of the spin's damage (Player.doAutoAttackOnTouch -> attack), and the
+// spin ends there with the body's velocity turned back at a fifth of its speed. No body, but a wall in the way: the spin ends.
+// checkAutoSpinAttack. (The spin's visuals are the renderer's; its blow's wear and sweep are not made here.)
+void GameSession::tickAutoSpin(const Aabb& before, const Aabb& after) {
+    if (spinTicks_ <= 0) return;
+    --spinTicks_;
+    const Aabb swept{std::min(before.minX, after.minX), std::min(before.minY, after.minY), std::min(before.minZ, after.minZ),
+                     std::max(before.maxX, after.maxX), std::max(before.maxY, after.maxY), std::max(before.maxZ, after.maxZ)};
+    int victim = -1;
+    if (mobSim_ != nullptr) {
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.dead() && m.box().intersects(swept)) {
+                victim = m.id;
+                break;
+            }
+        }
+    }
+    if (victim >= 0) {
+        const Mob* target = mobSim_->find(victim);
+        const std::string species = target != nullptr && target->species != nullptr ? target->species->id : std::string();
+        const MeleeResult blow = blowDamage(true, species, spinDamage_);
+        if (!blow.skipped) {
+            mobSim_->hurt(victim, blow.damage, player_.x, player_.z, 0.4f, true, false, killerLooting());
+            sinceAttack_ = 0;  // Player.attack ends with resetAttackStrengthTicker
+        }
+        spinTicks_ = 0;
+        player_.vx *= -0.2;
+        player_.vy *= -0.2;
+        player_.vz *= -0.2;
+    } else if (player_.horizontalCollision) {
+        spinTicks_ = 0;
+    }
+    if (spinTicks_ <= 0) spinDamage_ = 0.0f;
 }
 
 // ThrowableItemProjectile.use (SnowballItem, EggItem, EnderpearlItem, WindChargeItem): the throwable leaves the eye along the look at

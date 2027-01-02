@@ -349,7 +349,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 }
                 const bool wasOnGround = player_.onGround;
                 const double fallBefore = player_.fallDistance;
+                const Aabb spinBefore = player_.boundingBox();
                 player_.tick(input, renderer_.level());
+                if (!remote_ && spinTicks_ > 0) tickAutoSpin(spinBefore, player_.boundingBox());  // (a riptide spin: LivingEntity.baseTick)
                 // HoneyBlock.maybeDoSlideAchievement: a player who slides down honey is told every twenty ticks.
                 // ServerPlayer.trackStartFallingPosition and resetFallDistance: a fall begins where the fall distance first counts, and when it is
                 // forgotten (a landing, or water) with the health still above 0, FallFromHeightTrigger hears where it began and ended.

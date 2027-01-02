@@ -1470,7 +1470,10 @@ private:
     void attackMob(int id);  // the player hits a mob: Player.attack's blow, the extra knockback, sweep, mace smash, post-attack effects, sounds
     // Player.attack's numbers from the current state (world/melee.hpp): the held item's attack damage and speed scaled by the attack
     // cooldown, enchantments (sharpness/smite/bane, density), the mace smash, the crit and the sweep test. No side effects.
-    [[nodiscard]] MeleeResult blowDamage(bool targetLiving, std::string_view victimSpecies = {});
+    // attackDamageOverride >= 0 replaces the held item's attack damage as the base (a riptide spin's 8, LivingEntity.startAutoSpinAttack).
+    [[nodiscard]] MeleeResult blowDamage(bool targetLiving, std::string_view victimSpecies = {}, float attackDamageOverride = -1.0f);
+    // LivingEntity.baseTick's auto spin (a riptide): counts down, and hits the first mob the body swept through, or ends at a wall.
+    void tickAutoSpin(const Aabb& before, const Aabb& after);
     // The main-hand item's post-attack enchantment effects (EnchantmentHelper.doPostAttackEffectsWithItemSource): fire aspect on the
     // struck mob (`mobId`, -1 when the thing struck is not a mob) and Wind Burst's explosion centred on the player. The attacker's
     // fall distance is read as it stands: the mace's postHurtEnemy reset comes after.
@@ -1722,6 +1725,8 @@ private:
     std::vector<int> dragonGatewayOrder_;           // the gateway ring indices not used yet (EnderDragonFight.gateways, shuffled)
     std::unique_ptr<Mobs> mobSim_;  // the mobs that live in this world (singleplayer)
     int sinceAttack_ = 100;         // ticks since the player last swung at a mob (the attack cooldown)
+    int spinTicks_ = 0;             // LivingEntity.autoSpinAttackTicks: a riptide spin left (20 at the launch)
+    float spinDamage_ = 0.0f;       // LivingEntity.autoSpinAttackDmg: 8 for a riptide
     StepClock stepClock_;
     bool wasInWater_ = false;
     int invulnerableTime_ = 0;   // ticks left of the protection after a hit (20 at a hit, only a stronger hit counts above 10)
