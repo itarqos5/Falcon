@@ -1226,7 +1226,8 @@ void GameSession::interact(double dt, bool active) {
         // Item.use on a kinetic weapon: a spear's right click couches it, and it stays out while the key is held (tickSpearCharge).
         if (useSpear && !usingItem_ && info_.gameType != 3) {
             startUsingItem(useOffHand);
-            playWorldSound("item.spear.use", SoundSource::Players, 1.0f, 1.0f);
+            // KineticWeapon.makeSound: a wooden spear couches with SPEAR_WOOD_USE, the others with SPEAR_USE.
+            playWorldSound(useStack.type().name == "wooden_spear" ? "item.spear_wood.use" : "item.spear.use", SoundSource::Players, 1.0f, 1.0f);
             placeCooldown_ = kPlaceDelay;
             return;
         }
