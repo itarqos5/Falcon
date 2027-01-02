@@ -645,6 +645,10 @@ add_library(falcon_core
     src/world/cauldron.cpp
     src/world/powder_snow.cpp
     src/world/mob.cpp
+    src/world/mob_save.cpp
+    src/world/mob_shots.cpp
+    src/world/mob_species.cpp
+    src/world/mob_tick.cpp
     src/world/breeding.cpp
     src/world/mob_path.cpp
     src/world/mount.cpp
