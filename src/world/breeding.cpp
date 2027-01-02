@@ -195,7 +195,44 @@ AnimalFoods AnimalFoods::load(const fs::path& gameDataDir, const ItemRegistry& i
         if (std::vector<std::uint16_t> ids = resolve(kind.tag, 0); !ids.empty()) out.define(kind.tag, std::move(ids));
     }
     if (read == 0) error = "no animal food tags in " + root.string();
+    // DyeColor.getMixedColor: a sheep's lamb takes the colour two dyes make by one of the game's two-dye crafting recipes (blue and white make light
+    // blue, red and yellow make orange). The mixing recipes are named after their result ("..._dye_from_..."), so only the files with "dye" in their name are read.
+    std::error_code recipeError;
+    const fs::path recipes = gameDataDir / "data" / "minecraft" / "recipe";
+    for (fs::directory_iterator it(recipes, recipeError), end; !recipeError && it != end; it.increment(recipeError)) {
+        const fs::path file = it->path();
+        if (file.extension() != ".json" || file.filename().string().find("dye") == std::string::npos) continue;
+        std::ifstream recipeFile(file);
+        if (!recipeFile) continue;
+        const nlohmann::json doc = nlohmann::json::parse(recipeFile, nullptr, false);
+        if (!doc.is_object() || doc.value("type", std::string()) != "minecraft:crafting_shapeless" || !doc.contains("ingredients") ||
+            !doc["ingredients"].is_array() || doc["ingredients"].size() != 2 || !doc.contains("result")) {
+            continue;
+        }
+        const auto dyeOf = [](const nlohmann::json& entry) {
+            if (!entry.is_string()) return -1;
+            const std::string name = entry.get<std::string>();
+            return dyeOfItem(stripNamespace(name));
+        };
+        const nlohmann::json& result = doc["result"];
+        std::string resultId;
+        if (result.is_string()) resultId = result.get<std::string>();
+        if (result.is_object() && result.contains("id") && result["id"].is_string()) resultId = result["id"].get<std::string>();
+        const int first = dyeOf(doc["ingredients"][0]), second = dyeOf(doc["ingredients"][1]);
+        const int made = dyeOfItem(stripNamespace(resultId));
+        if (first >= 0 && second >= 0 && made >= 0) out.defineMix(first, second, made);
+    }
     return out;
+}
+
+void AnimalFoods::defineMix(int first, int second, int result) {
+    mixes_.emplace(std::make_pair(first, second), result);  // (emplace keeps the first recipe found for a pair)
+    mixes_.emplace(std::make_pair(second, first), result);
+}
+
+int AnimalFoods::mixDyes(int first, int second) const {
+    const auto it = mixes_.find(std::make_pair(first, second));
+    return it == mixes_.end() ? -1 : it->second;
 }
 
 bool animalTameItem(const AnimalRule& rule, const AnimalFoods& foods, std::string_view itemName, Item item) {

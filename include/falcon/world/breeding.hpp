@@ -95,6 +95,8 @@ public:
     // Reads <gameDataDir>/data/minecraft/tags/item. `error` says what was missing; the built-in table is then what is used.
     [[nodiscard]] static AnimalFoods load(const std::filesystem::path& gameDataDir, const ItemRegistry& items, std::string& error);
     void define(std::string_view tag, std::vector<std::uint16_t> items);  // (tests, and the tags that were read)
+    // A two-dye recipe of the game: `first` and `second` (DyeColor indices) make `result`, in either order. The first recipe for a pair is kept.
+    void defineMix(int first, int second, int result);
 
     [[nodiscard]] bool hasTag(std::string_view tag) const;
     [[nodiscard]] bool inTag(std::string_view tag, Item item) const;
@@ -102,10 +104,13 @@ public:
     // The species' own food tag; false for a species that has none (a polar bear, a zombie).
     [[nodiscard]] bool breeds(std::string_view species) const;
     [[nodiscard]] bool isFood(std::string_view species, Item item) const;
+    // DyeColor.getMixedColor's recipe lookup: the dye two dyes make, or -1 when no recipe makes one (the caller then takes one of the two at random).
+    [[nodiscard]] int mixDyes(int first, int second) const;
     [[nodiscard]] std::size_t size() const { return tags_.size(); }
 
 private:
     std::map<std::string, std::vector<std::uint16_t>, std::less<>> tags_;
+    std::map<std::pair<int, int>, int> mixes_;
 };
 
 // Whether this item is the one that tames the species (Wolf's bone, the cod and salmon of a cat or an ocelot, the seeds of a parrot). `foods` gives the

@@ -2031,7 +2031,7 @@ void Mobs::breed(Mob& a, Mob& b) {
 
 // And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
 // twentieth either way), and the player paid the one to seven points a new animal is worth.
-void Mobs::finishBirths() {
+void Mobs::finishBirths(const AnimalFoods* foods) {
     for (const PendingSpawn& p : pending_) {
         if (Mob* made = spawn(p.type, p.x, p.y, p.z); made != nullptr && (made->species->traits & kMobCube) != 0) setCubeSize(*made, p.size);
     }
@@ -2044,6 +2044,7 @@ void Mobs::finishBirths() {
         // Everything the baby needs of its parents is read before it is put into the list: that list is what holds them, and it may move.
         const std::string type = a->species != b->species ? std::string("mule") : std::string(a->species->id);  // (a horse and a donkey make a mule)
         const int idA = a->id, idB = b->id;
+        const int woolA = a->woolColor, woolB = b->woolColor;
         const float speed = animalInherit(a->speedValue(), b->speedValue(), random());
         const float healthMax = animalInherit(a->healthValue(), b->healthValue(), random());
         const double x = (a->x + b->x) * 0.5, y = a->y, z = (a->z + b->z) * 0.5;
@@ -2058,7 +2059,10 @@ void Mobs::finishBirths() {
         if (const Mob* parent = find(random() < 0.5f ? idA : idB); parent != nullptr) {  // (the young take after one of the two)
             baby = find(baby->id);
             baby->variant = parent->variant;
-            baby->woolColor = parent->woolColor;
+            // Sheep.getBreedOffspring: the lamb's wool is DyeColor.getMixedColor of the two parents' dyes, and only when no recipe mixes them is it one
+            // of the two at random (the parent picked above).
+            const int mixed = foods != nullptr ? foods->mixDyes(woolA, woolB) : -1;
+            baby->woolColor = type == "sheep" && mixed >= 0 ? mixed : parent->woolColor;
             baby->needsLook = false;
         }
         baby->baseSpeed = speed;
@@ -5526,7 +5530,7 @@ void Mobs::tick(const MobTick& in) {
         }
         for (const int id : crammed) hurt(id, 6.0f, find(id)->x, find(id)->z, 0.0f, false, true);
     }
-    finishBirths();  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
+    finishBirths(in.foods);  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
     tickShots(in);
     despawn(in);
     mobs_.erase(std::remove_if(mobs_.begin(), mobs_.end(), [](const Mob& m) { return m.dead() && m.deathTime >= ((m.species->traits & kMobDragon) != 0 ? 200 : 20); }), mobs_.end());

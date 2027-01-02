@@ -1023,7 +1023,7 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     // Animal.getBreedingPartner's end: the two go into the five-minute cooldown and a baby is queued, which `finishBirths` makes once every mob has
     // thought this tick (a mob list that grows under its own loop is nothing to walk).
     void breed(Mob& a, Mob& b);
-    void finishBirths();
+    void finishBirths(const AnimalFoods* foods);  // (foods: the dye recipes a sheep's lamb mixes its wool by)
     // AgeableMob's box: a baby's is half of what the species' renderer says.
     void applyAgeSize(Mob& m) const;
 
