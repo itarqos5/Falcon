@@ -140,7 +140,8 @@ void GameSession::tickRaid() {
     // RaidOmenMobEffect: when it runs out the raid begins where it was taken on; milk calls it off.
     if (raidOmenPos_ && !hasEffect("raid_omen")) {
         std::array<int, 3> middle{};
-        if (gameTime_ >= raidOmenEnds_ - 2 && difficulty_ != 0 && !raid_ &&
+        // RaidOmenMobEffect -> Raids.createOrExtendRaid returns null while the raids rule is off.
+        if (gameTime_ >= raidOmenEnds_ - 2 && difficulty_ != 0 && !raid_ && gameRuleOn("raids") &&
             villageMiddle((*raidOmenPos_)[0], (*raidOmenPos_)[1], (*raidOmenPos_)[2], 64.0, middle)) {
             Raid raid;
             raid.center = middle;
@@ -159,6 +160,11 @@ void GameSession::tickRaid() {
         overlays().bossBars().remove(kRaidBar);
         raid_.reset();
     };
+    // Raids.tick: with the raids rule off, a raid in progress is stopped at once.
+    if (!gameRuleOn("raids")) {
+        stop();
+        return;
+    }
     const auto bar = [&](std::string name, float progress) {
         BossBar drawn;
         drawn.id = kRaidBar;
