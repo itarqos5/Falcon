@@ -230,7 +230,8 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         player_.vx += look[0] * speed;
         player_.vy += look[1] * speed;
         player_.vz += look[2] * speed;
-        if (player_.onGround) player_.vy += projectiles::kRiptideLift;  // (the game's own push off the ground)
+        // TridentItem.releaseUsing: a thrower on the ground is moved 1.2 blocks up with collision (Player.move SELF), not given a velocity.
+        if (player_.onGround) player_.moveSelf(Player::Vec3{0.0, projectiles::kRiptideLift, 0.0});
         player_.fallDistance = 0.0;
         playWorldSound("item.trident.riptide_" + std::to_string(std::clamp(riptide, 1, 3)), SoundSource::Players, 1.0f, 1.0f);
         log::line("trident: riptide %d launched the player at %.2f blocks a tick\n", riptide, speed);  // (a test aid)
