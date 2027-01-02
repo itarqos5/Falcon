@@ -72,11 +72,12 @@ void collectNames(const std::filesystem::path& base, const char* folder, const n
     if (json && json->contains("values")) collectNames(base, folder, (*json)["values"], out, depth + 1);
 }
 
-// An entity condition Falcon can check: nothing but the type. `adults`: "is_baby: false" is let through too, for an event that is only ever sent about grown ones.
-bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& condition, std::set<std::string>& out, bool adults = false) {
+// An entity condition Falcon can check: the type, and the facts the event gives about the entity (`facts`: is_baby, and the components such as a
+// frog's variant). `adults`: "is_baby: false" is let through too, for an event that is only ever sent about grown ones.
+bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& condition, std::set<std::string>& out, bool adults = false, std::set<std::string>* facts = nullptr) {
     if (condition.is_array()) {
         for (const auto& c : condition) {
-            if (!entityTypeOnly(base, c, out, adults)) return false;
+            if (!entityTypeOnly(base, c, out, adults, facts)) return false;
         }
         return true;
     }
@@ -84,6 +85,14 @@ bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& con
     const nlohmann::json& predicate = condition.contains("predicate") ? condition["predicate"] : condition;
     for (const auto& [key, value] : predicate.items()) {
         if (adults && key == "minecraft:flags" && value == nlohmann::json{{"is_baby", false}}) continue;
+        if (facts != nullptr && key == "minecraft:flags" && value.is_object() && value.size() == 1 && value.contains("is_baby") && value["is_baby"].is_boolean()) {
+            facts->insert(value["is_baby"].get<bool>() ? "is_baby=true" : "is_baby=false");  // (EntityFlagsPredicate: the baby flag)
+            continue;
+        }
+        if (facts != nullptr && key == "minecraft:components" && value.is_object()) {  // (DataComponentPredicate: a variant, as "minecraft:frog/variant=minecraft:cold")
+            for (const auto& [component, want] : value.items()) facts->insert(component + "=" + (want.is_string() ? want.get<std::string>() : want.dump()));
+            continue;
+        }
         if (key != "minecraft:entity_type" && key != "type") return false;
         collectNames(base, "entity_type", value, out);
     }
@@ -240,7 +249,7 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
             }
             if (!known) c.unchecked = true;
         } else if (key == "entity" || key == "child") {
-            if (!entityTypeOnly(base, value, c.entities, piglinBarter)) c.unchecked = true;
+            if (!entityTypeOnly(base, value, c.entities, piglinBarter, &c.facts)) c.unchecked = true;
         } else if (key == "damage" && (c.trigger == "minecraft:player_hurt_entity" || c.trigger == "minecraft:entity_hurt_player")) {
             if (!damageOnly(base, value, c)) c.unchecked = true;
         } else if (key == "player" && (c.trigger == "minecraft:using_item" || c.trigger == "minecraft:item_durability_changed" || c.trigger == "minecraft:ride_entity_in_lava")) {
@@ -613,7 +622,8 @@ void AdvancementTree::killedByArrow(std::set<std::string>& progress, const std::
 }
 
 void AdvancementTree::happened(std::set<std::string>& progress, const std::string& trigger, const std::string& entity, const std::string& item, const std::string& block,
-                               const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance, const std::string& direct) const {
+                               const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance, const std::string& direct,
+                               const std::set<std::string>& facts) const {
     const std::string full = "minecraft:" + trigger;
     for (const AdvancementDef& d : defs_) {
         if (progress.count(d.id) != 0) continue;
@@ -622,6 +632,7 @@ void AdvancementTree::happened(std::set<std::string>& progress, const std::strin
             if (c.trigger != full || c.unchecked) continue;
             if (c.hasY || !c.parents.empty() || !c.partners.empty()) continue;  // (a height, or the parents of a breeding: bred() and traded() are told those)
             if (!c.entities.empty() && c.entities.count(entity) == 0) continue;
+            if (!std::includes(facts.begin(), facts.end(), c.facts.begin(), c.facts.end())) continue;  // (the entity is a baby, or has the variant, that the criterion asks for)
             if (!c.items.empty() && c.items.count(item) == 0) continue;
             if (!c.blocks.empty() && c.blocks.count(block) == 0) continue;
             if (!c.potions.empty() && c.potions.count(potion) == 0) continue;
