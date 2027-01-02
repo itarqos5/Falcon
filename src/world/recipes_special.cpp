@@ -168,7 +168,8 @@ bool shield(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) 
         else if (r.slots[1].test(s.item)) banner = &s;
     }
     if (target == nullptr || banner == nullptr) return false;
-    if (!componentValue(target->components, "base_color").empty() || !componentValue(target->components, "banner_patterns").empty()) return false;
+    // (ShieldDecorationRecipe.matches: a shield is clear when it has no patterns; the base colour it carries does not stop a new banner)
+    if (!componentValue(target->components, "banner_patterns").empty()) return false;
     std::string_view color = banner->type().name;
     if (!color.ends_with("_banner")) return false;
     color.remove_suffix(7);
