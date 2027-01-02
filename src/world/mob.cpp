@@ -4,6 +4,7 @@
 
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/day_cycle.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/player.hpp"
 #include "falcon/world/powder_snow.hpp"
@@ -3914,7 +3915,7 @@ int villagerTypeOf(std::string_view biome) {
 }
 
 // The look a fresh animal gets from where it stands: the number kept in Mob::variant (0: the species' usual picture), and a sheep's colour.
-void rollLook(Mob& m, std::string_view biome, const std::function<int(int)>& below) {
+void rollLook(Mob& m, std::string_view biome, bool fullMoon, const std::function<int(int)>& below) {
     if (const auto colon = biome.find(':'); colon != std::string_view::npos) biome.remove_prefix(colon + 1);
     const std::string_view species = m.species->id;
     const auto any = [biome](std::initializer_list<std::string_view> names) { return std::find(names.begin(), names.end(), biome) != names.end(); };
@@ -3934,8 +3935,10 @@ void rollLook(Mob& m, std::string_view biome, const std::function<int(int)>& bel
     } else if (species == "rabbit") {  // Rabbit.getRandomRabbitVariant (the renderer's list, from 1)
         const int roll = below(100);
         m.variant = snowy ? (roll < 80 ? 2 : 3) : biome == "desert" ? 4 : roll < 50 ? 1 : roll < 90 ? 5 : 6;
-    } else if (species == "cat") {  // (every coat but the all-black one, which only a witch's hut or a full moon gives)
-        m.variant = 1 + below(10);
+    } else if (species == "cat") {  // Cat.finalizeSpawn: VariantUtils.selectVariantToSpawn over the cat_variant files. Ten coats always; all_black (11) joins them
+        // only on a full moon (all_black's moon_brightness 0.9 and up: DimensionType.MOON_BRIGHTNESS_PER_PHASE, 1.0 at the full moon). Its swamp hut
+        // priority is the witch's hut's own cat (mob_spawn.cpp).
+        m.variant = 1 + below(fullMoon ? 11 : 10);
     } else if (species == "panda") {  // Panda.finalizeSpawn: the main gene, then the hidden one, each from sixteen rolls; then its attributes
         m.mainGene = pandaGeneFromRoll(below(16));
         m.hiddenGene = pandaGeneFromRoll(below(16));
@@ -3949,6 +3952,25 @@ void rollLook(Mob& m, std::string_view biome, const std::function<int(int)>& bel
         m.variant = biome == "snowy_taiga" ? 1 : biome == "old_growth_pine_taiga" ? 2 : biome == "old_growth_spruce_taiga" ? 3 : any({"bamboo_jungle", "jungle", "sparse_jungle"}) ? 4
                     : any({"savanna", "savanna_plateau", "windswept_savanna"}) ? 5 : any({"badlands", "eroded_badlands", "wooded_badlands"}) ? 6 : biome == "forest" ? 7 : biome == "grove" ? 8 : 0;
     }
+}
+
+// The footstep of a mob on the ground, as each class's playStepSound plays it. Most are the species' own step at 0.15 of the block's volume (LivingEntity
+// does not change that); these are the ones that differ: a camel or a camel husk on sand (or concrete powder) has step_sand, a turtle shambles, an iron
+// golem steps at full volume, a warden at ten, and a strider steps with step_lava in lava, at full volume too.
+struct FootStep {
+    std::string event;
+    float volume;
+};
+FootStep footStep(const Mob& m, bool onSand, bool inLava) {
+    const std::string_view id = m.species->id;
+    if (id == "camel") return {onSand ? "entity.camel.step_sand" : "entity.camel.step", 1.0f};  // Camel.playStepSound
+    if (id == "camel_husk") return {onSand ? "entity.camel_husk.step_sand" : "entity.camel_husk.step", 0.4f};  // CamelHusk.playStepSound
+    if (id == "turtle") return {m.baby() ? "entity.turtle.shamble_baby" : "entity.turtle.shamble", 0.15f};  // Turtle.playStepSound
+    if (id == "iron_golem") return {"entity.iron_golem.step", 1.0f};  // IronGolem.playStepSound
+    if (id == "warden") return {"entity.warden.step", 10.0f};  // Warden.playStepSound
+    if (id == "strider") return {inLava ? "entity.strider.step_lava" : "entity.strider.step", 1.0f};  // Strider.playStepSound
+    if (id == "horse" && m.baby()) return {"entity.baby_horse.step", 0.15f};  // AbstractHorse.playStepSound: HORSE_STEP_BABY
+    return {"entity." + std::string(id) + ".step", 0.15f};
 }
 
 }  // namespace
