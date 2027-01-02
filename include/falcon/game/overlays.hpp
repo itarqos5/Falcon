@@ -139,12 +139,13 @@ struct BossBarSlot {
 // How many of the 182 pixels the fill covers (BossHealthOverlay: lerp(progress, 0, 182)).
 [[nodiscard]] int bossBarFill(float progress);
 
-// Where the big text and the action bar line sit. The title's middle is sixty units above the middle of the screen, its subtitle forty units lower; the
-// action bar line is 68 units above the bottom (Gui.renderOverlayMessage), which is just over the hotbar.
+// Where the big text and the action bar line sit. Hud.extractTitle: the title is drawn at y -10 and the subtitle at y 5 under the middle of the screen, the
+// title at four times and the subtitle at two, so the title's line centre is 22 above the middle and the subtitle's is 19 below it (41 under the title's
+// centre). The action bar line is the game's Gui.renderOverlayMessage, just over the hotbar.
 inline constexpr float kTitleScale = 4.0f;
 inline constexpr float kSubtitleScale = 2.0f;
-inline constexpr int kTitleCentreAbove = 60;
-inline constexpr int kSubtitleBelowTitle = 40;
+inline constexpr int kTitleCentreAbove = 22;
+inline constexpr int kSubtitleBelowTitle = 41;
 inline constexpr int kActionBarAboveBottom = 68;
 
 // Everything a mod (or the client's own fight, or a server) may put over the HUD at once.
