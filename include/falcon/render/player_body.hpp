@@ -87,6 +87,11 @@ struct BodyHands {
     bool valid = false;
 };
 
+// EquipmentLayerRenderer's trim for one armour layer ("humanoid" or "humanoid_leggings") of a material and pattern: the pattern's picture
+// (textures/trims/entity/<layer>/<pattern>), its shades mapped to the material's palette (PalettedTextureManager). Null when a file is missing.
+// Shared by the player and the mobs that wear armour.
+std::unique_ptr<Texture2D> armorTrimTexture(const ResourceManager& resources, const std::string& layer, const std::string& material, const std::string& pattern);
+
 // The player seen from outside (F5): the game's real player model (entity-models.json) in the default skin, in the world, animated the way the
 // game animates a humanoid: head following the view, arms and legs swinging as it walks, the crouching pose, the swing of an attack.
 class PlayerBodyRenderer {

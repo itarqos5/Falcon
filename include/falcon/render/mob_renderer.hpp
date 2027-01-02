@@ -97,6 +97,8 @@ struct MobPose {
     // game's "minecraft:<model>#helmet" ... in entity-models.json) in the body's pose, with the game's armour pictures
     // (textures/entity/equipment/humanoid/iron). What it holds is mainHand, below.
     std::array<std::string, 4> armor;
+    // The trim of each worn piece as "<material>/<pattern>" (ItemIcons::armorTrimKey), "" for a plain piece: the trim is drawn over the piece.
+    std::array<std::string, 4> armorTrim;
     // What it holds in its main hand (the item's name, "" for nothing): a skeleton's bow, a zombie's sword, an armored stand's item. The renderer
     // reports where the main arm is (MobHands) and the caller draws the item there with HandRenderer::renderItemInHand.
     std::string mainHand;

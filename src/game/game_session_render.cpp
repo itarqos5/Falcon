@@ -184,6 +184,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         for (std::size_t piece = 0; piece < 4; ++piece) {
             const ItemStack& armor = m.equipment[static_cast<std::size_t>(kMobHead) + piece];
             pose.armor[piece] = armor.isEmpty() ? std::string() : armor.type().name;
+            pose.armorTrim[piece] = armor.isEmpty() ? std::string() : ItemIcons::armorTrimKey(armor);  // (HumanoidArmorLayer: the trim over the piece)
         }
         pose.hurt = m.hurtTime > 0 || (m.dead() && !dragon) ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead() && !dragon) pose.hurt = 1.0f;

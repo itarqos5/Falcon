@@ -1,6 +1,7 @@
 #include "falcon/render/mob_renderer.hpp"
 
 #include "falcon/assets/image.hpp"
+#include "falcon/render/player_body.hpp"
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/util/log.hpp"
@@ -1537,6 +1538,19 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: undyed leather)
         if (leather) {
             if (const Texture2D* overlay = armorTexture(picture, "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+        }
+        // EquipmentLayerRenderer: a trimmed piece has its trim drawn over it, on the same model (the player's trim, from the same pictures).
+        const std::string& wornTrim = pose.armorTrim[piece];
+        const std::size_t trimSlash = wornTrim.find('/');
+        if (trimSlash != std::string::npos) {
+            const std::string trimKey = "trim/" + picture + "/" + wornTrim;
+            auto trimFound = armorTextures_.find(trimKey);
+            if (trimFound == armorTextures_.end()) {
+                std::unique_ptr<Texture2D> made;
+                if (resources_ != nullptr) made = armorTrimTexture(*resources_, picture, wornTrim.substr(0, trimSlash), wornTrim.substr(trimSlash + 1));
+                trimFound = armorTextures_.emplace(trimKey, std::move(made)).first;
+            }
+            if (trimFound->second) draw(list, *trimFound->second, 1.0f, 1.0f, 1.0f);
         }
     }
     if (!pose.bodyArmor.empty() && (type == "horse" || type == "wolf") && !pose.baby) {  // HorseArmorModel, or WolfArmorLayer's model for a wolf: drawn like any armour layer

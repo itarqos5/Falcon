@@ -142,13 +142,10 @@ const Texture2D& PlayerBodyRenderer::skinTexture(int index) {
 // EquipmentLayerRenderer's trim: the pattern's picture for this layer (textures/trims/entity/<layer>/<pattern>), whose shades are the colours of
 // the base palette (palettes/trim_base.png), each changed to the colour at the same place in the material's palette
 // (palettes/trim/<material>.png): PalettedTextureManager with PaletteMapping.create. Null when a file is missing or the palettes differ in size.
-const Texture2D* PlayerBodyRenderer::trimTexture(const std::string& layer, const std::string& material, const std::string& pattern) {
-    const std::string key = layer + "/" + material + "/" + pattern;
-    if (const auto found = trimTextures_.find(key); found != trimTextures_.end()) return found->second.get();
-    std::unique_ptr<Texture2D> texture;
-    if (resources_ != nullptr) {
-        const auto readPicture = [this](const std::string& path) -> std::optional<Image> {
-            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", path));
+std::unique_ptr<Texture2D> armorTrimTexture(const ResourceManager& resources, const std::string& layer, const std::string& material, const std::string& pattern) {
+    {
+        const auto readPicture = [&resources](const std::string& path) -> std::optional<Image> {
+            const auto bytes = resources.readBytes(ResourceLocation("minecraft", path));
             return bytes ? decodePng(*bytes) : std::nullopt;
         };
         const auto shades = readPicture("textures/trims/entity/" + layer + "/" + pattern + ".png");
@@ -175,9 +172,17 @@ const Texture2D* PlayerBodyRenderer::trimTexture(const std::string& layer, const
                 // ARGB.color(baseAlpha * valueAlpha / 255, targetRgb)
                 mapped.rgba[i + 3] = static_cast<unsigned char>(static_cast<unsigned>(mapped.rgba[i + 3]) * target->rgba[at + 3] / 255u);
             }
-            texture = std::make_unique<Texture2D>(mapped, FilterMode::Nearest);
+            return std::make_unique<Texture2D>(mapped, FilterMode::Nearest);
         }
     }
+    return nullptr;
+}
+
+const Texture2D* PlayerBodyRenderer::trimTexture(const std::string& layer, const std::string& material, const std::string& pattern) {
+    const std::string key = layer + "/" + material + "/" + pattern;
+    if (const auto found = trimTextures_.find(key); found != trimTextures_.end()) return found->second.get();
+    std::unique_ptr<Texture2D> texture;
+    if (resources_ != nullptr) texture = armorTrimTexture(*resources_, layer, material, pattern);
     const auto inserted = trimTextures_.emplace(key, std::move(texture)).first;
     return inserted->second.get();
 }
