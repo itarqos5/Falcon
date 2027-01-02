@@ -745,6 +745,8 @@ private:
     // DifficultyInstance of the place (x, z) at the last tick (ServerLevel.getCurrentDifficultyAt): the world's difficulty scaled by the time the
     // world has run, the time the chunk has been lived in and the moon (world/difficulty.hpp).
     [[nodiscard]] DifficultyInstance difficultyAt(double x, double z) const;
+    // Zombie.handleAttributes' reinforcement and leader roll (at spawn, and when a zombie drowns into a drowned one), by the place's difficulty.
+    void rollZombieAttributes(Mob& m);
     // A test aid: FALCON_TEST_MOB_PACK puts a row of real mobs in front of the player (world/mob.cpp says how they are placed).
     void openTestPack(const MobTick& in);
     // The jukeboxes that started or stopped playing since the last tick: an allay within ten blocks dances to a new one (and keeps on until it stops

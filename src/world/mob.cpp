@@ -969,6 +969,19 @@ int tropicalVariantOfBucket(const std::string& components) {
     return packTropical(packed, baseId, colourId);
 }
 
+// Zombie.handleAttributes' reinforcement and leader part, as a zombie is born and as a zombie that drowns is made a drowned one: every zombie draws a
+// reinforcement chance under 0.1. Then, with the special multiplier of the place times 0.05, it is a leader: 0.5 to 0.75 more chance, and its health
+// multiplied by 2 to 5 (an ADD_MULTIPLIED_TOTAL of 1 to 4 on the base).
+void Mobs::rollZombieAttributes(Mob& m) {
+    m.reinforcementChance = random() * 0.1f;
+    const float special = difficultyAt(m.x, m.z).specialMultiplier();  // (the regional one: the time the place has been lived in counts)
+    if (random() < special * 0.05f) {
+        m.reinforcementChance += 0.5f + random() * 0.25f;
+        m.baseHealth = m.species->health * (2.0f + random() * 3.0f);
+        m.health = m.baseHealth;
+    }
+}
+
 Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool persistent) {
     const MobSpecies* species = mobSpecies(type);
     if (species == nullptr) return nullptr;
@@ -1009,15 +1022,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     }
     // Zombie.handleAttributes: every zombie draws a reinforcement chance under 0.1. Then, with the difficulty's special multiplier times 0.05, it is a
     // leader: 0.5 to 0.75 more chance, and its health multiplied by 2 to 5 (an ADD_MULTIPLIED_TOTAL of 1 to 4 on the base).
-    if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") {
-        m.reinforcementChance = random() * 0.1f;
-        const float special = difficultyAt(m.x, m.z).specialMultiplier();  // (the regional one: the time the place has been lived in counts)
-        if (random() < special * 0.05f) {
-            m.reinforcementChance += 0.5f + random() * 0.25f;
-            m.baseHealth = species->health * (2.0f + random() * 3.0f);
-            m.health = m.baseHealth;
-        }
-    }
+    if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") rollZombieAttributes(m);
     if ((species->traits & kMobCube) != 0) {
         if (std::string_view(species->id) == "sulfur_cube") {
             setCubeSize(m, 2);
@@ -1105,6 +1110,8 @@ void Mobs::convert(Mob& m, const char* into) {
     applyAgeSize(m);
     m.baseHealth = m.baseSpeed = 0.0f;
     m.health = species->health;
+    // Zombie.handleAttributes again for the drowned one a zombie becomes in the water (ZombieConversion: the leader roll is the place's).
+    if (std::string_view(into) == "drowned") rollZombieAttributes(m);
     m.effects.clear();
     m.path.clear();
     m.target = m.angry = m.fuse = m.stateTicks = m.variant = m.love = 0;
