@@ -3271,11 +3271,13 @@ struct MobBrain final : MobActs {
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
             // burning zombie passes on (Zombie.doHurtTarget).
             const std::string_view who = sp().id;
+            // Husk.doHurtTarget and Zombie.doHurtTarget take the regional effective difficulty of the place the mob stands in, not the world's.
+            const float regional = mobs.difficultyAt(m.x, m.z).effectiveDifficulty();
             if (!blocked) {
                 if (who == "cave_spider" && in.difficulty >= 2) effectPlayer("poison", in.difficulty >= 3 ? 300 : 140, 0);
-                if (who == "husk" && held.isEmpty()) effectPlayer("hunger", 140 * in.difficulty, 0);
+                if (who == "husk" && held.isEmpty()) effectPlayer("hunger", 140 * static_cast<int>(regional), 0);
                 if (who == "wither_skeleton") effectPlayer("wither", 200, 0);
-                if (who == "zombie" && held.isEmpty() && m.burn > 0 && mobs.random() < static_cast<float>(in.difficulty) * 0.3f && mobs.host_.burnPlayer) mobs.host_.burnPlayer(40 * in.difficulty);
+                if (who == "zombie" && held.isEmpty() && m.burn > 0 && mobs.random() < regional * 0.3f && mobs.host_.burnPlayer) mobs.host_.burnPlayer(40 * static_cast<int>(regional));
             }
         }
         if (has(kMobLeaps) && m.onGround && dist > 2.0 && dist < 4.0 && std::abs(dy) < 1.5 && mobs.randomInt(10) == 0) {  // LeapAtTargetGoal
