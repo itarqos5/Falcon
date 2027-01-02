@@ -1632,6 +1632,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int event = r.u8();
             const float value = r.f32();
             if (event == 3 && h.gameMode) h.gameMode(static_cast<int>(value));
+            if (r.ok && h.gameEvent) h.gameEvent(event, value);
             // (a client keeps the rain levels itself and eases them; the values of 7 and 8 are the server's own, so they go straight in)
             if ((event == 1 || event == 2 || event == 7 || event == 8) && h.weatherEvent && r.ok) h.weatherEvent(event, value);
             break;

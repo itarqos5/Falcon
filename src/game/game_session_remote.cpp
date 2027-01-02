@@ -793,6 +793,22 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     h.mapPatch = [this](int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed) {
         if (MapData* map = maps_.fetch(id, dimension_)) applyMapPatch(*map, x, y, width, height, packed);
     };
+    // ClientPacketListener.handleGameEvent: the events that are shown or heard here (the rain and the game mode are handled where they are read).
+    h.gameEvent = [this](int event, float value) {
+        (void)value;
+        const double eyeY = player_.y + Player::kEyeHeight;
+        if (event == 0) {  // NO_RESPAWN_BLOCK_AVAILABLE: the bed or anchor is gone, said in the chat
+            addChatMessage(services_.language.get("block.minecraft.spawn.not_valid"));
+        } else if (event == 6) {  // PLAY_ARROW_HIT_SOUND: an arrow hit the player, at the eyes, quietly
+            const std::array<double, 3> at = {player_.x, eyeY, player_.z};
+            playWorldSound("entity.arrow.hit_player", SoundSource::Players, 0.18f, 0.45f, &at);
+        } else if (event == 9) {  // PUFFER_FISH_STING: a puffer fish stung the player, where the player stands
+            const std::array<double, 3> at = {player_.x, player_.y, player_.z};
+            playWorldSound("entity.puffer_fish.sting", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        } else if (event == 10) {  // GUARDIAN_ELDER_EFFECT: the elder guardian's face, over the player
+            addLevelParticles("elder_guardian", player_.x, player_.y, player_.z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1, 0, false);
+        }
+    };
     // The level's spawn: a compass in the hand points to spawn_ (frame.spawn). A spawn of another dimension is not this one's.
     h.defaultSpawn = [this](const std::string& dimension, int x, int y, int z) {
         static const char* const kDimensionNames[3] = {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"};

@@ -313,6 +313,9 @@ struct RemoteHandler {
     std::function<void(double from, double to, long long ticks)> borderSize;
     std::function<void(int blocks)> borderWarningBlocks;
     std::function<void(int ticks)> borderWarningTime;
+    // Every game event, the rain and the game mode included: the ones the player hears or reads (no bed, an arrow that hits, a puffer fish's sting,
+    // an elder guardian's look). A game event is the client's to show (ClientPacketListener.handleGameEvent).
+    std::function<void(int event, float value)> gameEvent;
     // The level's spawn (set_default_spawn_position): the dimension's name and the block; a compass points to it.
     std::function<void(const std::string& dimension, int x, int y, int z)> defaultSpawn;
     // A map (map_item_data): its id, its scale and whether it is locked; then a picture of its pixels, a width by height block at (x, y) of
