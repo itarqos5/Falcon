@@ -763,7 +763,8 @@ void RemoteContainerScreen::drawBook(GuiGraphics& g, int mouseX, int mouseY) {
     // The page number under the page, and the arrows beside it (LecternScreen and BookViewScreen put them in the same place).
     const std::string indicator = formatText(text("book.pageIndicator"), {std::to_string(menu_.bookPage + 1), std::to_string(std::max(1, menu_.bookPages))});
     g.text(indicator, static_cast<float>(left + 192 / 2 - g.textWidth(indicator) / 2), static_cast<float>(top + 156), 0xFF000000u, false);
-    const bool back = menu_.bookPage > 0, forward = menu_.bookPage < menu_.bookPages - 1;
+    // BookEditScreen.updateButtonVisibility only hides the back arrow: a writable book's forward arrow always shows, as it adds a page.
+    const bool back = menu_.bookPage > 0, forward = menu_.bookPage < menu_.bookPages - 1 || menu_.bookEditable;
     // PageButton: not there at all when there is no page that way, lit under the pointer.
     int hovered = -1;
     bookButtonAt(mouseX, mouseY, hovered);

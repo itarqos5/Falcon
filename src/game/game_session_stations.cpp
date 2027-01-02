@@ -1239,6 +1239,13 @@ void GameSession::showBookPage() {
 void GameSession::turnBookPage(int delta) {
     RemoteMenu* menu = remoteMenu_.get();
     if (menu == nullptr || bookSlot_ < 0) return;
+    ItemStack& stack = inventory_.item(bookSlot_);
+    // BookEditScreen.pageForward: turning past the last page of a writable book adds an empty page (BookEditScreen.appendPageToBook,
+    // up to 100 pages, WritableBookContent.MAX_PAGES), and turns to it.
+    if (delta > 0 && stack.type().name == "writable_book" && menu->bookPage >= stack.book.pageCount() - 1 && stack.book.pageCount() < 100) {
+        stack.book.pages.push_back(StyledText{});
+        stack.components = writableBookComponents(stack.book.pages);
+    }
     const int pages = std::max(1, inventory_.item(bookSlot_).book.pageCount());
     const int page = std::clamp(menu->bookPage + delta, 0, pages - 1);
     if (page == menu->bookPage) return;
