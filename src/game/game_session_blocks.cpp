@@ -747,8 +747,8 @@ void GameSession::interact(double dt, bool active) {
         if (usingItem_) releaseUsingItem();
         return;
     }
-    // Spectators do nothing; adventure players cannot break or place blocks (on a server they can still hit).
-    if (info_.gameType == 3 || (info_.gameType == 2 && !remote_)) return;
+    // Adventure players cannot break or place blocks (on a server they can still hit). A spectator's clicks are handled below, once the use press is known.
+    if (info_.gameType == 2 && !remote_) return;
 
     if (!interactionWasActive_) {  // a screen has just closed: the button that closed it is not an attack or a use
         interactionWasActive_ = true;
@@ -792,6 +792,18 @@ void GameSession::interact(double dt, bool active) {
     const std::string& aimedName = aimed.type().name;
     const bool spear = !aimed.isEmpty() && aimedName.size() > 6 && aimedName.compare(aimedName.size() - 6, 6, "_spear") == 0;
     const double entityReach = spear ? 4.0 : 3.0;
+    // A spectator does nothing to the world (Minecraft.startAttack and startUseItem). An attack on a mob spectates it, and any other attack stops
+    // spectating (MultiPlayerGameMode.spectate, spectatorNoAction). A use opens the menu of the block under the crosshair, read-only
+    // (ServerPlayerGameMode.useItemOn: a spectator's MenuProvider). On a server the server is told, which is not done yet; here the camera rides on the mob.
+    if (info_.gameType == 3) {
+        digHeld_ = pressed;
+        if (freshPress && !remote_) {
+            const double pickReach = std::min(entityReach, target_ ? target_->distance : entityReach);
+            spectateId_ = mobSim_ ? mobSim_->pick(eye, look, pickReach) : -1;
+        }
+        if (freshUse && target_ && !remote_) useBlockContainer(target_->x, target_->y, target_->z);
+        return;
+    }
     // A use press walks the two hands: the main hand first, then the offhand when the
     // main one has nothing that can be used (a sword or a pickaxe, say) or is empty.
     ItemStack& mainStack = inventory_.selectedItem();
