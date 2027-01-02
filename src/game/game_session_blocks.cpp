@@ -122,6 +122,11 @@ YawDir yawDirection(float yawDegrees) {
     return {static_cast<double>(static_cast<float>(std::sin(static_cast<double>(radians)))),
             static_cast<double>(static_cast<float>(std::cos(static_cast<double>(radians))))};
 }
+// Player.getDirection (Direction.fromYRot) as a block's horizontal facing name: 0 south, 90 west, 180 north, 270 east.
+std::string_view horizontalFacingName(float yawDegrees) {
+    static constexpr std::string_view kName[4] = {"south", "west", "north", "east"};
+    return kName[static_cast<int>(std::floor(yawDegrees / 90.0f + 0.5f)) & 3];
+}
 }  // namespace
 
 // Player.attack's numbers from the world's state (world/melee.cpp holds the arithmetic): the item's attack damage (with the strength
@@ -1246,7 +1251,7 @@ void GameSession::interact(double dt, bool active) {
         // that answers to the click (a chest, a lever) takes it first, as the game's useItemOn does before the item is used.
         if (useStack.type().name == "fishing_rod") {
             const bool answers = target_ && !player_.sneaking &&
-                                 ((redstone_ && redstone_->use(target_->x, target_->y, target_->z)) || useBlockContainer(target_->x, target_->y, target_->z));
+                                 ((redstone_ && redstone_->use(target_->x, target_->y, target_->z, horizontalFacingName(player_.yaw))) || useBlockContainer(target_->x, target_->y, target_->z));
             if (answers || useFishingRod(useStack)) {
                 placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
@@ -1262,7 +1267,7 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         if (!usingSpyglass_ && useStack.type().name == "spyglass") {
-            if (target_ && !player_.sneaking && redstone_ && redstone_->use(target_->x, target_->y, target_->z)) {
+            if (target_ && !player_.sneaking && redstone_ && redstone_->use(target_->x, target_->y, target_->z, horizontalFacingName(player_.yaw))) {
                 swingArm(useOffHand);
                 placeCooldown_ = kPlaceDelay;
                 return;
@@ -1530,7 +1535,7 @@ void GameSession::interact(double dt, bool active) {
         if (remote_ && use && !usingRemote_) startHeldItemUse();
         if (info_.gameType >= 2 && remote_) return;  // adventure players on a server do not predict local block placement
         // A lever, button, door, trapdoor or fence gate answers to the right click (sneaking with something in the hand puts the item down instead).
-        if (redstone_ && !(player_.sneaking && !useStack.isEmpty()) && redstone_->use(target_->x, target_->y, target_->z)) {
+        if (redstone_ && !(player_.sneaking && !useStack.isEmpty()) && redstone_->use(target_->x, target_->y, target_->z, horizontalFacingName(player_.yaw))) {
             swingArm(useOffHand);
             return;
         }

@@ -144,8 +144,10 @@ public:
     // `previous` is the block that stood there before, when the caller knows it: a lamp that only lit up or a door that only opened cannot change the
     // power any dust reads, so the wire networks already worked out in this pass are then left as they are.
     void blockChanged(int x, int y, int z, const Block* previous = nullptr);
-    // A right click on the block: a lever, button, door, trapdoor or fence gate does its thing. True if it did.
-    bool use(int x, int y, int z);
+    // A right click on the block: a lever, button, door, trapdoor or fence gate does its thing. True if it did. `playerFacing` is the
+    // horizontal way the player faces ("south", "west", "north", "east"), when a player made the click: a fence gate opened by one that
+    // faces it turns to face away (FenceGateBlock.useWithoutItem). Empty: the gate keeps its facing.
+    bool use(int x, int y, int z, std::string_view playerFacing = {});
     // ButtonBlock.entityInside: an arrow in a wooden button presses it (canButtonBeActivatedByArrows: stone and metal ones are not).
     void arrowPress(int x, int y, int z);
     // BlockBehaviour.onExplosionHit with an explosion whose block interaction is TRIGGER (canTriggerBlocks): a button is pressed, a

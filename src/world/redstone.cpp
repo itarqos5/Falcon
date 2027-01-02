@@ -2328,8 +2328,8 @@ void Redstone::arrowPress(int x, int y, int z) {
     if (kindOf(b) == kWoodButton && !isTrue(b, "powered")) press(x, y, z, b, true);
 }
 
-bool Redstone::use(int x, int y, int z) {
-    const Block b = block(x, y, z);
+bool Redstone::use(int x, int y, int z, std::string_view playerFacing) {
+    Block b = block(x, y, z);
     switch (kindOf(b)) {
         case kLever: {
             const bool on = !isTrue(b, "powered");
@@ -2348,8 +2348,20 @@ bool Redstone::use(int x, int y, int z) {
             if (!isTrue(b, "powered")) press(x, y, z, b, true);
             return true;
         case kDoor:
-        case kTrapdoor:
-        case kGate: setOpen(x, y, z, b, !isTrue(b, "open"), isTrue(b, "powered"), true); return true;
+        case kTrapdoor: setOpen(x, y, z, b, !isTrue(b, "open"), isTrue(b, "powered"), true); return true;
+        case kGate: {
+            // FenceGateBlock.useWithoutItem: a shut gate that faces the player (its facing is the opposite of the way they face) turns to face
+            // away from them as it opens.
+            const bool opening = !isTrue(b, "open");
+            if (opening && !playerFacing.empty()) {
+                const std::string_view facing = registry_.get(b, "facing");
+                const bool facesPlayer = (playerFacing == "north" && facing == "south") || (playerFacing == "south" && facing == "north") ||
+                                         (playerFacing == "east" && facing == "west") || (playerFacing == "west" && facing == "east");
+                if (facesPlayer) b = registry_.with(b, "facing", playerFacing);
+            }
+            setOpen(x, y, z, b, opening, isTrue(b, "powered"), true);
+            return true;
+        }
         case kComparator: {
             // Right-click toggles the comparator between "compare" and "subtract" mode.
             const bool subtract = registry_.get(b, "mode") == "subtract";
