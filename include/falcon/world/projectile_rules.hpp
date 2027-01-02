@@ -62,15 +62,16 @@ inline constexpr double kCrossbowArrowSpeed = 3.15;
 inline constexpr float kMultishotAngle = 10.0f;
 
 // TridentItem.releaseUsing: ten ticks of wind-up at least, then the trident leaves at 2.5 blocks a tick; a riptide trident instead
-// pushes its thrower along the look by 1.5 blocks a tick, half again a level, and a block straight up when the thrower stands.
+// pushes its thrower along the look by 1.5 blocks a tick, three quarters of a block more for each level above the first, and a block straight
+// up when the thrower stands.
 inline constexpr int kTridentMinUseTicks = 10;
 inline constexpr double kTridentSpeed = 2.5;
 inline constexpr float kTridentBaseDamage = 8.0f;
 inline constexpr double kRiptideBaseSpeed = 1.5;
-inline constexpr double kRiptidePerLevel = 0.5;
+inline constexpr double kRiptidePerLevel = 0.75;  // (riptide's trident_spin_attack_strength: linear, 1.5 base, 0.75 per level above the first)
 inline constexpr double kRiptideLift = 1.0;
 [[nodiscard]] inline double riptideSpeed(int level) {
-    return kRiptideBaseSpeed + kRiptidePerLevel * static_cast<double>(std::max(level, 0));
+    return kRiptideBaseSpeed + kRiptidePerLevel * static_cast<double>(std::max(level, 1) - 1);
 }
 
 // Player.isDamageSourceBlocked: a raised shield answers a blow from the half of the world the player looks at. The game compares the

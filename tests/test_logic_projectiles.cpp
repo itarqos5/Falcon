@@ -41,10 +41,11 @@ void testProjectileRules() {
     LCHECK(crossbowChargeTicks(4) == 5);
     LCHECK(crossbowChargeTicks(9) == kCrossbowMinChargeTicks);
 
-    // TridentItem.releaseUsing: ten ticks of wind-up at least, and riptide's 1.5 blocks a tick, half again a level.
+    // TridentItem.releaseUsing: ten ticks of wind-up at least, and riptide's 1.5 blocks a tick, 0.75 more a level above the first.
     LCHECK(kTridentMinUseTicks == 10);
     LCHECK(riptideSpeed(0) == 1.5);
-    LCHECK(riptideSpeed(1) == 2.0);
+    LCHECK(riptideSpeed(1) == 1.5);
+    LCHECK(riptideSpeed(2) == 2.25);
     LCHECK(riptideSpeed(3) == 3.0);
 
     // Player.isDamageSourceBlocked. The player stands at (0, 0) looking south (+z, yaw 0), which is the game's yaw 0.
