@@ -19,6 +19,8 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
                             bool withPicture = false);
 // DyedItemColor.addToTooltip: "Dyed", or the colour in hex when advanced. It comes after the enchantments (ItemStack.addDetailsToTooltip).
 void appendDyedTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool advanced);
+// Item.getTooltipLines' unbreakable line: after the attribute modifiers, before the advanced lines.
+void appendUnbreakableTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language);
 
 // BundleItem's tooltip picture (ClientBundleTooltip), 96 wide: the stacks it holds in a grid four across, filled from the bottom right
 // (the newest stack is the last one filled); with more than twelve, the corner cell says how many are left out. The selected stack is

@@ -311,8 +311,6 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             addExplosionDetails(lines, burst, "", language);
         }
     }
-    // Item.getTooltipLines: an unbreakable thing says so.
-    if (stack.components.find("unbreakable") != std::string::npos) lines.push_back({language.get("item.unbreakable"), kTooltipBlue});
     // MapId.addToTooltip: the id is left out of a map with a custom name or a post-processing (a zoomed or a locked copy), and a locked
     // copy says so. (The game also reads the map's own locked flag; only the copy's mark is known here.)
     const std::string_view postProcessing = componentValue(stack.components, "map_post_processing");
@@ -358,6 +356,11 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
     if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
     if (name == "disc_fragment_5") lines.push_back({language.get("item.minecraft.disc_fragment_5.desc"), kTooltipGray});
+}
+
+void appendUnbreakableTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language) {
+    // UNBREAKABLE_TOOLTIP (ItemStack.addDetailsToTooltip): after the attribute modifiers, in blue.
+    if (stack.components.find("unbreakable") != std::string::npos) lines.push_back({language.get("item.unbreakable"), kTooltipBlue});
 }
 
 void appendDyedTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language, bool advanced) {
