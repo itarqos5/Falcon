@@ -722,9 +722,15 @@ private:
     void openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at);
     void tickContainers();
     void tickConduits();  // (game_session_conduits.cpp)
-    [[nodiscard]] int conduitFrameSize(int x, int y, int z) const;
+    [[nodiscard]] int conduitFrameSize(int x, int y, int z, std::vector<std::array<int, 3>>* blocks = nullptr) const;
+    void animateConduits();
     void conduitAttack(int x, int y, int z);
     std::map<std::array<int, 3>, int> conduitTargets_;  // the mob each hunting conduit is after (not saved)
+    struct ActiveConduit {
+        std::vector<std::array<int, 3>> frame;  // the frame blocks that wake it
+        long long nextShortSound = 0;
+    };
+    std::map<std::array<int, 3>, ActiveConduit> activeConduits_;
     // ---- hoppers (game_session_hoppers.cpp)
     void tickHoppers();
     bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove);

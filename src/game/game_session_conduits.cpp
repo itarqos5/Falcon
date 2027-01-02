@@ -18,7 +18,7 @@ using namespace session;
 
 // ConduitBlockEntity.updateShape: water all through the three-cube round it, then the prismarine and sea lanterns in the three rings of the
 // five-cube. Sixteen of them wake it.
-int GameSession::conduitFrameSize(int x, int y, int z) const {
+int GameSession::conduitFrameSize(int x, int y, int z, std::vector<std::array<int, 3>>* blocks) const {
     const Level& world = renderer_.level();
     for (int dx = -1; dx <= 1; ++dx) {
         for (int dy = -1; dy <= 1; ++dy) {
@@ -35,7 +35,10 @@ int GameSession::conduitFrameSize(int x, int y, int z) const {
                 const bool ring = (dx == 0 && (ay == 2 || az == 2)) || (dy == 0 && (ax == 2 || az == 2)) || (dz == 0 && (ax == 2 || ay == 2));
                 if ((ax <= 1 && ay <= 1 && az <= 1) || !ring) continue;
                 const std::string& name = registry_->type(world.block(x + dx, y + dy, z + dz)).name;
-                if (name == "prismarine" || name == "prismarine_bricks" || name == "dark_prismarine" || name == "sea_lantern") ++frame;
+                if (name == "prismarine" || name == "prismarine_bricks" || name == "dark_prismarine" || name == "sea_lantern") {
+                    ++frame;
+                    if (blocks != nullptr) blocks->push_back({x + dx, y + dy, z + dz});
+                }
             }
         }
     }
@@ -69,10 +72,41 @@ void GameSession::conduitAttack(int x, int y, int z) {
     mobSim_->hurt(found->id, 4.0f, found->x, found->z, 0.0f, false, true);
 }
 
+// ConduitBlockEntity.animationTick and the ambient sounds of serverTick, every tick for each conduit that is awake: motes of nautilus drawn
+// in from the frame, and from its prey.
+void GameSession::animateConduits() {
+    for (auto& [pos, conduit] : activeConduits_) {
+        const std::array<double, 3> at = {pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
+        if (gameTime_ % 80 == 0) playWorldSound("block.conduit.ambient", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        if (gameTime_ > conduit.nextShortSound) {
+            conduit.nextShortSound = gameTime_ + 60 + randomInt(40);
+            playWorldSound("block.conduit.ambient.short", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        }
+        double bob = std::sin(static_cast<double>(gameTime_ + 35) * 0.1) / 2.0 + 0.5;
+        bob = (bob * bob + bob) * 0.3;
+        const double ex = pos[0] + 0.5, ey = pos[1] + 1.5 + bob, ez = pos[2] + 0.5;
+        for (const std::array<int, 3>& block : conduit.frame) {
+            if (randomInt(50) != 0) continue;
+            particles_.spawnNamed("nautilus", ex, ey, ez, -0.5 + randomFloat() + (block[0] - pos[0]), -2.0 + randomFloat() + (block[1] - pos[1]),
+                                  -0.5 + randomFloat() + (block[2] - pos[2]));
+        }
+        const auto target = conduitTargets_.find(pos);
+        const Mob* prey = target != conduitTargets_.end() && target->second > 0 && mobSim_ ? mobSim_->find(target->second) : nullptr;
+        if (prey != nullptr && !prey->dead()) {
+            const double width = static_cast<double>(prey->width);
+            particles_.spawnNamed("nautilus", prey->x, prey->y + prey->height * 0.85, prey->z, (-0.5 + randomFloat()) * (3.0 + width),
+                                  -1.0 + randomFloat() * static_cast<double>(prey->height), (-0.5 + randomFloat()) * (3.0 + width));
+        }
+    }
+}
+
 void GameSession::tickConduits() {
-    if (remote_ || dead_ || gameTime_ % 40 != 0) return;
+    if (remote_) return;
+    animateConduits();
+    if (gameTime_ % 40 != 0) return;
+    std::map<std::array<int, 3>, ActiveConduit> awake;
     constexpr int kChunks = 6;  // a whole frame reaches 96 blocks
-    const bool wet = player_.inWater || rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.eyeY())), static_cast<int>(std::floor(player_.z)));
+    const bool wet = !dead_ && (player_.inWater || rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.eyeY())), static_cast<int>(std::floor(player_.z))));
     const Level& world = renderer_.level();
     const int cx = chunkOf(static_cast<int>(std::floor(player_.x))), cz = chunkOf(static_cast<int>(std::floor(player_.z)));
     for (int dz = -kChunks; dz <= kChunks; ++dz) {
@@ -88,10 +122,13 @@ void GameSession::tickConduits() {
                 for (int i = 0; i < kSectionVolume; ++i) {
                     if (registry_->type(section->atIndex(i)).name != "conduit") continue;
                     const int x = (cx + dx) * 16 + (i & 15), y = kMinY + s * 16 + ((i >> 8) & 15), z = (cz + dz) * 16 + ((i >> 4) & 15);
-                    const int frame = conduitFrameSize(x, y, z);
+                    ActiveConduit conduit;
+                    const int frame = conduitFrameSize(x, y, z, &conduit.frame);
                     if (frame < 16) continue;
                     const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
-                    if (gameTime_ % 80 == 0) playWorldSound("block.conduit.ambient", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                    if (const auto was = activeConduits_.find({x, y, z}); was != activeConduits_.end()) conduit.nextShortSound = was->second.nextShortSound;
+                    else playWorldSound("block.conduit.activate", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                    awake[{x, y, z}] = std::move(conduit);
                     // ConduitBlockEntity.applyEffects: sixteen blocks of reach for every seven of the frame.
                     const double reach = frame / 7 * 16;
                     const double px = std::floor(player_.x) - x, py = std::floor(player_.y) - y, pz = std::floor(player_.z) - z;
@@ -101,6 +138,14 @@ void GameSession::tickConduits() {
             }
         }
     }
+    // The ones that were awake and are not any more (broken, drained, its frame taken) go quiet with their own sound.
+    for (const auto& [pos, conduit] : activeConduits_) {
+        if (awake.count(pos) != 0) continue;
+        const std::array<double, 3> at = {pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
+        playWorldSound("block.conduit.deactivate", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        conduitTargets_.erase(pos);
+    }
+    activeConduits_ = std::move(awake);
 }
 
 }  // namespace falcon
