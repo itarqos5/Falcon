@@ -105,6 +105,8 @@ struct SpecialRecipe {
     SpecialKind kind = SpecialKind::Dye;
     std::vector<Ingredient> slots;
     ItemStack result;
+    std::string group;  // the recipe book's group and category (crafting_dye's "dyed_armor": its five recipes share one button)
+    RecipeCategory category = RecipeCategory::Misc;
     // True when the grid makes something: `out` is it, and `kept` the cell of the input that is not used up (-1: all are).
     [[nodiscard]] bool assemble(const CraftingInput& input, ItemStack& out, int& kept) const;
 };
@@ -234,6 +236,8 @@ public:
     [[nodiscard]] const std::vector<ShapedRecipe>& shaped() const { return shaped_; }
     [[nodiscard]] const std::vector<ShapelessRecipe>& shapeless() const { return shapeless_; }
     [[nodiscard]] const std::vector<TransmuteRecipe>& transmute() const { return transmute_; }
+    [[nodiscard]] const std::vector<ImbueRecipe>& imbue() const { return imbue_; }
+    [[nodiscard]] const std::vector<SpecialRecipe>& special() const { return special_; }
     [[nodiscard]] const ItemTags& tags() const { return tags_; }
     [[nodiscard]] const std::vector<CookingRecipe>& cooking() const { return cooking_; }
     // The brewing recipes (data/minecraft/recipe/brewing/*.json): what a bottle and an ingredient make in a brewing stand.

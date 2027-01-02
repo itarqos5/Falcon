@@ -46,6 +46,20 @@ void RecipeBook::load() {
     for (const TransmuteRecipe& r : recipes->transmute()) {
         all_.push_back({r.id, r.group, r.category, false, 0, 0, {r.input, r.material}, ItemStack(r.result, 1)});
     }
+    // The game lists only the recipes that are not CustomRecipe.isSpecial (RecipeManager.learnableRecipes). Of the ones that work on
+    // what a stack carries, the dye recipes (DyeRecipe extends NormalCraftingRecipe) are learnable, and so is the imbue recipe
+    // (ImbueRecipe, the tipped arrow, a 3 x 3 grid with the source in the middle); the others (firework, banner, shield ...) are not.
+    for (const SpecialRecipe& r : recipes->special()) {
+        if (r.kind != SpecialKind::Dye) continue;
+        all_.push_back({r.id, r.group, r.category, false, 0, 0, r.slots, r.result});
+    }
+    for (const ImbueRecipe& r : recipes->imbue()) {
+        std::vector<Ingredient> cells;
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 3; ++x) cells.push_back(x == 1 && y == 1 ? r.source : r.material);
+        }
+        all_.push_back({r.id, std::string(), RecipeCategory::Misc, true, 3, 3, std::move(cells), r.result});
+    }
     std::stable_sort(all_.begin(), all_.end(), [](const Entry& a, const Entry& b) { return a.category != b.category ? a.category < b.category : a.id < b.id; });
 }
 

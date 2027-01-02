@@ -313,7 +313,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '9'};  // (9: the recipe book's category and group are kept, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'A'};  // (A: the special recipes keep their recipe book group and category, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -475,6 +475,8 @@ public:
             put(out, static_cast<std::uint8_t>(r.slots.size()));
             for (const Ingredient& i : r.slots) put(out, indexOf(i));
             putResult(out, r.result);
+            putString(out, r.group);
+            put(out, static_cast<std::uint8_t>(r.category));
         }
         put(out, static_cast<std::uint32_t>(m.cooking_.size()));
         for (const CookingRecipe& r : m.cooking_) {
@@ -595,7 +597,7 @@ public:
                 std::uint32_t a = 0;
                 if (!get(in, a) || !ingredientAt(a, slot)) return false;
             }
-            if (!getResult(in, r.result)) return false;
+            if (!getResult(in, r.result) || !getBook(in, r.group, r.category)) return false;
             m.special_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
@@ -777,6 +779,8 @@ public:
             r.slots.push_back(std::move(ing));
         }
         if (doc.contains("result")) (void)result(doc["result"], r.result);
+        r.group = doc.value("group", std::string());
+        r.category = categoryOf(doc);
         m_.special_.push_back(std::move(r));
     }
 
