@@ -237,6 +237,8 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
     } else {
         const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
         const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+        // TridentItem.releaseUsing: a thrown trident wears a point before it leaves (hurtWithoutBreaking), and that wear goes with it.
+        if (!wearSkipped(trident)) wearTool(trident, 1);
         LocalTrident shot;
         shot.stack = trident.copyWithCount(1);  // (the trident itself: its wear and its enchantments come back with it)
         shot.dimension = dimension_;
