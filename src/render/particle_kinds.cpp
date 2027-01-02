@@ -643,6 +643,16 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "fishing") {  // WakeParticle: a fishing line's ripple, falling at its speed, slowed 2% a tick, for 8 to 20 ticks
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.lifetime = lifeOf(8.0);
+        p.gameGravity = 0.0f;
+        p.drag = 0.98f;
+        p.lifeFrames = false;
+        return true;
+    }
     if (name == "totem_of_undying") {  // TotemParticle: flung at its speed, heavy (gravity 1.25), slowed by friction 0.6; a quarter are brighter gold
         p.vx = xs;
         p.vy = ys;
