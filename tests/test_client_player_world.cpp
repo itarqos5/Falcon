@@ -1269,8 +1269,10 @@ void test_saved_regions() {
     file.insert(file.end(), nbt.begin(), nbt.end());
     file.resize(8192 + static_cast<std::size_t>(file[3]) * 4096, 0);
 
-    const auto dir = std::filesystem::temp_directory_path() / "falcon_test_region";
+    const auto world = std::filesystem::temp_directory_path() / "falcon_test_region";
+    const auto dir = world / "region";
     std::filesystem::create_directories(dir);
+    std::filesystem::create_directories(world / "entities");
     std::ofstream(dir / "r.0.0.mca", std::ios::binary).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
     const SavedRegions regions(dir);
     const auto chunk = regions.load(0, 0, registry, {});
@@ -1280,5 +1282,34 @@ void test_saved_regions() {
         CHECK(chunk->at(0, 0, 0) == Block::Air);
     }
     CHECK(regions.load(1, 0, registry, {}) == nullptr);
-    std::filesystem::remove_all(dir);
+
+    // The chunk's creatures are in the entities folder's file of the same shape: a sheep with a rider on it.
+    const auto real = [](double v) {
+        NbtTag t;
+        t.type = NbtTag::Type::Double;
+        t.real = v;
+        return t;
+    };
+    NbtTag rider = NbtTag::compound();
+    rider.put("id", NbtTag::ofString("minecraft:chicken")).put("Pos", NbtTag::ofList({real(3.5), real(2.0), real(4.5)}));
+    NbtTag sheep = NbtTag::compound();
+    sheep.put("id", NbtTag::ofString("minecraft:sheep")).put("Pos", NbtTag::ofList({real(3.5), real(1.0), real(4.5)})).put("Passengers", NbtTag::ofList({rider}));
+    NbtTag living = NbtTag::compound();
+    living.put("Entities", NbtTag::ofList({sheep}));
+    const std::vector<unsigned char> inside = serializeNbt(living);
+    std::vector<unsigned char> entities(8192, 0);
+    entities[2] = 2;
+    entities[3] = static_cast<unsigned char>((inside.size() + 5 + 4095) / 4096);
+    for (int shift = 24; shift >= 0; shift -= 8) entities.push_back(static_cast<unsigned char>(static_cast<std::uint32_t>(inside.size() + 1) >> shift));
+    entities.push_back(3);
+    entities.insert(entities.end(), inside.begin(), inside.end());
+    entities.resize(8192 + static_cast<std::size_t>(entities[3]) * 4096, 0);
+    std::ofstream(world / "entities" / "r.0.0.mca", std::ios::binary).write(reinterpret_cast<const char*>(entities.data()), static_cast<std::streamsize>(entities.size()));
+    const auto peopled = regions.load(0, 0, registry, {});
+    CHECK(peopled != nullptr && peopled->fromSave && peopled->pendingMobs.size() == 2);
+    if (peopled && peopled->pendingMobs.size() == 2) {
+        CHECK(peopled->pendingMobs[0].id == "sheep" && peopled->pendingMobs[0].saved != nullptr);
+        CHECK(peopled->pendingMobs[1].id == "chicken" && peopled->pendingMobs[1].y == 2.0);
+    }
+    std::filesystem::remove_all(world);
 }

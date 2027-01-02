@@ -84,8 +84,11 @@ fs::path SavedRegions::regionFolder(const fs::path& worldDir, int dimension) {
     return {};
 }
 
-std::optional<NbtTag> SavedRegions::readChunk(int chunkX, int chunkZ) const {
-    const fs::path file = dir_ / ("r." + std::to_string(chunkX >> 5) + "." + std::to_string(chunkZ >> 5) + ".mca");
+namespace {
+
+// One chunk's NBT out of the region files of a folder (region or entities).
+std::optional<NbtTag> readRegion(const fs::path& dir, int chunkX, int chunkZ) {
+    const fs::path file = dir / ("r." + std::to_string(chunkX >> 5) + "." + std::to_string(chunkZ >> 5) + ".mca");
     std::ifstream in(file, std::ios::binary);
     if (!in) return std::nullopt;
     // The header: a table of where each of the 32 x 32 chunks is (sector offset and count).
@@ -110,6 +113,32 @@ std::optional<NbtTag> SavedRegions::readChunk(int chunkX, int chunkZ) const {
     const std::vector<unsigned char> raw(reinterpret_cast<unsigned char*>(inflated), reinterpret_cast<unsigned char*>(inflated) + size);
     std::free(inflated);
     return parseNbt(raw);
+}
+
+// An entity of entities/r.X.Z.mca as a mob waiting for its chunk; its passengers come after it.
+void addSavedEntity(const NbtTag& entity, std::vector<PendingMob>& out) {
+    const NbtTag* at = entity.get("Pos");
+    std::string id = entity.getString("id");
+    if (id.rfind("minecraft:", 0) == 0) id.erase(0, 10);
+    if (id.empty() || at == nullptr || at->items.size() != 3) return;
+    PendingMob pending;
+    pending.id = id;
+    pending.x = at->items[0].real;
+    pending.y = at->items[1].real;
+    pending.z = at->items[2].real;
+    if (const NbtTag* turn = entity.get("Rotation"); turn != nullptr && !turn->items.empty()) pending.yaw = static_cast<float>(turn->items[0].real);
+    pending.persistent = entity.getBool("PersistenceRequired", false);
+    pending.saved = std::make_shared<const NbtTag>(entity);
+    out.push_back(std::move(pending));
+    if (const NbtTag* riders = entity.get("Passengers")) {
+        for (const NbtTag& rider : riders->items) addSavedEntity(rider, out);
+    }
+}
+
+}  // namespace
+
+std::optional<NbtTag> SavedRegions::readChunk(int chunkX, int chunkZ) const {
+    return readRegion(dir_, chunkX, chunkZ);
 }
 
 std::shared_ptr<Chunk> SavedRegions::load(int chunkX, int chunkZ, const BlockRegistry& registry,
@@ -168,6 +197,12 @@ std::shared_ptr<Chunk> SavedRegions::load(int chunkX, int chunkZ, const BlockReg
     if (anyBiome) chunk->biomes = std::move(biomes);
     if (const NbtTag* entities = root->get("block_entities"); entities != nullptr && !entities->items.empty()) {
         chunk->savedBlockEntities = std::make_shared<const std::vector<NbtTag>>(entities->items);
+    }
+    chunk->fromSave = true;
+    if (const std::optional<NbtTag> living = readRegion(dir_.parent_path() / "entities", chunkX, chunkZ)) {
+        if (const NbtTag* list = living->get("Entities")) {
+            for (const NbtTag& entity : list->items) addSavedEntity(entity, chunk->pendingMobs);
+        }
     }
     return chunk;
 }

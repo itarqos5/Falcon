@@ -10,6 +10,8 @@
 #include "falcon/world/player.hpp"
 #include "falcon/world/powder_snow.hpp"
 #include "falcon/world/projectile_rules.hpp"
+#include "falcon/world/trading.hpp"
+#include "falcon/world/vanilla_world.hpp"
 #include "falcon/world/world_save.hpp"
 
 #include "mob_brain.hpp"
@@ -481,6 +483,66 @@ void Mobs::fromNbt(const NbtTag& tag) {
     }
     if (const NbtTag* chunks = tag.get("populated"); chunks != nullptr) {
         for (std::size_t i = 0; i + 1 < chunks->numbers.size(); i += 2) populated_.emplace(static_cast<int>(chunks->numbers[i]), static_cast<int>(chunks->numbers[i + 1]));
+    }
+}
+
+void Mobs::applySavedEntity(Mob& mob, const NbtTag& saved) {
+    const auto stack = [](const NbtTag* item) { return item != nullptr ? stackFromNbt(savedItemStack(*item)) : ItemStack(); };
+    const auto bare = [](std::string id) { return id.rfind("minecraft:", 0) == 0 ? id.substr(10) : id; };
+    const std::string_view species = mob.species->id;
+    if (const NbtTag* name = saved.get("CustomName")) mob.customName = name->type == NbtTag::Type::String ? name->text : name->getString("text");
+    mob.persistent = mob.persistent || saved.getBool("PersistenceRequired", false) || !mob.customName.empty();
+    if ((mob.species->traits & kMobCube) != 0 && saved.get("Size") != nullptr) setCubeSize(mob, static_cast<int>(saved.getInt("Size")) + 1);
+    if (const int age = static_cast<int>(saved.getInt("Age", 0)); age != 0) setAge(mob.id, age);
+    if (saved.get("Health") != nullptr) mob.health = std::min(mob.healthValue(), static_cast<float>(saved.getDouble("Health", mob.health)));
+    if (species == "sheep") {
+        mob.woolColor = std::clamp(static_cast<int>(saved.getInt("Color", mob.woolColor)), 0, 15);
+        mob.sheared = saved.getBool("Sheared", false);
+    }
+    if (saved.get("Owner") != nullptr) {  // (the one player of this world)
+        mob.tamed = true;
+        mob.persistent = true;
+        mob.sitting = saved.getBool("Sitting", false);
+        mob.collarColor = std::clamp(static_cast<int>(saved.getInt("CollarColor", mob.collarColor)), 0, 15);
+    }
+    if (const NbtTag* equipment = saved.get("equipment")) {  // what it wears and holds, in place of what it was made with
+        static constexpr std::pair<const char*, MobSlot> kSlots[] = {{"mainhand", kMobHand}, {"head", kMobHead}, {"chest", kMobChest}, {"legs", kMobLegs}, {"feet", kMobFeet}};
+        for (const auto& [key, slot] : kSlots) mob.equipment[slot] = stack(equipment->get(key));
+        mob.mount.saddled = equipment->get("saddle") != nullptr;
+        mob.mount.bodyArmor = stack(equipment->get("body"));
+    }
+    if (!mob.trader) return;
+    if (const NbtTag* data = saved.get("VillagerData")) {
+        const std::string profession = bare(data->getString("profession"));
+        mob.trader->profession = profession == "none" ? std::string() : profession;
+        mob.trader->level = static_cast<int>(data->getInt("level", 1));
+        const std::string type = bare(data->getString("type", "minecraft:plains"));
+        for (int variant = 1; variant < 8; ++variant) {
+            if (type == villagerTypeName(variant)) {
+                mob.variant = variant;
+                break;
+            }
+        }
+    }
+    mob.trader->xp = static_cast<int>(saved.getInt("Xp", 0));
+    const NbtTag* offers = saved.get("Offers");
+    const NbtTag* recipes = offers != nullptr ? offers->get("Recipes") : nullptr;
+    if (recipes == nullptr) return;
+    mob.trader->offers.clear();
+    for (const NbtTag& o : recipes->items) {
+        MerchantOffer offer;
+        offer.costA = stack(o.get("buy"));
+        offer.costB = stack(o.get("buyB"));
+        offer.result = stack(o.get("sell"));
+        if (offer.costA.isEmpty() || offer.result.isEmpty()) continue;
+        offer.uses = static_cast<int>(o.getInt("uses", 0));
+        offer.maxUses = static_cast<int>(o.getInt("maxUses", 4));
+        offer.xp = static_cast<int>(o.getInt("xp", 1));
+        offer.demand = static_cast<int>(o.getInt("demand", 0));
+        offer.specialPriceDiff = static_cast<int>(o.getInt("specialPrice", 0));
+        offer.priceMultiplier = static_cast<float>(o.getDouble("priceMultiplier", 0.0));
+        offer.rewardExp = o.getBool("rewardExp", true);
+        mob.trader->offers.push_back(std::move(offer));
     }
 }
 

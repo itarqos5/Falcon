@@ -925,6 +925,8 @@ public:
     enum class Fed : std::uint8_t { Nothing, InLove, Grown };
     // AgeableMob.setAge from outside: a negative age makes a baby (its box halves with it), 6000 the cooldown after a baby.
     void setAge(int id, int growingAge);
+    // What a world saved by Minecraft keeps of a creature, over what it was made with (its name, health, age, coat, trades, kit).
+    void applySavedEntity(Mob& mob, const NbtTag& saved);
     void makeStructureMob(const PendingMob& pending);  // one of a structure's own (Chunk::pendingMobs)
     // Animal.mobInteract with a food. The caller uses one item up when this is not Nothing.
     Fed feed(int id);

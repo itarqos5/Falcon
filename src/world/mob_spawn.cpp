@@ -943,6 +943,10 @@ void Mobs::makeStructureMob(const PendingMob& pending) {
         if (host_.structureEntity) host_.structureEntity(pending);
         return;
     }
+    if (pending.saved) {
+        applySavedEntity(*mob, *pending.saved);
+        return;
+    }
     if (mob->trader && pending.profession == "nitwit") mob->trader->profession = pending.profession;
     if (!pending.mainHand.empty()) {
         if (const auto item = itemRegistry().find(pending.mainHand)) mob->equipment[kMobHand] = ItemStack(*item, 1);
@@ -975,10 +979,9 @@ void Mobs::populateChunks(const MobTick& in) {
             if (!ready) continue;
             populated_.emplace(cx, cz);
             // The structures' own mobs come with the chunk whether or not mobs spawn (StructureTemplate.placeEntities).
-            if (const auto chunk = level.chunk({cx, cz})) {
-                for (const PendingMob& pending : chunk->pendingMobs) makeStructureMob(pending);
-            }
-            if (!in.spawnMobs) continue;
+            const auto chunk = level.chunk({cx, cz});
+            for (const PendingMob& pending : chunk->pendingMobs) makeStructureMob(pending);
+            if (!in.spawnMobs || chunk->fromSave) continue;
             // SwampHutPiece.postProcess: a swamp hut's black cat (and its witch) is made when the chunk its cat's column lies in is generated, once per hut.
             // The cat stands on the hut's floor: the first air block with ground under it that has a roof over it within three blocks.
             // (huts stand only in swamps: the search runs only where a corner or the middle of the chunk is one, which keeps the first load quick)

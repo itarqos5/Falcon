@@ -4,6 +4,8 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/vanilla_world.hpp"
+#include "falcon/world/world_save.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,7 +107,125 @@ bool GameSession::placeArmorStand(ItemStack& stack) {
 
 // A structure's decorations: an armour stand a template holds (a taiga armorer's, with its helmet or chestplate on), and the End ship's
 // item frame with the elytra.
+// What a world saved by Minecraft keeps among its entities that is not a creature: frames, paintings, stands, boats and carts.
+void GameSession::addSavedEntity(const PendingMob& pending) {
+    const NbtTag& saved = *pending.saved;
+    const auto stack = [](const NbtTag* item) { return item != nullptr ? stackFromNbt(savedItemStack(*item)) : ItemStack(); };
+    const auto contents = [&](SimpleContainer& into) {
+        const NbtTag* items = saved.get("Items");
+        if (items == nullptr) return;
+        for (const NbtTag& item : items->items) {
+            const int slot = static_cast<int>(item.getInt("Slot"));
+            if (slot >= 0 && slot < into.size()) into.setItem(slot, stack(&item));
+        }
+    };
+    const int cx = static_cast<int>(std::floor(pending.x)), cy = static_cast<int>(std::floor(pending.y)), cz = static_cast<int>(std::floor(pending.z));
+    if (pending.id == "item_frame" || pending.id == "glow_item_frame") {
+        // Facing is a Direction of six: 2 north, 3 south, 4 west, 5 east. One on a floor or a ceiling is not kept: Falcon hangs on walls only.
+        const int facing = static_cast<int>(saved.getInt("Facing", 3));
+        if (facing < 2 || facing > 5) return;
+        static constexpr int kTurned[4] = {2, 0, 1, 3};
+        LocalHanging frame;
+        frame.frame = true;
+        frame.glow = pending.id == "glow_item_frame";
+        frame.x = cx;
+        frame.y = cy;
+        frame.z = cz;
+        frame.facing = kTurned[facing - 2];
+        frame.item = stack(saved.get("Item"));
+        frame.rotation = static_cast<int>(saved.getInt("ItemRotation", 0)) & 7;
+        frame.id = nextStandId_++;
+        localHangings_.push_back(std::move(frame));
+        return;
+    }
+    if (pending.id == "painting") {
+        std::string asset = saved.getString("variant", "minecraft:kebab");
+        asset.erase(0, asset.find(':') + 1);
+        for (const PaintingVariant& variant : paintingVariants()) {
+            if (variant.asset != asset) continue;
+            const int facing = static_cast<int>(saved.getInt("facing", 0)) & 3;
+            // The saved position is the middle of the picture: the corner it hangs from is the one whose middle that is.
+            for (int y = cy - variant.height; y <= cy + variant.height; ++y) {
+                for (int x = cx - variant.width; x <= cx + variant.width; ++x) {
+                    for (int z = cz - variant.width; z <= cz + variant.width; ++z) {
+                        const PaintingPlacement place = placePainting(x, y, z, facing, variant.width, variant.height);
+                        if (std::abs(place.middle[0] - pending.x) > 0.1 || std::abs(place.middle[1] - pending.y) > 0.1 || std::abs(place.middle[2] - pending.z) > 0.1) continue;
+                        LocalHanging painting;
+                        painting.variant = asset;
+                        painting.width = variant.width;
+                        painting.height = variant.height;
+                        painting.x = x;
+                        painting.y = y;
+                        painting.z = z;
+                        painting.facing = facing;
+                        painting.id = nextStandId_++;
+                        localHangings_.push_back(std::move(painting));
+                        return;
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (pending.id == "armor_stand") {
+        LocalStand stand;
+        stand.id = nextStandId_++;
+        stand.x = pending.x;
+        stand.y = pending.y;
+        stand.z = pending.z;
+        stand.yaw = pending.yaw;
+        stand.flags = (saved.getBool("Small", false) ? 1 : 0) | (saved.getBool("ShowArms", false) ? 4 : 0) | (saved.getBool("NoBasePlate", false) ? 8 : 0);
+        if (const NbtTag* pose = saved.get("Pose")) {
+            static constexpr const char* kParts[6] = {"Head", "Body", "LeftArm", "RightArm", "LeftLeg", "RightLeg"};
+            for (std::size_t part = 0; part < 6; ++part) {
+                const NbtTag* turn = pose->get(kParts[part]);
+                if (turn == nullptr || turn->items.size() != 3) continue;
+                for (std::size_t axis = 0; axis < 3; ++axis) stand.pose[part][axis] = static_cast<float>(turn->items[axis].real);
+            }
+        }
+        if (const NbtTag* equipment = saved.get("equipment")) {
+            static constexpr const char* kSlots[6] = {"head", "chest", "legs", "feet", "mainhand", "offhand"};
+            for (std::size_t slot = 0; slot < 6; ++slot) stand.slots[slot] = stack(equipment->get(kSlots[slot]));
+        }
+        localStands_.push_back(stand);
+        return;
+    }
+    if (pending.id.ends_with("_boat") || pending.id.ends_with("_raft")) {
+        LocalBoat boat;
+        boat.type = pending.id;
+        boat.body.x = boat.xo = pending.x;
+        boat.body.y = boat.yo = pending.y;
+        boat.body.z = boat.zo = pending.z;
+        boat.body.yaw = boat.yawo = pending.yaw;
+        if (pending.id.find("_chest_") != std::string::npos) {
+            boat.chest = std::make_shared<SimpleContainer>(27);
+            contents(*boat.chest);
+        }
+        boat.id = nextBoatId_++;
+        localBoats_.push_back(std::move(boat));
+        return;
+    }
+    if (pending.id.ends_with("minecart")) {
+        LocalMinecart cart;
+        cart.type = pending.id;
+        cart.body.x = cart.xo = pending.x;
+        cart.body.y = cart.yo = pending.y;
+        cart.body.z = cart.zo = pending.z;
+        cart.body.yaw = cart.yawo = pending.yaw;
+        cart.items = SimpleContainer(pending.id == "chest_minecart" ? 27 : pending.id == "hopper_minecart" ? 5 : 0);
+        contents(cart.items);
+        cart.fuel = static_cast<int>(saved.getInt("Fuel", 0));
+        cart.command = saved.getString("Command");
+        cart.id = nextMinecartId_++;
+        localMinecarts_.push_back(std::move(cart));
+    }
+}
+
 void GameSession::addStructureStand(const PendingMob& pending) {
+    if (pending.saved) {
+        addSavedEntity(pending);
+        return;
+    }
     if (pending.id == "item_frame") {
         LocalHanging frame;
         frame.frame = true;
