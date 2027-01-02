@@ -188,8 +188,8 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("type", clicked == kDown || (sideClicked && cursorY > 0.5) ? "top" : "bottom");
         return state;
     }
-    if (endsWith(name, "_trapdoor")) {  // TrapDoorBlock
-        if (sideClicked) {
+    if (endsWith(name, "_trapdoor")) {  // TrapDoorBlock: a side of a block it was built against; not a side of one it replaces (tall grass, a flower)
+        if (sideClicked && !context.replacingClicked) {
             set("facing", kFaceName[clicked]);
             set("half", cursorY > 0.5 ? "top" : "bottom");
         } else {
