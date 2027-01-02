@@ -47,6 +47,8 @@ public:
     // The track the current situation plays (Minecraft.getSituationalMusic). A world asks for its own every tick, from its biome and dimension,
     // and a track that replaces the one playing (replaceCurrentMusic) stops it at once; any other waits for the one playing to end.
     void setTrack(const MusicTrack& track);
+    // MusicManager.stopPlaying: the track playing ends and the next one is due after the frequency's delay plus 5 s (a new dimension does this).
+    void stopPlaying();
     [[nodiscard]] const MusicTrack& track() const { return track_; }
 
     // MusicFrequency.getNextSongDelay for the track that is due.

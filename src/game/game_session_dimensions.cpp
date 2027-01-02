@@ -107,6 +107,8 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         return;
     }
     if (dimension == dimension_) return;
+    // ClientPacketListener.handleRespawn: a new dimension stops the music playing (MusicManager.stopPlaying).
+    services_.music.stopPlaying();
     // ServerPlayer.enteredNetherPosition: where the player went into the Nether from the Overworld, and how far from there they are when they come back.
     if (dimension_ == 0 && dimension == 1) {
         enteredNether_ = true;

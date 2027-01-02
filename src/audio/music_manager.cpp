@@ -60,6 +60,14 @@ void MusicManager::setTrack(const MusicTrack& track) {
     }
 }
 
+void MusicManager::stopPlaying() {
+    if (currentMusic_) sounds_.stopMusic();
+    currentMusic_ = false;
+    // MusicFrequency.getNextSongDelay with no music is the frequency's cap (MusicManager.stopPlaying then adds 100 ticks).
+    const int cap = options_.musicFrequency == MusicFrequency::Frequent ? 12000 : 24000;
+    nextSongDelay_ = (track_.event.empty() ? cap : nextMenuDelay()) + 100;
+}
+
 void MusicManager::tick() {
     if (track_.event.empty()) {  // no music in this situation (Minecraft.getSituationalMusic returned null): nothing plays, and nothing is counted
         nextSongDelay_ = std::max(nextSongDelay_, 100);
