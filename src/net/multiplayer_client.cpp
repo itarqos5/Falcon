@@ -2192,6 +2192,35 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
+        case 56: {  // move_minecart_along_track (ClientboundMoveMinecartPacket): a minecart's entity, then its steps along the rail: each a position, a movement
+            // (not needed here), a turn by the byte for the yaw then the pitch, and a weight. The game's cart lerps through the steps a tick at a time; here the
+            // last step is where the cart is aimed, with the same lerp a move packet gets.
+            const int id = r.varint();
+            const int n = r.varint();
+            double x = 0.0, y = 0.0, z = 0.0;
+            float yaw = 0.0f, pitch = 0.0f;
+            bool any = false;
+            for (int i = 0; i < n && r.ok && i < 4096; ++i) {
+                x = r.f64();
+                y = r.f64();
+                z = r.f64();
+                r.skip(24);  // the movement
+                yaw = angleOf(r.i8());
+                pitch = angleOf(r.i8());
+                r.f32();  // the weight
+                any = true;
+            }
+            if (!r.ok || !any || id == controlledEntity_) break;
+            if (const auto it = players_.find(id); it != players_.end()) {
+                it->second.sx = x;
+                it->second.sy = y;
+                it->second.sz = z;
+                it->second.syaw = yaw;
+                it->second.spitch = pitch;
+                it->second.lerpSteps = 3;
+            }
+            break;
+        }
         case 35: {  // entity_position_sync: where the server really has an entity (sent now and then, so that the small moves in between never drift)
             const int id = r.varint();
             // The position is one point or a path of them a tick apart (the last is where it is now); the angles are floats here, not bytes.
