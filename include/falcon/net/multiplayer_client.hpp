@@ -428,6 +428,12 @@ public:
         const auto it = players_.find(id);
         return it == players_.end() ? nullptr : &it->second;
     }
+    // The entity the view is on, when it is another one than the player's own (a spectator's view, ClientboundSetCameraPacket). Null when
+    // the view is the player's, or when that entity is not known here.
+    [[nodiscard]] RemotePlayer* cameraTarget() {
+        if (cameraEntity_ < 0 || cameraEntity_ == selfEntity_) return nullptr;
+        return entity(cameraEntity_);
+    }
     // What the player sits in: the entity's number, or -1 (ClientboundSetPassengersPacket says who rides what; the first rider of a vehicle is the one who steers it).
     [[nodiscard]] int vehicle() const { return vehicle_; }
     [[nodiscard]] const std::vector<int>* passengersOf(int vehicle) const {
@@ -550,6 +556,7 @@ private:
     std::string username_;
     Uuid selfId_{};
     int selfEntity_ = -1;
+    int cameraEntity_ = -1;  // set_camera: the entity the view is on (our own id when it is back on the player, -1 before any word)
     bool flatWorld_ = false;  // from the login and respawn packets
     std::vector<Uuid> hiddenChat_;
     int playerType_ = -1;  // the entity type number of a player

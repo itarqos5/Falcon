@@ -197,6 +197,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         // ItemInHandRenderer.tick belongs to the game tick: its two heights are drawn between on that tick's partialTick_. A second accumulator of its own
         // (tickHud) fell out of step on a server, which ticks the player while the world loads, and the hand then jumped back and forth whenever it moved.
         hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
+        tickTutorial(input);  // (Minecraft.tick: the tutorial's look, the player's keys, then its own tick)
         playerAgeTicks_ += 1.0;
         tickMovingBlocks();
         if (activationTicks_ > 0) --activationTicks_;
@@ -212,6 +213,12 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 spectateId_ = -1;
             } else {
                 player_.setPosition(watched->x, watched->eyeY() - Player::kEyeHeight, watched->z);
+                player_.vx = player_.vy = player_.vz = 0.0;
+            }
+        }
+        if (remote_) {  // set_camera on a server: the view is on another entity (a spectator's), and the player's view goes with it
+            if (const net::RemotePlayer* watched = remote_->cameraTarget()) {
+                player_.setPosition(watched->x, watched->y, watched->z);
                 player_.vx = player_.vy = player_.vz = 0.0;
             }
         }
@@ -624,6 +631,14 @@ void GameSession::tickMobs() {
     in.playerPitch = player_.pitch;
     in.playerTargetable = !dead_ && (info_.gameType == 0 || info_.gameType == 2);
     in.playerSleeping = sleeping_;
+    // LandOnOwnersShoulderGoal and Player.setEntityOnShoulder: a parrot settles only on a player who is not flying, in water or in powder snow, and stands
+    // on the ground. Player.handleShoulderEntities puts the parrots down on a fall past half a block, in water, flying, asleep or in powder snow.
+    in.playerShoulderOk = !player_.flying && !player_.inWater && !player_.insidePowderSnow && player_.onGround;
+    in.swampHut = [this](int x, int z, std::array<int, 8>& out) {  // (CatSpawner.spawnInHut and SwampHutPiece.spawnCat find the hut by its pieces)
+        const Structures* structures = dims_[static_cast<std::size_t>(dimension_)].structures;
+        return structures != nullptr && structures->swampHutNear(x, z, out);
+    };
+    in.playerLeavesShoulders = player_.fallDistance > 0.5 || player_.inWater || player_.flying || sleeping_ || player_.insidePowderSnow;
     in.playerHasHero = hasEffect("hero_of_the_village");
     in.playerBed = {sleepBed_[0] + 0.5, sleepBed_[1] + 1.0, sleepBed_[2] + 0.5};
     in.playerWokeLongSleep = wokeAfterLongSleep_;
@@ -1039,6 +1054,7 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (amount <= 0.0f) return false;
     }
     if (sleeping_ && !remote_) wakeUp(true);  // (LivingEntity.hurtServer: a blow gets a sleeper out of bed)
+    if (!remote_ && mobSim_) mobSim_->hurtShoulders(gameTime_, player_.x, player_.y, player_.z);  // (Player.hurtServer: removeEntitiesOnShoulder)
     // LivingEntity.hurtServer: a damage type with the is_fire tag does nothing to a body with Fire Resistance (a fireball's hit too, not only
     // the burning and the lava).
     if (kind == DamageKind::Fire && hasEffect("fire_resistance")) return false;
@@ -1433,6 +1449,7 @@ void GameSession::respawn() {
     airSupply_ = 300;
     player_.freezeTime = 0;  // (the cold of powder snow is the body's: a new life starts warm)
     invulnerableTime_ = hurtTime_ = regenTimer_ = 0;
+    playerArrows_ = playerArrowTime_ = 0;  // (a new life has no arrows stuck in it: LivingEntity's arrowCount starts at 0)
     lastHurt_ = 0.0f;
     lastHealthShown_ = displayHealth_ = static_cast<int>(vitals_.maxHealth);
     std::array<double, 3> at = spawn_;
@@ -1710,6 +1727,7 @@ void GameSession::pickUpItems() {
         const int taken = e.stack.count - remaining.count;
         if (taken <= 0) continue;
         stats_["picked_up/" + e.stack.type().name] += taken;
+        if (tutorial_) tutorial_->onGetItem(e.stack);  // (the server sends the picked-up stack into the inventory: ClientPacketListener.handleContainerSetSlot)
         // ServerPlayer.onItemPickup: an item an allay threw to its player is counted as thrown_item_picked_up_by_player, with the allay as the thrower.
         if (e.thrower == ItemEntity::Thrower::Allay) advancementEvent("thrown_item_picked_up_by_player", "allay", e.stack.type().name);
         startPickup(e, -1);

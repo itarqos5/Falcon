@@ -1076,6 +1076,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
     switch (p.id) {
         case 50: {  // login: our entity and the world we are in. A login after the first (a proxy that moves the player to another server) is a new world.
             selfEntity_ = r.i32();
+            cameraEntity_ = -1;  // (the view is the player's until the server says otherwise)
             r.boolean();  // hardcore
             const int levels = r.varint();
             for (int i = 0; i < levels && r.ok && i < 1024; ++i) (void)r.string();
@@ -2273,6 +2274,11 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 if (!known) break;  // (a component that cannot be read: nothing more of the packet can be told apart)
                 if (it != players_.end() && r.ok && slot >= 0 && slot < 8) it->second.equipment[static_cast<std::size_t>(slot)] = stack;
             }
+            break;
+        }
+        case 95: {  // set_camera (ClientboundSetCameraPacket): the entity the view is on, a spectator's; our own id brings it back to the player
+            const int id = r.varint();
+            if (r.ok) cameraEntity_ = id;
             break;
         }
         case 123: {  // swing_animation (ClientboundSwingAnimationPacket): the entity, the hand (1 is the off hand), then the SwingAnimation: its

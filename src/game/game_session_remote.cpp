@@ -1207,9 +1207,8 @@ void GameSession::sendRemoteTick(const PlayerInput& input, bool riding, const Bo
     state.pitch = player_.pitch;
     state.onGround = player_.onGround;
     state.horizontalCollision = player_.horizontalCollision;
-    // A position is sent only while the camera is the player's own (not spectating another entity); Falcon's camera is always the
-    // player, so only the other half of that method's guard applies here, and the position always goes.
-    remote_->sendMovement(state);
+    // LocalPlayer.sendPosition: a position is sent only while the camera is the player's own, not while it spectates another entity
+    if (remote_->cameraTarget() == nullptr) remote_->sendMovement(state);
     remote_->tickPlayers();
 }
 
