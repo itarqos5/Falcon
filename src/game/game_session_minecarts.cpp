@@ -497,6 +497,17 @@ void GameSession::tickLocalMinecarts() {
         const bool activatorLit = onActivator && registry_->get(level.block(cart.body.railCell[0], cart.body.railCell[1], cart.body.railCell[2]), "powered") == "true";
         // MinecartHopper.activateMinecart: the hopper cart is enabled while its rail is not powered.
         if (onActivator) cart.hopperEnabled = !activatorLit;
+        // Minecart.activateMinecart (the plain cart): a lit activator rail throws off whoever rides it, and hits the cart -- it shakes, and its damage is
+        // set to 50 (not added to, and only when it is not shaking already). That damage heals a point a tick and breaks the cart only when a blow lands
+        // past 40, so the cart survives the rail.
+        if (onActivator && activatorLit && cart.type == "minecart") {
+            if (ridingMinecartId_ == cart.id) dismountLocalMinecart();
+            if (cart.body.hurtTime == 0) {
+                cart.body.hurtDir = -cart.body.hurtDir;
+                cart.body.hurtTime = 10;
+                cart.body.damage = 50.0f;
+            }
+        }
         if (cart.type == "hopper_minecart") tryHopperCart(cart);
         // MinecartCommandBlock.activateMinecart: a lit activator rail runs the command, and not again for four ticks (command_blocks_work turns it off).
         if (cart.type == "command_block_minecart" && activatorLit && !cart.command.empty() && gameRuleOn("command_blocks_work") &&
