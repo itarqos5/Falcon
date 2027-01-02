@@ -299,9 +299,15 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("facing", kFaceName[clockwise(player)]);
         return state;
     }
-    if (name == "ladder" && sideClicked) {
-        set("facing", kFaceName[clicked]);
-        return state;
+    // LadderBlock.getStateForPlacement: the first horizontal look direction along which the ladder can stay leans on the wall there, facing away
+    // from it (up and down are skipped). Nothing to lean on gives air: no ladder goes down.
+    if (name == "ladder") {
+        for (const int direction : nearestLookingDirections(context.yaw, context.pitch, clicked, context.replacingClicked)) {
+            if (direction == kUp || direction == kDown) continue;
+            const Block candidate = registry.with(state, "facing", kFaceName[opposite(direction)]);
+            if (!context.stays || context.stays(candidate)) return candidate;
+        }
+        return Block::Air;
     }
     if (name == "cocoa" && sideClicked) {  // CocoaBlock: the pod faces the log it grows on
         set("facing", kFaceName[opposite(clicked)]);
