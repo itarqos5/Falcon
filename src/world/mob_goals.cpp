@@ -172,14 +172,15 @@ static bool villagerRest(MobActs& a) {
     return true;
 }
 
-// Panda.aiStep and PandaSneezeGoal: a baby panda that is not doing anything else starts a sneeze one tick in 6000 (the weak ones, which
-// are rarer, are not modelled: Falcon has no genes). The sneeze counts twenty ticks: PANDA_PRE_SNEEZE on the first, and when it is over
-// Panda.afterSneeze: PANDA_SNEEZE, the sneeze particle out of the front of the head, and the panda_sneeze gift (a slime ball one time in
-// 700). (The particle's velocity and the adult pandas that jump at the sneeze are not made: MobActs has neither.)
+// Panda.aiStep and PandaSneezeGoal: a baby panda that is not doing anything else starts a sneeze one tick in 6000, and a weak one (both genes
+// weak) one tick in 500 as well (the 500 roll comes first, then the 6000 one). The sneeze counts twenty ticks: PANDA_PRE_SNEEZE on the first, and
+// when it is over Panda.afterSneeze: PANDA_SNEEZE, the sneeze particle out of the front of the head, and the panda_sneeze gift (a slime ball one
+// time in 700). (The particle's velocity and the adult pandas that jump at the sneeze are not made: MobActs has neither.)
 void pandaSneeze(MobActs& a) {
     Mob& m = a.m;
     if (!m.sneezing) {
-        if (m.baby() && a.randomInt(6000) == 0) m.sneezing = true;
+        const bool weak = m.mainGene == 5 && m.hiddenGene == 5;  // (Panda.getVariant is WEAK: a recessive gene that both genes share)
+        if (m.baby() && (weak ? a.randomInt(500) == 0 || a.randomInt(6000) == 0 : a.randomInt(6000) == 0)) m.sneezing = true;
         return;
     }
     if (++m.sneezeCounter == 1) a.sound("entity.panda.pre_sneeze", 1.0f, 1.0f);
