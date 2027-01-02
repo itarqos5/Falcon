@@ -1,5 +1,6 @@
 // How mobs come and go: the animals a chunk starts with, the monsters that appear where it is dark (NaturalSpawner, in a simpler form), and the ones that fade away.
 #include "falcon/world/mob.hpp"
+#include "mob_brain.hpp"  // (parrotMimicOf, parrotMimicSound: the creatures a parrot copies)
 
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/world/player.hpp"
@@ -723,6 +724,68 @@ void catSpawning(Mobs& mobs, const MobTick& in) {
 }
 
 }  // namespace
+
+// Player.removeEntitiesOnShoulder and Player.respawnEntityOnShoulder: once the parrots have sat for more than twenty ticks, they are put down beside the
+// player at the height of its head (y + 0.7) and are tame again (tamed.setOwner(player)). Nothing happens before that.
+void Mobs::hurtShoulders(std::int64_t gameTime, double x, double y, double z) {
+    if (shoulders_[0].variant < 0 && shoulders_[1].variant < 0) return;
+    if (shoulderSince_ + 20 >= gameTime) return;
+    for (ShoulderSlot& slot : shoulders_) {
+        if (slot.variant < 0) continue;
+        if (Mob* parrot = spawn("parrot", x, y + 0.7, z)) {
+            parrot->tamed = true;
+            parrot->variant = slot.variant;
+        }
+        slot.variant = -1;
+    }
+}
+
+// Player.handleShoulderEntities: each parrot on a shoulder speaks one tick in two hundred (playShoulderEntityAmbientSound). Parrot.imitateNearbyMobs
+// first: half the time, when a mob is within twenty blocks of the player, the parrot copies that mob's sound at 0.7. Otherwise Parrot.getAmbient: one
+// time in a thousand (not on peaceful) a copy of some creature, else the parrot's own ambient. Then the dismount: a fall past half a block, water, flight,
+// sleep or powder snow puts both down (removeEntitiesOnShoulder).
+void Mobs::shoulderTick(const MobTick& in) {
+    for (const ShoulderSlot& slot : shoulders_) {
+        if (slot.variant < 0 || randomInt(200) != 0) continue;
+        bool imitated = false;
+        if (randomInt(2) == 0) {
+            const double half = in.playerWidth / 2.0;
+            const Aabb reach{in.player[0] - half - 20.0, in.player[1] - 20.0, in.player[2] - half - 20.0, in.player[0] + half + 20.0,
+                             in.player[1] + in.playerHeight + 20.0, in.player[2] + half + 20.0};
+            std::vector<const Mob*> around;
+            for (const Mob& other : mobs_) {
+                if (other.dead() || std::string_view(other.species->id) == "parrot" || !other.box().intersects(reach)) continue;
+                around.push_back(&other);
+            }
+            if (!around.empty()) {
+                const Mob* mob = around[static_cast<std::size_t>(randomInt(static_cast<int>(around.size())))];
+                const float pitch = (random() - random()) * 0.2f + 1.0f;  // (Parrot.getPitch)
+                if (host_.sound) host_.sound(parrotMimicOf(mob->species->id), in.player[0], in.player[1], in.player[2], 0.7f, pitch, false);
+                imitated = true;
+            }
+        }
+        if (!imitated) {
+            std::string ambient = "entity.parrot.ambient";
+            if (in.difficulty != 0 && randomInt(1000) == 0) ambient = parrotMimicSound(randomInt(parrotMimicCount()));  // (Parrot.getAmbient's copy)
+            const float pitch = (random() - random()) * 0.2f + 1.0f;
+            if (host_.sound && !ambient.empty()) host_.sound(ambient, in.player[0], in.player[1], in.player[2], 1.0f, pitch, false);
+        }
+    }
+    if (in.playerLeavesShoulders) hurtShoulders(in.gameTime, in.player[0], in.player[1], in.player[2]);
+}
+
+// Player.setEntityOnShoulder: the left shoulder when it is free, else the right; with both taken the parrot stays where it is. The parrot keeps the
+// variant it had (the game saves its whole entity) and leaves the world (ShoulderRidingEntity.setEntityOnShoulder discards it).
+bool Mobs::landOnShoulder(Mob& m, const MobTick& in) {
+    int slot = -1;
+    if (shoulders_[0].variant < 0) slot = 0;
+    else if (shoulders_[1].variant < 0) slot = 1;
+    if (slot < 0) return false;
+    shoulders_[static_cast<std::size_t>(slot)].variant = m.variant;
+    shoulderSince_ = in.gameTime;
+    m.onShoulder = true;
+    return true;
+}
 
 void Mobs::naturalSpawning(const MobTick& in) {
     phantomSpawning(in);

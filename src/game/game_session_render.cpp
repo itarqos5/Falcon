@@ -779,6 +779,25 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             BodyHands hands;
             body_->setFog(cameraFogColor, cameraFogRange, renderer_.envFog());
             body_->render(renderer_.viewProjection(), camPos, pose, &hands);
+            // ParrotOnShoulderLayer: a parrot on each shoulder, the left one first. Its feet are 1.5 blocks up (1.3 crouching) and 0.4 to the side of the
+            // middle, and it turns with the body. It is drawn as a parrot standing there: the game's perched pose is not modelled.
+            if (mobs_ != nullptr && mobSim_ && info_.gameType != 3 && !pose.invisible) {
+                const std::array<int, 2> shoulders = mobSim_->shoulderParrots();
+                const double yaw = pose.bodyYaw * 3.14159265358979323846 / 180.0;
+                const double leftX = std::cos(yaw), leftZ = std::sin(yaw);  // the player's left hand side (a body facing south has it to the east)
+                const double up = player_.sneaking ? 1.3 : 1.5;
+                for (int side = 0; side < 2; ++side) {
+                    if (shoulders[static_cast<std::size_t>(side)] < 0) continue;
+                    const double across = side == 0 ? 0.4 : -0.4;
+                    MobPose parrot;
+                    parrot.position = {pose.position[0] + leftX * across, pose.position[1] + up, pose.position[2] + leftZ * across};
+                    parrot.bodyYaw = pose.bodyYaw;
+                    parrot.ageTicks = playerAgeTicks_ + partialTick_;
+                    parrot.variant = shoulders[static_cast<std::size_t>(side)];
+                    mobs_->render(renderer_.viewProjection(), camPos, "parrot", parrot, renderer_.fogColor(), renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f),
+                                  renderer_.envFog());
+                }
+            }
             if (burnTicks_ > 0 && mobs_ != nullptr && info_.gameType != 3) {  // the flames any burning entity wears (seen from outside)
                 mobs_->renderFlame(renderer_.viewProjection(), camPos, pose.position, static_cast<float>(Player::kWidth), static_cast<float>(Player::kHeight),
                                    static_cast<long long>(playerAgeTicks_ + partialTick_), cameraFogColor, cameraFogRange, renderer_.envFog());

@@ -5056,7 +5056,10 @@ void Mobs::tickShots(const MobTick& in) {
                 if (p.flame || fireball) m.burn = std::max(m.burn, 100);
                 if (dragonFire && host_.dragonBreath) host_.dragonBreath(p.x, p.y, p.z);  // (flame: four seconds alight, as fire aspect's own)
                 for (const MobEffectSpec& spec : p.effects) addEffect(m.id, spec.id, spec.duration, spec.amplifier);
-                if (host_.sound) host_.sound("entity.arrow.hit_player", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
+                // AbstractArrow.onHitEntity: an arrow plays its own soundEvent (ARROW_HIT, or CROSSBOW_HIT for a crossbow's arrow) where it hits
+                // anything; ARROW_HIT_PLAYER is only the player's own packet, so a mob gets the arrow's sound, not that one.
+                const char* hitSound = p.kind != Projectile::Kind::Arrow ? "entity.arrow.hit_player" : p.fromCrossbow ? "item.crossbow.hit" : "entity.arrow.hit";
+                if (host_.sound) host_.sound(hitSound, p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
                 if (p.pierce > 0) {
                     --p.pierce;
                     p.pierced.push_back(m.id);
@@ -5077,6 +5080,8 @@ void Mobs::tickShots(const MobTick& in) {
                     const float amount = static_cast<float>(std::ceil(speed * static_cast<double>(p.damage)));
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
                     if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
+                    // AbstractArrow.onHitEntity: an arrow that hurt the living thing stays in it, unless it pierces (a blocked one did not hurt).
+                    if (!blocked && p.pierce <= 0 && host_.arrowStuckInPlayer) host_.arrowStuckInPlayer();
                     p.age = 100000;  // (gone)
                     if (host_.arrowEffects && !blocked && !p.effects.empty()) host_.arrowEffects(p.effects);
                     if (host_.sound) host_.sound("entity.arrow.hit_player", in.player[0], in.player[1], in.player[2], 1.0f, 1.0f, true);
@@ -5224,6 +5229,7 @@ void Mobs::tick(const MobTick& in) {
         if (rider.vehicle == 0 || rider.dead()) continue;
         if (Mob* under = find(rider.vehicle); under != nullptr && std::string_view(under->species->id) == "chicken") under->jockeyed = true;
     }
+    shoulderTick(in);  // the parrots on the player's shoulders: the ambient sounds, and the dismount
     std::vector<int> sprung;  // the traps a player is near: sprung after the loop, because a spring spawns into the list
     for (Mob& m : mobs_) {
         const int mcx = chunkOf(fl(m.x));

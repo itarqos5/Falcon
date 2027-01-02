@@ -537,6 +537,9 @@ int eatAnimTick = 0;  // Sheep.eatAnimationTick: the head dip, 40 when a graze s
     // WanderingTrader.wanderTarget: the bell or the player the spawner sent it to, and whether WanderToPositionGoal is running towards it.
     std::optional<std::array<int, 3>> wanderTarget;
     bool wanderRunning = false;
+    // ShoulderRidingEntity.rideCooldownCounter: a parrot may settle on a shoulder only after its hundredth tick; onShoulder: it has just done so and leaves the world.
+    int rideCooldown = 0;
+    bool onShoulder = false;
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
@@ -697,6 +700,11 @@ struct MobTick {
     bool playerWearsGazeDisguise = false;  // a carved pumpkin on the head (the gaze_disguise_equipment tag): an active creaking does not freeze for them
     double playerVisibility = 1.0;   // Player.getVisibilityPercent's invisible part (0.7 times the armour's cover when invisible): the range a mob notices them at
     bool playerSleeping = false;     // the player is lying in a bed
+    // A parrot may settle on the player's shoulder: not a spectator, flying, in water or powder snow, on the ground (LandOnOwnersShoulderGoal and
+    // Player.setEntityOnShoulder). playerLeavesShoulders: the parrots on them are put down this tick (Player.handleShoulderEntities: a fall past half a
+    // block, water, flight, sleep or powder snow).
+    bool playerShoulderOk = false;
+    bool playerLeavesShoulders = false;
     bool playerSneaking = false;     // the player is sneaking (Entity.isDiscrete): a sleeping fox does not wake for a sneaking player
     bool playerSprinting = false;    // the player is sprinting (Armadillo.isScaredBy: a sprinting player scares it)
     bool thundering = false;         // Level.isThundering: a fox that is asleep wakes, and one that is awake seeks cover
@@ -770,6 +778,11 @@ public:
 
     [[nodiscard]] std::vector<Mob>& mobs() { return mobs_; }
     [[nodiscard]] const std::vector<Mob>& mobs() const { return mobs_; }
+    // The parrots on the player's shoulders, left then right: the variant of each, -1 where there is none (the body's ParrotOnShoulderLayer draws them).
+    [[nodiscard]] std::array<int, 2> shoulderParrots() const { return {shoulders_[0].variant, shoulders_[1].variant}; }
+    // Player.removeEntitiesOnShoulder: once the parrots have sat for more than twenty ticks, a blow (or leaving the ground, see shoulderTick) puts them
+    // down beside the player at its head's height, tame, as the game's respawn does.
+    void hurtShoulders(std::int64_t gameTime, double x, double y, double z);
     [[nodiscard]] std::vector<Projectile>& projectiles() { return shots_; }
     [[nodiscard]] const std::vector<Projectile>& projectiles() const { return shots_; }
     // The nearest live mob whose box the line meets within `maxDistance`; its id, or -1.
@@ -921,6 +934,10 @@ public:
     void makeCaptain(Mob& m);  // Raid.setLeader: the ominous banner on its head, which it always drops
 private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, out of the player's sight
     void populateChunks(const MobTick& in);
+    // ShoulderRidingEntity / Player.handleShoulderEntities (mob_spawn.cpp): a parrot that can settle on the player's shoulder does so (left, then right), the
+    // ambient sounds of the parrots there, and the dismount when the player falls, swims, flies, sleeps or stands in powder snow.
+    void shoulderTick(const MobTick& in);
+    bool landOnShoulder(Mob& m, const MobTick& in);
     void despawn(const MobTick& in);
     // The chunks in the 17x17 round the player that are loaded and drawn: what the mob caps are counted against.
     [[nodiscard]] int spawnableChunks(const MobTick& in) const;
@@ -944,6 +961,14 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     int traderTickDelay_ = 1200;   // WanderingTraderSpawner.tickDelay: counts down to the next look at the spawn delay
     int traderSpawnDelay_ = 24000; // WanderingTraderData.spawnDelay (not saved with the world: a fresh load starts it again)
     int traderSpawnChance_ = 25;   // WanderingTraderData.spawnChance, a per cent (not saved either)
+    // The two shoulders (Player.shoulderEntityLeft/Right): the variant of the parrot on each (-1: none) and the tick they were settled (one stamp for both).
+    struct ShoulderSlot {
+        int variant = -1;
+    };
+    std::array<ShoulderSlot, 2> shoulders_{};
+    std::int64_t shoulderSince_ = 0;
+    // The swamp huts (by their start) whose black cat was made (SwampHutPiece.spawnedCat): kept for this session only, as the game keeps it in the piece.
+    std::vector<std::array<int, 2>> witchHutCats_;
     int patrolNextTick_ = 0;       // PatrolSpawner.nextTick: ticks until the next try (one every 12000 to 13199 ticks)
     // VillageSiege's state (not saved with the world, as the game does not save it): a siege is on tonight, it is set up, the zombies still to come,
     // the ticks to the next one, and the middle of the ring its spots are drawn round.
