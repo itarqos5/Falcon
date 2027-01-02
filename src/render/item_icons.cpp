@@ -1508,10 +1508,28 @@ ItemIcons::Slot ItemIcons::slot(const ItemStack& stack) {
         }
         if (!prepared || picture.width != iconPixels_.load(std::memory_order_relaxed)) picture = renderWith(stack, iconPixels_.load(std::memory_order_relaxed), properties);
         atlas_.upload((index % kColumns) * kMaxSize, (index / kColumns) * kMaxSize, picture);
+        std::vector<Span>& spans = spans_[index];
+        spans.clear();
+        for (int y = 0; y < picture.height && y < kMaxSize; ++y) {
+            for (int x = 0, from = -1; x <= picture.width; ++x) {
+                const bool solid = x < picture.width && picture.alphaAt(x, y) > 25;
+                if (solid && from < 0) from = x;
+                if (!solid && from >= 0) {
+                    spans.push_back({static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(from), static_cast<std::uint8_t>(x)});
+                    from = -1;
+                }
+            }
+        }
         it = cell_.emplace(key, index).first;
     }
     const int index = it->second;
-    return {static_cast<float>((index % kColumns) * kMaxSize), static_cast<float>((index / kColumns) * kMaxSize)};
+    return {static_cast<float>((index % kColumns) * kMaxSize), static_cast<float>((index / kColumns) * kMaxSize), index};
+}
+
+const std::vector<ItemIcons::Span>& ItemIcons::opaqueSpans(int cell) const {
+    static const std::vector<Span> none;
+    const auto found = spans_.find(cell);
+    return found == spans_.end() ? none : found->second;
 }
 
 }  // namespace falcon

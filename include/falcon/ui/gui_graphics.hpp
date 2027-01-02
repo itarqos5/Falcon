@@ -116,6 +116,11 @@ public:
     void pushScissor(int x0, int y0, int x1, int y1);
     void popScissor();
 
+    // The enchantment glint over an item (see GuiRenderer).
+    void setGlintBlend(bool enabled) { renderer_.setGlintBlend(enabled); }
+    void quadCorners(const Texture2D& texture, float x0, float y0, float x1, float y1, const float (&uv)[4][2], std::uint32_t argb) {
+        renderer_.quadCorners(texture, x0, y0, x1, y1, uv, argb);
+    }
     void pushPose() { renderer_.pushPose(); }
     void popPose() { renderer_.popPose(); }
     [[nodiscard]] Pose2D& pose() { return renderer_.pose(); }

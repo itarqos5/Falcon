@@ -175,6 +175,25 @@ void GuiRenderer::quad(const Texture2D& texture, float x0, float y0, float x1, f
     pushVertex(x0, y1, u0, v1, argb);
 }
 
+void GuiRenderer::quadCorners(const Texture2D& texture, float x0, float y0, float x1, float y1, const float (&uv)[4][2], std::uint32_t argb) {
+    if (currentTexture_ != texture.id()) {
+        flush();
+        currentTexture_ = texture.id();
+    }
+    pushVertex(x0, y0, uv[0][0], uv[0][1], argb);
+    pushVertex(x1, y0, uv[1][0], uv[1][1], argb);
+    pushVertex(x1, y1, uv[2][0], uv[2][1], argb);
+    pushVertex(x0, y0, uv[0][0], uv[0][1], argb);
+    pushVertex(x1, y1, uv[2][0], uv[2][1], argb);
+    pushVertex(x0, y1, uv[3][0], uv[3][1], argb);
+}
+
+void GuiRenderer::setGlintBlend(bool enabled) {
+    flush();
+    if (enabled) gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE, gl::ZERO, gl::ONE);
+    else gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+}
+
 void GuiRenderer::fill(float x0, float y0, float x1, float y1, std::uint32_t argb) {
     quad(white_, x0, y0, x1, y1, 0.0f, 0.0f, 1.0f, 1.0f, argb);
 }

@@ -159,7 +159,17 @@ public:
     struct Slot {
         float u = 0.0f;  // top-left of the icon in the atlas texture, in pixels
         float v = 0.0f;
+        int cell = 0;
     };
+    // The opaque stretches of each row of a picture (row y, from x0 up to x1, in its own pixels): where the enchantment glint is drawn.
+    struct Span {
+        std::uint8_t y = 0, x0 = 0, x1 = 0;
+    };
+    [[nodiscard]] const std::vector<Span>& opaqueSpans(int cell) const;
+    // The Glint Speed and Glint Strength options.
+    void setGlint(double speed, double strength) { glintSpeed_ = speed, glintStrength_ = strength; }
+    [[nodiscard]] double glintSpeed() const { return glintSpeed_; }
+    [[nodiscard]] double glintStrength() const { return glintStrength_; }
     // Where the picture of an item is (made now if it is new). Needs a GL context (the atlas is made with the first picture).
     [[nodiscard]] Slot slot(const ItemStack& stack);
     // The state of the item the player is using, which every picture made from here on reads (the game's GUI resolves each
@@ -237,6 +247,8 @@ private:
     BlockModels& models_;
     Texture2D atlas_;
     std::unordered_map<std::string, int> cell_;  // main thread only
+    std::unordered_map<int, std::vector<Span>> spans_;  // by cell, main thread only
+    double glintSpeed_ = 0.5, glintStrength_ = 0.75;
     int next_ = 0;
     std::atomic<int> iconPixels_{48};  // read by the background worker too
     ItemUseState useState_;           // main thread only (what every picture made this frame is drawn for)

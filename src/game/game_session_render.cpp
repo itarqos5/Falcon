@@ -407,6 +407,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     // the local player to the item model resolver for each item it draws, so a bow drawn on the hotbar (or in a container's
     // slots, or a raised shield) is the same picture here as in the hand.
     itemIcons_.setUseState(itemUseState());
+    itemIcons_.setGlint(services_.options.glintSpeed, services_.options.glintStrength);
     if (ready_) {  // start culling the entities and particles on the workers while the terrain is prepared and drawn
         const float aspect = framebufferWidth > 0 && framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : lastAspect_;
         const float farPlane = renderer_.sharedFarPlane(renderer_.drawRadius(renderDistance()), cam.y);

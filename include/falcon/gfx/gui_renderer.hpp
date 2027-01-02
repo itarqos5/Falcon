@@ -42,6 +42,10 @@ public:
     void quad(const Texture2D& texture, float x0, float y0, float x1, float y1, float u0, float v0,
               float u1, float v1, std::uint32_t argb);
     void fill(float x0, float y0, float x1, float y1, std::uint32_t argb);
+    // A quad with a picture coordinate of its own at each corner (top left, top right, bottom right, bottom left).
+    void quadCorners(const Texture2D& texture, float x0, float y0, float x1, float y1, const float (&uv)[4][2], std::uint32_t argb);
+    // The enchantment glint's blend (BlendFunction.GLINT: source colour times itself, added). Flushes what is pending either way.
+    void setGlintBlend(bool enabled);
 
 private:
     struct Vertex {
