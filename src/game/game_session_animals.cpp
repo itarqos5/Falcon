@@ -430,6 +430,9 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
             std::set<std::string> facts;
             static const char* const kCatCoats[11] = {"tabby", "black", "red", "siamese", "british_shorthair", "calico", "persian", "ragdoll", "white", "jellie", "all_black"};
             if (species == "cat") facts.insert(std::string("minecraft:cat/variant=minecraft:") + kCatCoats[std::clamp(tamed->variant - 1, 0, 10)]);
+            // (a wolf's variant file: pale is the usual picture, 0; the others follow the biomes the wolf_variant files name, as rollLook numbers them)
+            static const char* const kWolfVariants[9] = {"pale", "ashen", "black", "chestnut", "rusty", "spotted", "striped", "woods", "snowy"};
+            if (species == "wolf") facts.insert(std::string("minecraft:wolf/variant=minecraft:") + kWolfVariants[std::clamp(tamed->variant, 0, 8)]);
             advancementEvent("tame_animal", std::string(species), {}, {}, {}, {}, {}, -1, -1.0, facts);
         }
         useOne();
