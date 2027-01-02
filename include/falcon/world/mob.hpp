@@ -516,6 +516,8 @@ struct Mob {
     int breedLoveTime = 0;   // BreedGoal.loveTime (goal ticks spent walking to the partner)
     bool loveFromPlayer = false;  // the love a player's food gave (Animal.setInLove(player), its loveCause): a fox bred from it trusts that player
     bool trustsPlayer = false;    // a fox that trusts the player who fed its parent (Fox.trusts, the Trusted list): it does not run from that player
+    int defendFoe = 0;            // Fox.DefendTrustedTargetGoal: the creature it goes for for the player it trusts (entity id, 0: none)
+    int defendStamp = 0;          // the blow on the trusted player it last answered (the goal's timestamp; see Mobs::playerHurtStamp)
     bool foxCrouching = false;    // Fox.isCrouching: it creeps up on a chicken or rabbit it has come within six blocks of
     float foxCrouch = 0.0f;       // Fox.crouchAmount, 0..5: a fifth more a tick while crouching; fully crouched at 5 lets it pounce
     int foxPounce = 0;            // ticks since a pounce began (FoxPounceGoal): 0 when it is not pouncing
@@ -822,6 +824,14 @@ public:
     void push(int id, float strength, double towardX, double towardZ);
     [[nodiscard]] Mob* find(int id);
     [[nodiscard]] int ownerFoe() const { return ownerFoe_; }
+    // LivingEntity.getLastHurtByMob of the player and its timestamp: the creature that last struck them, and how many blows creatures have struck
+    // them (it counts up; a fox that trusts the player answers each blow once).
+    [[nodiscard]] int playerHurtBy() const { return playerHurtBy_; }
+    [[nodiscard]] int playerHurtStamp() const { return playerHurtStamp_; }
+    void notePlayerHurt(int id) {
+        playerHurtBy_ = id;
+        ++playerHurtStamp_;
+    }
     // LivingEntity.addEffect, for what a potion gives: instant health and damage happen at once (the other way round for the undead).
     void addEffect(int id, const std::string& effect, int duration, int amplifier, float scale = 1.0f);
     [[nodiscard]] int count(MobKind kind) const;
@@ -1022,6 +1032,8 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     double playerSpeed_ = 0.0;         // how far they walked in the last tick (what shoves a sulfur cube)
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
     int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)
+    int playerHurtBy_ = 0;     // the creature that last struck the player (see playerHurtBy)
+    int playerHurtStamp_ = 0;  // the blows creatures have struck the player with (see playerHurtStamp)
     bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head
     bool mobGriefing_ = true;  // the game rule of the last tick (a weaving body's cobwebs need it)
     std::vector<std::function<void()>> queued_;  // the spawns and blocks an effect queued (bodyHurt, bodyDied), run at the start of the next tick

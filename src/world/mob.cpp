@@ -2052,9 +2052,11 @@ struct MobBrain final : MobActs {
     float random() override { return mobs.random(); }
     int randomInt(int bound) override { return mobs.randomInt(bound); }
     void hurtPlayer(float amount, float knockback) override {
+        mobs.notePlayerHurt(m.id);  // (LivingEntity.hurt: the player's last hurt-by mob, which a trusting fox goes for)
         if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
     }
     void hurtPlayerAsIs(float amount, float knockback) override {
+        mobs.notePlayerHurt(m.id);
         if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(amount, m.x, m.z, knockback);
     }
     void effectPlayer(const char* effect, int ticks, int amplifier) override {

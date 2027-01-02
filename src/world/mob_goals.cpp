@@ -996,6 +996,36 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // Fox.DefendTrustedTargetGoal (target priority 3, a NearestAttackableTargetGoal with a random interval of 10): a fox that trusts the player goes
+    // for the creature that last struck the player, when it is within ten blocks and that blow is one it has not answered yet (the timestamp). It
+    // starts with FOX_AGGRO, wakes up, and keeps at the creature until it is dead or more than 32 blocks off (the fox's follow range).
+    if (id == "fox" && m.trustsPlayer) {
+        if (m.defendFoe != 0) {
+            Mob* foe = a.mobs.find(m.defendFoe);
+            const double x = foe != nullptr ? foe->x - m.x : 0.0, z = foe != nullptr ? foe->z - m.z : 0.0;
+            if (foe == nullptr || foe->dead() || x * x + z * z > 32.0 * 32.0) {
+                m.defendFoe = 0;
+            } else {
+                strike(a, *foe, 2.0f);  // (the fox's ATTACK_DAMAGE 2)
+                return true;
+            }
+        }
+        if (a.mobs.playerHurtStamp() != m.defendStamp && a.randomInt(10) == 0) {
+            const int attacker = a.mobs.playerHurtBy();
+            Mob* foe = attacker != 0 ? a.mobs.find(attacker) : nullptr;
+            if (foe != nullptr && !foe->dead() && foe != &m) {
+                const double x = foe->x - m.x, z = foe->z - m.z;
+                if (x * x + z * z <= 10.0 * 10.0) {
+                    m.defendStamp = a.mobs.playerHurtStamp();
+                    m.defendFoe = attacker;
+                    m.foxSleeping = false;  // (Fox.wakeUp)
+                    a.sound("entity.fox.aggro", 1.0f, 1.0f);
+                    strike(a, *foe, 2.0f);
+                    return true;
+                }
+            }
+        }
+    }
     // Rabbit, Fox and Ocelot.registerGoals' AvoidEntityGoals: from the player (unless they hold out its food), and from what preys on it.
     // (A killer bunny, the EVIL variant, has none of these: RabbitAvoidEntityGoal.canUse is false for it. It is the hostile copy of the rabbit.)
     if ((id == "rabbit" && m.species->kind != MobKind::Hostile) || id == "fox" || id == "ocelot") {
