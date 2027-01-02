@@ -310,6 +310,8 @@ void axolotl(MobActs& a) {
     else a.wander();
 }
 
+bool longJump(MobActs& a, const char* jumpSound, const char* landSound, int minCooldown, int maxCooldown, int height, int width, const char* preferredTag = nullptr);
+
 // Frog: hops about, and its tongue takes the small slimes and magma cubes (ShootTongue); a magma cube leaves it a froglight of the frog's own colour.
 void frog(MobActs& a) {
     Mob& m = a.m;
@@ -349,6 +351,13 @@ void frog(MobActs& a) {
         }
         return;
     }
+    // FrogAi.initJumpActivity (LONG_JUMP, before swimming and idling): LongJumpToPreferredBlock with a cooldown of 100 to 140 ticks, reaching two
+    // blocks up and four across. Run in the water too: a leap that lands in it must end there.
+    const bool jumpingBefore = m.longJumping;
+    if (longJump(a, "entity.frog.long_jump", "entity.frog.step", 100, 140, 2, 4, "#minecraft:frog_prefer_jump_to")) {
+        if (!jumpingBefore && m.longJumping) m.animStart[kAnimFrogJump] = m.age;  // LongJumpMidJump.start: the pose LONG_JUMPING until it lands
+        return;
+    }
     if (m.inWater) {
         swimAround(a, 0.1);
         return;
@@ -369,14 +378,6 @@ void frog(MobActs& a) {
         return;
     }
     a.wander();
-    if (m.onGround && a.randomInt(200) == 0) {  // LongJumpToRandomPos
-        const double yaw = static_cast<double>(m.yaw / kDegrees);
-        m.vx = -std::sin(yaw) * 0.4;
-        m.vz = std::cos(yaw) * 0.4;
-        m.vy = 0.5;
-        m.animStart[kAnimFrogJump] = m.age;  // LongJumpMidJump.start: the pose LONG_JUMPING until it lands
-        a.sound("entity.frog.long_jump", 1.0f, 1.0f);
-    }
 }
 
 // Guardian and ElderGuardian: a beam that charges while the player is held in sight (GuardianAttackGoal), and the elder's curse of Mining Fatigue on
