@@ -726,6 +726,11 @@ struct MobTick {
     bool playerLeavesShoulders = false;
     bool playerSneaking = false;     // the player is sneaking (Entity.isDiscrete): a sleeping fox does not wake for a sneaking player
     bool playerSprinting = false;    // the player is sprinting (Armadillo.isScaredBy: a sprinting player scares it)
+    // What a witch looks at before it picks its splash potion (Witch.performRangedAttack): the player's health, the slowness, poison and weakness
+    // effects they have, and their motion per tick (the witch aims where they will be, target.getDeltaMovement).
+    float playerHealth = 20.0f;
+    bool playerSlowed = false, playerPoisoned = false, playerWeakened = false;
+    double playerVx = 0.0, playerVz = 0.0;
     bool thundering = false;         // Level.isThundering: a fox that is asleep wakes, and one that is awake seeks cover
     bool playerHasHero = false;        // the hero of the village effect (GiveGiftToHero's target; the villagers' prices)
     bool playerWokeLongSleep = false;  // the player got up this tick after a full night's sleep (Player.isSleepingLongEnough)

@@ -710,6 +710,13 @@ void GameSession::tickMobs() {
     in.thundering = weather_.thundering;  // (Level.isThundering: a fox wakes for it and seeks cover)
     in.playerSneaking = player_.sneaking;  // (Entity.isDiscrete: a sleeping fox stays asleep for a sneaking player)
     in.playerSprinting = player_.sprinting;  // (Armadillo.isScaredBy: a sprinting player is a danger to it)
+    // Witch.performRangedAttack reads the target's health and effects to choose its potion, and its motion to aim
+    in.playerHealth = vitals_.health;
+    in.playerSlowed = hasEffect("slowness");
+    in.playerPoisoned = hasEffect("poison");
+    in.playerWeakened = hasEffect("weakness");
+    in.playerVx = player_.vx;
+    in.playerVz = player_.vz;
     in.foods = animalFoods_.get();  // what an animal eats (Animal.isFood, from the game's item tags)
     in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };

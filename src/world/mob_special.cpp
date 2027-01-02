@@ -1608,22 +1608,26 @@ void witch(MobActs& a) {
     if (m.shootCooldown > 0) --m.shootCooldown;
     if (m.shootCooldown > 0 || a.distSq > 100.0) return;
     m.shootCooldown = 60;
-    const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
-    const MobEffectSpec effect = horizontal >= 8.0 ? MobEffectSpec{"slowness", 1800, 0, true, 1.0f}
-                                 : horizontal <= 3.0 && a.randomInt(4) == 0 ? MobEffectSpec{"weakness", 1800, 0, true, 1.0f}
-                                 : a.randomInt(2) == 0 ? MobEffectSpec{"poison", 900, 0, true, 1.0f}
-                                                       : MobEffectSpec{"instant_damage", 1, 0, true, 1.0f};
+    // Witch.performRangedAttack: the player is aimed at where they will be (their position plus their motion), and the distance is taken to that
+    // point. The potion is the first of these that fits: slowness from eight blocks off (unless they have it), poison while they have eight hearts
+    // or more (unless they have it), weakness within three blocks a quarter of the time (unless they have it), and otherwise harming.
+    const double aimX = a.dx + a.in.playerVx, aimZ = a.dz + a.in.playerVz;
+    const double horizontal = std::sqrt(aimX * aimX + aimZ * aimZ);
+    const MobEffectSpec effect = horizontal >= 8.0 && !a.in.playerSlowed ? MobEffectSpec{"slowness", 1800, 0, true, 1.0f}
+                                 : a.in.playerHealth >= 8.0f && !a.in.playerPoisoned ? MobEffectSpec{"poison", 900, 0, true, 1.0f}
+                                 : horizontal <= 3.0 && !a.in.playerWeakened && a.random() < 0.25f ? MobEffectSpec{"weakness", 1800, 0, true, 1.0f}
+                                                                                                    : MobEffectSpec{"instant_damage", 1, 0, true, 1.0f};
     // Witch.performRangedAttack: aimed at the player's eyes less 1.1 from the witch's feet (getY), a fifth of the horizontal distance high, at
     // power 0.45 within two blocks and 0.75 beyond. Projectile.getMovementToShoot then scatters it with triangle(0, 0.0172275 * 8) on each axis
     // (rangedAttackUncertainty is 8).
     const double y = a.in.playerEyeY - 1.1 - m.y + horizontal * 0.2;
-    const double length = std::max(1.0e-6, std::sqrt(a.dx * a.dx + y * y + a.dz * a.dz));
+    const double length = std::max(1.0e-6, std::sqrt(aimX * aimX + y * y + aimZ * aimZ));
     const double power = horizontal <= 2.0 ? 0.45 : 0.75;
     const auto scatter = [&a] {
         const float first = a.random();
         return (static_cast<double>(first) - static_cast<double>(a.random())) * 0.0172275 * 8.0;
     };
-    const double vx = a.dx / length + scatter(), vy = y / length + scatter(), vz = a.dz / length + scatter();
+    const double vx = aimX / length + scatter(), vy = y / length + scatter(), vz = aimZ / length + scatter();
     a.mobs.shoot(Projectile::Kind::Potion, m.x, m.eyeY() - 0.1, m.z, vx * power, vy * power, vz * power, 0.0f, m.id);
     a.mobs.projectiles().back().effects.push_back(effect);
     a.sound("entity.witch.throw", 1.0f, 0.8f + a.random() * 0.4f);
