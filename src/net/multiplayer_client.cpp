@@ -2350,6 +2350,39 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
+        case 72: {  // player_look_at (ClientboundPlayerLookAtPacket): the player turns to a place (or an entity's anchor) as Entity.lookAt does: the
+                    // angles straight away. The anchor the player looks from is 0 feet, 1 eyes; the entity, when it is known here, is read live
+            const int fromAnchor = r.varint();
+            double tx = r.f64(), ty = r.f64(), tz = r.f64();
+            const bool atEntity = r.boolean();
+            int entityId = -1, toAnchor = 0;
+            if (atEntity) {
+                entityId = r.varint();
+                toAnchor = r.varint();
+            }
+            if (!r.ok || !h.self || !h.rotate) break;
+            if (atEntity && entityId != selfEntity_) {
+                if (const auto it = players_.find(entityId); it != players_.end()) {
+                    tx = it->second.x;
+                    ty = it->second.y + (toAnchor == 1 ? 1.62 : 0.0);  // (the eyes of a standing player: Player.getEyeHeight)
+                    tz = it->second.z;
+                }
+            }
+            const MoveState me = h.self();
+            const double ex = me.x, ey = me.y + (fromAnchor == 1 ? 1.62 : 0.0), ez = me.z;
+            const double dx = tx - ex, dy = ty - ey, dz = tz - ez;
+            const double degrees = 180.0 / 3.14159265358979323846;
+            // Entity.lookAt: the pitch is the angle up or down to the place, the yaw the way round it lies (south is 0)
+            const auto wrap = [](double d) {
+                double w = std::fmod(d + 180.0, 360.0);
+                if (w < 0.0) w += 360.0;
+                return w - 180.0;
+            };
+            const float pitch = static_cast<float>(wrap(-std::atan2(dy, std::sqrt(dx * dx + dz * dz)) * degrees));
+            const float yaw = static_cast<float>(wrap(std::atan2(dz, dx) * degrees - 90.0));
+            h.rotate(yaw, pitch);
+            break;
+        }
         case 95: {  // set_camera (ClientboundSetCameraPacket): the entity the view is on, a spectator's; our own id brings it back to the player
             const int id = r.varint();
             if (r.ok) cameraEntity_ = id;
