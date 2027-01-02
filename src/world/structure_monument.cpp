@@ -630,8 +630,12 @@ void simpleTop(const Hall& h, const Room& room, worldgen::JavaRandom& random) {
     if (room.open[South]) h.water(3, 1, 0, 4, 2, 0);
 }
 
+void elder(const Hall& h, int x, int y, int z) {  // OceanMonumentPiece.spawnElder
+    h.p.at.mobAt("elder_guardian", h.p.worldX(x, z), h.p.worldY(y), h.p.worldZ(x, z));
+}
 void wingRoom(const Hall& h, int design) {
     if (design == 0) {
+        elder(h, 11, 2, 16);
         for (int i = 0; i < 4; ++i) h.L(10 - i, 3 - i, 20 - i, 12 + i, 3 - i, 20);
         h.L(7, 0, 6, 15, 0, 16);
         h.L(6, 0, 6, 6, 3, 20);
@@ -668,6 +672,7 @@ void wingRoom(const Hall& h, int design) {
         h.L(6, 0, 21, 7, 4, 21);
         h.L(15, 0, 21, 16, 4, 21);
     } else {
+        elder(h, 11, 5, 13);
         h.L(9, 3, 18, 13, 3, 20);
         h.L(9, 0, 18, 9, 2, 18);
         h.L(13, 0, 18, 13, 2, 18);
@@ -695,6 +700,7 @@ void wingRoom(const Hall& h, int design) {
 }
 
 void penthouse(const Hall& h) {
+    elder(h, 6, 1, 6);
     h.L(2, -1, 2, 11, -1, 11);
     h.G(0, -1, 0, 1, -1, 11);
     h.G(12, -1, 0, 13, -1, 11);

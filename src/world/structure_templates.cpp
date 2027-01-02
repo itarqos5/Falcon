@@ -211,6 +211,11 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
     };
     (void)worldgen::placeTemplate(*templ, piece.processors, registry_, nullptr, zero[0], zero[1], zero[2], piece.rotation, target,
                                   piece.mirror ? 2 : piece.leftRight ? 1 : 0, palette);
+    {  // the template's own entities (an igloo's villager and zombie villager)
+        std::vector<PendingMob> own;
+        worldgen::templateMobs(*templ, zero[0], zero[1], zero[2], piece.rotation, own, piece.mirror ? 2 : piece.leftRight ? 1 : 0);
+        for (const PendingMob& mob : own) at.mob(mob);
+    }
     // Data markers (structure_block[mode=DATA]) are skipped by placeTemplate with the other structure blocks; the game's
     // pieces handle them after placing: each metadata names a chest (and the loot table it gets) or an entity. The chest
     // half is done here, for the pieces that come through stampPiece: the igloo's hidden chest, a shipwreck's or the
@@ -241,7 +246,11 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
                 else if (meta == "treasure_chest") at.lootAtWorld(wx, wy - 1, wz, "chests/shipwreck_treasure");
                 else if (meta == "supply_chest") at.lootAtWorld(wx, wy - 1, wz, "chests/shipwreck_supply");
             } else if (piece.name.rfind("underwater_ruin/", 0) == 0) {
-                if (meta == "chest") {
+                if (meta == "drowned") {
+                    // OceanRuinPiece.handleDataMarker: a persistent drowned, and water back in its place below the sea.
+                    if (wy <= 63) at.put(lx, wy, lz, registry_.parse("water").value_or(Block::Air));
+                    at.mobAt("drowned", wx, wy, wz);
+                } else if (meta == "chest") {
                     // OceanRuinPiece.handleDataMarker: a chest in the marker's place, waterlogged when under water.
                     bool water = false;
                     if (lx >= 0 && lx < 16 && lz >= 0 && lz < 16 && wy >= kMinY && wy < kMaxY) {
@@ -255,7 +264,15 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
                     }
                 }
             } else if (piece.name.rfind("woodland_mansion/", 0) == 0) {
-                if (meta.rfind("Chest", 0) == 0) {
+                // WoodlandMansionPiece.handleDataMarker: who lives in the room.
+                if (meta == "Mage") {
+                    at.mobAt("evoker", wx, wy, wz);
+                } else if (meta == "Warrior") {
+                    at.mobAt("vindicator", wx, wy, wz);
+                } else if (meta == "Group of Allays") {
+                    const int allays = 1 + static_cast<int>(static_cast<std::uint64_t>(worldgen::positionSeed(wx, wy, wz) ^ seed_) % 3u);
+                    for (int i = 0; i < allays; ++i) at.mobAt("allay", wx, wy, wz);
+                } else if (meta.rfind("Chest", 0) == 0) {
                     static constexpr const char* kFacings[4] = {"north", "east", "south", "west"};
                     const std::string_view want = meta == "ChestWest" ? "west" : meta == "ChestEast" ? "east" : meta == "ChestSouth" ? "south" : "north";
                     const int base = want == "east" ? 1 : want == "south" ? 2 : want == "west" ? 3 : 0;

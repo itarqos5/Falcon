@@ -96,6 +96,9 @@ struct JigsawResult {
     bool started = false;
 };
 
+// A template's own entities, placed as its blocks are: at this origin, turned `rotation` quarters, mirrored 0 none, 1 left-right, 2 front-back.
+void templateMobs(const StructureTemplate& templ, int originX, int originY, int originZ, int rotation, std::vector<PendingMob>& out, int mirror = 0);
+
 // One piece of a jigsaw structure as the game's placement leaves it (PoolElementStructurePiece): where its box is, what its
 // ground level delta came out as, and the junctions where it joins its neighbours (what the beardifier carves round).
 struct PlacedPiece {

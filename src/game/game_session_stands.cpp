@@ -103,8 +103,21 @@ bool GameSession::placeArmorStand(ItemStack& stack) {
     return true;
 }
 
-// An armour stand a structure's template holds (a taiga armorer's, with its helmet or chestplate on).
+// A structure's decorations: an armour stand a template holds (a taiga armorer's, with its helmet or chestplate on), and the End ship's
+// item frame with the elytra.
 void GameSession::addStructureStand(const PendingMob& pending) {
+    if (pending.id == "item_frame") {
+        LocalHanging frame;
+        frame.frame = true;
+        frame.x = static_cast<int>(std::floor(pending.x));
+        frame.y = static_cast<int>(std::floor(pending.y));
+        frame.z = static_cast<int>(std::floor(pending.z));
+        frame.facing = static_cast<int>(pending.yaw / 90.0f) & 3;
+        if (const auto item = itemRegistry().find(pending.mainHand)) frame.item = ItemStack(*item, 1);
+        frame.id = nextStandId_++;
+        localHangings_.push_back(std::move(frame));
+        return;
+    }
     if (pending.id != "armor_stand") return;
     LocalStand stand;
     stand.id = nextStandId_++;

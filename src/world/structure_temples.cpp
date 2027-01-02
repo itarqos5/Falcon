@@ -29,6 +29,7 @@ void Structures::swampHut(Placer& at) const {
     GamePiece p{at, registry_};
     p.stand(chunkX * 16, 64, chunkZ * 16, startFacing(seed_, chunkX, chunkZ), 7, 7, 9);
     p.sitOnAverageGround(0);
+    at.mobAt("witch", p.worldX(2, 5), p.worldY(2), p.worldZ(2, 5));  // SwampHutPiece.postProcess (the cat is Mobs::populateChunks')
 
     const Block planks = p.named("spruce_planks"), log = p.named("oak_log"), fence = p.named("oak_fence"), air = Block::Air;
     p.box(1, 1, 1, 5, 1, 7, planks);

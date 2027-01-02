@@ -75,6 +75,22 @@ bool Structures::placeTemplate(Placer& at, const char* name, int dx, int dy, int
                 }
                 if (mode == "DATA") at.lootAt(dx + lx, dy + ly - 1, dz + lz, "chests/end_city_treasure");
             }
+            // The same handler's other markers: "Sentry" is a shulker, "Elytra" the item frame with the elytra on the ship's wall.
+            if (block.tag >= 0) {
+                const std::string meta = templ->tags[static_cast<std::size_t>(block.tag)].getString("metadata");
+                const int wx = at.ox + dx + lx, wy = dy + ly, wz = at.oz + dz + lz;  // (heights are the world's, as put takes them)
+                if (meta.rfind("Sentry", 0) == 0) at.mobAt("shulker", wx, wy, wz);
+                if (meta.rfind("Elytra", 0) == 0) {
+                    PendingMob frame;
+                    frame.x = wx + 0.5;
+                    frame.y = wy;
+                    frame.z = wz + 0.5;
+                    frame.id = "item_frame";
+                    frame.mainHand = "elytra";
+                    frame.yaw = static_cast<float>(quarter * 90);  // Rotation.rotate(Direction.SOUTH)
+                    at.mob(frame);
+                }
+            }
             continue;
         }
         const Block state = worldgen::rotateBlockState(registry_, registry_.parse(stateText).value_or(Block::Air), quarter);

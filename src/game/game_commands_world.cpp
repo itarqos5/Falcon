@@ -162,6 +162,7 @@ void CommandRunner::placeCommand() {
                 if (live == nullptr) continue;
                 Chunk built = *live;
                 built.pendingLoot.clear();
+                built.pendingMobs.clear();
                 structures->placeStructure(name, built, cx, cz, chunkX, chunkZ);
                 for (int section = 0; section < kSectionCount; ++section) {
                     const SectionPtr after = built.sections[static_cast<std::size_t>(section)];
@@ -172,6 +173,9 @@ void CommandRunner::placeCommand() {
                     }
                 }
                 s.adoptChunkLoot(built);
+                if (s.mobSim_ != nullptr) {
+                    for (const PendingMob& pending : built.pendingMobs) s.mobSim_->makeStructureMob(pending);
+                }
             }
         }
         s.renderer_.endBatch();
@@ -197,6 +201,9 @@ void CommandRunner::placeCommand() {
             if (block.loot == 0 || block.loot > placed->loot.size()) continue;
             const worldgen::PlacedLoot& loot = placed->loot[block.loot - 1];
             lootFrom(block.x, block.y, block.z, loot.lootTable, loot.lootSeed, loot.hasLootSeed);
+        }
+        if (s.mobSim_ != nullptr) {
+            for (const PendingMob& pending : placed->entities) s.mobSim_->makeStructureMob(pending);
         }
         return said("commands.place.jigsaw.success", "");
     }

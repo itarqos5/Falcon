@@ -76,52 +76,6 @@ int directionOfName(std::string_view name) {
 
 std::string withoutNamespace(const std::string& id) { return id.rfind("minecraft:", 0) == 0 ? id.substr(10) : id; }
 
-// StructureTemplate.placeEntities with no mirror and the pivot at the corner: the position turns about the corner block as a point in it
-// (StructureTemplate.transform(Vec3): clockwise is (1 - z, x), half a turn (1 - x, 1 - z), anticlockwise (z, 1 - x)).
-void templateMobs(const StructureTemplate& templ, int originX, int originY, int originZ, int rotation, std::vector<PendingMob>& out) {
-    for (const StructureTemplate::Entity& entity : templ.entities) {
-        const NbtTag& nbt = templ.tags[static_cast<std::size_t>(entity.tag)];
-        double x = entity.x, z = entity.z;
-        switch (rotation & 3) {
-            case 1: x = 1.0 - entity.z; z = entity.x; break;
-            case 2: x = 1.0 - entity.x; z = 1.0 - entity.z; break;
-            case 3: x = entity.z; z = 1.0 - entity.x; break;
-            default: break;
-        }
-        PendingMob mob;
-        mob.x = originX + x;
-        mob.y = originY + entity.y;
-        mob.z = originZ + z;
-        mob.id = withoutNamespace(nbt.getString("id"));
-        if (const NbtTag* data = nbt.get("VillagerData")) mob.profession = withoutNamespace(data->getString("profession"));
-        if (mob.profession == "none") mob.profession.clear();
-        if (const NbtTag* equipment = nbt.get("equipment")) {
-            if (const NbtTag* hand = equipment->get("mainhand")) mob.mainHand = withoutNamespace(hand->getString("id"));
-        }
-        mob.color = nbt.getString("color");
-        if (const NbtTag* equipment = nbt.get("equipment")) {
-            static constexpr const char* kSlots[4] = {"head", "chest", "legs", "feet"};
-            for (std::size_t slot = 0; slot < 4; ++slot) {
-                if (const NbtTag* worn = equipment->get(kSlots[slot])) mob.armor[slot] = withoutNamespace(worn->getString("id"));
-            }
-        }
-        if (const NbtTag* angles = nbt.get("Pose")) {
-            static constexpr const char* kParts[2] = {"Head", "Body"};
-            for (std::size_t part = 0; part < 2; ++part) {
-                const NbtTag* list = angles->get(kParts[part]);
-                if (list == nullptr || list->items.size() != 3) continue;
-                for (std::size_t axis = 0; axis < 3; ++axis) mob.pose[part * 3 + axis] = static_cast<float>(list->items[axis].real);
-            }
-        }
-        if (const NbtTag* turn = nbt.get("Rotation"); turn != nullptr && !turn->items.empty()) {
-            mob.yaw = static_cast<float>(turn->items[0].real) + static_cast<float>((rotation & 3) * 90);
-        }
-        mob.age = static_cast<int>(nbt.getInt("Age", 0));
-        mob.persistent = nbt.getBool("PersistenceRequired", false);
-        out.push_back(std::move(mob));
-    }
-}
-
 std::optional<json> readJson(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
@@ -837,6 +791,55 @@ std::deque<std::pair<LayoutKey, std::size_t>>& layoutOrder() {  // (oldest first
     return order;
 }
 }  // namespace
+
+// StructureTemplate.placeEntities with the pivot at the corner: the position is mirrored (1 - z for left-right, 1 - x for front-back) and then
+// turned about the corner block as a point in it (StructureTemplate.transform(Vec3): clockwise is (1 - z, x), half a turn (1 - x, 1 - z),
+// anticlockwise (z, 1 - x)).
+void templateMobs(const StructureTemplate& templ, int originX, int originY, int originZ, int rotation, std::vector<PendingMob>& out, int mirror) {
+    for (const StructureTemplate::Entity& entity : templ.entities) {
+        const NbtTag& nbt = templ.tags[static_cast<std::size_t>(entity.tag)];
+        const double ex = mirror == 2 ? 1.0 - entity.x : entity.x, ez = mirror == 1 ? 1.0 - entity.z : entity.z;
+        double x = ex, z = ez;
+        switch (rotation & 3) {
+            case 1: x = 1.0 - ez; z = ex; break;
+            case 2: x = 1.0 - ex; z = 1.0 - ez; break;
+            case 3: x = ez; z = 1.0 - ex; break;
+            default: break;
+        }
+        PendingMob mob;
+        mob.x = originX + x;
+        mob.y = originY + entity.y;
+        mob.z = originZ + z;
+        mob.id = withoutNamespace(nbt.getString("id"));
+        if (const NbtTag* data = nbt.get("VillagerData")) mob.profession = withoutNamespace(data->getString("profession"));
+        if (mob.profession == "none") mob.profession.clear();
+        if (const NbtTag* equipment = nbt.get("equipment")) {
+            if (const NbtTag* hand = equipment->get("mainhand")) mob.mainHand = withoutNamespace(hand->getString("id"));
+        }
+        mob.color = nbt.getString("color");
+        if (const NbtTag* equipment = nbt.get("equipment")) {
+            static constexpr const char* kSlots[4] = {"head", "chest", "legs", "feet"};
+            for (std::size_t slot = 0; slot < 4; ++slot) {
+                if (const NbtTag* worn = equipment->get(kSlots[slot])) mob.armor[slot] = withoutNamespace(worn->getString("id"));
+            }
+        }
+        if (const NbtTag* angles = nbt.get("Pose")) {
+            static constexpr const char* kParts[2] = {"Head", "Body"};
+            for (std::size_t part = 0; part < 2; ++part) {
+                const NbtTag* list = angles->get(kParts[part]);
+                if (list == nullptr || list->items.size() != 3) continue;
+                for (std::size_t axis = 0; axis < 3; ++axis) mob.pose[part * 3 + axis] = static_cast<float>(list->items[axis].real);
+            }
+        }
+        if (const NbtTag* turn = nbt.get("Rotation"); turn != nullptr && !turn->items.empty()) {
+            mob.yaw = static_cast<float>(turn->items[0].real) + static_cast<float>((rotation & 3) * 90);
+        }
+        mob.age = static_cast<int>(nbt.getInt("Age", 0));
+        mob.persistent = nbt.getBool("PersistenceRequired", false);
+        out.push_back(std::move(mob));
+    }
+}
+
 
 std::shared_ptr<const JigsawPlacement> assembleJigsawAt(const JigsawSpec& spec, const std::string& dataRoot, const BlockRegistry& registry, const BlockTags* tags,
                                                        std::int64_t seed, int chunkX, int chunkZ) {

@@ -911,6 +911,7 @@ public:
     enum class Fed : std::uint8_t { Nothing, InLove, Grown };
     // AgeableMob.setAge from outside: a negative age makes a baby (its box halves with it), 6000 the cooldown after a baby.
     void setAge(int id, int growingAge);
+    void makeStructureMob(const PendingMob& pending);  // one of a structure's own (Chunk::pendingMobs)
     // Animal.mobInteract with a food. The caller uses one item up when this is not Nothing.
     Fed feed(int id);
     // Allay.mobInteract with an amethyst shard (the duplicates_allays tag): a dancing allay that is off cooldown is copied beside itself, and both wait
@@ -1016,7 +1017,6 @@ public:
     void makeCaptain(Mob& m);  // Raid.setLeader: the ominous banner on its head, which it always drops
 private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, out of the player's sight
     void populateChunks(const MobTick& in);
-    void makeStructureMob(const PendingMob& pending);
     // ShoulderRidingEntity / Player.handleShoulderEntities (mob_spawn.cpp): a parrot that can settle on the player's shoulder does so (left, then right), the
     // ambient sounds of the parrots there, and the dismount when the player falls, swims, flies, sleeps or stands in powder snow.
     void shoulderTick(const MobTick& in);

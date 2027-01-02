@@ -9,6 +9,7 @@
 #include "falcon/worldgen/structure_placement.hpp"
 #include "falcon/worldgen/structure_rings.hpp"
 
+#include <cmath>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -150,6 +151,20 @@ private:
         std::uint64_t rng = 1;
         bool anyBiome = false;  // /place structure: it stands wherever it was asked for
         std::vector<PendingMob> mobs{};  // Chunk::pendingMobs, those standing in this chunk
+        // Keeps one of a structure's mobs if it stands in the chunk being built.
+        void mob(const PendingMob& pending) {
+            if ((static_cast<int>(std::floor(pending.x)) >> 4) == chunkX && (static_cast<int>(std::floor(pending.z)) >> 4) == chunkZ) mobs.push_back(pending);
+        }
+        // The same for one a piece's code makes, standing in the middle of a block and kept for good.
+        void mobAt(const char* id, int x, int y, int z) {
+            PendingMob pending;
+            pending.x = x + 0.5;
+            pending.y = y;
+            pending.z = z + 0.5;
+            pending.id = id;
+            pending.persistent = true;
+            mob(pending);
+        }
 
         [[nodiscard]] int groundAt(int lx, int lz) const { return self.generator_.surfaceHeightAt(ox + lx, oz + lz); }
         // Whether a part of the building that covers this local box reaches into the chunk being drawn. A big building (a
