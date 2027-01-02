@@ -3683,6 +3683,7 @@ void Mobs::tickShots(const MobTick& in) {
             if (in.playerTargetable && length < 0.8) {
                 const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
+                if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
                 if (host_.effectPlayer && !blocked) host_.effectPlayer("levitation", 200, 0);
                 if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
                 p.age = 100000;
@@ -3827,6 +3828,7 @@ void Mobs::tickShots(const MobTick& in) {
             if (met) {
                 const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.3f);
+                if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
                 if (host_.effectPlayer && !blocked && in.difficulty >= 2) host_.effectPlayer("wither", in.difficulty >= 3 ? 800 : 200, 1);
             }
             if (met || hitBlock) {
@@ -3923,15 +3925,18 @@ void Mobs::tickShots(const MobTick& in) {
                     const double speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
                     const float amount = static_cast<float>(std::ceil(speed * static_cast<double>(p.damage)));
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
+                    if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
                     p.age = 100000;  // (gone)
                     if (host_.arrowEffects && !blocked && !p.effects.empty()) host_.arrowEffects(p.effects);
                     if (host_.sound) host_.sound("entity.arrow.hit_player", in.player[0], in.player[1], in.player[2], 1.0f, 1.0f, true);
                 } else if (p.kind == Projectile::Kind::DragonFireball) {
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.2f);
+                    if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
                     if (host_.dragonBreath) host_.dragonBreath(p.x, p.y, p.z);
                     p.age = 100000;
                 } else if (p.kind == Projectile::Kind::SmallFireball) {
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.2f);
+                    if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
                     if (host_.burnPlayer && !blocked) host_.burnPlayer(100);
                     p.age = 100000;
                 } else {

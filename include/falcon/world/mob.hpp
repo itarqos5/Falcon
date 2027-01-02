@@ -482,6 +482,8 @@ struct MobsHost {
     std::function<void(int x, int y, int z)> arrowInBlock;
     // The player's arrow hurt a mob for this much, and whether it was a spectral arrow (PlayerHurtEntityTrigger).
     std::function<void(double damage, bool spectral)> playerArrowHurt;
+    // The player's shield stopped a projectile that would have hurt the player (the trigger entity_hurt_player with a projectile).
+    std::function<void()> projectileBlockedByShield;
 };
 
 // What a tick knows about the world and the player.

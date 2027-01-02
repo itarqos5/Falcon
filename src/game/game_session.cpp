@@ -825,6 +825,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.playerArrowHurt = [this](double damage, bool spectral) {
                 advancementEvent("player_hurt_entity", spectral ? "spectral_arrow" : "arrow", "", "", "", "", "", 0, damage);
             };
+            mobHost.projectileBlockedByShield = [this] { advancementEvent("entity_hurt_player", "projectile"); };
             mobHost.heroGift = [this](const std::string& table, double x, double y, double z) {  // (gameplay/hero_of_the_village/<profession>_gift)
                 if (!loot_) return;
                 for (ItemStack& stack : loot_->roll(table, rng_)) itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
