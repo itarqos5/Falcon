@@ -307,7 +307,8 @@ void FluidSimulator::update(const Level& level, const SetBlock& setBlock, const 
         if (!(next == water)) {
             if (setBlock(p.x, p.y, p.z, fluidBlock(next))) {
                 ++changes;
-                const bool sluggish = lava_ && !water.falling && !next.falling && next.amount > water.amount && random_() % 4 == 0;
+                // (LavaFluid.getSpreadDelay: a lava that rises takes four times as long, three times in four: nextInt(4) != 0)
+                const bool sluggish = lava_ && !water.falling && !next.falling && next.amount > water.amount && random_() % 4 != 0;
                 schedule(p, sluggish ? tickDelay() * 4 : tickDelay());
                 neighboursChanged(level, p);
             }
