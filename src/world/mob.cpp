@@ -41,7 +41,8 @@ float meleeKnockbackResistance(std::string_view species) {
 
 // LivingEntity.getAmbientSoundInterval: the ticks between one ambient sound and the next. Mob keeps 80; Animal
 // (and every mob under it) says 120, so the animals sound less often than the monsters.
-int ambientSoundInterval(std::string_view species) {
+int ambientSoundInterval(std::string_view species, bool ridden = false) {
+    if (species == "happy_ghast" && ridden) return 720;  // HappyGhast.getAmbientSoundInterval: six times the animal's 120 while it is a vehicle (a player rides it)
     static constexpr std::string_view kAnimal[] = {"pig", "cow", "sheep", "chicken", "mooshroom", "wolf", "cat", "goat", "fox", "polar_bear", "panda", "hoglin",
                                                    "rabbit", "axolotl", "frog", "armadillo", "sniffer", "parrot", "bee", "strider", "happy_ghast"};
     for (const std::string_view s : kAnimal) {
@@ -1489,7 +1490,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (knockback > 0.0f && !(dragon && dragonSits(m->dragonPhase))) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; a perched dragon holds its ground)
     const bool hostile = m->species->kind != MobKind::Passive;
     if (host_.sound && !m->dead()) host_.sound(mobSoundEvent(*m, "hurt"), m->x, m->y + 0.5, m->z, soundVolume(m->species->id, m->size, m->baby()), voicePitch(m->species->id, m->baby(), random() - random()), hostile);
-    m->ambientTimer = -ambientSoundInterval(m->species->id);  // (LivingEntity.playHurtSound: resetAmbientSoundTime, so the ambient sound waits again after a hurt)
+    m->ambientTimer = -ambientSoundInterval(m->species->id, m->mount.ridden);  // (LivingEntity.playHurtSound: resetAmbientSoundTime, so the ambient sound waits again after a hurt)
     if (dragon) {
         // EnderDragon.handleKillingBlow: perched, it dies where it is; in the air it is left at one health to fly to the podium and die there. More
         // than a quarter of its health taken in one perch sends it back up.
@@ -4485,7 +4486,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         }
         // Ambient sounds: LivingEntity ambient timer (one in a thousand a tick, once the counter is up).
         if (randomInt(1000) < m.ambientTimer++) {
-            m.ambientTimer = -ambientSoundInterval(sp.id);
+            m.ambientTimer = -ambientSoundInterval(sp.id, m.mount.ridden);
             std::string ambient = mobSoundEvent(m, "ambient");
             if (std::string_view(sp.id) == "warden") ambient = wardenAmbient(m);  // Warden.getAmbientSound: by its anger, and silent while it roars or digs
             // Creaking.getAmbientSound: silent while it is active (it hunts a player)
