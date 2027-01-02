@@ -539,6 +539,45 @@ static bool foxCanSleep(MobActs& a) {
     return true;
 }
 
+// Monster.getWalkTargetValue: -Level.getPathfindingCostFromLightLevels, which is 0.5 minus the light curve (LevelReader: the raw light over 15, curved
+// v / (4 - 3v) by the dimension's ambient light, which is 0 in the overworld). Below zero is a lit cell, a good place to hide from the sun.
+static float monsterWalkTargetValue(MobActs& a, int x, int y, int z) {
+    int sky = 0, block = 0;
+    if (a.mobs.host().light) a.mobs.host().light(x, y, z, sky, block);
+    const float v = static_cast<float>(std::max(sky, block)) / 15.0f;
+    return 0.5f - v / (4.0f - 3.0f * v);
+}
+
+// FleeSunGoal (AbstractSkeleton, priority 3, before the wolf avoidance that is added after it): a skeleton on fire in daylight, with no target and
+// no helmet, and the sky over its head, walks to a cell out of the sky. getHidePos tries ten random cells within ten blocks across, three up and
+// down, and takes the first that cannot see the sky and has a walk value below zero. The goal runs while that path is not done (canContinueToUse).
+static bool fleeSun(MobActs& a) {
+    Mob& m = a.m;
+    if (m.sunFleeing) {
+        if (m.target != 0 || m.path.empty() || m.pathIndex >= m.path.size()) {
+            m.sunFleeing = false;
+            return false;
+        }
+        a.walkTo(m.sunFleeTo[0], m.sunFleeTo[1], m.sunFleeTo[2], 1.0f);
+        return true;
+    }
+    if (m.target != 0 || m.burn <= 0 || !a.in.daylightBurns || a.in.darkSteps >= 4.0f || !m.equipment[kMobHead].isEmpty()) return false;
+    // Level.canSeeSky: the cell is above the highest block of its column (the heightmap is the first open cell over it).
+    if (!a.mobs.host().surfaceY) return false;
+    const auto skyAt = [&](int x, int y, int z) { return y > a.mobs.host().surfaceY(x, z); };
+    const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+    if (!skyAt(bx, by, bz)) return false;
+    for (int i = 0; i < 10; ++i) {
+        const int x = bx + a.randomInt(20) - 10, y = by + a.randomInt(6) - 3, z = bz + a.randomInt(20) - 10;
+        if (skyAt(x, y, z) || monsterWalkTargetValue(a, x, y, z) >= 0.0f) continue;
+        m.sunFleeing = true;
+        m.sunFleeTo = {x + 0.5, static_cast<double>(y), z + 0.5};
+        a.walkTo(m.sunFleeTo[0], m.sunFleeTo[1], m.sunFleeTo[2], 1.0f);
+        return true;
+    }
+    return false;
+}
+
 // Fox.SleepGoal (priority 7): a fox that is not moving, and has waited out its countdown (reducedTickDelay(140), one in seventy ticks the count
 // runs down), lies down where it is when foxCanSleep holds. It wakes when it is in the water, has a target, or there is thunder (Fox.tick), and
 // when foxCanSleep stops holding, and then waits a new countdown. Its start clears the crouch and the walk. Returns true while it lies there.
@@ -930,6 +969,7 @@ bool tickGoals(MobActs& a) {
     }
     // AbstractSkeleton.registerGoals: the skeleton family keeps away from wolves.
     if (id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton" || id == "parched") {
+        if (fleeSun(a)) return true;  // AbstractSkeleton: FleeSunGoal (priority 3) is added before the wolf AvoidEntityGoal
         if (const Mob* wolf = nearestSeen(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; }, 3.0)) {
             fleeFrom(a, wolf->x, wolf->z, 1.0f, 1.2f);  // (AbstractSkeleton: AvoidEntityGoal on Wolf, 6 blocks, walk 1.0, sprint 1.2)
             return true;

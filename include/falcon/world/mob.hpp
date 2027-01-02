@@ -366,6 +366,8 @@ struct Mob {
     int wanderTimer = 0;
     int panic = 0;
     int target = 0;       // 1: the player (the only thing a mob hunts)
+    bool sunFleeing = false;         // FleeSunGoal is running: the skeleton walks to the shaded cell in sunFleeTo
+    std::array<double, 3> sunFleeTo{};
     int angry = 0;        // ticks of anger left (neutral mobs)
     int unseen = 0;       // ticks the target has been out of sight
     int attackCooldown = 0;
