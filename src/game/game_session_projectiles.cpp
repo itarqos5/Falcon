@@ -808,6 +808,9 @@ void GameSession::tickPlayerTridents() {
                                        : registry_->type(world.block(hitBlockX, hitBlockY, hitBlockZ)).name.ends_with("lightning_rod") && seesSky(hitBlockX, hitBlockY + 1, hitBlockZ);
             if (struck && weatherState().thundering && !t.stack.enchantments.empty() && enchantmentLevel(t.stack, "minecraft:channeling") > 0) {
                 strikeLightning(static_cast<int>(std::floor(t.x)), static_cast<int>(std::floor(t.y)), static_cast<int>(std::floor(t.z)), /*channeled=*/true);
+                // channeling.json's play_sound after its summon_entity: item.trident.thunder at volume 5, where the bolt came down (PlaySoundEffect).
+                const std::array<double, 3> strikeAt = {t.x, t.y, t.z};
+                playWorldSound("item.trident.thunder", SoundSource::Neutral, 5.0f, 1.0f, &strikeAt);
             }
             const int loyalty = t.stack.enchantments.empty() ? 0 : enchantmentLevel(t.stack, "minecraft:loyalty");
             t.vx = t.vy = t.vz = 0.0;
