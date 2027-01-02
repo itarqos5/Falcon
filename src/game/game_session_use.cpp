@@ -309,6 +309,7 @@ void GameSession::completeUsingItem() {
     const ItemType& type = before.type();
     emitUseEffects(type);
     advancementEvent("consume_item", {}, type.name);
+    addStat("used/" + type.name);  // Consumable.onConsume: Stats.ITEM_USED for the food or drink, next to the consume_item trigger
     if (const auto& food = type.food) {
         playWorldSound(type.consumeSound, SoundSource::Neutral, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.4f);
         vitals_.food = std::min(20, vitals_.food + food->nutrition);
