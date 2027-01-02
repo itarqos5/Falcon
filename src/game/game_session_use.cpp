@@ -405,6 +405,17 @@ bool GameSession::teleportLikeChorusFruit() {
         // End's void or into rock would be a way to die that the fruit is not supposed to offer.
         if (!renderer_.sectionReady(bx, by, bz) || !renderer_.sectionReady(bx, by + 1, bz)) continue;
         if (solid(bx, by, bz) || solid(bx, by + 1, bz) || !solid(bx, by - 1, bz)) continue;
+        // TeleportRandomlyConsumeEffect: level event 2017 from where the player stood to where it is now (its directional particles), which
+        // LevelEventHandler.singleBlockTeleportationParticles draws as 128 portal bits along the line between the two blocks, a block's jitter across it.
+        const double fromX = std::floor(player_.x), fromY = std::floor(player_.y), fromZ = std::floor(player_.z);
+        for (int particle = 0; particle < 128; ++particle) {
+            const double along = static_cast<double>(randomFloat());  // (randomDistance, nextDouble)
+            const float vx = (randomFloat() - 0.5f) * 0.2f, vy = (randomFloat() - 0.5f) * 0.2f, vz = (randomFloat() - 0.5f) * 0.2f;
+            const double px = bx + (fromX - bx) * along + (static_cast<double>(randomFloat()) - 0.5) + 0.5;
+            const double py = by + (fromY - by) * along + static_cast<double>(randomFloat()) - 0.5;
+            const double pz = bz + (fromZ - bz) * along + (static_cast<double>(randomFloat()) - 0.5) + 0.5;
+            particles_.spawnNamed("portal", px, py, pz, vx, vy, vz);
+        }
         player_.setPosition(tx, ty, tz);
         player_.vx = player_.vy = player_.vz = 0.0;
         player_.fallDistance = 0.0;
