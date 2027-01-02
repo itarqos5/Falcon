@@ -622,6 +622,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifeFrames = true;
         return true;
     }
+    if (name == "totem_of_undying") {  // TotemParticle: flung at its speed, heavy (gravity 1.25), slowed by friction 0.6; a quarter are brighter gold
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        p.drag = 0.6f;
+        p.size *= 0.75f;
+        p.gameGravity = 1.25f;
+        p.lifetime = static_cast<double>(60 + randomInt(12));
+        p.lifeFrames = true;
+        if (randomInt(4) == 0) {
+            p.color = {0.6f + r() * 0.2f, 0.6f + r() * 0.3f, r() * 0.2f};
+        } else {
+            p.color = {0.1f + r() * 0.2f, 0.4f + r() * 0.3f, r() * 0.2f};
+        }
+        return true;
+    }
     if (name == "shriek") {  // ShriekParticle: a 0.85 ring rising at 0.1 a tick for 30 ticks, growing to three quarters and fading, lit from within
         p.vx = 0.0;
         p.vy = 0.1;
