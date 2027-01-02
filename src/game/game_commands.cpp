@@ -276,6 +276,13 @@ void CommandRunner::kill() {
         if (s.mobSim_) {  // the mobs: each is killed as a blow from nowhere would (drops and all)
             for (Mob& mob : s.mobSim_->mobs()) {
                 if (mob.dead() || killed >= limit || !passes(sel, mobSubject(mob))) continue;
+                if ((mob.species->traits & kMobCrystal) != 0) {  // Entity.kill on an end crystal is a removal (remove(KILLED)), not a hurt: no blast, no dragon reaction
+                    mob.health = 0.0f;
+                    mob.deathTime = 100;  // (gone at once, as Mobs::die leaves a crystal)
+                    ++killed;
+                    lastName = tr("entity.minecraft.end_crystal");
+                    continue;
+                }
                 mob.invulnerable = 0;
                 s.mobSim_->hurt(mob.id, 1.0e6f, mob.x, mob.z, 0.0f, false);
                 ++killed;
