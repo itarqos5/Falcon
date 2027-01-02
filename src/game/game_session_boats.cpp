@@ -414,13 +414,13 @@ void GameSession::pushLocalBoats() {
             }
         }
         if (mobSim_ == nullptr || boat.id == ridingBoatId_) continue;
+        const EnchantmentRegistry* tags = enchantments();  // (where the game's entity type tags are read: the same files as the enchantments')
         for (const Mob& m : mobSim_->mobs()) {
             if (static_cast<int>(boat.mobs.size()) >= boatSeats(boat)) break;
             if (m.dead() || m.width >= static_cast<float>(BoatBody::kWidth) || !around.intersects(m.box())) continue;
-            static constexpr std::string_view kWaterFolk[] = {"cod", "salmon", "pufferfish", "tropical_fish", "squid", "glow_squid", "dolphin", "turtle", "axolotl",
-                                                              "tadpole", "guardian", "elder_guardian", "drowned", "frog", "warden", "creaking"};
-            const std::string_view id = m.species->id;
-            bool taken = std::find(std::begin(kWaterFolk), std::end(kWaterFolk), id) != std::end(kWaterFolk);
+            // AbstractBoat.tick: a living thing gets in unless it is in the cannot_be_pushed_onto_boats entity tag. The tag is read from the
+            // game's data, not written here.
+            bool taken = tags != nullptr && tags->entityTag("cannot_be_pushed_onto_boats", m.species->id);
             for (const LocalBoat& other : localBoats_) taken = taken || std::find(other.mobs.begin(), other.mobs.end(), m.id) != other.mobs.end();
             if (!taken) boat.mobs.push_back(m.id);
         }
