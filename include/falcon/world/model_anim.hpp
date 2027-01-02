@@ -35,6 +35,8 @@ enum ModelAnim : std::size_t {
     kAnimArmadilloRollUp,   // Armadillo: rollUpAnimationState, from the roll up (ROLLING) until it is scared (ArmadilloModel.setupAnim)
     kAnimArmadilloRollOut,  // Armadillo: rollOutAnimationState, while it unrolls (UNROLLING)
     kAnimArmadilloPeek,     // Armadillo: peekAnimationState, while it is scared, and again at each peek (entity event 64)
+    kAnimRabbitHop,   // Rabbit: hopAnimationState, while it hops (Rabbit.setupAnimationStates: while its jump ticks run, the hop's fifteen)
+    kAnimRabbitIdle,  // Rabbit: idleHeadTiltAnimationState, from its idle countdown running out until its next hop
     kModelAnimCount
 };
 

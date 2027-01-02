@@ -220,7 +220,7 @@ std::vector<MobSpecies> buildSpeciesTable() {
         {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 32.0f, kMobArcher, 5, {{}}},
         {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 12.0f, 0, 5, {{{"emerald", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 12.0f, kMobFangs, 10, {{{"totem_of_undying", 1, 1, 1.0f}, {"emerald", 0, 1, 1.0f, true, 0.0f, 1.0f, 0.0f, 0.0f}}}},
-        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 18.0f, 0, 5, {{}}},
+        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 18.0f, kMobArcher, 5, {{}}},
         {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 16.0f, 0, 5, {{}}},
         {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}, {"leather", 0, 2, 1.0f, false, 0.0f, 1.0f, 0.0f, 0.0f}}}},
         {"wolf", MobKind::Neutral, 8.0f, 0.3f, 4.0f, 16.0f, kMobAngryWhenHurt, 1, {{}}},
@@ -623,6 +623,7 @@ const KitRule kKits[] = {
     {"zombified_piglin", nullptr, nullptr, 1.0f, 0.085f, false, 0},
     {"piglin_brute", "golden_axe", nullptr, 1.0f, 0.085f, false, 1},
     {"pillager", "crossbow", nullptr, 1.0f, 0.085f, false, 0},
+    {"illusioner", "bow", nullptr, 1.0f, 0.085f, false, 0},  // (Illusioner.finalizeSpawn: a bow in the main hand, every time)
     {"vindicator", "iron_axe", nullptr, 1.0f, 0.085f, false, 0},
     {"vex", "iron_sword", nullptr, 1.0f, 0.0f, false, 0},
     {"fox", nullptr, nullptr, 1.0f, 1.0f, false, 0},  // Fox.dropAllDeathLoot: what it holds always drops, so its drop chance is 1, not the 8.5 % of a hand
@@ -3305,6 +3306,10 @@ struct MobBrain final : MobActs {
         const double dist = std::sqrt(distSq);
         const auto face = [&] { lookAt(in.player[0], in.playerEyeY, in.player[2]); };
         if (has(kMobCreeper)) { face(); return creeper(dist); }
+        if (std::string_view(sp().id) == "illusioner") {  // (SpellcasterIllager: a prepared spell stops it where it stands, before its bow)
+            face();
+            if (illusioner(dist)) return;
+        }
         if (has(kMobArcher)) { face(); return archer(dist); }
         if (has(kMobFireballs)) { face(); return; }  // (the flying brains steer themselves)
         if (has(kMobFangs)) { face(); caster(dist); }
@@ -3405,6 +3410,49 @@ struct MobBrain final : MobActs {
         } else {
             walkToEntity(in.player[0], in.player[1], in.player[2], 1.0f);
         }
+    }
+
+    // Illusioner's spells (SpellcasterIllager.SpellcasterUseSpellGoal): a spell is prepared for 20 ticks, standing still, then cast. The mirror
+    // (IllusionerMirrorSpellGoal) makes it invisible for 1200 ticks, 340 ticks after the last one, and only while it is not. The blindness
+    // (IllusionerBlindnessSpellGoal) blinds its target for 400 ticks, 180 ticks after the last one, on Hard only (the regional effective
+    // difficulty above 2), and not again on the target it blinded last. Returns true while a spell is being prepared.
+    bool illusioner(double dist) {
+        if (m.mirrorNext > 0) --m.mirrorNext;
+        if (m.blindNext > 0) --m.blindNext;
+        if (m.spellWarmup > 0) {
+            stop();
+            if (--m.spellWarmup == 0) {
+                if (m.spellKind == 1) {
+                    m.effects.push_back({"invisibility", 1200, 0});
+                    sound("entity.illusioner.cast_spell", 1.0f, 1.0f);
+                } else if (m.spellKind == 2) {
+                    effectPlayer("blindness", 400, 0);
+                    sound("entity.illusioner.cast_spell", 1.0f, 1.0f);
+                }
+                m.spellKind = 0;
+            }
+            return true;
+        }
+        if (dist > 18.0) return false;  // (FOLLOW_RANGE: the target is out of its reach)
+        const bool regionalHard = mobs.difficultyAt(m.x, m.z).effectiveDifficulty() > 2.0f;
+        if (m.mirrorNext <= 0 && !hasEffectId(m.effects, "invisibility")) {
+            m.spellKind = 1;
+            m.spellWarmup = 20;
+            m.mirrorNext = 340;
+            sound("entity.illusioner.prepare_mirror", 1.0f, 1.0f);
+            stop();
+            return true;
+        }
+        if (m.blindNext <= 0 && regionalHard && m.blindLastTarget != -1) {
+            m.spellKind = 2;
+            m.spellWarmup = 20;
+            m.blindNext = 180;
+            m.blindLastTarget = -1;
+            sound("entity.illusioner.prepare_blindness", 1.0f, 1.0f);
+            stop();
+            return true;
+        }
+        return false;
     }
 
     void archer(double dist) {
@@ -4097,6 +4145,51 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     } else {
         const double yawRad = static_cast<double>(m.yaw) / static_cast<double>(kDegrees);
         const double fx = -std::sin(yawRad), fz = std::cos(yawRad);
+        // Rabbit (Rabbit.customServerAiStep, aiStep, RabbitMoveControl, RabbitJumpControl): it gets about by hopping. Each landing sets a delay (ten ticks,
+        // three when it flees); a hop starts on the ground when that is over and it wants to move, with the jump power of Rabbit.getJumpPower (0.3, 0.2 at a
+        // walk, 0.5 up a step or into a wall), and it stands still between hops. A hop lasts fifteen ticks. In water the swim below stays.
+        if (std::string_view(sp.id) == "rabbit" && !m.inWater) {
+            const bool up = m.wantsJump;  // (the step up or the wall the walk met: the jump the generic code would give at once)
+            m.wantsJump = false;
+            if (m.rabbitJumpDelay > 0) --m.rabbitJumpDelay;
+            if (m.onGround && !m.rabbitWasOnGround) m.rabbitJumpDelay = m.panic > 0 ? 3 : 10;  // Rabbit.checkLandingDelay (3 at the flee's speed)
+            bool hopped = false;
+            if (m.onGround && m.rabbitJumpDelay == 0 && m.rabbitHopDuration == 0 && (m.moveSpeed > 0.0f || up)) {
+                const float power = up || m.horizontalCollision ? 0.5f : m.moveSpeed <= 0.6f ? 0.2f : 0.3f;  // Rabbit.getJumpPower
+                m.vy = static_cast<double>(power) * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor);
+                hopped = true;
+                m.rabbitHopTicks = 0;  // Rabbit.startJumping: jumpDuration 15, jumpTicks 0
+                m.rabbitHopDuration = 15;
+                if (host_.sound) host_.sound("entity.rabbit.jump", m.x, m.y, m.z, 1.0f, ((random() - random()) * 0.2f + 1.0f) * 0.8f, false);
+                // Rabbit.jumpFromGround: a hop from rest is pushed forward a little, by moveRelative(0.1, (0, 1.5, 1)), or (0, 0.5, 1) for a baby
+                if (m.moveSpeed > 0.0f && m.vx * m.vx + m.vz * m.vz < 0.01) {
+                    const double lift = m.baby() ? 0.5 : 1.5, len = std::sqrt(lift * lift + 1.0);
+                    m.vy += 0.1 * lift / len;
+                    m.vx += fx * 0.1 / len;
+                    m.vz += fz * 0.1 / len;
+                }
+            }
+            if (m.onGround && !hopped) m.moveSpeed = 0.0f;  // RabbitMoveControl.tick: on the ground and not jumping, its speed is nothing
+            // Rabbit.aiStep: the hop's clock; Rabbit.setupAnimationStates: the head tilt when the idle countdown (180 to 219 ticks) runs out, and the hop's pose
+            if (m.rabbitHopTicks != m.rabbitHopDuration) {
+                ++m.rabbitHopTicks;
+            } else if (m.rabbitHopDuration != 0) {
+                m.rabbitHopTicks = 0;
+                m.rabbitHopDuration = 0;
+            }
+            if (m.rabbitIdleTimeout < 0) m.rabbitIdleTimeout = 180 + randomInt(40);
+            if (m.rabbitIdleTimeout <= 0 && !m.leashed) {
+                m.rabbitIdleTimeout = 180 + randomInt(40);
+                m.animStart[kAnimRabbitIdle] = m.age;
+            } else if (m.rabbitHopTicks > 0) {
+                if (m.animStart[kAnimRabbitHop] == kAnimNotStarted) m.animStart[kAnimRabbitHop] = m.age;
+                m.animStart[kAnimRabbitIdle] = kAnimNotStarted;
+            } else {
+                --m.rabbitIdleTimeout;
+                m.animStart[kAnimRabbitHop] = kAnimNotStarted;
+            }
+            m.rabbitWasOnGround = m.onGround;
+        }
         // FloatGoal: an animal in water with its eyes under it paddles up, so it rises to the surface and bobs there instead of walking about the sea floor
         // (the paddling is the jump the game's goal asks for, and the water's own drag and -0.02 below turn it into the bobbing).
         const bool eyesUnderWater =

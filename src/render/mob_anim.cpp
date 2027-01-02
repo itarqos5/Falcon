@@ -93,6 +93,16 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         if (pose.action == 0.0f) anim::applyWalk(anim::creaking::CREAKING_WALK(), pose.walkPosition, pose.walkSpeed, 1.0f, 1.0f, model);
         playKeyed(anim::creaking::CREAKING_ATTACK(), pose, kAnimCreakingAttack, model);
         playKeyed(anim::creaking::CREAKING_INVULNERABLE(), pose, kAnimCreakingInvulnerable, model);
+    } else if (type == "rabbit") {  // RabbitModel.setupAnim: the head looks where the rabbit looks, unless its idle head tilt is playing; then the hop and the tilt
+        const bool tilting = pose.animStart[kAnimRabbitIdle] != kAnimNotStarted;
+        if (!tilting) {
+            if (EntityPart* head = model.find("head")) {
+                head->rotation[0] = pose.headPitch * 0.017453293f;
+                head->rotation[1] = pose.headYaw * 0.017453293f;
+            }
+        }
+        playKeyed(pose.baby ? anim::baby_rabbit::HOP() : anim::rabbit::HOP(), pose, kAnimRabbitHop, model);
+        playKeyed(pose.baby ? anim::baby_rabbit::IDLE_HEAD_TILT() : anim::rabbit::IDLE_HEAD_TILT(), pose, kAnimRabbitIdle, model);
     } else if (type == "armadillo") {  // ArmadilloModel.setupAnim: rolled up only the ball shows; out of it the walk (16.5 and 2.5), then the roll out,
         // roll up and peek keyed animations, each from the tick its state started on (the baby's own)
         const bool rolled = pose.action > 0.5f;

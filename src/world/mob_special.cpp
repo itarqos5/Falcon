@@ -541,6 +541,64 @@ bool camel(MobActs& a) {
     return m.stateTicks > 0;
 }
 
+// Rabbit.RaidGardenGoal (with mob griefing on): a rabbit whose carrot clock has run out (moreCarrotTicks 0) makes for the nearest fully grown carrot on
+// farmland within sixteen blocks (and a block up or down), at a walk of 0.7, and eats it: a carrot at age 0 goes, any other drops back one age, and
+// the clock is set to 40. The goal looks again ten ticks later. True while it walks there.
+bool rabbitRaid(MobActs& a) {
+    Mob& m = a.m;
+    const BlockRegistry& registry = blockRegistry();
+    if (m.rabbitRaidDelay > 0) --m.rabbitRaidDelay;
+    if (!a.in.mobGriefing) return false;
+    // (isValidTarget: the farmland, with a carrot above it at its maximum age, 7)
+    const auto ripeAbove = [&](int x, int y, int z) {
+        const Block above = a.level.block(x, y + 1, z);
+        return registry.type(a.level.block(x, y, z)).name == "farmland" && registry.type(above).name == "carrots" && registry.get(above, "age") == "7";
+    };
+    if (m.rabbitCrop && !ripeAbove((*m.rabbitCrop)[0], (*m.rabbitCrop)[1], (*m.rabbitCrop)[2])) m.rabbitCrop.reset();  // (eaten, or not ripe any more)
+    if (!m.rabbitCrop) {
+        if (m.rabbitRaidDelay > 0 || m.moreCarrotTicks > 0) return false;  // (wantsMoreFood: the clock is over)
+        // MoveToBlockGoal's search: the nearest crop in range; if there is none, the next look is in twenty ticks
+        const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+        int bestDist = 0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -16; dx <= 16; ++dx) {
+                for (int dz = -16; dz <= 16; ++dz) {
+                    if (!ripeAbove(bx + dx, by + dy, bz + dz)) continue;
+                    const int dist = dx * dx + dy * dy + dz * dz;
+                    if (!m.rabbitCrop || dist < bestDist) {
+                        m.rabbitCrop = std::array<int, 3>{bx + dx, by + dy, bz + dz};
+                        bestDist = dist;
+                    }
+                }
+            }
+        }
+        if (!m.rabbitCrop) {
+            m.rabbitRaidDelay = 20;
+            return false;
+        }
+    }
+    const int cx = (*m.rabbitCrop)[0], cy = (*m.rabbitCrop)[1], cz = (*m.rabbitCrop)[2];
+    const double tx = cx + 0.5, tz = cz + 0.5;
+    if ((tx - m.x) * (tx - m.x) + (tz - m.z) * (tz - m.z) > 1.0) {  // (not there yet: it walks on at 0.7, and looks at the crop)
+        a.lookAt(tx, cy + 1.0, tz);
+        a.walkTo(tx, cy + 1.0, tz, 0.7f);
+        return true;
+    }
+    // RaidGardenGoal.tick at the crop: the carrot goes at age 0, otherwise it drops back one age; the clock is 40 ticks
+    const Block above = a.level.block(cx, cy + 1, cz);
+    const int age = std::stoi(std::string(registry.get(above, "age")));
+    if (age == 0) {
+        a.setBlock(cx, cy + 1, cz, Block::Air);
+        a.drop("carrot", 1);  // (the game drops it where the carrot was; here it comes out where the rabbit stands)
+    } else {
+        a.setBlock(cx, cy + 1, cz, registry.with(above, "age", std::to_string(age - 1)));
+    }
+    m.moreCarrotTicks = 40;
+    m.rabbitCrop.reset();
+    m.rabbitRaidDelay = 10;
+    return false;
+}
+
 // Armadillo.ArmadilloState: IDLE, ROLLING (10 ticks), SCARED (for as long as the danger lasts) and UNROLLING (the last 30 ticks before it is gone).
 enum : int { kArmadilloIdle, kArmadilloRolling, kArmadilloScared, kArmadilloUnrolling };
 
@@ -1240,6 +1298,7 @@ bool tickSpecialBrain(MobActs& a) {
     if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
     if (std::string_view(a.m.species->id) == "goat") return goat(a);
     if (std::string_view(a.m.species->id) == "silverfish") return silverfish(a);
+    if (std::string_view(a.m.species->id) == "rabbit") return rabbitRaid(a);  // (otherwise it strolls as before: the hops are in Mobs' physics)
     if (std::string_view(a.m.species->id) == "armadillo") return armadillo(a);
     if (std::string_view(a.m.species->id) == "camel") return camel(a);
     if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {

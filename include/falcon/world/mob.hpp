@@ -197,6 +197,31 @@ struct VillagerTrader {
     int food = 0;                                 // the points of the food it holds (Villager's inventory and foodLevel), for having children
 };
 
+// A warden's brain (world/mob_special.cpp: Warden, WardenAi, AngerManagement and the behaviours in ai/behavior/warden): its pose and how long it has
+// been in it, the memories that run out (the dig clock, the sniff, sonic boom and vibration cooldowns, the disturbance it goes to investigate), and
+// its anger per suspect. The player is suspect 0: Falcon has no other mob that reports who struck it.
+struct WardenMind {
+    enum class Pose : std::uint8_t { Standing, Emerging, Digging, Roaring, Sniffing };
+    struct Suspect {
+        int id = 0;     // 0: the player
+        int anger = 0;  // 0..150 (AngerManagement.MAX_ANGER)
+    };
+    Pose pose = Pose::Standing;
+    int poseAge = 0, poseLength = 0;  // ticks since the pose began, and how long it lasts (EMERGE 134, DIG 100, ROAR 84, SNIFF 84)
+    int digCooldown = 0;              // DIG_COOLDOWN: the calm ticks before it digs back into the ground (1200 from spawn); 0 once it has run out
+    bool attacking = false;           // ATTACK_TARGET: the player is the one it fights
+    bool roarTarget = false;          // ROAR_TARGET: it roars at its angriest suspect before it attacks
+    std::vector<Suspect> suspects;    // AngerManagement's suspects
+    int sniffCooldown = 0;            // SNIFF_COOLDOWN
+    int vibrationCooldown = 0;        // VIBRATION_COOLDOWN: the ticks it does not hear a vibration after one
+    int recentProjectile = 0;         // RECENT_PROJECTILE: the ticks since a projectile the player shot was heard
+    int sonicCooldown = 0;            // SONIC_BOOM_COOLDOWN
+    int attackCooling = 0;            // ATTACK_COOLING_DOWN: no melee while a sonic boom is charged
+    int sonicAge = -1;                // ticks into the sonic boom's charge (-1: none)
+    int disturbance = 0;              // DISTURBANCE_LOCATION: the ticks left of it (0: none)
+    std::array<int, 3> disturbanceAt{};
+};
+
 struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
@@ -241,6 +266,7 @@ struct Mob {
     int begTicks = 0;         // BegGoal.lookTime: how long the wolf keeps begging, 40 to 80 ticks
     float interestedAngle = 0.0f, interestedAngleO = 0.0f;  // Wolf.interestedAngle: eased towards 1 while interested, which tilts the head (getHeadRollAngle)
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
+    WardenMind warden;  // a warden's brain (only a warden uses it)
     struct Effect {
         std::string id;
         int duration = 0, amplifier = 0;
@@ -370,12 +396,22 @@ struct Mob {
     int variant = 0;        // which of its species' looks (an axolotl's colour, a frog's climate)
     bool needsLook = false;  // fresh from spawn(): its biome's look is still to be rolled (Mobs::tickMob)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
+    // The illusioner's spells (SpellcasterIllager): the spell being prepared (0 none, 1 mirror, 2 blindness) and the ticks it has left to cast, the ticks
+    // until each spell may come again (its own goal's nextAttackTickCount), and the target the blindness last went to (-1: the player). Not saved.
+    int spellKind = 0, spellWarmup = 0, mirrorNext = 0, blindNext = 0, blindLastTarget = 0;
     int scuteTime = 0;      // an armadillo's ticks to its next scute (Armadillo.scuteTime); 0 until the first is picked
     // An armadillo (Armadillo.ArmadilloState: 0 idle, 1 rolling, 2 scared, 3 unrolling), the ticks in that state (inStateTicks), the danger's ticks left
     // (DANGER_DETECTED_RECENTLY), the sensor's clock to its next scan (ARMADILLO_SCARE_DETECTED, every five ticks), the ticks to its next peek, and
     // whether the danger was around last tick (ArmadilloAi.ArmadilloBallUp.dangerWasAround). Not saved.
     int armadilloState = 0, armadilloInState = 0, armadilloDanger = 0, armadilloScan = 0, armadilloPeek = 0;
     bool armadilloDangerWas = false;
+    // A rabbit (Rabbit): the ticks of its landing delay (jumpDelayTicks), its hop's clock and length (jumpTicks, jumpDuration), whether it was on the ground
+    // last tick (wasOnGround), the countdown to its idle head tilt (idleAnimationTimeout, -1 until it is first ticked), its carrot clock (moreCarrotTicks),
+    // and the crop it makes for to eat (RaidGardenGoal's block, the farmland under a ripe carrot) and the ticks before it looks again. Not saved yet (the
+    // game saves MoreCarrotTicks).
+    int rabbitJumpDelay = 0, rabbitHopTicks = 0, rabbitHopDuration = 0, rabbitIdleTimeout = -1, moreCarrotTicks = 0, rabbitRaidDelay = 0;
+    bool rabbitWasOnGround = false;
+    std::optional<std::array<int, 3>> rabbitCrop;
     int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
     ModelAnimStarts animStart = noModelAnims();  // the tick each keyed animation of its model started on (world/model_anim.hpp); stopped at first
@@ -643,6 +679,11 @@ public:
 
     // Puts a mob in the world; null for a type that is not in the table.
     Mob* spawn(const std::string& type, double x, double y, double z, bool persistent = false);
+    // A warden summoned by a sculk shrieker (Warden.finalizeSpawn with TRIGGERED): it comes up out of the ground.
+    void summonWarden(Mob& m);
+    // A sound in the world (a step, a block broken or placed, an explosion, a projectile landing): the wardens within sixteen blocks of it hear it
+    // (VibrationSystem). byPlayer: the player made it (it must be targetable, playerTargetable); byProjectile: a projectile the player shot made it.
+    void hearVibration(double x, double y, double z, bool byPlayer, bool playerTargetable, bool byProjectile);
     // ServerLevel.tickThunder's trap: a skeleton horse set down where a natural bolt lands. Returns its id (0 if none).
     int spawnTrapHorse(double x, double y, double z);
     // One game tick for every mob and shot, then the coming and going of mobs.
