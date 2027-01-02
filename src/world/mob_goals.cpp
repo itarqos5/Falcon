@@ -55,6 +55,8 @@ void strike(MobActs& a, Mob& victim, float damage) {
     if (!attack) return;
     a.resetAttackCooldown();
     a.mobs.hurt(victim.id, damage, m.x, m.z, 0.4f, false);
+    // Fox.FoxMeleeAttackGoal.checkAndPerformAttack: the bite is the fox's own sound, after each blow it lands (the other hunters have none).
+    if (std::string_view(m.species->id) == "fox") a.sound("entity.fox.bite", 1.0f, 1.0f);
 }
 
 }  // namespace
