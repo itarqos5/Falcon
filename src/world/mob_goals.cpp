@@ -369,6 +369,50 @@ bool tickGoals(MobActs& a) {
     }
     // Zombie.addBehaviourGoals: with no player to go for, the zombie kind goes for villagers and golems. A villager one kills rises again as a
     // zombie villager on Hard, half the time on Normal (Zombie.killedEntity).
+    // Drowned.registerGoals: DrownedGoToWaterGoal (priority 1) and DrownedGoToBeachGoal (priority 5). In the bright daylight, out of the water, a drowned
+    // walks to water: a water block picked at random from ten blocks either side, two below to five above its feet (ten tries). At night, in the water
+    // at sea level or above it (a drowned's y is at least sea level less three), it walks to the nearest land it can stand on, with two air blocks above
+    // (MoveToBlockGoal's search within eight blocks across and two up; the nearest is taken here, not the game's first in its search order). Both keep
+    // the walk until it is done, so nothing else of the drowned's runs meanwhile (the game's MOVE flag).
+    const bool toWater = id == "drowned" && !m.inWater && a.in.darkSteps < 4.0f;
+    const bool toBeach = id == "drowned" && m.inWater && a.in.darkSteps >= 4.0f && m.y >= 60.0;
+    if (toWater || toBeach) {
+        const BlockRegistry& registry = blockRegistry();
+        const int fx = static_cast<int>(std::floor(m.x)), fy = static_cast<int>(std::floor(m.y)), fz = static_cast<int>(std::floor(m.z));
+        if (m.pathIndex < m.path.size()) return true;  // (still walking to the water or the beach)
+        if (toWater) {
+            for (int i = 0; i < 10; ++i) {
+                const int x = fx + a.randomInt(20) - 10, y = fy + 2 - a.randomInt(8), z = fz + a.randomInt(20) - 10;
+                if (std::string_view(registry.type(a.level.block(x, y, z)).name) == "water") {  // (the game's Blocks.WATER, not any waterlogged block)
+                    a.walkTo(x + 0.5, y, z + 0.5, 1.0f);
+                    return true;
+                }
+            }
+        } else {  // toBeach (the sea is at 63; a drowned at 60 or above is near enough to it)
+            int bestX = 0, bestY = 0, bestZ = 0;
+            double best = -1.0;
+            for (int dy = -2; dy <= 2; ++dy) {
+                for (int dx = -8; dx <= 8; ++dx) {
+                    for (int dz = -8; dz <= 8; ++dz) {
+                        const int x = fx + dx, y = fy + dy, z = fz + dz;
+                        if (!registry.isAir(a.level.block(x, y + 1, z)) || !registry.isAir(a.level.block(x, y + 2, z))) continue;
+                        if (!registry.state(a.level.block(x, y, z)).has(kStateOpaqueCube)) continue;
+                        const double distSq = static_cast<double>(dx * dx + dy * dy + dz * dz);
+                        if (best < 0.0 || distSq < best) {
+                            best = distSq;
+                            bestX = x;
+                            bestY = y;
+                            bestZ = z;
+                        }
+                    }
+                }
+            }
+            if (best >= 0.0) {
+                a.walkTo(bestX + 0.5, bestY + 1.0, bestZ + 0.5, 1.0f);
+                return true;
+            }
+        }
+    }
     if ((id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager") && m.target == 0 && a.in.difficulty > 0) {
         if (Mob* prey = nearest(a, 16.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "villager" || s == "wandering_trader" || s == "iron_golem"; })) {
             const float damage = a.in.difficulty >= 3 ? m.species->attack * 1.5f : m.species->attack;
