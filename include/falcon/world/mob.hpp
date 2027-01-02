@@ -223,6 +223,18 @@ struct WardenMind {
 };
 
 struct Mob {
+// A breeze's brain (Breeze and BreezeAi's Shoot): its pose, how long it has been in it, and the memories with a clock (BREEZE_SHOOT_COOLDOWN, and
+// BREEZE_SHOOT, the shot it may take now). Not saved.
+struct BreezeMind {
+    enum class Pose : std::uint8_t { Standing, Inhaling, LongJumping, Sliding, Shooting };
+    Pose pose = Pose::Standing;
+    int poseAge = 0;       // ticks since the pose began
+    int shootMemory = 0;   // BREEZE_SHOOT: the ticks it may shoot for (0: it may not)
+    int shootCooldown = 0; // BREEZE_SHOOT_COOLDOWN: 10 ticks after a shot
+    int jumpCooldown = 0;  // BREEZE_JUMP_COOLDOWN: 10 ticks after a leap lands (2 when it was hurt)
+    std::array<double, 3> jumpTarget{};  // BREEZE_JUMP_TARGET: where the leap it is preparing lands (the top of the block it aims at)
+};
+
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
     int portalCooldown = 0;      // Entity.portalCooldown: 300 after it went through a portal, kept while it stands in one (saved)
@@ -268,6 +280,7 @@ struct Mob {
     int tendril = 0, tendrilOld = 0, heart = 0, heartOld = 0;  // a warden's tendril and heart animations (Warden.tendrilAnimation, heartAnimation): 10 when set, down to 0
     WardenMind warden;  // a warden's brain (only a warden uses it)
     int croakTicks = 0;  // a frog's Croak behaviour: the ticks it has croaked (60 at most; its pose is CROAKING meanwhile)
+    BreezeMind breeze;  // a breeze's pose and clocks (only a breeze uses it)
     struct Effect {
         std::string id;
         int duration = 0, amplifier = 0;

@@ -181,6 +181,7 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         // BreezeModel.setupAnim: the idle turns the rods, and the shoot, the leap (jump) and the rest play over it from their own starts
         playKeyed(anim::breeze::IDLE(), pose, kAnimBreezeIdle, model);
         playKeyed(anim::breeze::SHOOT(), pose, kAnimBreezeShoot, model);
+        playKeyed(anim::breeze::INHALE(), pose, kAnimBreezeInhale, model);
         playKeyed(anim::breeze::JUMP(), pose, kAnimBreezeJump, model);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));

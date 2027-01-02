@@ -30,8 +30,9 @@ enum ModelAnim : std::size_t {
     kAnimBatRest,  // Bat: restAnimationState, the hanging wings, while it rests (Bat.FLAG_RESTING)
     kAnimBatFly,   // Bat: flyAnimationState, the beating wings, while it flies
     kAnimBreezeIdle,   // Breeze: idle, always running from its first tick (Breeze.tick: idle.startIfStopped)
-    kAnimBreezeShoot,  // Breeze: the pose SHOOTING, for the wind charge (about 23 ticks, the shoot animation's length)
+    kAnimBreezeShoot,  // Breeze: the pose SHOOTING, for the wind charge (from its charge until the pose ends, 20 ticks)
     kAnimBreezeJump,   // Breeze: the pose LONG_JUMPING, from the leap until it lands
+    kAnimBreezeInhale, // Breeze: the pose INHALING, the leap's ten ticks of drawing breath before it (Breeze.onSyncedDataUpdated)
     kAnimArmadilloRollUp,   // Armadillo: rollUpAnimationState, from the roll up (ROLLING) until it is scared (ArmadilloModel.setupAnim)
     kAnimArmadilloRollOut,  // Armadillo: rollOutAnimationState, while it unrolls (UNROLLING)
     kAnimArmadilloPeek,     // Armadillo: peekAnimationState, while it is scared, and again at each peek (entity event 64)
