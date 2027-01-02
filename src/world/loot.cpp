@@ -453,7 +453,7 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 for (const auto& [key, value] : components->items()) stack.components = withComponent(stack.components, withoutNamespace(key), value.dump());
             }
         }
-        // explosion_decay, copy_state, copy_components ...: nothing to do here
+        // explosion_decay: nothing to do here; copy_components: the block's own data goes onto the drop where the block is broken
     }
 }
 

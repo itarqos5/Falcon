@@ -320,7 +320,14 @@ std::string bannerEntry(const NbtTag& blockEntity) {
     for (const NbtTag& layer : patterns->items) {
         layers += (layers.empty() ? "" : ",") + std::string("{pattern:\"") + layer.getString("pattern") + "\",color:\"" + layer.getString("color") + "\"}";
     }
-    return "banner:{minecraft:banner_patterns:[" + layers + "]}";
+    // (an outpost's banner carries the ominous name in its components, which the dropped item keeps: the loot table's copy_components)
+    std::string named;
+    if (const NbtTag* components = blockEntity.get("components")) {
+        if (const NbtTag* name = components->get("minecraft:item_name"); name != nullptr && name->getString("translate") == "block.minecraft.ominous_banner") {
+            named = ",minecraft:item_name:{translate:\"block.minecraft.ominous_banner\"},minecraft:rarity:\"uncommon\"";
+        }
+    }
+    return "banner:{minecraft:banner_patterns:[" + layers + "]" + named + "}";
 }
 
 PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProcessors& processors, const BlockRegistry& registry, const BlockTags* tags, int zeroX,
