@@ -1519,7 +1519,8 @@ void GameSession::interact(double dt, bool active) {
                             setBlock(target_->x, target_->y, target_->z, replaced);
                             const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
                             playWorldSound("item.axe.strip", SoundSource::Blocks, 1.0f, 1.0f, &where);
-                            if (!creative()) {
+                            // BlockTransformer: hurtAndBreak(itemDamagePerUse) on the tool, so unbreaking may save the point.
+                            if (!creative() && !wearSkipped(useStack)) {
                                 ItemStack& axe = useStack;
                                 const int max = axe.maxDamage();
                                 if (max > 0 && ++axe.damage >= max) axe = ItemStack();
