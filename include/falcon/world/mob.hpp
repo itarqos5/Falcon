@@ -221,6 +221,8 @@ struct WardenMind {
     int disturbance = 0;              // DISTURBANCE_LOCATION: the ticks left of it (0: none)
     std::array<int, 3> disturbanceAt{};
 };
+    std::array<double, 3> slideTarget{}; // WALK_TARGET of its slide: the block it slides to (Slide.start)
+    int slideLimit = 0;                  // how many ticks the slide may take (MoveToTargetSink: 20 to 40)
 
 struct Mob {
 // A breeze's brain (Breeze and BreezeAi's Shoot): its pose, how long it has been in it, and the memories with a clock (BREEZE_SHOOT_COOLDOWN, and

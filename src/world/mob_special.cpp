@@ -935,12 +935,23 @@ void setBreezePose(Mob& m, BreezeMind::Pose pose) {
     if (pose == BreezeMind::Pose::Shooting) m.animStart[kAnimBreezeShoot] = m.age;
     if (pose == BreezeMind::Pose::Inhaling) m.animStart[kAnimBreezeInhale] = m.age;
     if (pose == BreezeMind::Pose::LongJumping) m.animStart[kAnimBreezeJump] = m.age;
+    // (the slide is not one of the states a pose change stops: it starts only if it is stopped, and it ends in Breeze.tick)
+    if (pose == BreezeMind::Pose::Sliding && m.animStart[kAnimBreezeSlide] == kAnimNotStarted) m.animStart[kAnimBreezeSlide] = m.age;
 }
 
 // RandomSource.nextGaussian (a Box-Muller draw from the mob's own random).
 double breezeGaussian(MobActs& a) {
     const double u1 = std::max(1.0e-12, static_cast<double>(a.random())), u2 = static_cast<double>(a.random());
     return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307 * u2);
+}
+
+// The point a breeze aims at behind its target (randomPointBehindTarget): four to eight blocks from the target, in the direction it faces, swung
+// by a gaussian of 45 degrees. Returns the x and z of that point.
+std::array<double, 2> breezeBehindTarget(MobActs& a) {
+    const double viewYaw = static_cast<double>(a.in.playerYaw) + 180.0 + breezeGaussian(a) * 90.0 / 2.0;
+    const double r = 4.0 + 4.0 * static_cast<double>(a.random());  // Mth.lerp(random, 4, 8)
+    const double rad = viewYaw * 3.14159265358979 / 180.0;
+    return {a.in.player[0] - std::sin(rad) * r, a.in.player[2] + std::cos(rad) * r};
 }
 
 // LongJumpUtil.calculateJumpVectorForAngle without its collision test (a breeze asks with checkCollision false): the launch that carries the
@@ -977,11 +988,8 @@ std::optional<std::array<double, 3>> breezeLeapTarget(MobActs& a) {
         const Block above = a.level.block(bx, by + i, bz);
         if (!blockRegistry().isAir(above) && blockRegistry().type(above).name != "water") return std::nullopt;
     }
-    const double viewYaw = static_cast<double>(a.in.playerYaw) + 180.0 + breezeGaussian(a) * 90.0 / 2.0;
-    const double r = 4.0 + 4.0 * static_cast<double>(a.random());  // Mth.lerp(random, 4, 8)
-    const double rad = viewYaw * 3.14159265358979 / 180.0;
-    const double px = a.in.player[0] - std::sin(rad) * r, pz = a.in.player[2] + std::cos(rad) * r;
-    const int x = static_cast<int>(std::floor(px)), z = static_cast<int>(std::floor(pz));
+    const std::array<double, 2> behind = breezeBehindTarget(a);
+    const int x = static_cast<int>(std::floor(behind[0])), z = static_cast<int>(std::floor(behind[1]));
     const int base = static_cast<int>(std::floor(a.in.player[1]));
     std::optional<int> surface;
     for (int y = base - 1; y >= base - 10 && !surface; --y) {  // the ray down: the top of the first block is a point in block y + 1
@@ -994,6 +1002,39 @@ std::optional<std::array<double, 3>> breezeLeapTarget(MobActs& a) {
     return std::array<double, 3>{x + 0.5, static_cast<double>(*surface), z + 0.5};
 }
 
+// LongJump.start: the breeze draws breath for its leap at the block it chose (startBreezeLeap is the whole of that behaviour's start).
+bool startBreezeLeap(MobActs& a, Mob& m, BreezeMind& b) {
+    const std::optional<std::array<double, 3>> target = breezeLeapTarget(a);
+    if (!target) return false;
+    b.jumpTarget = *target;
+    setBreezePose(m, BreezeMind::Pose::Inhaling);
+    a.sound("entity.breeze.charge", 1.0f, 1.0f);
+    a.lookAt((*target)[0], (*target)[1], (*target)[2]);
+    return true;
+}
+
+// Slide.start and SlideToTargetSink.start: the block it slides to is picked half the time behind the player (randomPointBehindTarget) and half the
+// time in the middle circle, between four and eight blocks short of the player along the line to it (randomPointInMiddleCircle). Inside the inner
+// ring of the player the game first tries a point away from it (DefaultRandomPos.getPosAway, not ported), so both choices are made the same way
+// there. The slide starts with its sound, walks there at 0.6 of its speed, and lasts 20 to 40 ticks (MoveToTargetSink) at most.
+void startBreezeSlide(MobActs& a, Mob& m, BreezeMind& b) {
+    std::array<double, 3> point{};
+    if (a.random() < 0.5f) {  // (RandomSource.nextBoolean)
+        const std::array<double, 2> behind = breezeBehindTarget(a);
+        point = {behind[0], a.in.player[1], behind[1]};
+    } else {
+        const double length = std::sqrt(a.dx * a.dx + a.dy * a.dy + a.dz * a.dz);
+        const double distance = length - (8.0 - 4.0 * static_cast<double>(a.random()));  // Mth.lerp(random, 8, 4)
+        const double k = length < 1.0e-4 ? 0.0 : distance / length;  // (Vec3.normalize of a zero direction is zero)
+        point = {m.x + a.dx * k, m.y + a.dy * k, m.z + a.dz * k};
+    }
+    b.slideTarget = {std::floor(point[0]) + 0.5, std::floor(point[1]), std::floor(point[2]) + 0.5};  // (WalkTarget on the block it is in)
+    b.slideLimit = 20 + a.randomInt(21);  // MoveToTargetSink(20, 40)
+    setBreezePose(m, BreezeMind::Pose::Sliding);
+    a.sound("entity.breeze.slide", 1.0f, 1.0f);  // SlideToTargetSink.start: BREEZE_SLIDE
+    a.walkTo(b.slideTarget[0], b.slideTarget[1], b.slideTarget[2], 0.6f);
+}
+
 // Breeze: never stays put - long leaps round the player (LongJump), and a wind charge between them (Shoot).
 void breeze(MobActs& a) {
     Mob& m = a.m;
@@ -1004,6 +1045,11 @@ void breeze(MobActs& a) {
     if (b.shootMemory > 0) --b.shootMemory;
     if (b.jumpCooldown > 0) --b.jumpCooldown;
     ++b.poseAge;
+    // Breeze.tick: a slide the pose has left plays its slide back (slideBack.start restarts it), and the slide state stops
+    if (b.pose != BreezeMind::Pose::Sliding && m.animStart[kAnimBreezeSlide] != kAnimNotStarted) {
+        m.animStart[kAnimBreezeSlideBack] = m.age;
+        m.animStart[kAnimBreezeSlide] = kAnimNotStarted;
+    }
     const double range = static_cast<double>(m.species->follow);
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
     m.target = hunting ? 1 : 0;
@@ -1047,18 +1093,27 @@ void breeze(MobActs& a) {
             b.shootMemory = 100;  // BREEZE_SHOOT for 100 ticks after a leap
         }
     } else if (b.pose == BreezeMind::Pose::Standing) {
-        // Shoot (BreezeAi's FIGHT activity, first): it starts when it may shoot (BREEZE_SHOOT), is off cooldown and the player is within sixteen
-        // blocks (distanceToSqr below 256). LongJump (second) starts when it may not shoot, is off its leap cooldown and stands on the ground.
+        // BreezeAi's FIGHT activity, in its priority: Shoot (it may shoot, is off cooldown and the player is within sixteen blocks: distanceToSqr below
+        // 256), LongJump (it may not shoot, is off its leap cooldown and stands on the ground), ShootWhenStuck (in water it may shoot), and Slide
+        // (on the ground, the same memories as the leap, when no leap is found).
+        const bool mayLeap = b.shootMemory <= 0 && b.jumpCooldown <= 0 && m.onGround;
         if (b.shootCooldown <= 0 && b.shootMemory > 0 && a.distSq < 256.0) {
             setBreezePose(m, BreezeMind::Pose::Shooting);
             a.sound("entity.breeze.inhale", 1.0f, 1.0f);  // (Shoot.start)
-        } else if (b.shootMemory <= 0 && b.jumpCooldown <= 0 && m.onGround) {
-            if (const std::optional<std::array<double, 3>> target = breezeLeapTarget(a)) {
-                b.jumpTarget = *target;
-                setBreezePose(m, BreezeMind::Pose::Inhaling);
-                a.sound("entity.breeze.charge", 1.0f, 1.0f);  // (LongJump.start)
-                a.lookAt((*target)[0], (*target)[1], (*target)[2]);
-            }
+        } else if (mayLeap && startBreezeLeap(a, m, b)) {
+            // (the leap's inhale has started)
+        } else if (m.inWater && b.shootMemory <= 0) {
+            b.shootMemory = 60;  // ShootWhenStuck.start: BREEZE_SHOOT for 60 ticks
+        } else if (mayLeap) {
+            startBreezeSlide(a, m, b);  // Slide.start
+        }
+    } else if (b.pose == BreezeMind::Pose::Sliding) {
+        // SlideToTargetSink: it walks to its block, and stops there, or when its 20 to 40 ticks are up. Then it stands, and may shoot for 60 ticks
+        // while it still has a target (SlideToTargetSink.stop).
+        const double toX = b.slideTarget[0] - m.x, toZ = b.slideTarget[2] - m.z;
+        if (b.poseAge > b.slideLimit || toX * toX + toZ * toZ < 1.0) {
+            setBreezePose(m, BreezeMind::Pose::Standing);
+            if (hunting) b.shootMemory = 60;
         }
     } else if (b.pose == BreezeMind::Pose::Shooting) {
         // Shoot.tick: the charge is 15 ticks (SHOOT_INITIAL_DELAY_TICKS); then the wind charge goes off at the player's eyes (firing height:
