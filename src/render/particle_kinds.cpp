@@ -173,7 +173,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
-    if (name == "poof") {  // ExplodeParticle
+    if (name == "poof" || name == "spit") {  // ExplodeParticle; SpitParticle is the same burst, falling (gravity 0.5)
         p.vx = xs + static_cast<double>(signedR() * 0.05f);
         p.vy = ys + static_cast<double>(signedR() * 0.05f);
         p.vz = zs + static_cast<double>(signedR() * 0.05f);
@@ -181,7 +181,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.color = {grey, grey, grey};
         p.size = 0.1f * (r() * r() * 6.0f + 1.0f);
         p.lifetime = lifeOf(16.0) + 2.0;
-        p.gameGravity = -0.1f;
+        p.gameGravity = name == "spit" ? 0.5f : -0.1f;  // SpitParticle sets gravity = 0.5 after ExplodeParticle's -0.1
         p.drag = 0.9f;
         p.lifeFrames = true;
         return true;
