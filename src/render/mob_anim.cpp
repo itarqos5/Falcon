@@ -142,6 +142,13 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
             arm->rotation[1] = 0.0f;
             arm->rotation[2] = armIdleBobAmount;
         }
+    } else if (type == "nautilus" || type == "zombie_nautilus") {  // NautilusModel.setupAnim: the body leans with the head, at most 10 degrees either way
+        // (applyBodyRotation), and the swim cycle runs on the walk with the age added (walk + age / 5, the amount + 0.2, at 2 and 3)
+        if (EntityPart* body = model.find("body")) {
+            body->rotation[1] = std::clamp(pose.headYaw, -10.0f, 10.0f) * 0.017453293f;
+            body->rotation[0] = std::clamp(pose.headPitch, -10.0f, 10.0f) * 0.017453293f;
+        }
+        anim::applyWalk(anim::nautilus::SWIMMING(), pose.walkPosition + age / 5.0f, pose.walkSpeed + 0.2f, 2.0f, 3.0f, model);
     } else if (type == "bat") {  // BatModel.setupAnim: the flying wings, and the resting ones while it hangs (one of the two plays at a time)
         playKeyed(anim::bat::BAT_FLYING(), pose, kAnimBatFly, model);
         playKeyed(anim::bat::BAT_RESTING(), pose, kAnimBatRest, model);
