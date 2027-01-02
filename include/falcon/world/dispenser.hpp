@@ -42,6 +42,7 @@ enum class DispenseKind : std::uint8_t {
     Brush,        // brush: a grown armadillo in front gives up a scute, and the brush wears by sixteen (BrushArmadilloDispenseBehavior)
     CarvedPumpkin, // carved_pumpkin: set down in an empty cell where a snow or iron golem's base stands, and the golem is made (SpawnGolemFromCarvedPumpkinDispenseBehavior)
     WitherSkull,  // wither_skeleton_skull: set down turned to the facing where a wither's base stands, and the wither is made if it completes (SpawnWitherFromWitherSkeletonSkullDispenseBehavior)
+    ChestOnAnimal, // chest: strapped on the tamed donkey, mule or llama in front that has none (OptionalDispenseItemBehavior, AbstractChestedHorse); thrown out otherwise
 };
 
 // The behaviour an item has in a dispenser, looked up by its name without the namespace ("arrow", "bone_meal" ...), which
@@ -81,6 +82,7 @@ struct DispenseWorld {
     std::function<bool(int, int, int)> canSpawnGolem;  // a snow or iron golem's base stands with its head in that cell (CarvedPumpkinBlock.canSpawnGolem)
     std::function<bool(int, int, int)> canSpawnWither; // WitherSkullBlock.canSpawnMob: a wither's base stands with its head in that cell, not peaceful
     std::function<float()> random;                     // a number in [0, 1), for the six degrees of scatter a shot has
+    std::function<bool(int, int, int)> takesChestIn;   // a tamed donkey, mule or llama with no chest has its box in that cell (AbstractChestedHorse)
 };
 
 // What one firing does, worked out from the item and what is in front of the block. The caller carries it out: it knows

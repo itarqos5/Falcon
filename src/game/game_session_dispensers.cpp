@@ -12,6 +12,7 @@
 #include "falcon/world/breeding.hpp"
 #include "falcon/world/dispenser.hpp"
 #include "falcon/world/mob.hpp"
+#include "falcon/world/mount.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/wither_summon.hpp"
 
@@ -35,6 +36,12 @@ const char* facingFromYaw(float yaw) {
     static constexpr const char* kName[4] = {"south", "west", "north", "east"};
     const int octant = ((static_cast<int>(std::floor(static_cast<double>(yaw) / 90.0 + 0.5)) % 4) + 4) % 4;
     return kName[octant];
+}
+
+// OptionalDispenseItemBehavior (chest) with AbstractChestedHorse's slot 499: a tamed, living donkey, mule or llama whose box is in the cell and
+// that has no chest takes one. The behaviour asks for no grown-up (a baby takes it too) and plays no sound.
+bool chestableAnimalIn(Mob& m, const Aabb& space) {
+    return !m.dead() && m.species != nullptr && takesChest(m.species->id) && m.tamed && !m.mount.chested && space.intersects(m.box());
 }
 
 }  // namespace
@@ -90,6 +97,14 @@ void GameSession::dispenseFrom(int x, int y, int z) {
         },
         [this](int bx, int by, int bz) { return difficulty_ > 0 && by >= kMinY + 2 && witherBaseAt(renderer_.level(), bx, by, bz); },
         [this] { return randomFloat(); },
+        [this](int bx, int by, int bz) {
+            if (mobSim_ == nullptr) return false;
+            const Aabb space{static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz), bx + 1.0, by + 1.0, bz + 1.0};
+            for (Mob& m : mobSim_->mobs()) {
+                if (chestableAnimalIn(m, space)) return true;
+            }
+            return false;
+        },
     };
     ItemStack& held = storage->items.item(slot);
     const DispensePlan plan = planDispense(held, face, x, y, z, world, dropper);
@@ -403,6 +418,24 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             const std::string egg = plan.stack.type().spawnEntityOrDerived();
             const std::string what = egg.empty() ? plan.stack.type().name : egg;
             if (mobSim_ == nullptr || mobSim_->spawn(what, plan.cell[0] + 0.5, plan.cell[1], plan.cell[2] + 0.5) == nullptr) throwOut();
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::ChestOnAnimal: {
+            // The first chestable animal in the cell takes the chest (AbstractChestedHorse.setChest, five columns of three rows as riding uses).
+            const Aabb space{static_cast<double>(plan.cell[0]), static_cast<double>(plan.cell[1]), static_cast<double>(plan.cell[2]),
+                             plan.cell[0] + 1.0, plan.cell[1] + 1.0, plan.cell[2] + 1.0};
+            bool strapped = false;
+            if (mobSim_ != nullptr) {
+                for (Mob& m : mobSim_->mobs()) {
+                    if (!chestableAnimalIn(m, space)) continue;
+                    m.mount.chested = true;
+                    m.mount.chest.assign(15, ItemStack());
+                    strapped = true;
+                    break;
+                }
+            }
+            if (!strapped) throwOut();
             held.shrink(1);
             break;
         }

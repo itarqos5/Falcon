@@ -68,6 +68,7 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"brush", DispenseKind::Brush},
     {"carved_pumpkin", DispenseKind::CarvedPumpkin},
     {"wither_skeleton_skull", DispenseKind::WitherSkull},
+    {"chest", DispenseKind::ChestOnAnimal},
     {"glass_bottle", DispenseKind::Bottle},
     {"potion", DispenseKind::WaterBottle},
     {"honeycomb", DispenseKind::Wax},
@@ -169,6 +170,8 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
     if (kind == DispenseKind::CarvedPumpkin && !(world.registry.isAir(front) && world.canSpawnGolem && world.canSpawnGolem(cx, cy, cz))) kind = DispenseKind::Equip;
     // SpawnWitherFromWitherSkeletonSkullDispenseBehavior: WitherSkullBlock.canSpawnMob decides; a skull that cannot is worn instead.
     if (kind == DispenseKind::WitherSkull && !(world.canSpawnWither && world.canSpawnWither(cx, cy, cz))) kind = DispenseKind::Equip;
+    // OptionalDispenseItemBehavior (chest): with no chestable animal to strap it on, the game's DefaultDispenseItemBehavior throws it out.
+    if (kind == DispenseKind::ChestOnAnimal && !(world.takesChestIn && world.takesChestIn(cx, cy, cz))) kind = DispenseKind::Drop;
     switch (kind) {
         case DispenseKind::Arrow:
             // AbstractProjectileDispenseBehavior: an arrow shot along the facing; a tipped or spectral one keeps what it does.
@@ -350,6 +353,10 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             plan.kind = DispenseKind::Brush;
             plan.wear = 16;
             return plan;
+        case DispenseKind::ChestOnAnimal:
+            // (whether a chestable animal is there was settled above)
+            plan.kind = DispenseKind::ChestOnAnimal;
+            return plan;
         case DispenseKind::Fail:
         case DispenseKind::Drop: break;
     }
@@ -396,6 +403,7 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Bottle: return "filled a glass bottle";
         case DispenseKind::WaterBottle: return "made mud";
         case DispenseKind::Shear: return "used shears";
+        case DispenseKind::ChestOnAnimal: return "strapped a chest on";
     }
     return "nothing (fail)";
 }
