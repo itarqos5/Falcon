@@ -1236,6 +1236,29 @@ private:
         int dimension = 0;
     };
     std::vector<OminousDrop> ominousDrops_;
+
+    // Raid (game_session_raids.cpp): the one going on, if any, and the raid omen that is about to start one.
+    struct Raid {
+        std::array<int, 3> center{};
+        int dimension = 0;
+        int omenLevel = 1;
+        int waves = 0, wavesSpawned = 0;
+        int cooldown = 0;  // ticks before the next wave
+        int postTicks = 0, celebration = 0, failures = 0;
+        int status = 0;  // 0 going on, 1 won, 2 lost
+        std::int64_t ticks = 0;
+        float totalHealth = 0.0f;  // of the wave as it came
+        std::vector<int> raiders;  // Mob ids
+        std::optional<std::array<int, 3>> spawnPos;
+    };
+    std::optional<Raid> raid_;
+    std::optional<std::array<int, 3>> raidOmenPos_;
+    std::int64_t raidOmenEnds_ = 0;
+    int raidOmenLevel_ = 1;
+    void tickRaid();
+    [[nodiscard]] bool villageMiddle(double x, double y, double z, double range, std::array<int, 3>& middle) const;
+    bool raidSpawnPos(int cooldownTicks, int tries, std::array<int, 3>& out);
+    void spawnRaidWave(const std::array<int, 3>& at);
     void tickTrials();  // the trial spawners and vaults (game_session_trials.cpp)
     bool useTrialBlock(ItemStack& stack, const BlockHit& hit);
     [[nodiscard]] Block tickTrialSpawner(TrialState& trial, const std::array<int, 3>& pos, Block block);

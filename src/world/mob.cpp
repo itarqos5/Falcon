@@ -1490,6 +1490,14 @@ void Mobs::die(Mob& m) {
         if (m.killedByLightning && loot && std::string_view(m.species->id) == "turtle") {
             if (const auto bowl = itemRegistry().find("bowl")) host_.dropItem(ItemStack(*bowl, 1), m.x, m.y + 0.3, m.z);
         }
+        // entities/pillager (and the other raiders): a patrol captain that is not in a raid leaves an ominous bottle, of any strength.
+        if (m.captain && m.raidWave == 0 && byPlayer && loot) {
+            if (const auto bottle = itemRegistry().find("ominous_bottle")) {
+                ItemStack stack(*bottle, 1);
+                stack.components = "{minecraft:ominous_bottle_amplifier:" + std::to_string(randomInt(5)) + "}";
+                host_.dropItem(stack, m.x, m.y + 0.3, m.z);
+            }
+        }
         if (std::string_view(m.species->id) == "witch" && loot) {  // entities/witch: the ingredient pool (sticks twice as likely), then the redstone
             constexpr std::array<const char*, 7> kPool = {"glowstone_dust", "sugar", "spider_eye", "glass_bottle", "gunpowder", "stick", "stick"};
             // Each entry's count takes the killer's looting too: enchanted_count_increase, uniform 0 to 1 a level, rounded.
@@ -2827,9 +2835,18 @@ struct MobBrain final : MobActs {
     }
 
     void wander() override {
+        // PathfindToRaidGoal: a raider with no one to fight makes for the village, some way at a time.
+        if (m.raidHome && m.pathIndex >= m.path.size() && mobs.randomInt(20) == 0) {
+            const double rx = (*m.raidHome)[0] + 0.5 - m.x, rz = (*m.raidHome)[2] + 0.5 - m.z;
+            if (const double far = std::sqrt(rx * rx + rz * rz); far > 12.0) {
+                const double step = std::min(far, 16.0) / far;
+                const int tx = fl(m.x + rx * step), tz = fl(m.z + rz * step);
+                if (level.isLoaded(tx, tz)) walkTo(tx, m.y, tz, 1.0f);
+            }
+        }
         if (m.pathIndex < m.path.size()) {
             follow();
-        } else if (mobs.randomInt(120) == 0) {  // (RandomStrollGoal, at 0.8)
+        } else if (!m.raidHome && mobs.randomInt(120) == 0) {  // (RandomStrollGoal, at 0.8)
             const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
             if (level.isLoaded(tx, tz)) walkTo(tx, m.y, tz, 0.8f);
         }
@@ -4311,6 +4328,7 @@ NbtTag Mobs::toNbt() const {
         // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
         t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
         t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
+        if (m.captain) t.put("PatrolLeader", NbtTag::ofBool(true));
         t.put("Tame", NbtTag::ofBool(m.tamed));
         t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
         if (!m.tags.empty()) {
@@ -4461,6 +4479,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->angry = static_cast<int>(t.getInt("angry"));
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
+            m->captain = t.getBool("PatrolLeader", false);
             m->tamed = t.getBool("Tame");
             m->leashed = t.getBool("Leashed");
             if (const NbtTag* knot = t.get("LeashKnot"); m->leashed && knot != nullptr && knot->numbers.size() == 3) {

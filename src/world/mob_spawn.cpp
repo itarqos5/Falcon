@@ -480,18 +480,22 @@ void Mobs::patrolSpawning(const MobTick& in) {
     int x = fl(in.player[0]) + dx, z = fl(in.player[2]) + dz;
     if (!level.isLoaded(x - 10, z - 10) || !level.isLoaded(x + 10, z + 10)) return;
     // PatrollingMonster.checkPatrollingMonsterSpawnRules: block light up to 8, and something solid to stand on; the pillager needs two cells of air.
+    Mob* last = nullptr;
     const auto member = [&](int mx, int my, int mz) {
         if (!airAround(level, mx, my, mz, 0, 2)) return false;
         int sky = 0, block = 0;
         if (host_.light) host_.light(mx, my, mz, sky, block);
         if (block > 8) return false;
         if (!mobBlocks(level.block(mx, my - 1, mz))) return false;
-        return spawn("pillager", mx, my, mz) != nullptr;
+        Mob* placed = spawn("pillager", mx, my, mz);
+        if (placed != nullptr) last = placed;
+        return placed != nullptr;
     };
     for (int i = 0; i < in.difficulty + 1; ++i) {  // (the game's count: ceil of the effective difficulty, plus one; the plain difficulty stands in)
         const int y = (host_.surfaceY ? host_.surfaceY(x, z) : 80) + 1;  // (the motion-blocking height: the air above the top block)
         if (i == 0) {
             if (!member(x, y, z)) break;  // (the leader; without one there is no patrol)
+            makeCaptain(*last);
         } else {
             (void)member(x, y, z);
         }
@@ -500,6 +504,24 @@ void Mobs::patrolSpawning(const MobTick& in) {
         z += randomInt(5);
         z -= randomInt(5);
     }
+}
+
+void Mobs::makeCaptain(Mob& m) {
+    m.captain = true;
+    const auto banner = itemRegistry().find("white_banner");
+    if (!banner) return;
+    // Raid.getOminousBannerInstance
+    constexpr const char* kLayers[][2] = {{"rhombus", "cyan"},         {"stripe_bottom", "light_gray"}, {"stripe_center", "gray"},   {"border", "light_gray"},
+                                          {"stripe_middle", "black"},  {"half_horizontal", "light_gray"}, {"circle", "light_gray"}, {"border", "black"}};
+    std::string layers;
+    for (const auto& layer : kLayers) {
+        layers += std::string(layers.empty() ? "" : ",") + "{pattern:\"minecraft:" + layer[0] + "\",color:\"" + layer[1] + "\"}";
+    }
+    ItemStack stack(*banner, 1);
+    stack.components = "{minecraft:banner_patterns:[" + layers + "],minecraft:item_name:{translate:\"block.minecraft.ominous_banner\"},minecraft:rarity:\"uncommon\"}";
+    const auto head = static_cast<std::size_t>(mobSlotFor(ItemStack(*itemRegistry().find("iron_helmet"), 1)));
+    m.equipment[head] = std::move(stack);
+    m.equipmentDropChance[head] = 2.0f;
 }
 
 void Mobs::naturalSpawning(const MobTick& in) {

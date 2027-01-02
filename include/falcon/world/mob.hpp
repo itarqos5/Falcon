@@ -373,6 +373,10 @@ int eatAnimTick = 0;  // Sheep.eatAnimationTick: the head dip, 40 when a graze s
     // Zombie.SPAWN_REINFORCEMENTS_CHANCE: the chance a blow on it on Hard calls a zombie to its side (a leader has more).
     float reinforcementChance = 0.0f;
     MountState mount;  // what a horse, a donkey, a mule or a llama has beyond that (world/mount.hpp)
+    // PatrollingMonster.patrolLeader (it bears the ominous banner) and Raider: the wave it came in (0: none) and the village it makes for.
+    bool captain = false;
+    int raidWave = 0;
+    std::optional<std::array<int, 3>> raidHome;
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
@@ -679,7 +683,10 @@ private:
     void naturalSpawning(const MobTick& in);
     void phantomSpawning(const MobTick& in);  // PhantomSpawner.tick: the night's phantoms for a player who has not slept in three days
     void wanderingTraderSpawning(const MobTick& in);  // WanderingTraderSpawner.tick: a trader and two llamas every so often, chance rising until one comes
-    void patrolSpawning(const MobTick& in);           // PatrolSpawner.tick: a pack of pillagers in the daytime, out of the player's sight
+    void patrolSpawning(const MobTick& in);
+public:
+    void makeCaptain(Mob& m);  // Raid.setLeader: the ominous banner on its head, which it always drops
+private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, out of the player's sight
     void populateChunks(const MobTick& in);
     void despawn(const MobTick& in);
     // The chunks in the 17x17 round the player that are loaded and drawn: what the mob caps are counted against.
