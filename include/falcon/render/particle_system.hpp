@@ -98,6 +98,16 @@ struct Particle {
     Facing facing = Facing::Billboard;
     Blend blend = Blend::Alpha;
     bool critTint = false;             // CritParticle.tick: green and blue fade (0.96 and 0.9 a tick), turning the star golden as it falls
+    // FireworkParticles.SparkParticle: a trail (a child spark every other tick while it is in the first half of its life), a twinkle (left out of the draw
+    // on some ticks once it is a third of the way through), and a fade of its colour to fadeColour after half its life (SimpleAnimatedParticle.tick).
+    bool trail = false, twinkle = false, hasFade = false;
+    std::array<float, 3> fadeColour{1.0f, 1.0f, 1.0f};
+    // SparkParticle.extract: with a twinkle, the spark is not drawn while age >= lifetime / 3 and (age + lifetime) / 3 is odd (whole ticks, as the game does it).
+    [[nodiscard]] bool twinkleHidden() const {
+        if (!twinkle) return false;
+        const int life = static_cast<int>(lifetime + 0.5), now = static_cast<int>(age);
+        return now >= life / 3 && ((now + life) / 3) % 2 != 0;
+    }
     Motion motion = Motion::Physics;
     Glow glow = Glow::None;
     bool lava = false;                 // a drip of lava rather than of water
@@ -155,6 +165,8 @@ struct ParticleBurst {
     Particle::Curve alphaCurve = Particle::Curve::Constant;
     Particle::Blend blend = Particle::Blend::Alpha;
     Particle::Facing facing = Particle::Facing::Billboard;
+    bool trail = false, twinkle = false, hasFade = false;  // a firework spark's flags (see Particle)
+    std::array<float, 3> fadeColour{1.0f, 1.0f, 1.0f};
 };
 
 // One place a batch puts particles: where, and the tint the particles given to it get (a display's own colour; white for one that does not say). A mod that has
@@ -302,6 +314,10 @@ private:
     void tickKind(Particle& p, const Level* level);
     struct Child { std::string name; double x, y, z, vx, vy, vz; bool force = false; };
     std::vector<Child> children_;
+    // The trail sparks a firework spark made this tick: they join the particles once the tick's list is settled (a push while the list is walked would move it).
+    std::vector<Particle> sparks_;
+    // SparkParticle.tick and SimpleAnimatedParticle.tick for a firework spark: the colour fade, then its trail child.
+    void tickSpark(Particle& p);
     [[nodiscard]] int randomInt(int bound);
     void moveParticle(Particle& p, const Level* level);
     // Packs one decoded sprite into the atlas (a tall picture - frames one under another - is split into its frames first, as the stitcher does).

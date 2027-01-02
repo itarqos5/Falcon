@@ -301,6 +301,10 @@ std::size_t ParticleSystem::emitAt(const ParticleBurst& burst, double x, double 
         p.frame = 0;
         p.layer = burst.layer;
         p.fullBright = burst.fullBright;
+        p.trail = burst.trail;
+        p.twinkle = burst.twinkle;
+        p.hasFade = burst.hasFade;
+        p.fadeColour = burst.fadeColour;
         push(p);
     }
     return given;
@@ -593,6 +597,28 @@ void ParticleSystem::addTimed(std::function<bool(int)> step) {
     timed_.push_back(Timed{0, std::move(step)});
 }
 
+void ParticleSystem::tickSpark(Particle& p) {
+    const int life = static_cast<int>(p.lifetime + 0.5), age = static_cast<int>(p.age);
+    // SimpleAnimatedParticle.tick: past half its life the colour goes a fifth of the way to the fade colour each tick (its alpha is the LateFade curve).
+    if (p.hasFade && age > life / 2) {
+        for (std::size_t i = 0; i < 3; ++i) p.color[i] += (p.fadeColour[i] - p.color[i]) * 0.2f;
+    }
+    // SparkParticle.tick: on every other tick in the first half of its life, a child spark is left where this one is. The child has no speed of its own,
+    // lives 48 to 59 ticks and starts half way through that, with this spark's colour as it is now and its look (picture, gravity, twinkle and fade).
+    if (p.trail && age < life / 2 && (age + life) % 2 == 0) {
+        Particle child = p;
+        child.px = child.x;
+        child.py = child.y;
+        child.pz = child.z;
+        child.vx = child.vy = child.vz = 0.0;
+        child.lifetime = static_cast<double>(48 + randomInt(12));
+        child.age = static_cast<double>(static_cast<int>(child.lifetime) / 2);
+        child.alpha = 0.99f;
+        child.trail = false;
+        sparks_.push_back(child);
+    }
+}
+
 void ParticleSystem::tick(const Level* level) {
     quiesce();
     // The emitters that run over ticks put out what they have this tick. A step must not call addTimed itself: the list could move while the step runs.
@@ -679,8 +705,12 @@ void ParticleSystem::tick(const Level* level) {
             p.color[1] *= 0.96f;
             p.color[2] *= 0.9f;
         }
+        if (p.hasFade || p.trail) tickSpark(p);
     }
     std::erase_if(particles_, [](const Particle& p) { return !p.alive(); });
+    // The trail sparks made this tick join the list now that nothing is walking it.
+    for (Particle& spark : sparks_) push(std::move(spark));
+    sparks_.clear();
     // (What the particles put out this tick: not ticked until the next one.)
     std::vector<Child> born;
     born.swap(children_);
@@ -739,6 +769,7 @@ void ParticleSystem::buildOrder(const Frustum& frustum, const std::array<double,
     for (const std::uint32_t index : pendingOrder_) {
         const Particle& p = particles_[index];
         if (p.sheet < 0 && p.layer < 0) continue;  // nothing to draw (a gust seed, a pictureless gust): never in a render list
+        if (p.twinkleHidden()) continue;           // a twinkling firework spark is out of the frame on some ticks (SparkParticle.extract)
         if (cull) {
             // Where it is drawn, relative to the camera, and a sphere round its quad (the billboard corners reach sqrt(2) * size from
             // its middle; the curves only ever shrink it). Particles whose quad cannot touch the view are not drawn at all.

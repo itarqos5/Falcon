@@ -520,23 +520,31 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
         std::string shape;
         bool large;
         std::vector<std::array<float, 3>> colours;
+        bool trail, twinkle;
+        std::vector<std::array<float, 3>> fades;  // what the sparks fade to (FireworkExplosion.fadeColors); empty: no fade
     };
-    std::vector<FireworkStar> plan;
-    for (const std::string_view star : stars) {
-        const bool large = compoundField(star, "shape").find("large_ball") != std::string_view::npos;
-        std::vector<std::array<float, 3>> colours;
-        std::string_view list = compoundField(star, "colors");
+    // The colours of a star's list ("[I;123,456]"), one RGB triple each.
+    const auto coloursOf = [](std::string_view field) {
+        std::vector<std::array<float, 3>> out;
+        std::string_view list = field;
         if (const std::size_t semicolon = list.find(';'); semicolon != std::string_view::npos) list.remove_prefix(semicolon);
         for (std::size_t i = 1; i < list.size(); ++i) {
             const long value = std::strtol(std::string(list.substr(i)).c_str(), nullptr, 10);
-            colours.push_back({static_cast<float>((value >> 16) & 255) / 255.0f, static_cast<float>((value >> 8) & 255) / 255.0f, static_cast<float>(value & 255) / 255.0f});
+            out.push_back({static_cast<float>((value >> 16) & 255) / 255.0f, static_cast<float>((value >> 8) & 255) / 255.0f, static_cast<float>(value & 255) / 255.0f});
             const std::size_t comma = list.find(',', i);
             if (comma == std::string_view::npos) break;
             i = comma;
         }
+        return out;
+    };
+    std::vector<FireworkStar> plan;
+    for (const std::string_view star : stars) {
+        const bool large = compoundField(star, "shape").find("large_ball") != std::string_view::npos;
+        std::vector<std::array<float, 3>> colours = coloursOf(compoundField(star, "colors"));
         if (colours.empty()) colours.push_back({1.0f, 1.0f, 1.0f});
+        const auto flag = [&](const char* key) { return compoundField(star, key).starts_with("1") || compoundField(star, key) == "true"; };
         // The shape is made on the star's own step of the starter (below), two ticks after the one before it.
-        plan.push_back(FireworkStar{std::string(compoundField(star, "shape")), large, colours});
+        plan.push_back(FireworkStar{std::string(compoundField(star, "shape")), large, colours, flag("has_trail"), flag("has_twinkle"), coloursOf(compoundField(star, "fade_colors"))});
         std::string sound = large ? "entity.firework_rocket.large_blast" : "entity.firework_rocket.blast";
         if (far) sound += "_far";
         playWorldSound(sound, SoundSource::Ambient, 20.0f, 0.95f + randomFloat() * 0.1f, &at);
@@ -545,7 +553,7 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
         }
     }
     // FireworkParticles.Starter: a star every two ticks, the first on the first tick, and the starter is over at two ticks a star less one. A star flashes
-    // its first colour where it goes off and puts out its shape. Not made yet: the trails, the twinkle and the fade to the second colour.
+    // its first colour where it goes off and puts out its shape. Each spark keeps the star's trail, twinkle and fade (FireworkParticles.createParticle).
     const int lifetime = 2 * static_cast<int>(plan.size()) - 1;
     particles_.addTimed([this, plan = std::move(plan), lifetime, x, y, z, vx, vy, vz](int age) {
         if (age % 2 == 0 && age / 2 < static_cast<int>(plan.size())) {
@@ -555,8 +563,9 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
             flash.colour = star.colours.front();
             particles_.spawnWithOptions("flash", x, y, z, 0.0, 0.0, 0.0, flash);
             // FireworkParticles.SparkParticle: a SimpleAnimatedParticle, three quarters of the 0.1 quad (0.075), gravity 0.1 (0.004 a tick squared off vy),
-            // friction 0.91, full bright (SimpleAnimatedParticle.getLightCoords), 48 to 59 ticks.
-            const auto spawnSpark = [this, x, y, z](const std::array<float, 3>& colour, double sx, double sy, double sz) {
+            // friction 0.91, full bright (SimpleAnimatedParticle.getLightCoords), 48 to 59 ticks, alpha 0.99 that fades after half its life.
+            // FireworkParticles.createParticle: the star's trail and twinkle, and the fade to a colour of its fade list (picked at random, as the colour is).
+            const auto spawnSpark = [this, x, y, z, &star](const std::array<float, 3>& colour, double sx, double sy, double sz) {
                 ParticleBurst spark;
                 spark.name = "firework";
                 spark.x = x;
@@ -565,12 +574,20 @@ void GameSession::explodeRocket(const ItemStack& stack, double x, double y, doub
                 spark.vx = sx;
                 spark.vy = sy;
                 spark.vz = sz;
-                spark.lifetime = 2.4f + randomFloat() * 0.6f;
+                spark.lifetime = static_cast<float>(48 + randomInt(12)) / 20.0f;  // (SparkProvider: 48 + nextInt(12) ticks)
                 spark.size = 0.075f;
                 spark.gravity = 0.004f;
                 spark.drag = 0.91f;
                 spark.fullBright = true;
                 spark.colour = colour;
+                spark.alpha = 0.99f;
+                spark.alphaCurve = Particle::Curve::LateFade;  // (SimpleAnimatedParticle.tick: 1 - (age - lifetime / 2) / lifetime past half its life)
+                spark.trail = star.trail;
+                spark.twinkle = star.twinkle;
+                if (!star.fades.empty()) {
+                    spark.hasFade = true;
+                    spark.fadeColour = star.fades[static_cast<std::size_t>(randomFloat() * static_cast<float>(star.fades.size())) % star.fades.size()];
+                }
                 particles_.spawn(spark);
             };
             const auto pickColour = [this, &star]() -> std::array<float, 3> {
