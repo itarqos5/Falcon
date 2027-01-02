@@ -29,7 +29,7 @@ public:
     [[nodiscard]] bool keepsWorldTicking() const override { return true; }
     // Escape puts a shown suggestion list away before it closes the chat, as in the game (which is why it is held back here
     // while the list is open).
-    [[nodiscard]] bool shouldCloseOnEsc() const override { return suggestions_.list.empty() || hidden_; }
+    [[nodiscard]] bool shouldCloseOnEsc() const override { return !listVisible(); }
     // Typing must reach the box, so the hide-GUI key is held back (F11 and F2 still work in chat, as in the game).
     [[nodiscard]] bool wantsAllKeys() const override { return true; }
     void onClose() override;
@@ -75,6 +75,9 @@ private:
     int selected_ = 0;
     int firstShown_ = 0;
     bool hidden_ = false;  // Esc closed the list until the text changes
+    bool listAsked_ = false;  // Tab showed the list while the Command Suggestions option is off (until the text changes)
+    // The list is drawn while it has something, Esc has not put it away, and either Command Suggestions is on or Tab asked for it.
+    [[nodiscard]] bool listVisible() const { return !suggestions_.list.empty() && !hidden_ && (services_.options.autoSuggestions || listAsked_); }
     int listLeft_ = 0, listTop_ = 0, listRight_ = 0, listBottom_ = 0;  // where the list was drawn last, for a click on it
 
     const Font* font_ = nullptr;  // the GUI font of the last frame, which the log's hit tests measure with

@@ -148,6 +148,7 @@ void ChatScreen::refreshCommand() {
     selected_ = 0;
     firstShown_ = 0;
     hidden_ = false;
+    listAsked_ = false;
     if (services_.session == nullptr || input_.empty()) return;
     if (input_[0] != U'/') {
         // Chat text: the game completes the word before the caret from the names of the players in the world. Only the name
@@ -251,7 +252,7 @@ bool ChatScreen::keyPressed(int key, int mods) {
             return true;
         }
     }
-    const bool listShown = !suggestions_.list.empty() && !hidden_;
+    const bool listShown = listVisible();
     switch (key) {
         case kEnter:
         case kKpEnter:
@@ -262,6 +263,8 @@ bool ChatScreen::keyPressed(int key, int mods) {
                 const bool shift = (mods & 1) != 0;
                 if (shift) cycleSuggestion(-1);
                 applySuggestion();
+            } else if (!suggestions_.list.empty() && !hidden_) {
+                listAsked_ = true;  // with Command Suggestions off, Tab is what shows the list (CommandSuggestions.showSuggestions)
             }
             return true;
         case kEscape:
@@ -299,7 +302,7 @@ void ChatScreen::charTyped(unsigned int codePoint) {
 }
 
 bool ChatScreen::mouseScrolled(double /*x*/, double /*y*/, double dy) {
-    if (!suggestions_.list.empty() && !hidden_) {  // over the list the wheel moves the choice
+    if (listVisible()) {  // over the list the wheel moves the choice
         cycleSuggestion(dy > 0 ? -1 : 1);
         return true;
     }
@@ -410,7 +413,7 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
     }
     const int caretX = 4 + g.textWidth(before);
     // The first suggestion's rest, as grey text after the caret (only when what is typed so far is a start of it).
-    const bool listShown = !suggestions_.list.empty() && !hidden_;
+    const bool listShown = listVisible();
     const std::size_t typedFrom = suggestionStartChars();
     if (listShown && cursor_ == input_.size()) {
         const std::string typed = encodeUtf8(input_.substr(typedFrom));
@@ -461,7 +464,7 @@ bool ChatScreen::mouseClicked(double x, double y, int button) {
     if (button != 0 || services_.session == nullptr) return Screen::mouseClicked(x, y, button);
     if (inBed_ && Screen::mouseClicked(x, y, button)) return true;
     // SuggestionsList.mouseClicked: a click on a word of the list takes it.
-    if (!suggestions_.list.empty() && !hidden_ && x >= listLeft_ && x < listRight_ && y >= listTop_ && y < listBottom_) {
+    if (listVisible() && x >= listLeft_ && x < listRight_ && y >= listTop_ && y < listBottom_) {
         const int index = firstShown_ + static_cast<int>(y - listTop_) / kRowHeight;
         if (index >= 0 && index < static_cast<int>(suggestions_.list.size())) {
             selected_ = index;
