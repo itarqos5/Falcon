@@ -245,6 +245,8 @@ void GameSession::hitLocalHanging(int id) {
             itemEntities_.spawn(hanging->item, where[0], where[1] - 0.125, where[2], (randomFloat() - 0.5) * 0.2, 0.1, (randomFloat() - 0.5) * 0.2, 10, randomFloat() * 6.2831855f);
         }
         hanging->item = ItemStack();  // (ItemFrame.dropItem: the item goes, but the frame keeps its turn)
+        // (ItemFrame.setItem / setRotation: the comparator behind the wall reads the new item; blockChanged on the wall tells its neighbours)
+        if (redstone_) redstone_->blockChanged(hanging->x - kFacingStep[hanging->facing][0], hanging->y, hanging->z - kFacingStep[hanging->facing][1]);
         return;  // (the frame stays on the wall: it takes another blow)
     }
     playWorldSound(hanging->glow ? "entity.glow_item_frame.break" : "entity.item_frame.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
@@ -279,6 +281,7 @@ void GameSession::interactLocalHanging(int id, bool offhand) {
     if (hanging->item.isEmpty()) {
         if (held.isEmpty()) return;
         hanging->item = held.copyWithCount(1);  // (ItemFrame.setItem: the frame keeps the turn it had)
+        if (redstone_) redstone_->blockChanged(hanging->x - kFacingStep[hanging->facing][0], hanging->y, hanging->z - kFacingStep[hanging->facing][1]);  // (the comparator behind the wall reads it)
         if (!creative()) {
             held.shrink(1);
             if (held.isEmpty()) held = ItemStack();
@@ -288,6 +291,7 @@ void GameSession::interactLocalHanging(int id, bool offhand) {
         return;
     }
     hanging->rotation = (hanging->rotation + 1) & 7;
+    if (redstone_) redstone_->blockChanged(hanging->x - kFacingStep[hanging->facing][0], hanging->y, hanging->z - kFacingStep[hanging->facing][1]);  // (ItemFrame.setRotation: the comparator reads the new turn)
     falcon::log::line("turned the item in the frame at %d %d %d to %d/8\n", hanging->x, hanging->y, hanging->z, hanging->rotation);
     playWorldSound(hanging->glow ? "entity.glow_item_frame.rotate_item" : "entity.item_frame.rotate_item", SoundSource::Neutral, 1.0f, 1.0f, &where);
 }
