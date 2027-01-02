@@ -3,6 +3,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/maps.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -198,6 +199,13 @@ std::shared_ptr<const TradeData> TradeData::loadFromGameData(const fs::path& dat
                             const auto [lo, hi] = levels != modifier.end() ? intRange(*levels, 1) : std::pair<int, int>{1, 1};
                             entry.enchantMin = std::max(1, lo);
                             entry.enchantMax = std::max(entry.enchantMin, hi);
+                        } else if (type == "minecraft:exploration_map") {
+                            // ExplorationMapFunction: the map is the nearest structure of the destination, made when the bought map is in the pack
+                            // (GameSession::makeExplorationMap reads the marker). The icon's name comes without its namespace.
+                            std::string decoration = modifier.value("decoration", std::string("minecraft:mansion"));
+                            if (decoration.rfind("minecraft:", 0) == 0) decoration.erase(0, 10);
+                            entry.offer.result.components = explorationMapMarker(modifier.value("destination", std::string()), decoration,
+                                                                                 modifier.value("zoom", 2), modifier.value("search_radius", 50));
                         } else {
                             entry.unsupported = true;  // (an enchanted book is priced by its enchantment, which the data does not spell out: never free)
                         }

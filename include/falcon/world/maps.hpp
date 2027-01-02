@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,27 @@ inline constexpr int kMapShades = 4;
 // A colour at one of the four shades (MapColor's own table, which the game's map bytes index): the RGB scaled by the shade.
 [[nodiscard]] std::uint32_t mapShaded(std::uint32_t rgb, int shade);
 
+// MapDecorationTypes: one of the icons a map can show, by its registry name (the game's MapDecorationType): the file its sprite is in
+// (textures/map/decorations), whether an item frame shows it, and whether it counts toward the map's limit of icons.
+struct MapDecorationKind {
+    std::string_view name;
+    std::string_view sprite;
+    bool onFrame;
+    bool tracked;
+};
+[[nodiscard]] const MapDecorationKind* mapDecorationKind(std::string_view name);  // null for a type this game does not know
+
+// One icon on a map, as MapItemSavedData keeps it under its key: the player's name ("player"), a frame's ("frame-x,y,z"), a banner's
+// ("banner-x,y,z") or a treasure's target ("+n"). `x` and `z` are MapDecoration's bytes (half a pixel each: pixel = x / 2 + 64) and
+// `rot` its turn, a sixteenth of a circle. A banner or a frame also keeps the block it is on (MapBanner.pos, MapFrame.pos).
+struct MapMark {
+    std::string key;
+    std::string type;  // the decoration type's registry name ("player", "banner_white", "red_x")
+    int x = 0, z = 0, rot = 0;
+    bool onBlock = false;
+    int bx = 0, by = 0, bz = 0;
+};
+
 // One map: its id in its dimension, where it is, how far it is zoomed, whether it is locked, and its pixels.
 struct MapData {
     int id = 0;
@@ -52,6 +74,7 @@ struct MapData {
     int centerX = 0, centerZ = 0;
     std::vector<std::uint8_t> pixels;             // kMapPixels * kMapPixels, row by row (z * kMapPixels + x); 0 not explored
     std::vector<std::uint32_t> palette{0};        // the shaded colours the pixels index; [0] is never drawn
+    std::vector<MapMark> marks;                   // the icons on the map, in the order they were put (the last is drawn on top)
 
     MapData();
     // A pixel, and a pixel set. Both are bounds-checked a side at a time: a coordinate off the picture reads as "not explored" and a write
@@ -90,8 +113,19 @@ struct MapView {
     std::function<int(int, int)> surfaceY;           // BlockGetter.getHeight(WORLD_SURFACE) - 1: the y of the highest block of a column
     std::function<bool(int, int)> loaded;            // the column's chunk is made: a map only keeps what has been explored
     std::function<std::uint32_t(Block)> mapColor;    // BlockState.getMapColor: the state's own colour, 0 for a block a map shows as nothing
+    std::function<std::string(int, int, int)> bannerAt;  // the banner icon's type ("banner_white") of the block at a cell, "" when it is no banner
     bool ceiling = false;                            // the dimension has a ceiling (the Nether): a map fills in half as far round the player
+    std::int64_t gameTime = 0;                       // the level's game time: a Nether map's icons turn with it (MapItemSavedData.calculateRotation)
 };
+
+// MapItemSavedData.addDecoration: puts `mark` on the map at a world position (x, z) facing `yaw` degrees (0 south), replacing the mark under
+// its key. A spot off the map is no mark: a player then shows as the off-map icon while within 320 blocks, and is left off the map beyond
+// (the mark under its key is removed). False when nothing was put on the map.
+bool placeMapMark(MapData& map, const MapView& view, MapMark mark, double worldX, double worldZ, double yaw);
+// MapItemSavedData.removeDecoration: the mark under `key` goes, if there is one.
+void removeMapMark(MapData& map, const std::string& key);
+// How many of the map's icons count toward its limit (MapItemSavedData.trackedDecorationCount).
+[[nodiscard]] int trackedMarks(const MapData& map);
 
 // MapItem.update: the picture of the 128 x 128 area around the map's centre at its scale, one pixel a block, taken from the surface of
 // each column, coloured by the block's MapColor and shaded by how high the column stands against its four neighbours. A column whose
@@ -104,9 +138,13 @@ int updateMap(MapData& map, const MapView& view);
 // fills in over the ticks it is held, not all at once. How many pixels were written.
 int updateMapHeld(MapData& map, const MapView& view, double playerX, double playerZ);
 
+// The decoration sprites, by their file name under textures/map/decorations ("red_x"); null when the file is not there.
+using MapSpriteSource = std::function<const Image*(std::string_view sprite)>;
+
 // The map's picture as pixels, 128 x 128 RGBA: what the frame, the cartography window and the map's own texture show. An unexplored
-// pixel is transparent, so the parchment (or the window) shows through where the player has not been.
-[[nodiscard]] Image mapImage(const MapData& map);
+// pixel is transparent, so the parchment (or the window) shows through where the player has not been. Its icons are drawn over it, as
+// MapRenderer.render does: all of them, or only those an item frame shows (`onFrame`). Without `sprites` there are no icons.
+[[nodiscard]] Image mapImage(const MapData& map, bool onFrame = false, const MapSpriteSource& sprites = nullptr);
 
 // The maps of one dimension: MapItemSavedData's own table, by id, with the cap above. Saved with the dimension.
 class MapStore {
@@ -136,11 +174,21 @@ public:
 private:
     [[nodiscard]] std::vector<MapData>::iterator lower(int id);
     std::vector<MapData> maps_;  // by id, ascending
+
+public:
+    // Every map, in id order, for the icons to be put on and taken off as the player carries them (MapItem.inventoryTick). Changed in place.
+    [[nodiscard]] std::vector<MapData>& entries() { return maps_; }
 };
 
 // The reading of a map's `map_id` from an item's components text (a server's "minecraft:map_id": 12), -1 when it carries none. The
 // map's own field (ItemStack::mapId) is what the client uses; this is where it comes from when a server hands a map out.
 [[nodiscard]] int mapIdOfComponents(const std::string& components);
+
+// ExplorationMapFunction, written on the stack it is for (loot and the cartographer's trades): the "map_exploration" component, which says
+// which structure the map is of (`destination`, a structure tag such as "#minecraft:on_treasure_maps"), the icon (`decoration`, a decoration
+// type's name), the scale (`zoom`) and how far to look, in chunks (`radius`). GameSession::makeExplorationMap turns the stack into the map
+// when it is in the pack. The text is SNBT, the way the other components are written.
+[[nodiscard]] std::string explorationMapMarker(const std::string& destination, const std::string& decoration, int zoom, int radius);
 
 // ---------------------------------------------------------------------------------------------------------------
 // The cartography table (CartographyTableMenu and CartographyTableScreen)

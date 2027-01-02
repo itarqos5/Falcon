@@ -54,11 +54,88 @@ std::uint8_t MapData::paletteIndex(std::uint32_t rgb) {
 
 namespace {
 
+// MapItem.update's helpers for the icons. MapDecorationTypes, in the game's order: the registry name, the sprite's file, showOnItemFrame and
+// trackCount.
+constexpr MapDecorationKind kDecorationKinds[] = {
+    {"player", "player", false, true},
+    {"frame", "frame", true, true},
+    {"red_marker", "red_marker", false, true},
+    {"blue_marker", "blue_marker", false, true},
+    {"target_x", "target_x", true, false},
+    {"target_point", "target_point", true, false},
+    {"player_off_map", "player_off_map", false, true},
+    {"player_off_limits", "player_off_limits", false, true},
+    {"mansion", "woodland_mansion", true, false},
+    {"monument", "ocean_monument", true, false},
+    {"banner_white", "white_banner", true, true},
+    {"banner_orange", "orange_banner", true, true},
+    {"banner_magenta", "magenta_banner", true, true},
+    {"banner_light_blue", "light_blue_banner", true, true},
+    {"banner_yellow", "yellow_banner", true, true},
+    {"banner_lime", "lime_banner", true, true},
+    {"banner_pink", "pink_banner", true, true},
+    {"banner_gray", "gray_banner", true, true},
+    {"banner_light_gray", "light_gray_banner", true, true},
+    {"banner_cyan", "cyan_banner", true, true},
+    {"banner_purple", "purple_banner", true, true},
+    {"banner_blue", "blue_banner", true, true},
+    {"banner_brown", "brown_banner", true, true},
+    {"banner_green", "green_banner", true, true},
+    {"banner_red", "red_banner", true, true},
+    {"banner_black", "black_banner", true, true},
+    {"red_x", "red_x", true, false},
+    {"village_desert", "desert_village", true, false},
+    {"village_plains", "plains_village", true, false},
+    {"village_savanna", "savanna_village", true, false},
+    {"village_snowy", "snowy_village", true, false},
+    {"village_taiga", "taiga_village", true, false},
+    {"jungle_temple", "jungle_temple", true, false},
+    {"swamp_hut", "swamp_hut", true, false},
+    {"trial_chambers", "trial_chambers", true, false},
+    {"abandoned_camp", "abandoned_camp", true, false},
+    {"ancient_city", "ancient_city", true, false},
+    {"desert_pyramid", "desert_pyramid", true, false},
+    {"mineshaft", "mineshaft", true, false},
+    {"ocean_ruin_warm", "warm_ocean_ruins", true, false},
+};
+
+// MapItemSavedData.clampMapCoordinate: a delta from the centre, in half pixels, as a byte (63 blocks and beyond is the edge: -128 or 127).
+int clampMapCoordinate(float delta) {
+    if (delta <= -63.0f) return -128;
+    if (delta >= 63.0f) return 127;
+    return static_cast<int>(delta * 2.0f + 0.5);
+}
+
+// MapItemSavedData.calculateRotation: the turn an icon is drawn at, 0..15. A Nether map turns its icons at random, changing every ten game
+// ticks; any other map turns them with the yaw of what they show (8 degrees are added so the sixteenths round the right way).
+int mapRotation(const MapData& map, const MapView& view, double yaw) {
+    if (map.dimension == 1) {  // Level.NETHER
+        // (Java's int arithmetic wraps: unsigned here, the low bits of the shift are the same either way)
+        const std::uint32_t s = static_cast<std::uint32_t>(static_cast<std::int32_t>(view.gameTime / 10));
+        return static_cast<int>(((s * s * 34187121u + s * 121u) >> 15) & 15u);
+    }
+    const double adjusted = yaw < 0.0 ? yaw - 8.0 : yaw + 8.0;
+    return static_cast<int>(adjusted * 16.0 / 360.0) & 15;
+}
+
+// MapItemSavedData.checkBanners: a banner marked on the map at this column that is no longer there (or is another colour) is unmarked, as
+// MapItem.update finds it while it looks at the column.
+void checkBanners(MapData& map, const MapView& view, int x, int z) {
+    if (!view.bannerAt) return;
+    map.marks.erase(std::remove_if(map.marks.begin(), map.marks.end(),
+                                   [&](const MapMark& m) {
+                                       return m.onBlock && m.key.rfind("banner-", 0) == 0 && m.bx == x && m.bz == z &&
+                                              view.bannerAt(m.bx, m.by, m.bz) != m.type;
+                                   }),
+                    map.marks.end());
+}
+
 // The palette index of one column's pixel (MapItem.update's colour and shade for a column): its block's colour, shaded by the column's
 // height against its four neighbours at `step` blocks. -1 when the column is not made, is void, or its block shows as nothing, and the
 // pixel is then left as it was.
 int columnIndex(MapData& map, const MapView& view, int wx, int wz, int step) {
     if (view.loaded != nullptr && !view.loaded(wx, wz)) return -1;
+    checkBanners(map, view, wx, wz);
     const auto height = [&view](int x, int z) { return view.surfaceY(x, z); };
     const int y = height(wx, wz);
     if (y < kMinY) return -1;  // (a column of nothing: the void the map does not draw)
@@ -131,7 +208,47 @@ int updateMapHeld(MapData& map, const MapView& view, double playerX, double play
     return written;
 }
 
-Image mapImage(const MapData& map) {
+namespace {
+
+// MapRenderer.render: one icon. Its sprite is 8 pixels a side, drawn turned by the icon's rot and centred where the icon is (the game's pose:
+// translate to the icon, rotate, scale 4, then shift the sprite by a pixel's eighth up and left). The sprite's top row is on the -y side
+// of the quad, as the game's vertices put it. Each map pixel under the sprite takes the sprite's colour over it, by its alpha.
+void drawMapMark(Image& picture, const Image& sprite, const MapMark& mark) {
+    const float cx = static_cast<float>(mark.x) / 2.0f + 64.0f;
+    const float cy = static_cast<float>(mark.z) / 2.0f + 64.0f;
+    const float radians = static_cast<float>(mark.rot * 360) / 16.0f * 3.14159265358979f / 180.0f;
+    const float c = std::cos(radians), s = std::sin(radians);
+    const int reach = 7;  // (the corners of the turned 8-pixel quad are at most 6.4 pixels from the centre)
+    for (int py = std::max(0, static_cast<int>(cy) - reach); py <= std::min(kMapPixels - 1, static_cast<int>(cy) + reach); ++py) {
+        for (int px = std::max(0, static_cast<int>(cx) - reach); px <= std::min(kMapPixels - 1, static_cast<int>(cx) + reach); ++px) {
+            const float dx = static_cast<float>(px) + 0.5f - cx;
+            const float dy = static_cast<float>(py) + 0.5f - cy;
+            // The pixel back in the sprite's own square: undo the turn, then the scale and the shift.
+            const float qx = c * dx + s * dy;
+            const float qy = -s * dx + c * dy;
+            const float lx = qx / 4.0f + 0.125f;
+            const float ly = qy / 4.0f - 0.125f;
+            if (lx < -1.0f || lx > 1.0f || ly < -1.0f || ly > 1.0f) continue;
+            const int col = std::clamp(static_cast<int>((lx + 1.0f) / 2.0f * static_cast<float>(sprite.width)), 0, sprite.width - 1);
+            const int row = std::clamp(static_cast<int>((1.0f - ly) / 2.0f * static_cast<float>(sprite.height)), 0, sprite.height - 1);
+            const unsigned char* src = &sprite.rgba[(static_cast<std::size_t>(row) * sprite.width + col) * 4];
+            if (src[3] == 0) continue;
+            unsigned char* dst = &picture.rgba[(static_cast<std::size_t>(py) * kMapPixels + px) * 4];
+            const float sa = src[3] / 255.0f;
+            const float da = dst[3] / 255.0f;
+            const float oa = sa + da * (1.0f - sa);
+            for (int k = 0; k < 3; ++k) {
+                const float mixed = (src[k] * sa + dst[k] * da * (1.0f - sa)) / oa;
+                dst[k] = static_cast<unsigned char>(std::clamp(static_cast<int>(mixed + 0.5f), 0, 255));
+            }
+            dst[3] = static_cast<unsigned char>(std::clamp(static_cast<int>(oa * 255.0f + 0.5f), 0, 255));
+        }
+    }
+}
+
+}  // namespace
+
+Image mapImage(const MapData& map, bool onFrame, const MapSpriteSource& sprites) {
     Image image;
     image.width = kMapPixels;
     image.height = kMapPixels;
@@ -147,7 +264,62 @@ Image mapImage(const MapData& map) {
             p[3] = 255;
         }
     }
+    if (!sprites) return image;
+    for (const MapMark& mark : map.marks) {
+        const MapDecorationKind* kind = mapDecorationKind(mark.type);
+        if (kind == nullptr || (onFrame && !kind->onFrame)) continue;  // (an item frame shows only the icons that are kept on one)
+        const Image* sprite = sprites(kind->sprite);
+        if (sprite != nullptr && !sprite->empty()) drawMapMark(image, *sprite, mark);
+    }
     return image;
+}
+
+const MapDecorationKind* mapDecorationKind(std::string_view name) {
+    for (const MapDecorationKind& kind : kDecorationKinds) {
+        if (kind.name == name) return &kind;
+    }
+    return nullptr;
+}
+
+bool placeMapMark(MapData& map, const MapView& view, MapMark mark, double worldX, double worldZ, double yaw) {
+    const int scaling = 1 << map.scale;
+    const float xd = static_cast<float>(worldX - map.centerX) / static_cast<float>(scaling);
+    const float yd = static_cast<float>(worldZ - map.centerZ) / static_cast<float>(scaling);
+    const bool inside = xd >= -63.0f && yd >= -63.0f && xd <= 63.0f && yd <= 63.0f;
+    if (!inside) {
+        // MapItemSavedData.decorationTypeForPlayerOutsideMap: a player a little way off the map shows as the off-map icon, and one further
+        // off is left out. Anything else off the map is no icon at all (an unlimited map would keep it; Falcon's never do).
+        const bool nearby = std::fabs(xd) < 320.0f && std::fabs(yd) < 320.0f;
+        if (mark.type != "player" || !nearby) {
+            removeMapMark(map, mark.key);
+            return false;
+        }
+        mark.type = "player_off_map";
+    }
+    mark.x = clampMapCoordinate(xd);
+    mark.z = clampMapCoordinate(yd);
+    mark.rot = mapRotation(map, view, yaw);
+    for (MapMark& old : map.marks) {  // (a mark put under a key it has keeps its place in the order, as a LinkedHashMap does)
+        if (old.key == mark.key) {
+            old = std::move(mark);
+            return true;
+        }
+    }
+    map.marks.push_back(std::move(mark));
+    return true;
+}
+
+void removeMapMark(MapData& map, const std::string& key) {
+    map.marks.erase(std::remove_if(map.marks.begin(), map.marks.end(), [&key](const MapMark& m) { return m.key == key; }), map.marks.end());
+}
+
+int trackedMarks(const MapData& map) {
+    int count = 0;
+    for (const MapMark& mark : map.marks) {
+        const MapDecorationKind* kind = mapDecorationKind(mark.type);
+        if (kind != nullptr && kind->tracked) ++count;
+    }
+    return count;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -203,6 +375,7 @@ MapData* MapStore::locked(const MapData& source) {
     map->locked = true;
     map->palette = old.palette;
     map->pixels = old.pixels;
+    map->marks = old.marks;  // (MapItemSavedData.locked copies the decorations and banners too)
     return map;
 }
 
@@ -235,6 +408,22 @@ NbtTag MapStore::toNbt() const {
         colours.numbers.reserve(map.pixels.size());
         for (const std::uint8_t p : map.pixels) colours.numbers.push_back(static_cast<std::int64_t>(p));
         t.put("colors", std::move(colours));
+        // The icons kept on the map: the banners and the treasures' marks. The player's icon and a frame's are put on again each time the
+        // map is carried or in a frame (MapItemSavedData.tickCarriedBy), so they are not kept.
+        std::vector<NbtTag> marks;
+        for (const MapMark& m : map.marks) {
+            if (m.key == "player" || m.key.rfind("frame-", 0) == 0) continue;
+            NbtTag mark = NbtTag::compound();
+            mark.put("key", NbtTag::ofString(m.key)).put("type", NbtTag::ofString(m.type));
+            mark.put("x", NbtTag::ofInteger(NbtTag::Type::Int, m.x)).put("z", NbtTag::ofInteger(NbtTag::Type::Int, m.z));
+            mark.put("rot", NbtTag::ofInteger(NbtTag::Type::Int, m.rot)).put("onBlock", NbtTag::ofBool(m.onBlock));
+            if (m.onBlock) {
+                mark.put("bx", NbtTag::ofInteger(NbtTag::Type::Int, m.bx)).put("by", NbtTag::ofInteger(NbtTag::Type::Int, m.by));
+                mark.put("bz", NbtTag::ofInteger(NbtTag::Type::Int, m.bz));
+            }
+            marks.push_back(std::move(mark));
+        }
+        t.put("marks", NbtTag::ofList(std::move(marks)));
         list.push_back(std::move(t));
     }
     return NbtTag::ofList(std::move(list));
@@ -271,6 +460,23 @@ void MapStore::fromNbt(const NbtTag& list) {
                 map.pixels[i] = value > 0 && value < static_cast<std::int64_t>(map.palette.size()) ? static_cast<std::uint8_t>(value) : kUnexplored;
             }
         }
+        if (const NbtTag* marks = t.get("marks"); marks != nullptr && marks->type == NbtTag::Type::List) {
+            for (const NbtTag& m : marks->items) {
+                if (m.type != NbtTag::Type::Compound) continue;
+                MapMark mark;
+                mark.key = m.getString("key");
+                mark.type = m.getString("type");
+                if (mark.key.empty() || mapDecorationKind(mark.type) == nullptr) continue;  // (an icon of a kind this game does not have is dropped)
+                mark.x = std::clamp(static_cast<int>(m.getInt("x")), -128, 127);
+                mark.z = std::clamp(static_cast<int>(m.getInt("z")), -128, 127);
+                mark.rot = static_cast<int>(m.getInt("rot")) & 15;
+                mark.onBlock = m.getBool("onBlock");
+                mark.bx = static_cast<int>(m.getInt("bx"));
+                mark.by = static_cast<int>(m.getInt("by"));
+                mark.bz = static_cast<int>(m.getInt("bz"));
+                map.marks.push_back(std::move(mark));
+            }
+        }
         if (map.id < 0) continue;
         // (a file that holds two maps of one id keeps the first)
         const bool taken = std::any_of(loaded.begin(), loaded.end(), [&map](const MapData& other) { return other.id == map.id; });
@@ -293,6 +499,10 @@ int mapIdOfComponents(const std::string& components) {    const std::size_t at =
     const long value = std::strtol(start, &end, 10);
     if (end == start || value < 0 || value > 0x7FFFFFFF) return -1;
     return static_cast<int>(value);
+}
+
+std::string explorationMapMarker(const std::string& destination, const std::string& decoration, int zoom, int radius) {
+    return "{destination:\"" + destination + "\",decoration:\"" + decoration + "\",zoom:" + std::to_string(zoom) + ",radius:" + std::to_string(radius) + "}";
 }
 
 // ---------------------------------------------------------------------------------------------------------------

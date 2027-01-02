@@ -14,10 +14,17 @@
 #include "falcon/world/maps.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/stations.hpp"
+#include "falcon/game/snbt.hpp"
+#include "falcon/world/structures.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -789,6 +796,13 @@ void GameSession::tickMaps() {
     view.loaded = [this](int x, int z) { return renderer_.level().isLoaded(x, z); };
     view.mapColor = [this](Block b) { return registry_->state(b).mapColor; };
     view.ceiling = dimension_ == 1;  // (the Nether has a ceiling: MapItem.update shows half as far)
+    view.bannerAt = [this](int x, int y, int z) { return bannerIconOf(renderer_.level().block(x, y, z)); };  // (MapItemSavedData.checkBanners)
+    view.gameTime = gameTime();
+    // The explorer maps of loot and the cartographer's trades: a stack carrying the marker is made into its map here, once it is in the pack.
+    for (int slot = 0; slot < inventory_.size(); ++slot) {
+        ItemStack& stack = inventory_.item(slot);
+        if (!stack.isEmpty() && !componentValue(stack.components, "map_exploration").empty()) makeExplorationMap(stack);
+    }
     // MapItem.onCraftedPostProcess: a map extended at the crafting table becomes a new map one scale further out. One that cannot be
     // (already the widest) is left as it was and its paper comes back.
     for (int slot = 0; slot < inventory_.size(); ++slot) {
@@ -812,6 +826,100 @@ void GameSession::tickMaps() {
         if (map == nullptr || map->dimension != dimension_ || map->locked) continue;
         updateMapHeld(*map, view, player_.x, player_.z);
     }
+    tickMapIcons(view);
+}
+
+namespace {
+
+// The structure kinds a destination names. A tag ("#minecraft:on_treasure_maps") is the values of its file under data/minecraft/tags/worldgen/
+// structure, and a value that is a tag of its own is read in turn (two levels at most); a plain name ("minecraft:buried_treasure") names itself.
+std::vector<std::string> structureKindsOf(const std::filesystem::path& dataRoot, const std::string& names, int depth) {
+    std::vector<std::string> out;
+    if (names.empty() || depth > 2) return out;
+    if (names[0] != '#') {
+        out.push_back(names.rfind("minecraft:", 0) == 0 ? names.substr(10) : names);
+        return out;
+    }
+    std::string tag = names.substr(1);
+    if (tag.rfind("minecraft:", 0) == 0) tag.erase(0, 10);
+    std::ifstream in(dataRoot / "data" / "minecraft" / "tags" / "worldgen" / "structure" / (tag + ".json"));
+    if (!in) return out;
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, /*allow_exceptions=*/false);
+    if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return out;
+    for (const nlohmann::json& value : doc["values"]) {
+        if (!value.is_string()) continue;
+        const std::vector<std::string> more = structureKindsOf(dataRoot, value.get<std::string>(), depth + 1);
+        out.insert(out.end(), more.begin(), more.end());
+    }
+    return out;
+}
+
+}  // namespace
+
+// ExplorationMapFunction.run, made here once the stack is in the pack (loot and the cartographer's trades leave the marker on it). The map is
+// centred on the nearest structure of the marker's destination within its radius (the game searches from the chest; the player stands in for
+// it here), at the marker's zoom, and the structure carries the marker's icon (MapItemSavedData.addTargetDecoration). The stack becomes a filled
+// map of this dimension, named as the game names it. A stack with no structure in reach, or no map left to make, is discarded: the game's
+// "filtered" step throws away a stack with no map.
+void GameSession::makeExplorationMap(ItemStack& stack) {
+    const std::string marker(componentValue(stack.components, "map_exploration"));
+    const std::optional<NbtTag> parsed = parseSnbt(marker);
+    if (!parsed || parsed->type != NbtTag::Type::Compound) {
+        stack = ItemStack();
+        return;
+    }
+    const std::string destination = parsed->getString("destination");
+    std::string decoration = parsed->getString("decoration", "mansion");
+    if (mapDecorationKind(decoration) == nullptr) decoration = "mansion";  // (ExplorationMapFunction.DEFAULT_DECORATION)
+    const int zoom = std::clamp(static_cast<int>(parsed->getInt("zoom", 2)), 0, kMaxMapScale);
+    const int radiusChunks = static_cast<int>(parsed->getInt("radius", 50));
+    // The name: the translated one a set_name gave the stack, else the item's own (an explorer map's "item.minecraft.<item>").
+    std::string nameKey = "item.minecraft." + stack.type().name;
+    const std::string_view named = componentValue(stack.components, "map_name");
+    if (named.size() >= 2 && named.front() == '"') nameKey = std::string(named.substr(1, named.size() - 2));
+    const std::string name(services_.language.get(nameKey));
+
+    // The nearest structure of any kind the destination names, within the radius (ServerLevel.findNearestMapStructure: in chunks).
+    const int here_x = static_cast<int>(std::floor(player_.x));
+    const int here_z = static_cast<int>(std::floor(player_.z));
+    const Structures* structures = dims_[static_cast<std::size_t>(dimension_)].structures;
+    bool found = false;
+    int at_x = 0, at_z = 0;
+    long long best = 0;
+    if (structures != nullptr) {
+        for (const std::string& kind : structureKindsOf(dataRoot_, destination, 0)) {
+            int x = 0, z = 0;
+            if (!structures->nearestStructure(kind, here_x, here_z, &x, &z)) continue;
+            if (std::max(std::abs(x - here_x), std::abs(z - here_z)) > radiusChunks * 16) continue;
+            const long long dx = x - here_x, dz = z - here_z;
+            if (!found || dx * dx + dz * dz < best) {
+                found = true;
+                best = dx * dx + dz * dz;
+                at_x = x;
+                at_z = z;
+            }
+        }
+    }
+    // MapItemSavedData.createFresh: the map is centred in the grid cell of its scale that holds the structure.
+    const int size = 128 << zoom;
+    const int centreX = static_cast<int>(std::floor((at_x + 64.0) / size)) * size + size / 2 - 64;
+    const int centreZ = static_cast<int>(std::floor((at_z + 64.0) / size)) * size + size / 2 - 64;
+    MapData* map = found ? maps_.create(dimension_, centreX, centreZ, zoom) : nullptr;
+    if (map == nullptr) {
+        stack = ItemStack();
+        return;
+    }
+    MapView view;
+    view.gameTime = gameTime();
+    MapMark target;
+    target.key = "+0";
+    target.type = decoration;
+    placeMapMark(*map, view, target, at_x, at_z, 180.0);  // (addTargetDecoration's yaw is 180)
+    if (const auto filled = itemRegistry().find("filled_map")) stack.item = *filled;
+    stack.mapId = map->id;
+    stack.variantName = name;
+    stack.components = withoutComponent(withoutComponent(stack.components, "map_exploration"), "map_name");
+    falcon::log::line("exploration map %d of %s at %d %d, scale %d\n", map->id, destination.c_str(), at_x, at_z, zoom);
 }
 
 // The y of the highest block of a column: what a map's pixel is taken from (BlockGetter.getHeight(WORLD_SURFACE) - 1). The sections of the
@@ -856,31 +964,125 @@ bool GameSession::useEmptyMap(ItemStack& stack) {
     return true;
 }
 
-// Where the player is on a map's picture (the yellow cursor the game draws on a held map): the pixel they stand in, and whether they are on
-// it at all -- off the map, or in another dimension, there is no marker.
-bool GameSession::mapMarker(const MapData& map, int& px, int& pz) const {
-    if (map.dimension != dimension_) return false;
-    const int step = 1 << std::max(0, std::min(map.scale, kMaxMapScale));
-    const int dx = static_cast<int>(std::floor(player_.x)) - map.centerX;
-    const int dz = static_cast<int>(std::floor(player_.z)) - map.centerZ;
-    px = static_cast<int>(std::floor(static_cast<double>(dx) / step)) + kMapPixels / 2;
-    pz = static_cast<int>(std::floor(static_cast<double>(dz) / step)) + kMapPixels / 2;
-    return px >= 0 && px < kMapPixels && pz >= 0 && pz < kMapPixels;
+// MapItem.inventoryTick -> MapItemSavedData.tickCarriedBy, every tick, for each map of this dimension. The player's icon goes on a map they
+// carry anywhere in the pack (the hands too), where they stand and facing as they face, and comes off one they do not. Each map in an item
+// frame gets the frame's icon where the frame is, and loses it when the frame lets the map go.
+void GameSession::tickMapIcons(const MapView& view) {
+    std::set<int> carried;
+    for (int slot = 0; slot < inventory_.size(); ++slot) {
+        const ItemStack& stack = inventory_.item(slot);
+        if (!stack.isEmpty() && stack.type().name == "filled_map" && stack.mapId >= 0) carried.insert(stack.mapId);
+    }
+    // (the frames are those of this world that are loaded: a map in a frame far off keeps its icon until the frame is near again)
+    std::set<std::pair<int, std::string>> framed;  // (map id, the key of the frame's icon)
+    for (const LocalHanging& hanging : localHangings_) {
+        if (!hanging.frame || hanging.item.isEmpty() || hanging.item.type().name != "filled_map" || hanging.item.mapId < 0) continue;
+        MapData* map = maps_.find(hanging.item.mapId);
+        if (map == nullptr || map->dimension != dimension_) continue;
+        MapMark mark;
+        mark.key = "frame-" + std::to_string(hanging.x) + "," + std::to_string(hanging.y) + "," + std::to_string(hanging.z);
+        mark.type = "frame";
+        mark.onBlock = true;
+        mark.bx = hanging.x;
+        mark.by = hanging.y;
+        mark.bz = hanging.z;
+        framed.insert({map->id, mark.key});
+        // (ItemFrame.getPos and its facing: 0 south, 1 west, 2 north, 3 east, a quarter turn each)
+        placeMapMark(*map, view, mark, hanging.x, hanging.z, hanging.facing * 90.0);
+    }
+    for (MapData& map : maps_.entries()) {
+        if (map.dimension != dimension_) continue;
+        if (carried.count(map.id) != 0) {
+            MapMark mark;
+            mark.key = "player";
+            mark.type = "player";
+            placeMapMark(map, view, mark, player_.x, player_.z, player_.yaw);
+        } else {
+            removeMapMark(map, "player");
+        }
+        map.marks.erase(std::remove_if(map.marks.begin(), map.marks.end(),
+                                       [&](const MapMark& m) {
+                                           return m.key.rfind("frame-", 0) == 0 && framed.count({map.id, m.key}) == 0;
+                                       }),
+                        map.marks.end());
+    }
+}
+
+// MapItem.useOn on a banner: MapItemSavedData.toggleBanner. A banner the map already marks is unmarked; another one is marked, while the map
+// shows fewer than 256 icons that count. A banner off the map, or a map at the limit, is no use: nothing changes and the use fails.
+bool GameSession::toggleMapBanner(MapData& map, int x, int y, int z) {
+    const std::string icon = bannerIconOf(renderer_.level().block(x, y, z));
+    if (icon.empty()) return false;
+    const double scaling = static_cast<double>(1 << map.scale);
+    const double xd = (x + 0.5 - map.centerX) / scaling;
+    const double yd = (z + 0.5 - map.centerZ) / scaling;
+    if (!(xd >= -63.0 && yd >= -63.0 && xd <= 63.0 && yd <= 63.0)) return false;
+    const std::string key = "banner-" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z);
+    const auto existing = std::find_if(map.marks.begin(), map.marks.end(), [&key](const MapMark& m) { return m.key == key; });
+    if (existing != map.marks.end() && existing->type == icon) {
+        map.marks.erase(existing);
+        return true;
+    }
+    if (trackedMarks(map) > 256) return false;  // (MapItemSavedData.isTrackedCountOverLimit(256))
+    MapMark mark;
+    mark.key = key;
+    mark.type = icon;
+    mark.onBlock = true;
+    mark.bx = x;
+    mark.by = y;
+    mark.bz = z;
+    MapView view;
+    view.gameTime = gameTime();  // (a Nether map's icon turns with the time; a banner's icon faces 180 degrees)
+    return placeMapMark(map, view, mark, x + 0.5, z + 0.5, 180.0);
+}
+
+// BlockTags.BANNERS: the banner blocks of the sixteen colours, placed on the ground or on a wall. The icon of a banner is its colour's
+// MapDecorationTypes entry ("banner_white" for a white banner); "" for any other block.
+std::string GameSession::bannerIconOf(Block b) const {
+    static constexpr std::string_view kSuffixes[] = {"_wall_banner", "_banner"};
+    const std::string& name = registry_->type(b).name;
+    for (const std::string_view suffix : kSuffixes) {
+        if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            return "banner_" + name.substr(0, name.size() - suffix.size());
+        }
+    }
+    return {};
+}
+
+// A decoration sprite, decoded the first time it is wanted (MapRenderer's decoration atlas, kept as the files are).
+const Image* GameSession::mapSprite(std::string_view sprite) {
+    auto found = mapSprites_.find(sprite);
+    if (found == mapSprites_.end()) {
+        found = mapSprites_.emplace(std::string(sprite), TextureManager::decode(resources_, "map/decorations/" + std::string(sprite) + ".png")).first;
+    }
+    return found->second ? &*found->second : nullptr;
 }
 
 // The map's picture as a texture, made the first time it is drawn (the item frame, the cartography window, the window's preview) and made
 // again when the map has filled in further: a map's texture is the map's own pixels, so it is remade as the player explores.
-const Texture2D* GameSession::mapTexture(int id) {
+const Texture2D* GameSession::mapTexture(int id, bool onFrame) {
     const MapData* map = maps_.find(id);
     if (map == nullptr) return nullptr;
     const int explored = map->exploredPixels();
-    if (explored == 0) return nullptr;  // (nothing seen yet: the parchment alone is drawn)
-    MapPicture& picture = mapTextures_[id];
+    // What the picture is made from: the explored pixels, and the icons it shows (their kind, place and turn), so a moving icon is drawn again.
+    std::size_t signature = static_cast<std::size_t>(explored);
+    bool icons = false;
+    for (const MapMark& mark : map->marks) {
+        const MapDecorationKind* kind = mapDecorationKind(mark.type);
+        if (kind == nullptr || (onFrame && !kind->onFrame)) continue;
+        icons = true;
+        std::size_t h = std::hash<std::string>{}(mark.key) * 31u + std::hash<std::string>{}(mark.type);
+        h = h * 1000003u + static_cast<std::size_t>(mark.x + 256) * 65536u + static_cast<std::size_t>(mark.z + 256) * 16u + static_cast<std::size_t>(mark.rot);
+        signature = signature * 1000003u ^ h;
+    }
+    if (explored == 0 && !icons) return nullptr;  // (nothing seen yet and no icon: the parchment alone is drawn)
+    MapPicture& picture = mapTextures_[std::pair<int, bool>{id, onFrame}];
     if (picture.texture == nullptr) picture.texture = std::make_unique<Texture2D>();
-    if (picture.explored != explored) {
-        Texture2D fresh(mapImage(*map), FilterMode::Nearest);  // (the pixels, swapped in so the address other frames hold stays valid)
+    if (picture.signature != signature) {
+        // (the pixels, swapped in so the address other frames hold stays valid)
+        Texture2D fresh(mapImage(*map, onFrame, [this](std::string_view sprite) { return mapSprite(sprite); }), FilterMode::Nearest);
         picture.texture->swap(fresh);
-        picture.explored = explored;
+        picture.signature = signature;
     }
     return picture.texture.get();
 }

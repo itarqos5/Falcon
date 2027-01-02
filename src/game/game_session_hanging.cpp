@@ -361,7 +361,7 @@ void GameSession::renderLocalHangings(const std::array<double, 3>& camPos) {
         if (!hanging.item.isEmpty()) {  // the picture of the item, made the first time it is seen
             if (hanging.item.type().name == "filled_map" && hanging.item.mapId >= 0) {
                 // ItemFrameRenderer draws a map as the map itself (the picture the world has filled in), not as the map item's icon.
-                icon = mapTexture(hanging.item.mapId);
+                icon = mapTexture(hanging.item.mapId, true);  // (an item frame shows only the icons a frame shows: ItemFrameRenderer's map)
             } else {
                 const int key = static_cast<int>(hanging.item.item);
                 auto found = frameIcons_.find(key);

@@ -4,6 +4,7 @@
 #include "falcon/world/components.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/maps.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/recipes.hpp"
 
@@ -412,6 +413,15 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
         } else if (type == "set_instrument") {  // one of the four calls a horn found in the world may blow
             static constexpr const char* kCalls[4] = {"ponder", "sing", "seek", "feel"};
             stack.components = withComponent(stack.components, "instrument", std::string("\"minecraft:") + kCalls[c.between(0, 3)] + "_goat_horn\"");
+        } else if (type == "exploration_map") {  // ExplorationMapFunction: the stack is marked, and GameSession makes it the map once it is in the pack
+            stack.components = withComponent(stack.components, "map_exploration",
+                                             explorationMapMarker(m.value("destination", std::string()), withoutNamespace(m.value("decoration", std::string("mansion"))),
+                                                                  m.value("zoom", 2), m.value("search_radius", 50)));
+        } else if (type == "set_name" && !componentValue(stack.components, "map_exploration").empty()) {  // SetNameFunction on a map: its translated name
+            const auto name = m.find("name");
+            if (name != m.end() && name->is_object() && name->value("translate", std::string()).size() > 0) {
+                stack.components = withComponent(stack.components, "map_name", "\"" + name->value("translate", std::string()) + "\"");
+            }
         } else if (type == "set_components") {
             if (const auto components = m.find("components"); components != m.end() && components->is_object()) {
                 for (const auto& [key, value] : components->items()) stack.components = withComponent(stack.components, withoutNamespace(key), value.dump());

@@ -975,12 +975,23 @@ public:
     // EmptyMapItem.use: an empty map becomes a filled one (a new map, centred where the player stands, at scale 0). False when the world
     // already holds as many maps as it may.
     bool useEmptyMap(ItemStack& stack);
-    // The yellow cursor on a map's picture: where this player is on it, in 128ths of the picture; false when they are off the map or in
-    // another dimension (a marker the game does not draw then).
-    [[nodiscard]] bool mapMarker(const MapData& map, int& px, int& pz) const;
+    // MapItem.inventoryTick -> MapItemSavedData.tickCarriedBy, from tickMaps: the player's icon on each map they carry, and the frame's icon on
+    // each map in an item frame (put where the frame is, taken off when the frame lets the map go).
+    void tickMapIcons(const MapView& view);
+    // MapItemSavedData.toggleBanner: a map used on a banner marks it (or unmarks it, when it is marked already). False when the banner is not
+    // on the map, or the map already shows as many icons as it may: then nothing is done.
+    bool toggleMapBanner(MapData& map, int x, int y, int z);
+    // ExplorationMapFunction, made once the stack is in the pack: a stack carrying the map_exploration marker (world/maps.hpp) becomes the filled
+    // map of the nearest structure it names, with that structure's icon; one with no structure in reach is discarded.
+    void makeExplorationMap(ItemStack& stack);
+    // The banner icon ("banner_white") of a block, "" when the block is no banner (BlockTags.BANNERS, with the colour of the banner).
+    [[nodiscard]] std::string bannerIconOf(Block b) const;
     // The map's own picture as a texture (world/maps.hpp: mapImage), made the first time it is drawn and made again when the map has
-    // filled in further. Null for a map this world does not have. Needs the graphics card: called from the drawing code only.
-    [[nodiscard]] const Texture2D* mapTexture(int id);
+    // filled in further or its icons moved. `onFrame`: the picture an item frame shows (only the icons a frame shows). Null for a map this
+    // world does not have. Needs the graphics card: called from the drawing code only.
+    [[nodiscard]] const Texture2D* mapTexture(int id, bool onFrame = false);
+    // A decoration sprite (textures/map/decorations/<sprite>.png), decoded the first time it is asked for; null when the file is not there.
+    [[nodiscard]] const Image* mapSprite(std::string_view sprite);
     // Whether a map is locked (a lock is the map's own data: every copy of it shows it).
     [[nodiscard]] bool mapLocked(int id) const {
         const MapData* map = maps_.find(id);
@@ -1822,12 +1833,13 @@ private:
     std::optional<std::array<int, 3>> lecternPos_;  // the lectern whose window is open (its page is the block's)
     int bookSlot_ = -1;              // the inventory slot of the book the window shows, or -1 when the window is a lectern's
     int cartographyZoomId_ = -1;     // the map the open cartography table made by zooming (dropped again if nobody takes it)
-    // The pictures of the maps that have been drawn, by map id, with how many pixels each had when its texture was made.
+    // The pictures of the maps that have been drawn, by map id (and the item frame's own picture), with what each was made from.
     struct MapPicture {
         std::unique_ptr<Texture2D> texture;
-        int explored = -1;
+        std::size_t signature = ~std::size_t{0};  // what the picture was made from (explored pixels and icons): made again when it changes
     };
-    std::map<int, MapPicture> mapTextures_;
+    std::map<std::pair<int, bool>, MapPicture> mapTextures_;  // by map id and whether it is the item frame's picture
+    std::map<std::string, std::optional<Image>, std::less<>> mapSprites_;  // the decoration sprites, by file name (null: no such file)
     struct CreakingHeart {
         int mob = 0, ticker = 0, emitter = 0;  // the creaking it keeps (0: none), the ticks to its next look, how long it still hurts
     };

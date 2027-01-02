@@ -1274,6 +1274,17 @@ void GameSession::interact(double dt, bool active) {
                 }
             }
         }
+        // MapItem.useOn on a banner (a sneaking player's click does not reach a block's useItemOn): MapItemSavedData.toggleBanner marks the
+        // banner on the map, or unmarks it. A banner the map cannot take (off the picture, or at the limit of icons) fails: no swing.
+        if (useStack.type().name == "filled_map" && useStack.mapId >= 0 && target_ && !player_.sneaking &&
+            !bannerIconOf(renderer_.level().block(target_->x, target_->y, target_->z)).empty()) {
+            MapData* map = maps_.find(useStack.mapId);
+            if (map != nullptr && map->dimension == dimension_ && toggleMapBanner(*map, target_->x, target_->y, target_->z)) {
+                swingArm(useOffHand);
+                placeCooldown_ = kPlaceDelay;
+            }
+            return;
+        }
         // EmptyMapItem.use: an empty map becomes a map of where the player stands. WrittenBookItem.use / WritableBookItem.use: the book
         // opens on the page it was left at (the same window a lectern shows, with the Sign button for a writable one).
         if (useStack.type().name == "map" && useEmptyMap(useStack)) {
