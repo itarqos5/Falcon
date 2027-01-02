@@ -81,6 +81,9 @@ public:
     bool flying = false;     // creative flight (abilities.flying)
     bool canFly = false;     // abilities.mayfly: creative and spectator
     bool spectator = false;  // no collision, always flying
+    // Abilities.flyingSpeed: 0.05 from the start, and a spectator's scroll wheel changes it (MouseHandler.onScroll, 0 to 0.2); a mode change keeps it
+    // (GameType.updatePlayerAbilities sets no speed).
+    float abilitiesFlyingSpeed = 0.05f;
     bool insidePowderSnow = false;  // this tick the body is in powder snow (PowderSnowBlock.entityInside: the session puts snowflakes out)
     bool inWater = false;    // the body touches water
     bool sneaking = false;   // the pose is crouching
@@ -300,7 +303,7 @@ private:
     [[nodiscard]] Vec3 handleRelativeFrictionAndCalculateMovement(Vec3 input, float friction);
     [[nodiscard]] float frictionInfluencedSpeed(float friction) const;
     [[nodiscard]] float flyingSpeed() const;
-    [[nodiscard]] float effectiveFlyingSpeedOfAbilities() const { return 0.05f; }
+    [[nodiscard]] float effectiveFlyingSpeedOfAbilities() const { return abilitiesFlyingSpeed; }
     void updateBob();
 
     const Level* level_ = nullptr;  // only set during tick()

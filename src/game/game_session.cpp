@@ -2219,7 +2219,12 @@ void GameSession::onScroll(double dy) {
         zoomFactor_ = std::clamp(zoomFactor_ * static_cast<float>(std::pow(0.8, notch)), 0.1f, 0.5f);  // 10x at most, 2x at least
         return;
     }
-    if (dy == 0.0 || info_.gameType == 3) return;
+    // MouseHandler.onScroll: a spectator's wheel changes its flying speed (0 to 0.2, 0.005 a notch) and not the hotbar, which it does not have.
+    if (info_.gameType == 3) {
+        if (dy != 0.0) player_.abilitiesFlyingSpeed = std::clamp(player_.abilitiesFlyingSpeed + static_cast<float>(dy) * 0.005f, 0.0f, 0.2f);
+        return;
+    }
+    if (dy == 0.0) return;
     // ScrollWheelHandler.onMouseScroll: the notches (all of them one, with the discrete wheel) times the sensitivity add up, and a hotbar slot is moved for each whole one.
     const double step = (services_.options.discreteMouseScroll ? (dy > 0 ? 1.0 : -1.0) : dy) * services_.options.mouseWheelSensitivity;
     if (scrollAccumulator_ != 0.0 && (step > 0) != (scrollAccumulator_ > 0)) scrollAccumulator_ = 0.0;
