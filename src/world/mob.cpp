@@ -1506,7 +1506,12 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
                                              : "better than its " + m.equipment[static_cast<std::size_t>(slot)].type().name;
                 falcon::log::line("mob: %s #%d took a %s off the ground for slot %d (%s)\n", m.species->id, m.id, item.stack.type().name.c_str(), static_cast<int>(slot), held.c_str());
             }
-            m.equipment[static_cast<std::size_t>(slot)] = item.stack.copyWithCount(1);
+            // Mob.equipItemIfPossible: what it held is dropped first when max(random - 0.1, 0) is under the slot's drop chance, and what it takes up
+            // is then set to drop for sure (Mob.setItemSlotAndDropWhenKilled, setGuaranteedDrop: chance 2.0).
+            const std::size_t index = static_cast<std::size_t>(slot);
+            if (!m.equipment[index].isEmpty() && std::max(random() - 0.1f, 0.0f) < m.equipmentDropChance[index]) host_.dropItem(m.equipment[index], m.x, m.y, m.z);
+            m.equipment[index] = item.stack.copyWithCount(1);
+            m.equipmentDropChance[index] = 2.0f;
             item.stack.shrink(1);
             if (item.stack.isEmpty()) item.stack = ItemStack();
             if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
