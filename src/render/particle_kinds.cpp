@@ -421,7 +421,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         }
         return true;
     }
-    if (name == "happy_villager" || name == "mycelium" || name == "composter" || name == "egg_crack") {  // SuspendedTownParticle
+    if (name == "happy_villager" || name == "mycelium" || name == "composter" || name == "egg_crack" || name == "dolphin") {  // SuspendedTownParticle
         scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
         p.vx *= static_cast<double>(0.02f);
         p.vy *= static_cast<double>(0.02f);
@@ -432,6 +432,10 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(20.0);
         p.drag = 0.99f;
         p.collide = false;
+        if (name == "dolphin") {  // DolphinSpeedProvider: a blue, at 30% to 100% opacity
+            p.color = {0.3f, 0.5f, 1.0f};
+            p.alpha = 1.0f - r() * 0.7f;
+        }
         randomFrame();
         return true;
     }
