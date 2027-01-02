@@ -52,7 +52,9 @@ bool GameSession::useSign(ItemStack& stack, const BlockHit& hit) {
         return true;
     }
     if (sign.waxed) {
-        playWorldSound("block.sign.waxed_interact_fail", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        // SignBlockEntity.getSignInteractionFailedSoundEvent, and HangingSignBlockEntity's own: a hanging sign has its own event.
+        const bool hanging = registry_->type(renderer_.level().block(hit.x, hit.y, hit.z)).name.ends_with("_hanging_sign");
+        playWorldSound(hanging ? "block.hanging_sign.waxed_interact_fail" : "block.sign.waxed_interact_fail", SoundSource::Blocks, 1.0f, 1.0f, &where);
         return true;
     }
     openSignEditor(pos, front);
