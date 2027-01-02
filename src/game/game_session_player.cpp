@@ -1138,7 +1138,10 @@ void GameSession::die() {
         mobSim_->bodyDied(player_.x, player_.y, player_.z, Player::kHeight, ids, gameRuleOn("mob_griefing"));
     }
     // LivingEntity.die: the killer's kind is counted as killed_by when the last mob to hit the player is still its credit (100 ticks).
-    if (!remote_ && !attackerSpecies_.empty() && gameTime_ - attackerTick_ < 100) addStat("killed_by/" + attackerSpecies_);
+    if (!remote_ && !attackerSpecies_.empty() && gameTime_ - attackerTick_ < 100) {
+        addStat("killed_by/" + attackerSpecies_);
+        advancementEvent("entity_killed_player", attackerSpecies_);  // (the Adventure tab's root)
+    }
     for (auto& entry : objectives_) {  // the "deathCount" criterion counts by itself
         if (entry.second.criteria == "deathCount") ++entry.second.scores[services_.playerName];
     }
