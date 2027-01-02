@@ -5271,6 +5271,13 @@ void Mobs::tickShots(const MobTick& in) {
                     if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
                     if (host_.burnPlayer && !blocked) host_.burnPlayer(100);
                     p.age = 100000;
+                } else if (p.kind == Projectile::Kind::LargeFireball) {
+                    // LargeFireball.onHitEntity: a blow of the fireball's own six, then LargeFireball.onHit's blast of its power where it met the
+                    // player (the explosion is made here, not at the end of the loop, because this path ends the shot's turn with a continue).
+                    if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.2f);
+                    if (blocked && host_.projectileBlockedByShield) host_.projectileBlockedByShield();
+                    if (host_.explode) host_.explode(p.x, p.y, p.z, 1.0f);
+                    p.age = 100000;
                 } else {
                     hitBlock = true;  // a ghast's fireball goes off on the player
                 }
