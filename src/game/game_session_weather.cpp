@@ -218,7 +218,10 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visu
     }
     // Everything within three blocks of the bolt: five points of damage (two and a half hearts, LightningBolt's own) and eight seconds of
     // fire. A pig becomes a zombified piglin and a villager a witch (LightningBolt.snapTo the entity's own transformation).
-    const Aabb reach{x - 3.0, y - 3.0, z - 3.0, x + 4.0, y + 7.0, z + 4.0};
+    // LightningBolt.snapTo(Vec3.atBottomCenterOf(pos)) where pos is the air block above the struck one (ServerLevel.tickThunder), and its
+    // entity search box is three blocks out, three down and six plus three up from the bolt (LightningBolt.tick).
+    const double boltX = x + 0.5, boltY = y + 1.0, boltZ = z + 0.5;
+    const Aabb reach{boltX - 3.0, boltY - 3.0, boltZ - 3.0, boltX + 3.0, boltY + 9.0, boltZ + 3.0};
     if (ready_ && !dead_ && info_.gameType != 3 && player_.boundingBox().intersects(reach)) {
         hurt(5.0f, false, false, DamageKind::Generic, "lightningBolt");
         burnTicks_ = std::max(burnTicks_, 160);
@@ -266,7 +269,8 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visu
     if (channeled && struckVillager) advancementEvent("channeled_lightning", "villager");  // (LightningBolt: the victims of a channelled bolt)
     // LightningStrikeTrigger (Surge Protector): a villager the bolt missed, within 15 blocks of it, and a bolt that started no fire.
     if (const double pdx = player_.x - (x + 0.5), pdy = player_.y - y, pdz = player_.z - (z + 0.5); pdx * pdx + pdy * pdy + pdz * pdz <= 900.0) {
-        const Aabb around{x - 14.5, y - 15.0, z - 14.5, x + 15.5, y + 21.0, z + 15.5};
+        // (LightningBolt.tick's viewers box: fifteen blocks out and down, six plus fifteen up, from the bolt)
+        const Aabb around{boltX - 15.0, boltY - 15.0, boltZ - 15.0, boltX + 15.0, boltY + 21.0, boltZ + 15.0};
         for (const Mob& mob : mobSim_->mobs()) {
             if (mob.dead() || mob.species == nullptr || std::string_view(mob.species->id) != "villager") continue;
             if (!mob.box().intersects(around) || mob.box().intersects(reach)) continue;
