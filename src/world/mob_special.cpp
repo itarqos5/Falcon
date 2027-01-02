@@ -1469,7 +1469,8 @@ bool goat(MobActs& a) {
         if (m.stateTicks == 0) m.stateTicks = 600 + a.randomInt(5400);
         if (--m.stateTicks > 0) return false;
         if (!a.in.playerTargetable || a.in.difficulty == 0 || a.distSq < 16.0 || a.distSq > 100.0 || std::abs(a.dy) > 1.0 || !a.canSeePlayer()) {
-            m.stateTicks = 40;
+            // PrepareRamNearestTarget.stop: a ram that never got going sets RAM_COOLDOWN_TICKS to TIME_BETWEEN_RAMS.minInclusive() (600; 100 for a screamer).
+            m.stateTicks = m.screaming ? 100 : 600;
             return false;
         }
         const double length = std::sqrt(a.dx * a.dx + a.dz * a.dz);
