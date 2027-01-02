@@ -443,9 +443,11 @@ void GameSession::tickPotionClouds() {
             }
         }
         if (waiting || cloud.age % 5 != 0) continue;
-        const auto inside = [&](double x, double y, double z) {
+        // AreaEffectCloud.serverTick: a body is in it when its box meets the cloud's box (the radius across, and 0.5 high from the cloud's own
+        // height up: AreaEffectCloud's dimensions) and its centre is within the radius.
+        const auto inside = [&](const Aabb& box, double x, double z) {
             const double dx = x - cloud.x, dz = z - cloud.z;
-            return dx * dx + dz * dz <= static_cast<double>(cloud.radius) * cloud.radius && y > cloud.y - 1.0 && y < cloud.y + 0.5;
+            return dx * dx + dz * dz <= static_cast<double>(cloud.radius) * cloud.radius && box.minY < cloud.y + 0.5 && box.maxY > cloud.y;
         };
         const auto ready = [&](int who) {
             const auto it = cloud.nextAt.find(who);
@@ -455,7 +457,7 @@ void GameSession::tickPotionClouds() {
             cloud.nextAt[who] = cloud.age + 20;
             cloud.radius -= 0.5f;
         };
-        if (!dead_ && ready(-1) && inside(player_.x, player_.y, player_.z)) {
+        if (!dead_ && ready(-1) && inside(player_.boundingBox(), player_.x, player_.z)) {
             for (const MobEffectSpec& spec : cloud.contents.effects) {
                 if (spec.id == "instant_health") {
                     vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << spec.amplifier) * 0.5f);
@@ -470,7 +472,7 @@ void GameSession::tickPotionClouds() {
         if (mobSim_ == nullptr) continue;
         std::vector<int> standing;
         for (const Mob& m : mobSim_->mobs()) {
-            if (!m.dead() && ready(m.id) && inside(m.x, m.y, m.z)) standing.push_back(m.id);
+            if (!m.dead() && ready(m.id) && inside(m.box(), m.x, m.z)) standing.push_back(m.id);
         }
         for (const int id : standing) {
             for (const MobEffectSpec& spec : cloud.contents.effects) mobSim_->addEffect(id, spec.id, spec.duration, spec.amplifier, 0.5f);
