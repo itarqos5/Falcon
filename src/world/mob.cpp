@@ -68,7 +68,7 @@ int ambientSoundInterval(std::string_view species) {
 
 // LivingEntity.getSoundVolume: the volume of a mob's hurt, death and ambient sounds (1.0 unless the class says otherwise).
 float soundVolume(std::string_view species, int size, bool baby = false) {
-    if (species == "slime" || species == "magma_cube") return 0.4f * static_cast<float>(size);  // AbstractCubeMob.getSoundVolume: 0.4 times the size
+    if (species == "slime" || species == "magma_cube" || species == "sulfur_cube") return 0.4f * static_cast<float>(size);  // AbstractCubeMob.getSoundVolume: 0.4 times the size (a sulfur cube too)
     if (species == "bat") return 0.1f;  // Bat.getSoundVolume
     if (species == "cow") return 0.4f;  // AbstractCow.getSoundVolume
     if (species == "mooshroom") return 0.4f;  // AbstractCow.getSoundVolume
@@ -4502,6 +4502,32 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             const bool wasGround = m.onGround;
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             if (m.onGround && !wasGround) {  // landed: the fall is paid for
+                // AbstractCubeMob.tick: a slime, a magma cube or a sulfur cube that lands puts its goo out in a ring round its foot: size * 16 bits, where size is
+                // twice the width, scattered over a radius of half of it. (The goo's particle is ITEM_SLIME, FLAME or SULFUR_CUBE_GOO.)
+                if ((m.species->traits & kMobCube) != 0 && host_.particle) {
+                    const float size = m.width * 2.0f;
+                    const double radius = static_cast<double>(size) / 2.0;
+                    const std::string_view cube = m.species->id;
+                    const char* goo = cube == "sulfur_cube" ? "sulfur_cube_goo" : cube == "magma_cube" ? "flame" : "item_slime";
+                    for (int i = 0; static_cast<float>(i) < size * 16.0f; ++i) {
+                        const float dir = random() * 6.2831855f;
+                        const float d = random() * 0.5f + 0.5f;
+                        const double xd = static_cast<double>(std::sin(dir) * static_cast<float>(radius) * d);
+                        const double zd = static_cast<double>(std::cos(dir) * static_cast<float>(radius) * d);
+                        host_.particle(goo, m.x + xd, m.y, m.z + zd, 0.0, 0.0, 0.0);
+                    }
+                }
+                if ((m.species->traits & kMobCube) != 0 && host_.sound) {
+                    // AbstractCubeMob.tick: then the squish of the landing, at getSquishSound's event (the tiny one's own; a sulfur cube with a block inside
+                    // bounces, SulfurCube.getSquishSound), getSoundVolume and the pitch ((random - random) * 0.2 + 1) / 0.8.
+                    const std::string_view cube = sp.id;
+                    std::string squish;
+                    if (cube == "sulfur_cube") squish = m.size <= 1 ? "entity.small_sulfur_cube.squish" : m.carried != Block::Air ? "entity.sulfur_cube.bounce" : "entity.sulfur_cube.squish";
+                    else if (cube == "magma_cube") squish = m.size <= 1 ? "entity.magma_cube.squish_small" : "entity.magma_cube.squish";
+                    else squish = m.size <= 1 ? "entity.slime.squish_small" : "entity.slime.squish";
+                    const float pitch = ((random() - random()) * 0.2f + 1.0f) / 0.8f;
+                    host_.sound(squish, m.x, m.y + 0.5, m.z, soundVolume(sp.id, m.size, m.baby()), pitch, sp.kind != MobKind::Passive);
+                }
                 const double fall = m.fallDistance;
                 if (m.mount.ridden) m.mount.landedFall = static_cast<float>(fall);
                 // FarmlandBlock.fallOn: a living thing that lands from more than half a block may trample the farmland under it (a chance of the fall
