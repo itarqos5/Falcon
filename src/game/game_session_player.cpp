@@ -1401,7 +1401,8 @@ void GameSession::tickBurning() {
         const bool rained = rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(box.maxY)), static_cast<int>(std::floor(player_.z))) &&
                             precipitationAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(box.maxY)), static_cast<int>(std::floor(player_.z))) ==
                                 weather::Precipitation::Rain;
-        if (player_.inWater || (rained && !inFire && !player_.isInLava())) {
+        // (Entity.move: checkInsideBlocks sets the fire first, then `if (isInRain()) clearFire()`: rain puts out a body that stands in fire or lava too)
+        if (player_.inWater || rained) {
             burnTicks_ = 0;
             playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
         } else {
