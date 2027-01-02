@@ -557,10 +557,12 @@ void GameSession::tickBeacons() {
         if (level < first->level) continue;  // (the pyramid was broken under a power it can no longer give)
         const BeaconPower* second = beaconPowerById(storage->beacon.secondary);
         // Which players are in reach: this world has one (a server's beacon effects are the server's, which this is not run for).
-        const double dx = player_.x - (pos[0] + 0.5), dz = player_.z - (pos[2] + 0.5);
+        // BeaconBlockEntity.applyEffects: the players whose box meets the beacon's block grown by the range on every side, and up to the top of the
+        // world (a square, not a circle: the corners reach further). A player's box is 0.6 wide and 1.8 high standing.
         const double radius = static_cast<double>(beaconRadius(level));
-        if (dx * dx + dz * dz > radius * radius) continue;
-        if (player_.y < static_cast<double>(pos[1]) - radius || player_.y > static_cast<double>(kMaxY) + radius) continue;
+        const double reachXZ = radius + 0.5 + 0.3;  // (half the beacon's block, then half the player's width)
+        if (std::abs(player_.x - (pos[0] + 0.5)) >= reachXZ || std::abs(player_.z - (pos[2] + 0.5)) >= reachXZ) continue;
+        if (player_.y + 1.8 <= static_cast<double>(pos[1]) - radius || player_.y >= static_cast<double>(kMaxY)) continue;
         const int duration = beaconDuration(level);
         const int amplifier = beaconAmplifier(level, first->id, storage->beacon.secondary);
         addEffect(first->id, duration, amplifier, /*showIcon=*/true, /*ambient=*/true);
