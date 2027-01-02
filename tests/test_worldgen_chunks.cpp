@@ -3,6 +3,7 @@
 #include "../src/world/features_internal.hpp"
 #include "../src/world/feature_kinds_internal.hpp"
 
+#include "falcon/world/spawn_tables.hpp"
 #include "falcon/world/decoration.hpp"
 #include "falcon/world/features.hpp"
 #include "../src/world/features_internal.hpp"
@@ -527,6 +528,9 @@ void testStructurePendingLoot(const GameData& gd, const falcon::BlockRegistry& r
             }
         }
     }
+    const auto spawns = falcon::SpawnTables::load(gd.root / "data" / "minecraft" / "worldgen" / "biome");
+    const falcon::SpawnCost* ghast = spawns ? spawns->cost("minecraft:soul_sand_valley", "ghast") : nullptr;
+    CHECK(ghast != nullptr && ghast->charge == 0.7 && ghast->energyBudget == 0.15);  // (the Nether's spawn costs are read)
     int jungleX = 0, jungleZ = 0;
     if (decorator.structures()->nearestStructure("jungle_pyramid", 0, 0, &jungleX, &jungleZ)) {
         CHECK(tables.count("chests/jungle_temple") == 1 && tables.count("chests/jungle_temple_dispenser") == 1);  // both chests' and the traps' loot

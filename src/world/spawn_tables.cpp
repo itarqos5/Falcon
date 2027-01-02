@@ -27,6 +27,12 @@ std::shared_ptr<const SpawnTables> SpawnTables::load(const std::filesystem::path
         const nlohmann::json::json_pointer at("/attributes/minecraft:gameplay~1natural_mob_spawns/argument/spawns_by_category");
         if (!doc.is_object() || !doc.contains(at)) continue;
         const nlohmann::json& categories = doc.at(at);
+        const nlohmann::json::json_pointer costsAt("/attributes/minecraft:gameplay~1natural_mob_spawns/argument/spawn_costs");
+        if (doc.contains(costsAt)) {
+            for (const auto& [type, cost] : doc.at(costsAt).items()) {
+                out->costs_["minecraft:" + entry.path().stem().string()][bare(type)] = {cost.value("charge", 0.0), cost.value("energy_budget", 0.0)};
+            }
+        }
         Lists& lists = out->biomes_["minecraft:" + entry.path().stem().string()];
         for (std::size_t c = 0; c < kSpawnCategories; ++c) {
             const auto found = categories.find(kCategoryNames[c]);
@@ -56,6 +62,13 @@ const std::vector<SpawnChoice>* SpawnTables::list(const std::string& biome, Spaw
     const auto found = biomes_.find(biome);
     if (found == biomes_.end() || category == SpawnCategory::Count) return nullptr;
     return &found->second[static_cast<std::size_t>(category)];
+}
+
+const SpawnCost* SpawnTables::cost(const std::string& biome, const std::string& species) const {
+    const auto found = costs_.find(biome);
+    if (found == costs_.end()) return nullptr;
+    const auto one = found->second.find(species);
+    return one == found->second.end() ? nullptr : &one->second;
 }
 
 SpawnCategory spawnCategoryOf(std::string_view species) {

@@ -1055,6 +1055,11 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     [[nodiscard]] int spawnableChunks(const MobTick& in) const;
     void die(Mob& m);
     int spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, SpawnCategory category);
+    // PotentialCalculator.getPotentialEnergyChange before the charge is taken in: the sum, over the mobs that cost something where they stand,
+    // of each one's charge over its distance from this block.
+    [[nodiscard]] double spawnPotential(const MobTick& in, int x, int y, int z);
+    std::vector<std::pair<std::array<int, 3>, double>> spawnCharges_;  // gathered once a tick, when first asked for
+    bool spawnChargesReady_ = false;
     // Zombie.hurtServer's reinforcement: a zombie hit on Hard may call one of its kind in from 7 to 40 blocks off (mob_spawn.cpp).
     void callReinforcement(int id, bool playerTarget);
     [[nodiscard]] const std::vector<SpawnChoice>* spawnList(const MobTick& in, SpawnCategory category, int x, int y, int z) const;

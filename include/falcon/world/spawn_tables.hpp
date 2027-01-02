@@ -25,6 +25,12 @@ struct SpawnChoice {
     int minGroup = 1, maxGroup = 1;
 };
 
+// What one mob of a kind costs in a biome (MobSpawnSettings.MobSpawnCost), which keeps them apart (PotentialCalculator).
+struct SpawnCost {
+    double charge = 0.0;
+    double energyBudget = 0.0;
+};
+
 class SpawnTables {
 public:
     using Lists = std::array<std::vector<SpawnChoice>, kSpawnCategories>;
@@ -34,8 +40,12 @@ public:
     // The list of a biome ("minecraft:plains"); null for a biome that is not there.
     [[nodiscard]] const std::vector<SpawnChoice>* list(const std::string& biome, SpawnCategory category) const;
 
+    // The biome's cost of a species (without the namespace); null where it has none.
+    [[nodiscard]] const SpawnCost* cost(const std::string& biome, const std::string& species) const;
+
 private:
     std::unordered_map<std::string, Lists> biomes_;
+    std::unordered_map<std::string, std::unordered_map<std::string, SpawnCost>> costs_;
 };
 
 // The MobCategory of a species, for its cap.

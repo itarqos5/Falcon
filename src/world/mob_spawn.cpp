@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <random>
@@ -332,8 +333,11 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 continue;
             }
         }
+        const SpawnCost* cost = in.spawns != nullptr ? in.spawns->cost(biome, id) : nullptr;
+        if (cost != nullptr && spawnPotential(in, gx, gy, gz) * cost->charge > cost->energyBudget) continue;  // (NaturalSpawner's canSpawn)
         if (Mob* made = spawn(id, gx + 0.5, gy, gz + 0.5); made != nullptr) {
             ++placed;
+            if (cost != nullptr) spawnCharges_.push_back({{gx, gy, gz}, cost->charge});
             // Zombie.finalizeSpawn and AbstractPiglin's: one in twenty is a baby, and stays one.
             if ((id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager" || id == "zombified_piglin" || id == "piglin") && randomInt(20) == 0) {
                 made->equipment = {};
@@ -863,7 +867,27 @@ bool Mobs::landOnShoulder(Mob& m, const MobTick& in) {
     return true;
 }
 
+double Mobs::spawnPotential(const MobTick& in, int x, int y, int z) {
+    if (!spawnChargesReady_) {
+        spawnChargesReady_ = true;
+        spawnCharges_.clear();
+        for (const Mob& m : mobs_) {
+            std::string biome;
+            if (m.dead() || m.persistent || !in.biomeAt || !in.biomeAt(fl(m.x), fl(m.y), fl(m.z), biome)) continue;
+            if (const SpawnCost* cost = in.spawns->cost(biome, m.species->id)) spawnCharges_.push_back({{fl(m.x), fl(m.y), fl(m.z)}, cost->charge});
+        }
+    }
+    double sum = 0.0;
+    for (const auto& [at, charge] : spawnCharges_) {
+        const double distance = std::hypot(static_cast<double>(at[0] - x), static_cast<double>(at[1] - y), static_cast<double>(at[2] - z));
+        if (distance == 0.0) return std::numeric_limits<double>::infinity();
+        sum += charge / distance;
+    }
+    return sum;
+}
+
 void Mobs::naturalSpawning(const MobTick& in) {
+    spawnChargesReady_ = false;
     phantomSpawning(in);
     wanderingTraderSpawning(in);
     patrolSpawning(in);
