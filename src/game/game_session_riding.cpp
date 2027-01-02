@@ -389,7 +389,11 @@ bool GameSession::boostMount(bool offhand) {
     if (stick.empty() || std::string_view(held.type().name) != stick || !startBoost(mob->mount, randomFloat())) return false;
     if (!creative() && held.isDamageable()) {  // consumeItemDamage: 7 for a pig, 1 for a strider; a stick worn through is a fishing rod again
         advancementEvent("item_durability_changed", mob->species->id, held.type().name);  // (This Boat Has Legs: the entity is what is ridden)
-        held.damage += std::string_view(mob->species->id) == "pig" ? 7 : 1;
+        // FoodOnAStickItem.use: hurtAndConvertOnBreak(consumeItemDamage), so unbreaking takes its share of those points first.
+        const int points = std::string_view(mob->species->id) == "pig" ? 7 : 1;
+        int wear = 0;
+        for (int i = 0; i < points; ++i) wear += wearSkipped(held) ? 0 : 1;
+        held.damage += wear;
         if (held.damage >= held.maxDamage()) {
             const auto rod = itemRegistry().find("fishing_rod");
             held = rod ? ItemStack(*rod, 1) : ItemStack();
