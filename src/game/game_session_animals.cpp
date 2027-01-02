@@ -165,13 +165,29 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     }
     // Mob.checkAndHandleImportantInteractions: a spawn egg of this animal, held at it, makes a baby of its kind beside it, and the egg is used up
     // (SpawnEggItem.spawnOffspringFromSpawnEgg, offspring.setBaby(true)). Only the animals that breed have a baby this way here: a creeper's
-    // egg does nothing, and the other AgeableMobs (zombies, piglins) are not done.
+    // egg does nothing.
     if (!held.isEmpty() && animalFoods_ != nullptr && animalFoods_->breeds(mob->species->id) && held.type().spawnEntityOrDerived() == mob->species->id) {
         const std::string species = mob->species->id;
         const double bx = mob->x, by = mob->y, bz = mob->z;
         if (Mob* baby = mobSim_->spawn(species, bx, by, bz)) mobSim_->setAge(baby->id, kAnimalBabyAge);
         useUpOne(held);
         return true;
+    }
+    // The same egg on a mob whose setBaby makes it a baby without breeding: a Zombie and its kinds (husk, drowned, zombie villager, zombified
+    // piglin), a Piglin and a Zoglin. Their offspring is type.create() with setBaby(true): no finalizeSpawn, so no equipment, and a monster's baby
+    // never grows up (the monsters' ages do not count up here).
+    if (!held.isEmpty() && held.type().spawnEntityOrDerived() == mob->species->id) {
+        const std::string_view kind = mob->species->id;
+        if (kind == "zombie" || kind == "husk" || kind == "drowned" || kind == "zombie_villager" || kind == "zombified_piglin" || kind == "piglin" || kind == "zoglin") {
+            const std::string species(kind);
+            const double bx = mob->x, by = mob->y, bz = mob->z;
+            if (Mob* baby = mobSim_->spawn(species, bx, by, bz)) {
+                for (ItemStack& worn : baby->equipment) worn = ItemStack();  // (Mobs::spawn rolls a kit; an egg's baby carries none)
+                mobSim_->setAge(baby->id, kAnimalBabyAge);
+            }
+            useUpOne(held);
+            return true;
+        }
     }
     // Armadillo.mobInteract: a brush takes a scute off a grown one, and wears by sixteen.
     if (std::string_view(mob->species->id) == "armadillo" && !mob->baby() && !held.isEmpty() && held.type().name == "brush") {
