@@ -3422,12 +3422,16 @@ struct MobBrain final : MobActs {
         if (m.shootCooldown <= 0) m.shootCooldown = 40;
         if (--m.shootCooldown > 0 || dist > 20.0 || !sees) return;
         // Llama.spit: at a third of the player's height, a fifth of the distance higher, 1.5 a tick with a scatter of 10.
+        // LlamaSpit's constructor: it starts half a block and a half of its width (plus one) out to the side of the body it is spat from, at the eye less
+        // 0.1: (x - (width + 1) / 2 sin(yBodyRot), eyeY - 0.1, z + (width + 1) / 2 cos(yBodyRot)). The aim is still taken from the llama itself.
         const double sy = m.eyeY() - 0.1;
+        const double side = (static_cast<double>(m.width) + 1.0) * 0.5, body = static_cast<double>(m.yaw) * kPi / 180.0;
+        const double startX = m.x - side * std::sin(body), startZ = m.z + side * std::cos(body);
         const double aimX = in.player[0] - m.x, aimZ = in.player[2] - m.z;
         const double aimY = in.player[1] + static_cast<double>(in.playerHeight) / 3.0 - sy + std::sqrt(aimX * aimX + aimZ * aimZ) * 0.2;
         const double length = std::max(1.0e-6, std::sqrt(aimX * aimX + aimY * aimY + aimZ * aimZ));
         const auto spread = [this] { return (static_cast<double>(mobs.random()) - static_cast<double>(mobs.random())) * 0.0172275 * 10.0; };
-        mobs.shoot(Projectile::Kind::Spit, m.x, sy, m.z, (aimX / length + spread()) * 1.5, (aimY / length + spread()) * 1.5, (aimZ / length + spread()) * 1.5, 1.0f, m.id);
+        mobs.shoot(Projectile::Kind::Spit, startX, sy, startZ, (aimX / length + spread()) * 1.5, (aimY / length + spread()) * 1.5, (aimZ / length + spread()) * 1.5, 1.0f, m.id);
         sound("entity.llama.spit", 1.0f, 1.0f + (mobs.random() - mobs.random()) * 0.2f);
         m.angry = 0;
         m.target = 0;
