@@ -1983,7 +1983,16 @@ void GameSession::interact(double dt, bool active) {
             if (mobSim_) mobSim_->hearVibration(place[0] + 0.5, place[1] + 0.5, place[2] + 0.5, true, survivalBars(), false);  // (the player placed it)
             if (!remote_) connectChest(place[0], place[1], place[2]);  // a chest next to a single chest makes a double one
             // (a hive put down has its block entity from the start, and is empty: only a nest the world grew comes with bees)
-            if (!remote_ && storageKindOf(registry_->type(placed).name) == StorageKind::Beehive) storages_.ensure({place[0], place[1], place[2]}, StorageKind::Beehive);
+            if (!remote_ && storageKindOf(registry_->type(placed).name) == StorageKind::Beehive) {
+                BlockStorage& hive = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Beehive);
+                for (const std::string_view bee : compoundsOf(componentValue(placing.components, "bees"))) {  // (the bees it was taken with)
+                    const auto number = [&](std::string_view key, int otherwise) {
+                        const std::string_view value = compoundField(bee, key);
+                        return value.empty() ? otherwise : std::atoi(std::string(value).c_str());
+                    };
+                    hive.bees.push_back({number("ticks_in_hive", 0), number("min_ticks_in_hive", 600), compoundField(bee, "entity_data").find("HasNectar:1b") != std::string_view::npos});
+                }
+            }
             // SignItem.updateCustomBlockEntityTag: a sign put down opens to be written on.
             if (!remote_ && isSignBlockName(registry_->type(placed).name)) openSignEditor({place[0], place[1], place[2]}, true);
             swingArm(offhand);

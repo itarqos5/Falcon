@@ -2475,6 +2475,7 @@ private:
         std::string sherds;
         std::string name;  // a renamed container's, which its drop keeps (the loot tables' copy_components of custom_name)
         std::string components;  // a banner's pattern layers
+        std::string bees;        // the bees a silk-touched hive takes with it
     };
     std::vector<BrokenShulker> brokenShulkers_;
     void packBrokenShulkers();

@@ -270,8 +270,18 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
     if (registry_ && storages_.find({x, y, z}) != nullptr) prepareLootStorage(*storages_.find({x, y, z}));  // (a chest broken unopened still spills its loot)
     // BeehiveBlock: the bees of a hive that goes come out of it, angry unless a campfire has them quiet or silk touch took it.
     if (kind == StorageKind::Beehive) {
-        const bool gently = smokedFromBelow({x, y, z}) || enchantmentLevel(inventory_.selectedItem(), "minecraft:silk_touch") > 0;
-        releaseBees({x, y, z}, !gently);
+        const bool silk = enchantmentLevel(inventory_.selectedItem(), "minecraft:silk_touch") > 0;
+        if (BlockStorage* hive = storages_.find({x, y, z}); silk && hive != nullptr && !hive->bees.empty()) {
+            // The hive's loot table, copy_components of bees: taken with silk touch they stay inside the item.
+            std::string inside;
+            for (const HiveBee& bee : hive->bees) {
+                inside += (inside.empty() ? "" : ",") + std::string("{entity_data:{id:\"minecraft:bee\",HasNectar:") + (bee.nectar ? "1b" : "0b") +
+                          "},min_ticks_in_hive:" + std::to_string(bee.minTicks) + ",ticks_in_hive:" + std::to_string(bee.ticks) + "}";
+            }
+            if (const Item own = itemRegistry().itemOfBlock(registry_->state(old).block); own != Item::Air) brokenShulkers_.push_back({{x, y, z}, own, {}, {}, {}, {}, "[" + inside + "]"});
+            hive->bees.clear();
+        }
+        releaseBees({x, y, z}, !silk && !smokedFromBelow({x, y, z}));
     }
     const auto storage = storages_.take({x, y, z});
     // JukeboxBlockEntity.preRemoveSideEffects: the song stops with the box.
@@ -331,7 +341,8 @@ void GameSession::packBrokenShulkers() {
         const auto [x, y, z] = broken.at;
         ItemEntity* dropped = nullptr;
         for (ItemEntity& e : itemEntities_.items()) {
-            if (e.stack.item == broken.box && e.stack.contents.empty() && e.stack.components.empty() && e.age <= 1 && std::abs(e.x - (x + 0.5)) < 1.0 &&
+            // (a hive's drop already has its honey level on it, copy_state)
+            if (e.stack.item == broken.box && e.stack.contents.empty() && (e.stack.components.empty() || !broken.bees.empty()) && e.age <= 1 && std::abs(e.x - (x + 0.5)) < 1.0 &&
                 std::abs(e.y - (y + 0.5)) < 1.0 && std::abs(e.z - (z + 0.5)) < 1.0) {
                 dropped = &e;
                 break;
@@ -342,6 +353,7 @@ void GameSession::packBrokenShulkers() {
             continue;
         }
         if (dropped != nullptr && !broken.components.empty()) dropped->stack.components = broken.components;
+        if (dropped != nullptr && !broken.bees.empty()) dropped->stack.components = withComponent(dropped->stack.components, "bees", broken.bees);
         // (only a box that holds something is dropped where nothing dropped one; a name alone is put on whatever did drop)
         if (dropped == nullptr && broken.contents.empty()) continue;
         if (dropped == nullptr) dropped = &itemEntities_.spawn(ItemStack(broken.box, 1), x + 0.5, y + 0.5, z + 0.5, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
