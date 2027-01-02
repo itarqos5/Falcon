@@ -1067,7 +1067,7 @@ void CommandRunner::difficulty() {
     for (int i = 0; i < 4; ++i) {
         if (level != kNames[i]) continue;
         if (s.difficulty_ == i) return fail(tr("commands.difficulty.failure", {tr("options.difficulty." + level)}));
-        s.difficulty_ = i;
+        s.setDifficulty(i);  // (a hardcore world stays Hard, as MinecraftServer.setDifficulty keeps it)
         result = i;
     }
     say(tr("commands.difficulty.success", {tr("options.difficulty." + level)}));

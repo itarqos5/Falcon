@@ -420,7 +420,8 @@ public:
 
     // ---- the pause menu's World Options, Statistics and Advancements screens ----
     [[nodiscard]] int difficulty() const { return difficulty_; }  // 0 peaceful .. 3 hard
-    void setDifficulty(int level) { difficulty_ = level < 0 ? 0 : level > 3 ? 3 : level; }
+    // MinecraftServer.setDifficulty: a hardcore world is always Hard, whatever is asked.
+    void setDifficulty(int level) { difficulty_ = info_.hardcore ? 3 : level < 0 ? 0 : level > 3 ? 3 : level; }
     [[nodiscard]] bool allowCommands() const { return info_.allowCommands; }
     void setAllowCommands(bool on) { info_.allowCommands = on; }
     [[nodiscard]] std::string gameRuleValue(const std::string& rule) const;     // what /gamerule says: the value set, or the default
