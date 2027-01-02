@@ -194,6 +194,12 @@ void GameSession::stopUnderwaterAdditions() {
 // glide is over and a second has gone by; its volume is the square of the speed over four (clamped), silent for the first second, then fading
 // in over the second after; above 0.8 the pitch rises with the volume.
 void GameSession::tickElytraWind() {
+    // LivingEntity.updateFallFlying: a glide emits GameEvent.ELYTRA_GLIDE every ten ticks in the air (frequency 4), which a sculk sensor in range hears.
+    // The server makes the event, so a player on a remote server is not heard here.
+    if (player_.fallFlying && player_.fallFlyTicks > 0 && player_.fallFlyTicks % 10 == 0 && !remote_ && redstone_) {
+        redstone_->vibrate(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)),
+                           vibration::elytraGlide);
+    }
     if (player_.fallFlying && !elytraWasFlying_) {
         elytraWind_ = ElytraWind{};
         elytraWind_.active = true;
