@@ -256,7 +256,9 @@ public:
     std::size_t spawnWithOptions(std::string_view name, double x, double y, double z, double xs, double ys, double zs, const ParticleOptions& options, bool force = false);
     // BreakingItemParticle: a bit of an item's picture (`layer` of the block pictures): a thrown thing shattering, food being eaten.
     [[nodiscard]] const Texture2D& atlas() const { return atlas_; }
-    void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer);
+    // `unscaled`: the 5-argument BreakingItemParticle of SlimeProvider, CobwebProvider and SnowballProvider: Particle's own scatter of
+    // the speed in full, with the speed it is asked for left out. The ITEM provider's (ItemParticleOption) speed is a tenth of that scatter plus its own speed.
+    void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer, bool unscaled = false);
     // TerrainParticle with a speed: one bit of a block's picture, as kicked up by a sprinting foot or a hard landing.
     void spawnTerrainBit(double x, double y, double z, double xs, double ys, double zs, int layer, std::uint32_t blockTint);
     // BlockMarker (the BLOCK_MARKER particle a creative player's held barrier or light sends to every one of its blocks): a still, untinted picture of

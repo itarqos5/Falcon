@@ -67,6 +67,12 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.motion = Motion::Breath;
         return true;
     }
+    if (name == "sulfur_cube_goo") {  // SulfurCubeProvider: a BreakingItemParticle of the goo's own picture, with no speed of its own, falling (gravity 1) at half size
+        scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
+        p.size *= 0.5f;
+        p.gameGravity = 1.0f;
+        return true;
+    }
     if (name == "falling_dust") {  // FallingDustParticle: sinks at 0.003 a tick, stepping through its frames
         p.vx = p.vy = p.vz = 0.0;
         p.size *= 0.675f;
@@ -1103,7 +1109,7 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
     }
 }
 
-void ParticleSystem::spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer) {
+void ParticleSystem::spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer, bool unscaled) {
     quiesce();
     if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;
     Particle p;
@@ -1111,9 +1117,11 @@ void ParticleSystem::spawnItemBit(double x, double y, double z, double xs, doubl
     p.y = p.py = y;
     p.z = p.pz = z;
     scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
-    p.vx = p.vx * static_cast<double>(0.1f) + xs;
-    p.vy = p.vy * static_cast<double>(0.1f) + ys;
-    p.vz = p.vz * static_cast<double>(0.1f) + zs;
+    if (!unscaled) {  // (BreakingItemParticle's ITEM constructor: the scatter is a tenth, and the speed it was given is added)
+        p.vx = p.vx * static_cast<double>(0.1f) + xs;
+        p.vy = p.vy * static_cast<double>(0.1f) + ys;
+        p.vz = p.vz * static_cast<double>(0.1f) + zs;
+    }
     p.lifetime = static_cast<double>(static_cast<int>(4.0f / (random() * 0.9f + 0.1f)));
     p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f / 2.0f;
     p.gameGravity = 1.0f;

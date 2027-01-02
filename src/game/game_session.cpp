@@ -898,7 +898,12 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             };
             mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) {
                 if (std::string_view(name) == "explosion_emitter") explosionParticles(x, y, z, 6.0f);
-                else particles_.spawnNamed(name, x, y, z, vx, vy, vz);
+                else if (const std::string_view item(name); item == "item_slime" || item == "item_cobweb" || item == "item_snowball") {
+                    // ParticleTypes.ITEM_SLIME, ITEM_COBWEB and ITEM_SNOWBALL: BreakingItemParticle of the item's own picture (the items atlas, not a
+                    // particles/ json), with no speed of the caller's.
+                    const std::string texture = item == "item_slime" ? "item/slime_ball" : item == "item_cobweb" ? "block/cobweb" : "item/snowball";  // (Items.COBWEB is the block's own picture)
+                    particles_.spawnItemBit(x, y, z, 0.0, 0.0, 0.0, static_cast<int>(models_.layerFor(texture)), true);
+                } else particles_.spawnNamed(name, x, y, z, vx, vy, vz);
             };
             mobHost.blockBreak = [this](Block broken, int x, int y, int z) { spawnBlockBreakParticles(broken, x, y, z); };
             mobHost.dragonFlame = [this](bool on, double x, double y, double z) { dragonFlame(on, x, y, z); };
