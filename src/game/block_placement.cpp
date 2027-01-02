@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
+#include <string_view>
 
 namespace falcon {
 
@@ -121,6 +123,34 @@ Block blockStateForPlacement(const PlacementContext& context) {
         }
     }
 
+    // CeilingHangingSignBlock.getStateForPlacement: under a full block the sign hangs free, turned to the player's quarter (RotationSegment of
+    // the opposite of Direction.fromYRot); under anything else, or when sneaking, it hangs from its middle (attached) and turns as the player
+    // does. A hanging sign above turned along the same axis holds it attached.
+    if (endsWith(name, "_hanging_sign") && !endsWith(name, "_wall_hanging_sign") && hasProperty(type, "attached")) {
+        const bool playerNorthSouth = player == kNorth || player == kSouth;
+        bool attached = !registry.state(context.above).has(kStateFullCollision) || context.sneaking;
+        const std::string& aboveName = registry.type(static_cast<int>(registry.state(context.above).block)).name;
+        if (!context.sneaking && endsWith(aboveName, "_hanging_sign")) {
+            const std::string_view aboveFacing = registry.get(context.above, "facing");
+            const std::string_view aboveRotation = registry.get(context.above, "rotation");
+            if (!aboveFacing.empty()) {  // a wall hanging sign: its facing's axis
+                if ((aboveFacing == "north" || aboveFacing == "south") == playerNorthSouth) attached = false;
+            } else if (!aboveRotation.empty()) {  // a ceiling one: segments 0 and 8 run north-south, 4 and 12 east-west (RotationSegment.convertToDirection)
+                const int segment = std::atoi(std::string(aboveRotation).c_str());
+                if ((segment % 8 == 0 && playerNorthSouth) || (segment % 8 == 4 && !playerNorthSouth)) attached = false;
+            }
+        }
+        set("attached", attached ? "true" : "false");
+        if (attached) {
+            set("rotation", std::to_string(static_cast<int>(std::floor((context.yaw + 180.0f) * 16.0f / 360.0f + 0.5f)) & 15).c_str());
+        } else {
+            // SegmentedAnglePrecision.fromDirection of the opposite way: Direction.get2DDataValue (south 0, west 1, north 2, east 3) times four.
+            const int back = opposite(player);
+            const int quarter = back == kSouth ? 0 : back == kWest ? 1 : back == kNorth ? 2 : 3;
+            set("rotation", std::to_string(quarter * 4).c_str());
+        }
+        return state;
+    }
     // StandingSignBlock, BannerBlock, SkullBlock: one of sixteen turns. A sign or a banner faces the player, a head looks their way
     // (RotationSegment.convertToSegment).
     if (hasProperty(type, "rotation")) {
