@@ -1563,6 +1563,21 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
         BlockStorage& storage = storages_.ensure({x, y, z}, StorageKind::Spawner);
         if (storage.spawner.mob.empty()) storage.spawner.mob = defaultSpawnerMob(x, y, z);
     }
+    // TurtleEggBlock.onPlace: a clutch on sand sends levelEvent 2012 whenever its state changes (set down, or another egg laid), and
+    // LevelEventHandler draws it as ParticleUtils.spawnParticleInBlock(count 15): bits of happy villager in the cell, from its middle across
+    // and up to the top of the eggs' shape, with gaussian speeds of 0.02.
+    if (isBlockNamed(block, "turtle_egg") && blockTags_->contains("#minecraft:sand", static_cast<std::size_t>(registry_->state(renderer_.level().block(x, y - 1, z)).block))) {
+        double top = 0.0;
+        for (const Aabb& box : blockOutlines().shape(block).boxes) top = std::max(top, box.maxY);
+        const auto gaussian = [this]() {  // RandomSource.nextGaussian, as a Box-Muller pair of draws
+            const double u = std::max(1.0e-12, static_cast<double>(randomFloat())), v = static_cast<double>(randomFloat());
+            return std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
+        };
+        for (int i = 0; i < 15; ++i) {
+            const double px = x + static_cast<double>(randomFloat()), py = y + static_cast<double>(randomFloat()) * top, pz = z + static_cast<double>(randomFloat());
+            particles_.spawnNamed("happy_villager", px, py, pz, gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
+        }
+    }
     // WetSpongeBlock.onPlace: in the Nether it dries at once.
     if (dimension_ == 1 && isBlockNamed(block, "wet_sponge")) {
         if (const auto dry = registry_->find("sponge")) {
