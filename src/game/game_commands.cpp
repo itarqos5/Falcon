@@ -174,7 +174,7 @@ void CommandRunner::run() {
         int ticks = 0;
         if (find("duration") != nullptr) {
             const auto parsed = daycycle::parseTime(arg("duration"));
-            if (!parsed) return fail("Invalid duration '" + arg("duration") + "'");
+            if (!parsed) return fail(timeArgumentError(arg("duration")));
             ticks = static_cast<int>(*parsed);
         }
         s.applyWeatherCommand(what, ticks);
@@ -974,7 +974,7 @@ void CommandRunner::timeCommand() {
         return say(tr("commands.time.set.time_marker", {clock, "minecraft:" + marker}));
     }
     const auto parsed = daycycle::parseTime(arg("time"));
-    if (!parsed) return fail("Invalid time '" + arg("time") + "'");
+    if (!parsed) return fail(timeArgumentError(arg("time")));
     ticks = *parsed;
     // TimeCommand.setTotalTicks: a set to the time the clock is at already fails (commands.time.set.already_at_time).
     if (!has("add") && s.dayTime_ == ticks) return fail(tr("commands.time.set.already_at_time", {clock, std::to_string(ticks)}));
@@ -2186,7 +2186,7 @@ void CommandRunner::tickCommand() {
     if (has("step")) {
         if (!s.tickFrozen_) return fail(tr("commands.tick.step.fail"));
         const auto parsed = daycycle::parseTime(arg("time"));
-        if (!parsed) return fail("Invalid time '" + arg("time") + "'");
+        if (!parsed) return fail(timeArgumentError(arg("time")));
         s.tickSteps_ += static_cast<int>(*parsed);
         return say(tr("commands.tick.step.success", {std::to_string(parsed ? *parsed : 0)}));
     }
@@ -2198,7 +2198,7 @@ void CommandRunner::tickCommand() {
             return say(tr("commands.tick.sprint.stop.success"));
         }
         const auto parsed = daycycle::parseTime(arg("time"));
-        if (!parsed) return fail("Invalid time '" + arg("time") + "'");
+        if (!parsed) return fail(timeArgumentError(arg("time")));
         s.tickFrozen_ = true;  // (the ticks that run are the ones the sprint hands over)
         s.tickSteps_ += static_cast<int>(*parsed);
         return say(tr("commands.tick.sprint.report", {decimals(s.tickRate_), decimals(1000.0 / s.tickRate_)}));

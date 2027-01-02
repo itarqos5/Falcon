@@ -76,6 +76,10 @@ struct CommandParse {
 // The tree uses it to check an argument, and the commands that take a range (/random, /execute if score) use it to read one.
 [[nodiscard]] bool parseCommandRange(const std::string& text, bool integer, double& lo, double& hi);
 
+// Why a time (minecraft:time: "5", "2s", "1d") does not read, in the words of TimeArgument.parse: "Invalid unit" when the unit is not d, s or t,
+// else brigadier's "Expected float".
+[[nodiscard]] std::string timeArgumentError(const std::string& text);
+
 struct CommandSuggestions {
     std::size_t start = 0;               // where in the text the word being typed begins: what a suggestion replaces
     std::vector<std::string> list;       // sorted

@@ -149,7 +149,7 @@ void CommandRunner::worldBorderCommand() {
         int value = std::atoi(arg("distance").c_str());
         if (time) {
             const auto ticks = daycycle::parseTime(arg("time"));
-            if (!ticks) return fail("Invalid time '" + arg("time") + "'");
+            if (!ticks) return fail(timeArgumentError(arg("time")));
             value = static_cast<int>(*ticks);
         }
         int& kept = time ? border.warningTime : border.warningBlocks;
@@ -163,7 +163,7 @@ void CommandRunner::worldBorderCommand() {
     long long ticks = 0;
     if (find("time") != nullptr) {
         const auto parsed = daycycle::parseTime(arg("time"));
-        if (!parsed) return fail("Invalid time '" + arg("time") + "'");
+        if (!parsed) return fail(timeArgumentError(arg("time")));
         ticks = static_cast<long long>(*parsed);
     }
     if (wanted == size) return fail(tr("commands.worldborder.set.failed.nochange"));

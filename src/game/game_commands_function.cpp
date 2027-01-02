@@ -208,7 +208,7 @@ void CommandRunner::scheduleCommand() {
         return say(tr("commands.schedule.cleared.success", {std::to_string(removed), id}));
     }
     const auto time = daycycle::parseTime(arg("time"));
-    if (!time) return fail("Invalid time '" + arg("time") + "'");
+    if (!time) return fail(timeArgumentError(arg("time")));
     if (*time == 0) return fail(tr("commands.schedule.same_tick"));
     if (tagged ? s.functionTag(name).empty() : s.functionLines(name) == nullptr) {
         return fail(tr(tagged ? "arguments.function.tag.unknown" : "arguments.function.unknown", {name}));

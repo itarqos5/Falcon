@@ -244,10 +244,16 @@ ArgResult parseArgument(const CommandNode& node, const std::string& text, std::s
     if (p == "minecraft:time") {
         if (word.empty()) return missing();
         std::string number = word;
+        double factor = 1.0;  // (TimeArgument's units: a day is 24000 ticks, a second 20)
+        if (!number.empty() && number.back() == 'd') factor = 24000.0;
+        if (!number.empty() && number.back() == 's') factor = 20.0;
         if (!number.empty() && (number.back() == 'd' || number.back() == 's' || number.back() == 't')) number.pop_back();
         double v;
-        if (!parseNumber(number, false, v)) return fail("Invalid time '" + word + "'");
-        if (node.properties.count("min") != 0 && v < std::atof(node.property("min").c_str())) return fail("Time must not be less than " + node.property("min") + " ticks");
+        if (!parseNumber(number, false, v)) return fail(timeArgumentError(word));
+        // TimeArgument.parse (min checked after the unit): "The tick count must not be less than 0: found -5".
+        const long long ticks = static_cast<long long>(v * factor);
+        if (node.properties.count("min") != 0 && ticks < static_cast<long long>(std::atof(node.property("min").c_str())))
+            return fail("The tick count must not be less than " + node.property("min") + ": found " + std::to_string(ticks));
         return done(we);
     }
     if (p == "minecraft:int_range" || p == "minecraft:float_range") {
@@ -454,6 +460,13 @@ std::string smartTail(const CommandTree& tree, const CommandNode& n, bool cheats
 }  // namespace
 
 bool parseCommandRange(const std::string& text, bool integer, double& lo, double& hi) { return parseRangeText(text, integer, lo, hi); }
+
+// TimeArgument.parse: a float, then a unit (d, s or t, or none). A unit it does not know is "Invalid unit"; without one, readFloat's "Expected float".
+std::string timeArgumentError(const std::string& text) {
+    const std::size_t digit = text.find_last_of("0123456789.");
+    const std::string unit = digit == std::string::npos ? std::string() : text.substr(digit + 1);
+    return !unit.empty() && unit != "d" && unit != "s" && unit != "t" ? "Invalid unit" : "Expected float";
+}
 
 std::shared_ptr<const CommandTree> CommandTree::loadFromGameData(const std::filesystem::path& gameDataDir, std::string& error, bool integrated) {
     std::ifstream in(gameDataDir / "commands.json", std::ios::binary);
