@@ -174,6 +174,19 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // CopperGolemStatueBlock.useItemOn: any click turns the statue to its next pose (STANDING, SITTING, RUNNING, STAR, then STANDING again),
+    // with the golem's own sound. An axe is left to the scraping above (the game passes it on with PASS).
+    if (block.ends_with("copper_golem_statue") && !item.ends_with("_axe")) {
+        static constexpr const char* kPoses[] = {"standing", "sitting", "running", "star"};
+        const std::string_view pose = registry_->get(clicked, "pose");
+        const char* next = kPoses[0];
+        for (int i = 0; i < 4; ++i) {
+            if (pose == kPoses[i]) next = kPoses[(i + 1) % 4];
+        }
+        setBlock(x, y, z, registry_->with(clicked, "pose", next));
+        sound("entity.copper_golem_become_statue");
+        return true;
+    }
     lightRedstoneOre(x, y, z);  // (and the click goes on: a block can still be put against it)
     if (handFree && teleportDragonEgg(x, y, z)) return true;
     if (useRespawnAnchor(stack, hit)) return true;
