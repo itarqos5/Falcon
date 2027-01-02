@@ -531,6 +531,50 @@ bool armadillo(MobActs& a) {
     return true;
 }
 
+// Bat.customServerAiStep: it flies to a point a few blocks off (six across, two down, three up) and picks another when it gets there, or when
+// the one it had is not air any more, or one in thirty ticks. Now and then (one tick in a hundred) it hangs from a solid block above it, and
+// there it stays until a player comes within four blocks or the block above goes. The takeoff is the level event 1025's quiet sound.
+// (isRedstoneConductor is approximated by mobBlocks, the solid test the mobs use.)
+void bat(MobActs& a) {
+    Mob& m = a.m;
+    const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+    const bool ceiling = mobBlocks(a.level.block(bx, by + 1, bz));
+    if (m.stateTicks != 0) {  // resting (Bat.FLAG_RESTING): it hangs with its top against the ceiling and does not move
+        const bool near = a.in.playerAlive && !a.in.playerSpectating && a.distSq < 4.0 * 4.0;
+        if (!ceiling || near) {
+            m.stateTicks = 0;
+            a.sound("entity.bat.takeoff", 0.05f, (a.random() - a.random()) * 0.2f + 1.0f);
+            return;
+        }
+        m.vx = 0.0;
+        m.vy = 0.0;
+        m.vz = 0.0;
+        m.y = std::floor(m.y) + 1.0 - static_cast<double>(m.height);
+        return;
+    }
+    // Bat.targetPosition is a block: the one it had goes when it is no longer air, and a new one is picked when there is none, when one in thirty
+    // ticks says so, or when the bat is within two of its centre.
+    const auto targetAir = [&]() {
+        return a.level.isLoaded(static_cast<int>(std::floor(m.flyTargetX)), static_cast<int>(std::floor(m.flyTargetZ))) &&
+               blockRegistry().isAir(a.level.block(static_cast<int>(std::floor(m.flyTargetX)), static_cast<int>(std::floor(m.flyTargetY)),
+                                                    static_cast<int>(std::floor(m.flyTargetZ))));
+    };
+    if (m.flyTimer == 0 || !targetAir() || a.randomInt(30) == 0 ||
+        (m.flyTargetX - m.x) * (m.flyTargetX - m.x) + (m.flyTargetY - m.y) * (m.flyTargetY - m.y) + (m.flyTargetZ - m.z) * (m.flyTargetZ - m.z) < 4.0) {
+        m.flyTimer = 1;  // (the target is set: 0 until the first one is picked)
+        m.flyTargetX = std::floor(m.x + static_cast<double>(a.randomInt(7) - a.randomInt(7))) + 0.5;
+        m.flyTargetY = std::floor(m.y + static_cast<double>(a.randomInt(6) - 2)) + 0.5;
+        m.flyTargetZ = std::floor(m.z + static_cast<double>(a.randomInt(7) - a.randomInt(7))) + 0.5;
+    }
+    const double dx = m.flyTargetX - m.x, dy = m.flyTargetY - 0.4 - m.y, dz = m.flyTargetZ - m.z;
+    const auto sign = [](double v) { return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0); };
+    m.vx += (sign(dx) * 0.5 - m.vx) * 0.1;
+    m.vy += (sign(dy) * 0.7 - m.vy) * 0.1;
+    m.vz += (sign(dz) * 0.5 - m.vz) * 0.1;
+    a.turnBody(yawTowards(m.vx, m.vz), 180.0f);
+    if (a.randomInt(100) == 0 && ceiling) m.stateTicks = 1;
+}
+
 // Sniffer: every few minutes it stops, noses into the ground and turns up an ancient seed (SnifferAi's sniffing and digging).
 bool sniffer(MobActs& a) {
     Mob& m = a.m;
@@ -929,6 +973,10 @@ bool tickSpecialBrain(MobActs& a) {
     }
     if (std::string_view(a.m.species->id) == "allay") {
         allay(a);
+        return true;
+    }
+    if (std::string_view(a.m.species->id) == "bat") {
+        bat(a);
         return true;
     }
     if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
