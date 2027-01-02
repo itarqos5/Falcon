@@ -370,8 +370,13 @@ bool ContainerScreen::keyPressed(int key, int mods) {
         onClose();
         return true;
     }
+    // AbstractContainerScreen.keyPressed reads the hoveredSlot field that the last frame set (render's rule, with what covers a slot), not
+    // the slot under the cursor now: the views are rebuilt, so the slot is looked up again by its Slot.
     views_ = slotViews();
-    hovered_ = hoveredSlot(mouseX_, mouseY_);
+    hovered_ = nullptr;
+    for (const SlotView& view : views_) {
+        if (view.slot == lastHovered_) hovered_ = &view;
+    }
     if (checkHotbarKeyPressed(key)) return true;
     if (hovered_ != nullptr && hovered_->slot->hasItem()) {
         if (bound("key.pickItem", key)) {
