@@ -5,6 +5,7 @@
 #include "falcon/world/item_registry.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,8 @@ struct ItemStack {
     // The item definition it is drawn with: its own item_model component (a server pack's custom item), else its type's.
     std::string itemModel;
     [[nodiscard]] const std::string& modelName() const { return itemModel.empty() ? type().itemModel : itemModel; }
+    // The rarity component (empty when the stack has none: the item's own rarity, see item_names.hpp stackRarity).
+    std::optional<Rarity> rarityComponent;
     // The max_stack_size component (0 when the stack has none: the item's own limit).
     int maxStackComponent = 0;
     [[nodiscard]] int maxStackSize() const { return maxStackComponent > 0 ? maxStackComponent : type().maxStack; }
@@ -124,7 +127,7 @@ struct ItemStack {
     for (std::size_t i = 0; i < a.contents.size(); ++i) {
         if (a.contents[i].count != b.contents[i].count || !isSameItemSameComponents(a.contents[i], b.contents[i])) return false;
     }
-    if (a.maxStackComponent != b.maxStackComponent || a.maxDamageComponent != b.maxDamageComponent) return false;
+    if (a.maxStackComponent != b.maxStackComponent || a.maxDamageComponent != b.maxDamageComponent || a.rarityComponent != b.rarityComponent) return false;
     if (a.lodestone.present != b.lodestone.present) return false;
     return !a.lodestone.present || (a.lodestone.dimension == b.lodestone.dimension && a.lodestone.x == b.lodestone.x &&
                                     a.lodestone.y == b.lodestone.y && a.lodestone.z == b.lodestone.z);

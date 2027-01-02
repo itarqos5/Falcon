@@ -89,6 +89,7 @@ enum class ComponentKind : std::uint8_t {
     CustomName,
     ItemName,
     LodestoneTracker,
+    ItemRarity,     // an enum by number: common, uncommon, rare, epic
 };
 [[nodiscard]] ComponentKind componentKindOf(const std::string& name);  // "minecraft:lore" or "lore"
 

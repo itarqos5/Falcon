@@ -65,7 +65,7 @@ std::string itemDisplayName(const ItemStack& stack, const Language& language) {
 }
 
 Rarity stackRarity(const ItemStack& stack) {
-    const Rarity base = stack.type().rarity;
+    const Rarity base = stack.rarityComponent.value_or(stack.type().rarity);  // (the rarity component replaces the item's own)
     if (stack.enchantments.empty() || stack.type().name == "enchanted_book") return base;
     switch (base) {
         case Rarity::Common:

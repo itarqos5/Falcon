@@ -472,7 +472,7 @@ ComponentKind componentKindOf(const std::string& rawName) {
         {"custom_data", ComponentKind::Nbt}, {"max_stack_size", ComponentKind::VarInt}, {"max_damage", ComponentKind::VarInt}, {"damage", ComponentKind::VarInt},
         {"unbreakable", ComponentKind::Unit}, {"use_effects", ComponentKind::UseEffects},
         {"custom_name", ComponentKind::CustomName}, {"minimum_attack_charge", ComponentKind::Float}, {"damage_type", ComponentKind::VarInt}, {"item_name", ComponentKind::ItemName},
-        {"item_model", ComponentKind::Identifier}, {"lore", ComponentKind::Lore}, {"rarity", ComponentKind::VarInt}, {"enchantments", ComponentKind::Enchantments},
+        {"item_model", ComponentKind::Identifier}, {"lore", ComponentKind::Lore}, {"rarity", ComponentKind::ItemRarity}, {"enchantments", ComponentKind::Enchantments},
         {"attribute_modifiers", ComponentKind::AttributeModifiers}, {"custom_model_data", ComponentKind::CustomModelData}, {"tooltip_display", ComponentKind::TooltipDisplay},
         {"repair_cost", ComponentKind::VarInt}, {"enchantment_glint_override", ComponentKind::Bool}, {"food", ComponentKind::Food}, {"consumable", ComponentKind::Consumable},
         {"use_remainder", ComponentKind::ItemTemplate}, {"use_cooldown", ComponentKind::UseCooldown}, {"damage_resistant", ComponentKind::HolderSet}, {"tool", ComponentKind::Tool},
@@ -746,6 +746,11 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
             r.varint();
             r.varint();
             return r.ok;
+        case ComponentKind::ItemRarity: {  // Rarity (the enum's order: common, uncommon, rare, epic), which the item's own rarity gives way to
+            const int rarity = r.varint();
+            if (stack != nullptr && r.ok && rarity >= 0 && rarity <= 3) stack->rarityComponent = static_cast<Rarity>(rarity);
+            return r.ok;
+        }
         case ComponentKind::DyedColor: {
             const std::int32_t rgb = r.i32();
             if (stack != nullptr && r.ok) stack->tintColor = rgb & 0xFFFFFF;
