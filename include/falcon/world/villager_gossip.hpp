@@ -1,5 +1,5 @@
 // Villagers' gossip (ai/gossip/GossipContainer and GossipType): what each villager thinks of each player, as values that fade with the days, and
-// the reputation that the sum of them makes. What a villager remembers is kept by that villager (VillagerTrader::gossip) and saved with the world.
+// the reputation that the sum of them makes. What a villager remembers is kept by that villager (VillagerTrader::gossip).
 #pragma once
 
 #include <array>
@@ -47,7 +47,8 @@ inline constexpr int kPlayerGossipTarget = 0;
 // A villager's own memory (held by its VillagerTrader): its gossips, and the last day's decay it has had.
 struct VillagerGossip {
     GossipContainer gossips;
-    long long lastDecayTime = 0;  // (zero: not started yet)
+    long long lastDecayTime = 0;   // (zero: not started yet)
+    long long lastGossipTime = 0;  // Villager.lastGossipTime: when it last passed gossip on (it waits 1200 ticks between them)
 };
 
 // Villager.gossip's clock for one villager at game time `gameTime`: the memory is brought up to date first (its daily decay, which the game

@@ -261,6 +261,75 @@ static bool villagerWork(MobActs& a) {
     return true;
 }
 
+// Whether a bell stands within four blocks of the villager: SocializeAtBell wants its meeting point (the bell) closer to the villager than four.
+static bool bellNear(const MobActs& a) {
+    const Mob& m = a.m;
+    const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+    for (int y = by - 4; y <= by + 4; ++y) {
+        for (int z = bz - 4; z <= bz + 4; ++z) {
+            for (int x = bx - 4; x <= bx + 4; ++x) {
+                if (!a.level.isLoaded(x, z) || blockRegistry().type(a.level.block(x, y, z)).name != "bell") continue;
+                const double cx = x + 0.5 - m.x, cy = y + 0.5 - m.y, cz = z + 0.5 - m.z;
+                if (cx * cx + cy * cy + cz * cz < 16.0) return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The meet activity (villager_schedule.json's villager_activity track: meet from 9000 to 11000 of the day; VillagerGoalPackages.getMeetPackage).
+// SocializeAtBell: one tick in a hundred, a villager at a bell that sees another villager within sqrt 32 walks to it at 0.3. Once the two are within
+// sqrt 5 (TradeWithVillager) they stand together, and the one who talks takes up to ten gossips of the other's (Villager.gossip), when neither of them
+// has passed gossip on in the last 1200 ticks. (The meeting point is the bell that is near, not a remembered one; the food they throw is not made.)
+static bool villagerMeet(MobActs& a) {
+    Mob& m = a.m;
+    if (!m.trader) return false;
+    VillagerTrader& trader = *m.trader;
+    const long long time = ((a.in.dayTime % 24000) + 24000) % 24000;
+    if (a.in.dimension != 0 || time < 9000 || time >= 11000) {
+        trader.meetPartner = 0;
+        return false;
+    }
+    Mob* partner = trader.meetPartner != 0 ? a.mobs.find(trader.meetPartner) : nullptr;
+    if (partner != nullptr && (partner->dead() || !partner->trader || !a.canSeeMob(*partner))) {
+        partner = nullptr;
+        trader.meetPartner = 0;
+    }
+    if (partner == nullptr) {
+        if (a.randomInt(100) != 0 || !bellNear(a)) return false;
+        int pick = 0;
+        double best = 32.0;  // (distanceToSqr(body) <= 32)
+        for (const Mob& other : a.mobs.mobs()) {
+            if (&other == &m || other.dead() || !other.trader) continue;
+            const double dx = other.x - m.x, dy = other.y - m.y, dz = other.z - m.z;
+            const double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > best || !a.canSeeMob(other)) continue;
+            best = d2;
+            pick = other.id;
+        }
+        if (pick == 0) return false;
+        partner = a.mobs.find(pick);
+        if (partner == nullptr || !partner->trader) return false;
+        trader.meetPartner = pick;
+    }
+    const double dx = partner->x - m.x, dy = partner->y - m.y, dz = partner->z - m.z;
+    if (dx * dx + dy * dy + dz * dz > 5.0) {  // (SocializeAtBell's walk: 0.3, and TradeWithVillager waits until within sqrt 5)
+        a.walkToEntity(partner->x, partner->y, partner->z, 0.3f);
+        return true;
+    }
+    a.stop();
+    const long long now = a.in.gameTime;
+    VillagerGossip& mine = villagerGossipAt(trader.gossip, now);
+    VillagerGossip& theirs = villagerGossipAt(partner->trader->gossip, now);
+    const auto ready = [now](const VillagerGossip& g) { return now < g.lastGossipTime || now >= g.lastGossipTime + 1200; };
+    if (ready(mine) && ready(theirs)) {
+        mine.gossips.transferFrom(theirs.gossips, [&a](int total) { return a.randomInt(total); }, 10);
+        mine.lastGossipTime = now;
+        theirs.lastGossipTime = now;
+    }
+    return true;
+}
+
 // Panda.aiStep and PandaSneezeGoal: a baby panda that is not doing anything else starts a sneeze one tick in 6000, and a weak one (both genes
 // weak) one tick in 500 as well (the 500 roll comes first, then the 6000 one). The sneeze counts twenty ticks: PANDA_PRE_SNEEZE on the first, and
 // when it is over Panda.afterSneeze: PANDA_SNEEZE, the sneeze particle out of the front of the head, and the panda_sneeze gift (a slime ball one
@@ -912,6 +981,7 @@ bool tickGoals(MobActs& a) {
         }
         if (id == "villager" && villagerRest(a)) return true;
         if (id == "villager" && villagerWork(a)) return true;
+        if (id == "villager" && villagerMeet(a)) return true;
         // GiveGiftToHero: a villager that can see a player with the hero of the village effect within sixteen blocks counts down to its next gift
         // (600 to 6600 ticks, and only while the hero is in sight). Then it walks to the hero and, within five blocks, throws one roll of its gift table.
         if (id == "villager" && m.trader && a.in.playerHasHero && a.distSq <= 256.0 && a.canSeePlayer()) {

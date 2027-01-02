@@ -189,6 +189,7 @@ struct VillagerTrader {
     int food = 0;                                 // the points of the food it holds (Villager's inventory and foodLevel), for having children
     VillagerGossip gossip;                        // what it thinks of each player (Villager.gossips)
     long long workCheck = 0;                      // WorkAtPoi.lastCheck: the game time of its last look at the job site (not saved)
+    int meetPartner = 0;                          // the villager it is talking to at the bell (TradeWithVillager's interaction target; 0: none)
 };
 
 // A warden's brain (world/mob_special.cpp: Warden, WardenAi, AngerManagement and the behaviours in ai/behavior/warden): its pose and how long it has
