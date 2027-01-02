@@ -57,13 +57,16 @@ struct Camera {
     float bobY = 0.0f;
     float bobRollDegrees = 0.0f;
     float bobPitchDegrees = 0.0f;
+    float spinStrength = 0.0f;      // nausea or a portal warping the view: see spinTransform()
+    float spinAngleDegrees = 0.0f;
 };
 
 // The view matrix of a camera: its rotation, with the bobbing in front.
 [[nodiscard]] inline Matrix4f cameraView(const Camera& camera) {
     const Matrix4f rotation = viewRotation(camera.look);
-    if (camera.bobX == 0.0f && camera.bobY == 0.0f && camera.bobRollDegrees == 0.0f && camera.bobPitchDegrees == 0.0f) return rotation;
-    return bobTransform(camera.bobX, camera.bobY, camera.bobRollDegrees, camera.bobPitchDegrees) * rotation;
+    const Matrix4f view = camera.spinStrength > 0.0f ? spinTransform(camera.spinStrength, camera.spinAngleDegrees) * rotation : rotation;
+    if (camera.bobX == 0.0f && camera.bobY == 0.0f && camera.bobRollDegrees == 0.0f && camera.bobPitchDegrees == 0.0f) return view;
+    return bobTransform(camera.bobX, camera.bobY, camera.bobRollDegrees, camera.bobPitchDegrees) * view;
 }
 
 // What a frame cost and what is loaded, for the debug screen and the benchmark.

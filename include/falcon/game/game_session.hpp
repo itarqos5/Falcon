@@ -2071,6 +2071,7 @@ private:
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;
     // MobEffectInstance.BlendState of nausea: how far the effect has faded in (150 ticks) or out (20), and last tick's value.
     float nauseaBlend_ = 0.0f, nauseaBlendO_ = 0.0f;
+    float spinTime_ = 0.0f, spinSpeed_ = 0.0f;  // LocalPlayer.spinningEffectTime and spinningEffectSpeed: the turn of the warp, in degrees
     bool portalLocked_ = false;  // arrived through a portal: it does not work again until the player has stepped out
     int portalCooldown_ = 0;     // Entity.portalCooldown: 10 ticks after a player's trip through a portal (ServerPlayer.getDimensionChangingDelay)
     bool portalEdit_ = false;    // the portal code is changing blocks itself (their changes are not looked at again)

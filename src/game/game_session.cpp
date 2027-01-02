@@ -1535,6 +1535,10 @@ Camera GameSession::camera() const {
         c.bobRollDegrees = bob.rollDegrees;
         c.bobPitchDegrees = bob.pitchDegrees;
     }
+    // GameRenderer.renderLevel: nausea and a portal warp the view, by the "distortion effects" option squared.
+    const float distortion = static_cast<float>(services_.options.screenEffectScale);
+    c.spinStrength = std::max(portalOverlay(static_cast<float>(partialTick_)), nauseaBlend(static_cast<float>(partialTick_))) * distortion * distortion;
+    c.spinAngleDegrees = spinTime_ + static_cast<float>(partialTick_) * spinSpeed_;
     // LivingEntity death: the view rolls over as the body falls, even while the death screen is up.
     if (dead_ && deathTime_ > 0) {
         const float t = static_cast<float>(deathTime_) + static_cast<float>(partialTick_);

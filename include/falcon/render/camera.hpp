@@ -113,6 +113,31 @@ struct Frustum {
     return shift * rz * rx;
 }
 
+// GameRenderer.renderLevel's warp of nausea and a Nether portal: the view is squeezed along one axis of a frame turned `angleDegrees` about
+// (0, 1, 1), after the bobbing and before the camera's rotation. `strength` is the larger of the two effects' intensities.
+[[nodiscard]] inline Matrix4f spinTransform(float strength, float angleDegrees) {
+    float squeeze = 5.0f / (strength * strength + 5.0f) - strength * 0.04f;
+    squeeze *= squeeze;
+    const float angle = angleDegrees * 0.017453292f, c = std::cos(angle), s = std::sin(angle), a = 0.70710678f;
+    Matrix4f turn = Matrix4f::identity();
+    turn.m[0] = c;
+    turn.m[1] = a * s;
+    turn.m[2] = -a * s;
+    turn.m[4] = -a * s;
+    turn.m[5] = c + 0.5f * (1.0f - c);
+    turn.m[6] = 0.5f * (1.0f - c);
+    turn.m[8] = a * s;
+    turn.m[9] = 0.5f * (1.0f - c);
+    turn.m[10] = c + 0.5f * (1.0f - c);
+    Matrix4f back = turn;
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) back.m[static_cast<std::size_t>(col * 4 + row)] = turn.m[static_cast<std::size_t>(row * 4 + col)];
+    }
+    Matrix4f scale = Matrix4f::identity();
+    scale.m[0] = 1.0f / squeeze;
+    return turn * scale * back;
+}
+
 // The planes of the view volume of `viewProjection`, in the space the matrix takes points from.
 [[nodiscard]] inline Frustum extractFrustum(const Matrix4f& vp) {
     const auto row = [&](int i) { return std::array<float, 4>{vp.m[static_cast<std::size_t>(i)], vp.m[static_cast<std::size_t>(4 + i)], vp.m[static_cast<std::size_t>(8 + i)], vp.m[static_cast<std::size_t>(12 + i)]}; };

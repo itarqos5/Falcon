@@ -182,6 +182,10 @@ void GameSession::tickEffects() {
             nauseaBlend_ += std::clamp(target - nauseaBlend_, -step, step);
         }
     }
+    // LocalPlayer.handlePortalTransitionEffect: the warp turns 20 degrees a tick for a portal, 7 for nausea, a mix of the two for both.
+    const float warp = portalOverlay_ + nauseaBlend_;
+    spinSpeed_ = warp > 0.0f ? (portalOverlay_ * 20.0f + nauseaBlend_ * 7.0f) / warp : 0.0f;
+    spinTime_ += spinSpeed_;
     if (effects_.empty()) return;
     if (!dead_) {
         const ActiveEffect& shown = effects_[static_cast<std::size_t>(randomInt(static_cast<int>(effects_.size())))];
