@@ -229,7 +229,11 @@ bool GameSession::findClosestPortal(double x, double z, int radius, PortalFrame&
                     for (int lz = 0; lz < 16; ++lz) {
                         for (int lx = 0; lx < 16; ++lx) {
                             if (registry_->state(section->at(lx, ly, lz)).block != *portal) continue;
-                            const double dx = cx * 16 + lx + 0.5 - x, dz = cz * 16 + lz + 0.5 - z;
+                            // PoiManager.getInSquare: the portal blocks within the radius along each axis (a square, not a circle), measured in
+                            // whole blocks from the block the point is in; the nearest of them wins.
+                            const int bx = cx * 16 + lx, bz = cz * 16 + lz;
+                            if (std::abs(bx - fl(x)) > radius || std::abs(bz - fl(z)) > radius) continue;
+                            const double dx = bx - fl(x), dz = bz - fl(z);
                             const double d = dx * dx + dz * dz;
                             const int y = kMinY + sy * 16 + ly;
                             if (d < best || (d == best && y < found[1])) {
@@ -243,7 +247,7 @@ bool GameSession::findClosestPortal(double x, double z, int radius, PortalFrame&
             }
         }
     }
-    if (!any || best > static_cast<double>(radius) * radius) return false;
+    if (!any) return false;
     // The frame it belongs to: from the lowest portal block of its column, along its axis.
     const Block b = level.block(found[0], found[1], found[2]);
     const int axis = registry_->get(b, "axis") == "x" ? 0 : 1;
