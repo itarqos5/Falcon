@@ -12,11 +12,11 @@
 using namespace falcon::projectiles;
 
 void testProjectileRules() {
-    // BowItem.getPowerForTime: a tenth of a second is a quarter of a draw, twenty ticks all of it, and no more than that however long the
+    // BowItem.getPowerForTime: half the draw time gives 5/12 of the power, twenty ticks all of it, and no more than that however long the
     // string is held.
     LCHECK(bowPower(0) == 0.0f);
-    LCHECK(std::abs(bowPower(10) - 0.25f) < 1.0e-6f);
-    LCHECK(std::abs(bowPower(5) - 0.0625f) < 1.0e-6f);
+    LCHECK(std::abs(bowPower(10) - 1.25f / 3.0f) < 1.0e-6f);
+    LCHECK(std::abs(bowPower(5) - 0.1875f) < 1.0e-6f);
     LCHECK(bowPower(20) == 1.0f);
     LCHECK(bowPower(40) == 1.0f);
     LCHECK(bowPower(-3) == 0.0f);  // (a clamped negative charge)

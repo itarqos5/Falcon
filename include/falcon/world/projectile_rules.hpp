@@ -25,13 +25,11 @@ inline constexpr int kPlayerOwner = -1;
 // the charge or the wind-up being what matters and not the end of the use. A shield is the same: it is up for as long as the key is held.
 inline constexpr int kLongUseTicks = 72000;
 
-// BowItem.getPowerForTime: the charge over the 20 ticks a full draw takes, squared and capped at 1. This is the curve the parent task names
-// (the 1.21 game smooths the same curve as (f * f + 2f) / 3; if 26.3's own file says that, this one line is the whole change).
+// BowItem.getPowerForTime: with f the charge over the 20 ticks a full draw takes, (f * f + 2f) / 3, capped at 1.
 inline constexpr int kBowFullDrawTicks = 20;
 [[nodiscard]] inline float bowPower(int chargeTicks) {
-    float f = static_cast<float>(std::max(chargeTicks, 0)) / static_cast<float>(kBowFullDrawTicks);
-    f = f * f;
-    return std::min(f, 1.0f);
+    const float f = static_cast<float>(std::max(chargeTicks, 0)) / static_cast<float>(kBowFullDrawTicks);
+    return std::min((f * f + f * 2.0f) / 3.0f, 1.0f);
 }
 
 // BowItem.releaseUsing: the arrow leaves at three blocks a tick for a full draw (f * 3.0), and nothing is shot under a tenth of a draw.
