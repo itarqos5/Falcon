@@ -313,6 +313,8 @@ struct RemoteHandler {
     std::function<void(double from, double to, long long ticks)> borderSize;
     std::function<void(int blocks)> borderWarningBlocks;
     std::function<void(int ticks)> borderWarningTime;
+    // The level's spawn (set_default_spawn_position): the dimension's name and the block; a compass points to it.
+    std::function<void(const std::string& dimension, int x, int y, int z)> defaultSpawn;
     // A map (map_item_data): its id, its scale and whether it is locked; then a picture of its pixels, a width by height block at (x, y) of
     // packed colour bytes (MapColor id * 4 + shade). The icons it carries are not read into a map yet.
     std::function<void(int id, int scale, bool locked)> mapState;

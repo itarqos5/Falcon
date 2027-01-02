@@ -793,6 +793,12 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     h.mapPatch = [this](int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed) {
         if (MapData* map = maps_.fetch(id, dimension_)) applyMapPatch(*map, x, y, width, height, packed);
     };
+    // The level's spawn: a compass in the hand points to spawn_ (frame.spawn). A spawn of another dimension is not this one's.
+    h.defaultSpawn = [this](const std::string& dimension, int x, int y, int z) {
+        static const char* const kDimensionNames[3] = {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"};
+        if (dimension_ < 0 || dimension_ > 2 || dimension != kDimensionNames[dimension_]) return;
+        spawn_ = {x + 0.5, static_cast<double>(y), z + 0.5};
+    };
     h.borderWarningBlocks = [this](int blocks) { border_.warningBlocks = blocks; };
     h.borderWarningTime = [this](int ticks) { border_.warningTime = ticks; };
     h.heldSlot = [this](int slot) {

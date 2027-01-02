@@ -2323,6 +2323,17 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.borderWarningBlocks) h.borderWarningBlocks(blocks);
             break;
         }
+        case 99: {  // set_default_spawn_position (ClientboundSetDefaultSpawnPositionPacket): the RespawnData, a dimension's name and a block, then the
+                    // yaw and the pitch the player would have there (not kept)
+            const std::string dimension = r.string();
+            const std::int64_t place = r.i64();
+            (void)r.f32();
+            (void)r.f32();
+            int x = 0, y = 0, z = 0;
+            unpackBlockPos(place, x, y, z);
+            if (r.ok && h.defaultSpawn) h.defaultSpawn(dimension, x, y, z);
+            break;
+        }
         case 52: {  // map_item_data (ClientboundMapItemDataPacket): the map's id, its scale and whether it is locked; the icons (a list, each a type,
                     // a place and a turn, and maybe a name: read past); then a colour patch, when the server sends pixels
             const int id = r.varint();
