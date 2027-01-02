@@ -90,7 +90,10 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
     const bool lavaBucket = name == "lava_bucket";
     // A cauldron takes a bucket before the fluid behind it does (AbstractCauldronBlock.useItemOn), and a bucket that holds a fish puts the fish
     // back into the water instead of pouring anything (MobBucketItem.use).
-    if (useCauldron(eye, look, offhand)) return true;
+    if (useCauldron(eye, look, offhand)) {
+        addStat("used/" + name);  // CauldronInteractions: the bucket used in the cauldron is Stats.ITEM_USED, as it is anywhere else
+        return true;
+    }
     if (name == "sulfur_cube_bucket") return placeSulfurCube(eye, look, offhand);
     if (!fishSpeciesOfBucket(name).empty()) return placeFish(eye, look, offhand);
     const Level& level = renderer_.level();
@@ -147,6 +150,7 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
             if (!filled) return false;
             setBlock(hit[0], hit[1], hit[2], Block::Air);
             giveBack(*filled);
+            addStat("used/" + name);  // BucketItem.use (a pickup): Stats.ITEM_USED for the empty bucket
             playWorldSound(lava ? "item.bucket.fill_lava" : "item.bucket.fill", SoundSource::Blocks, 1.0f, 1.0f, &where);
             swingArm(offhand);
             return true;
@@ -157,6 +161,7 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
             if (!filled) return false;
             setBlock(hit[0], hit[1], hit[2], Block::Air);
             giveBack(*filled);
+            addStat("used/" + name);  // BucketItem.use (a pickup of powder snow): Stats.ITEM_USED for the empty bucket
             playWorldSound("item.bucket.fill_powder_snow", SoundSource::Blocks, 1.0f, 1.0f, &where);
             swingArm(offhand);
             return true;
@@ -164,6 +169,7 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
         if (registry_->get(target, "waterlogged") == "true") {  // a waterlogged block gives up its water
             setBlock(hit[0], hit[1], hit[2], registry_->with(target, "waterlogged", "false"));
             if (const auto filled = fullItem(false)) giveBack(*filled);
+            addStat("used/" + name);  // BucketItem.use (a waterlogged block given up): Stats.ITEM_USED for the empty bucket
             playWorldSound("item.bucket.fill", SoundSource::Blocks, 1.0f, 1.0f, &where);
             swingArm(offhand);
             return true;
@@ -198,6 +204,7 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
     const std::array<double, 3> at = {put[0] + 0.5, put[1] + 0.5, put[2] + 0.5};
     if (!lavaBucket && dimension_ == 1) {  // the heat of the Nether: the water boils away, and the bucket is empty
         giveBack(*bucket);
+        addStat("used/" + name);  // BucketItem.emptyContents in the Nether: the water boils away, and it still counts as used
         playWorldSound("block.fire.extinguish", SoundSource::Blocks, 0.5f, 2.6f + (randomFloat() - randomFloat()) * 0.8f, &at);
         swingArm(offhand);
         return true;
@@ -217,6 +224,7 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
         setBlock(put[0], put[1], put[2], fluid);
     }
     giveBack(*bucket);
+    addStat("used/" + name);  // BucketItem.use (a fluid placed): Stats.ITEM_USED for the full bucket
     playWorldSound(lavaBucket ? "item.bucket.empty_lava" : "item.bucket.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
     swingArm(offhand);
     return true;
