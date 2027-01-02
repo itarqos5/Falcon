@@ -608,7 +608,7 @@ void ParticleSystem::tick(const Level* level) {
         }
         if (p.motion == Particle::Motion::Lava || p.motion == Particle::Motion::Plume) tickKind(p, level);  // (the smoke a lava pop leaves, or a dust plume's decay: then it flies as any particle does)
         // Particle.tick: gravity, then the move, then what is left of the speed (friction on all three axes, then the ground's own damping across it).
-        p.vy -= p.gameGravity >= 0.0f ? 0.04 * static_cast<double>(p.gameGravity) : static_cast<double>(p.gravity);
+        p.vy -= std::isnan(p.gameGravity) ? static_cast<double>(p.gravity) : 0.04 * static_cast<double>(p.gameGravity);
         // A pull towards a point: the one thing that turns a straight flight into an orbit (an emitter's ring, a vortex). A particle made without one skips
         // it, so nothing that the game itself throws does any more work than it did.
         if (p.pull != 0.0f) {

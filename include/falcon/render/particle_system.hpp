@@ -25,6 +25,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -59,7 +60,7 @@ struct Particle {
     double age = 0.0;                       // ticks it has lived
     double lifetime = 20.0;                 // ticks it lives (a second)
     float gravity = 0.04f;                  // blocks a tick squared, taken off vy (Particle.tick's 0.04 times the type's own gravity)
-    float gameGravity = -1.0f;              // >= 0: the game's own Particle.gravity factor (Particle.tick takes 0.04 * it off vy); < 0: use gravity above
+    float gameGravity = std::numeric_limits<float>::quiet_NaN();  // the game's own Particle.gravity factor (Particle.tick takes 0.04 * it off vy, so a negative one rises); NaN: not set, use gravity above
     float drag = 0.98f;                     // what is left of its speed after a tick (Particle.friction)
     float restDrag = 0.7f;                  // ... for the two flat axes while it lies on the ground (Particle.tick's onGround damping): the landing friction
     float bounce = 0.0f;                    // what is left of the fall when it lands: 0 stops it there (the game's own), 0.4 hops and comes down again (the

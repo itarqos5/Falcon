@@ -771,7 +771,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
 
 void ParticleSystem::tickKind(Particle& p, const Level* level) {
     using Motion = Particle::Motion;
-    const double gravity = 0.04 * static_cast<double>(std::max(0.0f, p.gameGravity));
+    const double gravity = std::isnan(p.gameGravity) ? static_cast<double>(p.gravity) : 0.04 * static_cast<double>(p.gameGravity);
     const auto slow = [&p](double friction) {
         p.vx *= friction;
         p.vy *= friction;
