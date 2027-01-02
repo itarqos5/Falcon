@@ -1006,7 +1006,17 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
             m.health = m.baseHealth;
         }
     }
-    if ((species->traits & kMobCube) != 0) setCubeSize(m, std::string_view(species->id) == "sulfur_cube" ? 2 : 1 << randomInt(3));  // (Slime.finalizeSpawn: 1, 2 or 4)
+    if ((species->traits & kMobCube) != 0) {
+        if (std::string_view(species->id) == "sulfur_cube") {
+            setCubeSize(m, 2);
+        } else {
+            // AbstractCubeMob.setSpawnSize: one of sizes 1, 2 and 4 in three, and with the regional special multiplier times 0.5 a small one grows a step
+            // (the chance is drawn only for a size that can grow): the small sizes are rarer than the big ones on Normal.
+            int sizeScale = randomInt(3);
+            if (sizeScale < 2 && random() < 0.5f * difficultyAt(m.x, m.z).specialMultiplier()) ++sizeScale;
+            setCubeSize(m, 1 << sizeScale);
+        }
+    }
     mobs_.push_back(std::move(m));
     return &mobs_.back();
 }
