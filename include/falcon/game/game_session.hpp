@@ -1018,6 +1018,9 @@ private:
     [[nodiscard]] std::vector<std::string> functionTag(const std::string& tag, int depth = 0) const;
     void applyGameRule(const std::string& rule, const std::string& value);
     void tickBurning();
+    // LivingEntity.igniteForTicks: the ticks a fire sets alight are scaled by the burning_time attribute (fire protection takes 15 % a level off
+    // it, summed over the four pieces worn).
+    [[nodiscard]] int burnTicksFor(int ticks);
     // ServerExplosion: the blast's push on the player is cut by the explosion_knockback_resistance attribute (blast protection, 15 % a level).
     [[nodiscard]] double explosionKnockbackKeep();
     void tickContact();  // magma, cactus and the other blocks that hurt what touches them (game_session_contact.cpp)

@@ -1356,6 +1356,15 @@ static std::vector<ItemStack> wornPieces(const Inventory& inventory) {
     return {inventory.item(Inventory::kHead), inventory.item(Inventory::kChest), inventory.item(Inventory::kLegs), inventory.item(Inventory::kFeet)};
 }
 
+// LivingEntity.igniteForTicks: Mth.ceil(ticks * the body's BURNING_TIME attribute). Its base is 1, and fire protection's add_multiplied_base
+// takes a fraction off for each level, summed over the pieces worn.
+int GameSession::burnTicksFor(int ticks) {
+    const EnchantmentRegistry* registry = enchantments();
+    if (registry == nullptr) return ticks;
+    const float factor = std::max(0.0f, enchantmentAttribute(wornPieces(inventory_), "burning_time", 1.0f, *registry));
+    return static_cast<int>(std::ceil(static_cast<float>(ticks) * factor));
+}
+
 // LivingEntity.getAttributeValue(EXPLOSION_KNOCKBACK_RESISTANCE) as ServerExplosion uses it: the push is multiplied by one minus that, and the
 // attribute is kept in 0..1. Blast protection adds 15 % a level to it for each piece.
 double GameSession::explosionKnockbackKeep() {
@@ -1397,13 +1406,13 @@ void GameSession::tickBurning() {
     }
     const bool fireDamage = gameRuleOn("fire_damage") && !hasEffect("fire_resistance");  // (FireResistanceMobEffect: fire and lava do not touch the player at all)
     if (player_.isInLava()) {
-        burnTicks_ = 300;
+        burnTicks_ = burnTicksFor(300);
         if (fireDamage) hurt(4.0f, false, false, DamageKind::Fire, "lava");
     } else if (inFire) {
-        burnTicks_ = std::max(burnTicks_, 160);
+        burnTicks_ = std::max(burnTicks_, burnTicksFor(160));
         if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f, false, false, DamageKind::Fire);
     } else if (inLavaCauldron) {
-        burnTicks_ = std::max(burnTicks_, 300);
+        burnTicks_ = std::max(burnTicks_, burnTicksFor(300));
     }
     // LayeredCauldronBlock.entityInside: standing in one puts the flames out and costs a level (powder snow melts to water first).
     if (burnTicks_ > 0 && waterCauldron && physics_) {

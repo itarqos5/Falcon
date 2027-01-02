@@ -854,7 +854,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 player_.vy += vy;
                 player_.vz += vz;
             };
-            mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
+            mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, burnTicksFor(ticks)); };
             mobHost.barter = [this](double x, double y, double z) {  // (data/minecraft/loot_table/gameplay/piglin_bartering)
                 if (!loot_) return;
                 for (ItemStack& stack : loot_->roll("gameplay/piglin_bartering", rng_)) itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
