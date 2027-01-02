@@ -177,8 +177,16 @@ AnvilResult createAnvilResult(const ItemStack& target, const ItemStack& sacrific
     // The prior work penalty of both stacks is added to what the operation costs, and the result carries what its own next use will
     // add (AnvilMenu.createResult and ItemStack's repair cost: 0, 1, 3, 7, 15 ...).
     out.cost = cost + target.workPenalty + sacrifice.workPenalty;
+    // A rename alone (AnvilMenu.createResult: namingCost == price) costs at most 39 levels, so it still goes through with a heavy
+    // penalty, and it does not raise the penalty the item carries: only a repair or a combine does.
+    const bool onlyRenaming = renamed && cost == 1;
+    if (onlyRenaming) {
+        if (out.cost >= kAnvilTooExpensive) out.cost = kAnvilTooExpensive - 1;
+        result.workPenalty = std::max(target.workPenalty, sacrifice.workPenalty);
+    } else {
+        result.workPenalty = increasedRepairCost(std::max(target.workPenalty, sacrifice.workPenalty));
+    }
     out.renamed = renamed;
-    result.workPenalty = increasedRepairCost(std::max(target.workPenalty, sacrifice.workPenalty));
     out.result = std::move(result);
     return out;
 }
