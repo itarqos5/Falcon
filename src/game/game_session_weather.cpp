@@ -2,6 +2,7 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/worldgen/legacy_noise.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,12 @@ weather::Precipitation GameSession::precipitationAt(int x, int y, int z) const {
     }
     if (id == worldgen::kNoBiome || id >= biomes->size()) return weather::precipitation(0.8f, true);
     const worldgen::BiomeInfo& info = biomes->info(id);
-    return weather::precipitation(info.temperature, info.hasPrecipitation);
+    // Biome.getTemperature(pos, seaLevel): the frozen modifier (Biome.TemperatureModifier.FROZEN) and the lapse above sea level + 17
+    // (Biome.getHeightAdjustedTemperature) both count, so a snowy peak is snow where a plains at the same height still rains.
+    constexpr int kOverworldSeaLevel = 63;
+    const worldgen::BiomeTemperatureNoise& noise = worldgen::BiomeTemperatureNoise::instance();
+    const float base = info.temperatureModifier == worldgen::TemperatureModifier::Frozen ? noise.frozen(x, z, info.temperature) : info.temperature;
+    return weather::precipitation(noise.lapse(base, x, y, z, kOverworldSeaLevel), info.hasPrecipitation);
 }
 
 bool GameSession::rainsAt(int x, int y, int z) const {
