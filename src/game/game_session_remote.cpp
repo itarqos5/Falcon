@@ -1429,6 +1429,12 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             const std::array<float, 3> fogColor = renderer_.fogColor();
             MobHands mobHands;
             mobs_->render(renderer_.viewProjection(), camPos, *type, mob, fogColor, fogRange, envFog, &mobHands);
+            // A burning mob wears the flames (entity data 0: on fire is 1), as a local one does (EntityRenderDispatcher: any burning entity).
+            if ((p.entityFlags & 1) != 0 && p.deathTime <= 0) {
+                float flameWidth = 0.6f, flameHeight = 1.8f;
+                MobRenderer::sizeOf(*type, flameWidth, flameHeight);
+                mobs_->renderFlame(renderer_.viewProjection(), camPos, mob.position, flameWidth, flameHeight, static_cast<long long>(playerAgeTicks_ + partialTick_), fogColor, fogRange, envFog);
+            }
             if (mobHands.valid) {  // what it holds: the main hand's item in its main arm (a skeleton's bow, a zombie's sword), the other in the other
                 const bool leftMain = p.mainArmLeft;
                 hand_.renderItemInHand(renderer_, renderer_.viewProjection(), p.equipment[0], leftMain ? mobHands.left : mobHands.right, leftMain, mobSky, mobBlock);
@@ -1576,6 +1582,11 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
         pose.leftArmPose = p.mainArmLeft ? mainPose : offPose;
         BodyHands hands;
         body_->render(renderer_.viewProjection(), camPos, pose, &hands);
+        // The flames of a burning player (entity data 0: on fire is 1), drawn as a burning entity's are.
+        if ((p.entityFlags & 1) != 0 && p.deathTime <= 0 && mobs_ != nullptr) {
+            mobs_->renderFlame(renderer_.viewProjection(), camPos, pose.position, static_cast<float>(Player::kWidth), static_cast<float>(Player::kHeight),
+                               static_cast<long long>(playerAgeTicks_ + partialTick_), renderer_.fogColor(), renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f), renderer_.envFog());
+        }
         if (hands.valid) {  // what is held: the main hand's item in the main arm, the other in the other
             hand_.renderItemInHand(renderer_, renderer_.viewProjection(), p.equipment[0], p.mainArmLeft ? hands.left : hands.right, p.mainArmLeft, sky, block);
             hand_.renderItemInHand(renderer_, renderer_.viewProjection(), p.equipment[1], p.mainArmLeft ? hands.right : hands.left, !p.mainArmLeft, sky, block);
