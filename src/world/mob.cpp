@@ -180,6 +180,7 @@ std::string mobSoundEvent(const Mob& m, std::string_view event) {
         if (id == "nautilus" && m.baby()) name = "entity.baby_nautilus.";
         return name + std::string(event) + (m.inWater ? "" : "_on_land");
     }
+    if (id == "happy_ghast" && m.baby()) name = "entity.ghastling.";  // HappyGhast.getAmbientSound / getHurtSound / getDeathSound: a baby is a ghastling
     if (id == "goat" && m.screaming) name += "screaming.";
     name += std::string(event);
     if ((id == "guardian" || id == "elder_guardian") && !m.inWater) name += "_land";
