@@ -312,20 +312,23 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
         case kCherryLeaves:
         case kPaleLeaves:
         case kAzaleaLeaves: {
+            // LeavesBlock.animateTick: rain collected on the leaves drips through, one time in 15, unless the block under it has a full top.
+            const bool underIsFull = registry_->state(renderer_.level().block(x, y - 1, z)).has(kStateOpaqueCube);
+            if (weather_.rainLevel > 0.2f && randomInt(15) == 1 && precipitationAt(x, y + 1, z) == weather::Precipitation::Rain && !underIsFull) {
+                put("dripping_water", x + r(), y - 0.05, z + r());
+            }
+            // FallingParticlesLeavesBlock.makeFallingLeavesParticles: a leaf lets go with its block's chance (a plain spruce leaf never does).
+            const std::string type = registry_->type(block).name;
+            if (kind == kLeaves && type == "spruce_leaves") break;
             const float chance = kind == kCherryLeaves ? 0.1f : kind == kPaleLeaves ? 0.02f : 0.01f;
-            const Block below = renderer_.level().block(x, y - 1, z);
-            if (!registry_->isAir(below)) break;
-            // LeavesBlock.animateTick: rain collected on the leaves drips through now and then.
-            if (weather_.rainLevel > 0.2f && randomInt(15) == 0 && precipitationAt(x, y + 1, z) == weather::Precipitation::Rain) put("dripping_water", x + r(), y - 0.05, z + r());
-            if (randomFloat() >= chance) break;
+            if (randomFloat() >= chance || underIsFull) break;
             const double px = x + r(), pz = z + r();
-            if (kind == kCherryLeaves) {
-                put("cherry_leaves", px, y - 0.05, pz);
-            } else if (kind == kPaleLeaves) {
-                put("pale_oak_leaves", px, y - 0.05, pz);
+            if (kind == kCherryLeaves || kind == kPaleLeaves || type.ends_with("poplar_leaves")) {  // (the poplars' own particle is their name)
+                const std::string particle = kind == kCherryLeaves ? "cherry_leaves" : kind == kPaleLeaves ? "pale_oak_leaves" : type;
+                particles_.spawnNamed(particle, px, y - 0.05, pz, 0.0, 0.0, 0.0);
             } else {
-                std::uint32_t tint = 0x70922D;  // (an azalea's leaves have their own colour)
-                if (kind == kLeaves) {
+                std::uint32_t tint = 0x70922D;  // (an azalea's leaves have their own colour, UntintedParticleLeavesBlock's ColorParticleOption)
+                if (kind == kLeaves) {  // TintedParticleLeavesBlock: the leaves' own tint, from the biome
                     int biome = -1;
                     if (const Chunk* chunk = renderer_.level().chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->biomes) biome = chunk->biomes->at(x & 15, y, z & 15);
                     tint = models_.tintColorForBiome(models_.render(block), biome, x, z);
