@@ -163,8 +163,12 @@ void ContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const Frame
     mouseY_ = mouseY;
     views_ = slotViews();
     hovered_ = slotsCovered(mouseX, mouseY) ? nullptr : hoveredSlot(mouseX, mouseY);
-    // A drag over slots adds the slot under the cursor (the game does it from the mouse-drag event; this is the same, every frame).
-    if (quickCrafting_ && hovered_ != nullptr && shouldAddToQuickCraft(*hovered_) &&
+    // A drag over slots adds the slot under the cursor when the cursor has moved (AbstractContainerScreen.mouseDragged runs on a motion
+    // event, so a slot under a cursor that stays put is not added, and neither is the slot the press was on).
+    const bool moved = mouseX != dragMouseX_ || mouseY != dragMouseY_;
+    dragMouseX_ = mouseX;
+    dragMouseY_ = mouseY;
+    if (quickCrafting_ && moved && hovered_ != nullptr && shouldAddToQuickCraft(*hovered_) &&
         std::find(quickCraftSlots_.begin(), quickCraftSlots_.end(), hovered_->slot) == quickCraftSlots_.end()) {
         quickCraftSlots_.push_back(hovered_->slot);
         recalculateQuickCraftRemaining();
@@ -194,6 +198,8 @@ bool ContainerScreen::mouseClicked(double x, double y, int button) {
     if (Screen::mouseClicked(x, y, button)) return true;
     mouseX_ = static_cast<int>(x);
     mouseY_ = static_cast<int>(y);
+    dragMouseX_ = mouseX_;
+    dragMouseY_ = mouseY_;
     views_ = slotViews();
     const bool clone = pickItemMatchesMouse(button) && menu().player().infiniteMaterials;
     const SlotView* slot = hoveredSlot(x, y);

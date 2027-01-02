@@ -89,6 +89,10 @@ private:
     int quickCraftType_ = 0;
     int quickCraftRemainder_ = 0;
     std::vector<Slot*> quickCraftSlots_;
+    // Where the cursor was when the drag last moved: a slot joins the drag only when the cursor moves onto it
+    // (AbstractContainerScreen.mouseDragged is a motion event), not when the press lands on it.
+    int dragMouseX_ = 0;
+    int dragMouseY_ = 0;
     bool skipNextRelease_ = false;
     bool doubleClick_ = false;
     const Slot* lastClickSlot_ = nullptr;
