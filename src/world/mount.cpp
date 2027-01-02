@@ -196,7 +196,9 @@ bool Mobs::feedMount(int id, std::string_view item) {
     if (!food.edible()) return false;
     bool used = false;
     const bool llama = std::string_view(m->species->id) == "llama";
-    if (food.love && m->tamed && std::string_view(m->species->id) != "mule" && animalCanFallInLove(m->growingAge, m->love)) {
+    // AbstractHorse.handleEating: a tamed grown one falls in love on a golden carrot or apple, and a mule too (it has no canMate, so the love
+    // only shows as hearts and never finds a partner).
+    if (food.love && m->tamed && animalCanFallInLove(m->growingAge, m->love)) {
         m->love = kAnimalLoveTicks;
         emitAround(*m, "heart", 7);
         used = true;
