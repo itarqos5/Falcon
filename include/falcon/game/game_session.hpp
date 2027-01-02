@@ -488,6 +488,8 @@ public:
     void travelTo(int dimension, double x, double y, double z, bool portal);
     // How purple the screen is from standing in a portal, 0 to 1 (between two ticks: the tick before, then this one).
     [[nodiscard]] float portalOverlay(float partial) const { return portalOverlayO_ + (portalOverlay_ - portalOverlayO_) * partial; }
+    // LivingEntity.getEffectBlendFactor for nausea: Mth.lerp over the partial tick between last tick's factor and this one.
+    [[nodiscard]] float nauseaBlend(float partial) const { return nauseaBlendO_ + (nauseaBlend_ - nauseaBlendO_) * partial; }
     // The time of day in ticks (0 sunrise, 6000 noon, 12000 sunset, 18000 midnight) and how many ticks the world has run; /time changes the first. `freeze` stops the clock (--time).
     [[nodiscard]] long long dayTime() const { return dayTime_; }
     [[nodiscard]] long long gameTime() const { return gameTime_; }
@@ -1584,6 +1586,7 @@ private:
     bool endGatewayDestination(int x, int y, int z, std::array<double, 3>& out);
     void teleportInEnd(double x, double y, double z);
     void drawPortalOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
+    void drawNauseaOverlay(GuiGraphics& g, int guiWidth, int guiHeight);  // Hud.extractConfusionOverlay: the wobbling green wash of nausea
     void drawSpyglassOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
     // Every boss bar at the top of the screen, the Ender Dragon's own fight among them (BossHealthOverlay.render).
     void drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight);
@@ -1892,6 +1895,8 @@ private:
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;
+    // MobEffectInstance.BlendState of nausea: how far the effect has faded in (150 ticks) or out (20), and last tick's value.
+    float nauseaBlend_ = 0.0f, nauseaBlendO_ = 0.0f;
     bool portalLocked_ = false;  // arrived through a portal: it does not work again until the player has stepped out
     int portalCooldown_ = 0;     // Entity.portalCooldown: 10 ticks after a player's trip through a portal (ServerPlayer.getDimensionChangingDelay)
     bool portalEdit_ = false;    // the portal code is changing blocks itself (their changes are not looked at again)

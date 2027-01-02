@@ -141,6 +141,19 @@ float GameSession::lootLuck() const {
 // The effects' own tick, once a game tick. The intervals are the game's: regeneration heals a point every 50 ticks (halved a level), poison hurts a point every 25
 // without ever finishing the player off, wither a point every 40 (which can), and hunger adds a little exhaustion every tick.
 void GameSession::tickEffects() {
+    // MobEffectInstance.BlendState.tick for nausea: it comes in over 150 ticks and goes out over 20, and it counts as running only while more than 60
+    // ticks are left (MobEffect.setBlendDuration(150, 20, 60)). With no nausea the state is gone, so the factor is 0.
+    nauseaBlendO_ = nauseaBlend_;
+    const auto nausea = std::find_if(effects_.begin(), effects_.end(), [](const ActiveEffect& e) { return e.id == "nausea"; });
+    if (nausea == effects_.end()) {
+        nauseaBlend_ = 0.0f;
+    } else {
+        const float target = nausea->duration > 60 ? 1.0f : 0.0f;
+        if (nauseaBlend_ != target) {
+            const float step = 1.0f / (target > 0.0f ? 150.0f : 20.0f);
+            nauseaBlend_ += std::clamp(target - nauseaBlend_, -step, step);
+        }
+    }
     if (effects_.empty()) return;
     if (!dead_) {
         const ActiveEffect& shown = effects_[static_cast<std::size_t>(randomInt(static_cast<int>(effects_.size())))];
@@ -189,6 +202,31 @@ bool GameSession::isBeneficialEffect(const std::string& id) {
            id == "resistance" || id == "fire_resistance" || id == "water_breathing" || id == "invisibility" || id == "night_vision" ||
            id == "health_boost" || id == "absorption" || id == "saturation" || id == "luck" || id == "slow_falling" || id == "conduit_power" ||
            id == "dolphins_grace" || id == "hero_of_the_village" || id == "breath_of_the_nautilus";
+}
+
+// Hud.extractCameraOverlays and extractConfusionOverlay: while nausea is coming on (and no portal's purple is over the screen), the screen is washed green
+// with a picture of the effect, and the picture swells from twice to once the screen's size as the strength grows. The option "screen effects" scales it
+// down (a setting of 1 shows none of it). The game adds the picture to the screen (RenderPipelines.GUI_NAUSEA_OVERLAY is additive); Falcon's GUI blit
+// is alpha blended, so the picture stands in for the wash rather than adding to it.
+void GameSession::drawNauseaOverlay(GuiGraphics& g, int guiWidth, int guiHeight) {
+    const float portal = portalOverlay(static_cast<float>(partialTick_));
+    if (portal > 0.0f || guiWidth <= 0 || guiHeight <= 0) return;
+    const float screenScale = static_cast<float>(services_.options.screenEffectScale);
+    const float strength = nauseaBlend(static_cast<float>(partialTick_)) * (1.0f - screenScale);
+    if (strength <= 0.0f || !resources_.readBytes(TextureManager::locationOf("misc/nausea.png"))) return;
+    const Texture2D& nausea = g.textures().get("misc/nausea.png");
+    // The game's colour: 0.2, 0.4 and 0.2 of the strength (ARGB.colorFromFloat, alpha 1).
+    const auto channel = [strength](float part) { return static_cast<std::uint32_t>(std::clamp(part * strength, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    const std::uint32_t color = 0xFF000000u | (channel(0.2f) << 16) | (channel(0.4f) << 8) | channel(0.2f);
+    // The picture grows about the middle: scale 2 at a strength of 0, 1 at a strength of 1 (Mth.lerp(strength, 2, 1)).
+    const float size = 2.0f - strength;
+    const float centreX = static_cast<float>(guiWidth) / 2.0f, centreY = static_cast<float>(guiHeight) / 2.0f;
+    g.pushPose();
+    g.pose().translate(centreX, centreY);
+    g.pose().scale(size);
+    g.pose().translate(-centreX, -centreY);
+    g.blit(nausea, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, nausea.width(), nausea.height(), nausea.width(), nausea.height(), color);
+    g.popPose();
 }
 
 }  // namespace falcon

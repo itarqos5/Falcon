@@ -837,6 +837,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     }
     drawFireOverlay(g, guiWidth, guiHeight);
     drawPortalOverlay(g, guiWidth, guiHeight);
+    drawNauseaOverlay(g, guiWidth, guiHeight);  // (the game shows nausea only while no portal's purple is on the screen: Hud.extractCameraOverlays)
     drawSpyglassOverlay(g, guiWidth, guiHeight);
     // Gui.extractCameraOverlays: the frost creeps in from the edges as the cold of powder snow builds (Entity.getPercentFrozen).
     if (player_.freezeTime > 0 && resources_.readBytes(TextureManager::locationOf("misc/powder_snow_outline.png"))) {
