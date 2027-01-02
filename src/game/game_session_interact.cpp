@@ -246,6 +246,24 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // WeatheringCopperGolemStatueBlock.useItemOn: an axe on an unweathered statue takes it apart. The golem comes out where the statue stood, turned the
+    // way its facing says (CopperGolemStatueBlockEntity.removeStatue: the spawn sound), the axe takes a point of durability, and the statue is gone.
+    // The waxed statue is not this block, and the weathered ones are scraped above.
+    if (block == "copper_golem_statue" && item.ends_with("_axe")) {
+        static constexpr float kFacingYaw[] = {0.0f, 90.0f, 180.0f, 270.0f};  // south, west, north, east: Direction.toYRot
+        const std::string_view facing = registry_->get(clicked, "facing");
+        const int quarter = facing == "west" ? 1 : facing == "north" ? 2 : facing == "east" ? 3 : 0;
+        if (mobSim_ != nullptr) {
+            if (Mob* golem = mobSim_->spawn("copper_golem", x + 0.5, y, z + 0.5); golem != nullptr) {  // (EntityType.create: not persistent)
+                golem->yaw = golem->yawo = golem->headYaw = kFacingYaw[quarter];
+                setBlock(x, y, z, Block::Air);
+                wearTool(stack, 1);
+                const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
+                playWorldSound("entity.copper_golem.spawn", SoundSource::Neutral, 1.0f, 1.0f, &at);
+                return true;
+            }
+        }
+    }
     // CopperGolemStatueBlock.useItemOn: any click turns the statue to its next pose (STANDING, SITTING, RUNNING, STAR, then STANDING again),
     // with the golem's own sound. An axe is left to the scraping above (the game passes it on with PASS).
     if (block.ends_with("copper_golem_statue") && !item.ends_with("_axe")) {
