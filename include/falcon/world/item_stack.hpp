@@ -75,6 +75,9 @@ struct ItemStack {
     // The item definition it is drawn with: its own item_model component (a server pack's custom item), else its type's.
     std::string itemModel;
     [[nodiscard]] const std::string& modelName() const { return itemModel.empty() ? type().itemModel : itemModel; }
+    // The glider component (a unit): worn on the chest, the stack glides like an elytra. An elytra is a glider by its item too.
+    bool glider = false;
+    [[nodiscard]] bool isGlider() const { return glider || (!isEmpty() && type().name == "elytra"); }
     // The enchantable component (0 when the stack has none): what the enchanting table has to offer it. See enchantability().
     int enchantabilityComponent = 0;
     [[nodiscard]] int enchantability() const { return enchantabilityComponent > 0 ? enchantabilityComponent : type().enchantability; }
@@ -131,7 +134,7 @@ struct ItemStack {
         if (a.contents[i].count != b.contents[i].count || !isSameItemSameComponents(a.contents[i], b.contents[i])) return false;
     }
     if (a.maxStackComponent != b.maxStackComponent || a.maxDamageComponent != b.maxDamageComponent || a.rarityComponent != b.rarityComponent ||
-        a.enchantabilityComponent != b.enchantabilityComponent)
+        a.enchantabilityComponent != b.enchantabilityComponent || a.glider != b.glider)
         return false;
     if (a.lodestone.present != b.lodestone.present) return false;
     return !a.lodestone.present || (a.lodestone.dimension == b.lodestone.dimension && a.lodestone.x == b.lodestone.x &&

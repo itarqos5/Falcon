@@ -483,6 +483,7 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (stack.maxDamageComponent > 0) t.put("maxDamage", integer(stack.maxDamageComponent));
     if (stack.rarityComponent) t.put("rarity", integer(static_cast<int>(*stack.rarityComponent)));
     if (stack.enchantabilityComponent > 0) t.put("enchantable", integer(stack.enchantabilityComponent));
+    if (stack.glider) t.put("glider", NbtTag::ofBool(true));
     if (!stack.components.empty()) t.put("components", NbtTag::ofString(stack.components));
     if (!stack.variantName.empty()) t.put("variant", NbtTag::ofString(stack.variantName));
     // A bottle keeps what is in it: the potion's name, which gives its effects and its colour back (world/potions.hpp).
@@ -525,6 +526,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     stack.maxStackComponent = static_cast<int>(tag.getInt("maxStack", 0));
     stack.maxDamageComponent = static_cast<int>(tag.getInt("maxDamage", 0));
     stack.enchantabilityComponent = static_cast<int>(tag.getInt("enchantable", 0));
+    stack.glider = tag.getBool("glider", false);
     if (tag.contains("rarity")) {
         const std::int64_t rarity = tag.getInt("rarity", 0);
         if (rarity >= 0 && rarity <= 3) stack.rarityComponent = static_cast<Rarity>(rarity);

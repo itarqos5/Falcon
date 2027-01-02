@@ -1784,7 +1784,8 @@ void GameSession::wearTestItem() {
 
 bool GameSession::gliderUsable() {
     const ItemStack& chest = inventory_.item(Inventory::kChest);
-    return !chest.isEmpty() && chest.type().name == "elytra" && chest.damage + 1 < chest.maxDamage();
+    // (Player.canGlide: a glider component on the chest; an elytra wears out, a glider without durability does not)
+    return !chest.isEmpty() && chest.isGlider() && (!chest.isDamageable() || chest.damage + 1 < chest.maxDamage());
 }
 
 // The glide as the game sees it each tick: every 20 ticks in the air the elytra lose a point (not in creative), a crash into a wall at speed hurts through armor, and a server is
