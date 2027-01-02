@@ -5624,7 +5624,9 @@ void Mobs::tickLead(Mob& m, const MobTick& in) {
     const bool loose = m.tied && in.level->isLoaded(m.post[0], m.post[2]) && !blockRegistry().type(in.level->block(m.post[0], m.post[1], m.post[2])).name.ends_with("_fence");
     // (a lead on a mob goes when that mob is gone: Leashable drops it with its holder)
     const bool holderGone = m.leashHolder != 0 && !std::any_of(mobs_.begin(), mobs_.end(), [&](const Mob& o) { return o.id == m.leashHolder && !o.dead(); });
-    if (m.dead() || loose || holderGone || length > 12.0) {
+    // Leashable.leashSnapDistance: 12 blocks, and 16 for a ghast or a happy ghast (Ghast.leashSnapDistance, HappyGhast.leashSnapDistance).
+    const bool ghastly = std::string_view(m.species->id) == "ghast" || std::string_view(m.species->id) == "happy_ghast";
+    if (m.dead() || loose || holderGone || length > (ghastly ? 16.0 : 12.0)) {
         m.leashed = m.tied = false;
         m.leashHolder = 0;
         if (const auto lead = itemRegistry().find("lead"); lead && host_.dropItem) host_.dropItem(ItemStack(*lead, 1), m.x, m.y + 0.5, m.z);
