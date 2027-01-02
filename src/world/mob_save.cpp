@@ -89,6 +89,12 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     t.put("yaw", flt(static_cast<double>(m.yaw)));
     t.put("health", flt(static_cast<double>(m.health)));
     t.put("persistent", NbtTag::ofBool(m.persistent));
+    if (m.bed[1] >= 0) {
+        NbtTag home;
+        home.type = NbtTag::Type::IntArray;
+        for (const int part : m.bed) home.numbers.push_back(part);
+        t.put("home", std::move(home));
+    }
     if (!m.effects.empty()) {  // (LivingEntity.addAdditionalSaveData: active_effects and AbsorptionAmount)
         std::vector<NbtTag> effects;
         for (const Mob::Effect& e : m.effects) {
@@ -442,6 +448,9 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 }
                 m->canPickUpLoot = kit->getBool("canPickUpLoot");
             }
+            if (const NbtTag* home = t.get("home"); home != nullptr && home->numbers.size() == 3) {
+                for (std::size_t i = 0; i < 3; ++i) m->bed[i] = static_cast<int>(home->numbers[i]);
+            }
             readEffects(*m, t);  // (before the health: a health boost raises what it may have)
             m->health = std::min(static_cast<float>(t.getDouble("health", static_cast<double>(m->health))), m->healthValue());
             applyAgeSize(*m);  // (a baby's box is half its species' again)
@@ -526,6 +535,15 @@ void Mobs::applySavedEntity(Mob& mob, const NbtTag& saved) {
     if ((mob.species->traits & kMobCube) != 0 && saved.get("Size") != nullptr) setCubeSize(mob, static_cast<int>(saved.getInt("Size")) + 1);
     if (const int age = static_cast<int>(saved.getInt("Age", 0)); age != 0) setAge(mob.id, age);
     readEffects(mob, saved);
+    // Brain.memories."minecraft:home": the bed a villager of a Minecraft world had claimed.
+    if (const NbtTag* brain = saved.get("Brain")) {
+        const NbtTag* memories = brain->get("memories");
+        const NbtTag* home = memories != nullptr ? memories->get("minecraft:home") : nullptr;
+        const NbtTag* value = home != nullptr ? home->get("value") : nullptr;
+        if (const NbtTag* pos = value != nullptr ? value->get("pos") : nullptr; pos != nullptr && pos->numbers.size() == 3) {
+            for (std::size_t i = 0; i < 3; ++i) mob.bed[i] = static_cast<int>(pos->numbers[i]);
+        }
+    }
     if (saved.get("Health") != nullptr) mob.health = std::min(mob.healthValue(), static_cast<float>(saved.getDouble("Health", mob.health)));
     if (species == "sheep") {
         mob.woolColor = std::clamp(static_cast<int>(saved.getInt("Color", mob.woolColor)), 0, 15);

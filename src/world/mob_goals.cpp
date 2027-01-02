@@ -144,21 +144,19 @@ static void endermanBlocks(MobActs& a) {
 }
 
 // VillagerMakeLove's neighbour in the schedule, SleepInBed: the rest activity runs from 12000 round to tick 10 of the next day (villager_schedule.json's
-// villager_activity track: rest at 12000, idle again at 10). Then a villager makes for a bed within sixteen blocks that no other has taken, and stays
-// on it until the activity changes.
+// villager_activity track: rest at 12000, idle again at 10). A villager claims a bed within sixteen blocks that no other has taken (the HOME memory,
+// acquired at any hour and kept while the bed stands), makes for it when the rest activity comes, and stays on it until the activity changes.
 static bool villagerRest(MobActs& a) {
     Mob& m = a.m;
     const long long time = ((a.in.dayTime % 24000) + 24000) % 24000;
-    if (a.in.dimension != 0 || (time >= 10 && time < 12000)) {
-        m.bed = {-1, -1, -1};
-        return false;
-    }
+    const bool rest = a.in.dimension == 0 && (time < 10 || time >= 12000);
+    if (a.in.dimension != 0) return false;
     const BlockRegistry& registry = blockRegistry();
     const auto isBed = [&](int x, int y, int z) {
         const Block b = a.level.block(x, y, z);
         return registry.type(b).name.ends_with("_bed") && registry.get(b, "part") == "head";
     };
-    if (m.bed[1] >= 0 && !isBed(m.bed[0], m.bed[1], m.bed[2])) m.bed = {-1, -1, -1};
+    if (m.bed[1] >= 0 && a.level.isLoaded(m.bed[0], m.bed[2]) && !isBed(m.bed[0], m.bed[1], m.bed[2])) m.bed = {-1, -1, -1};
     if (m.bed[1] < 0) {
         if (m.age % 100 != 0) return false;
         const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
@@ -179,6 +177,8 @@ static bool villagerRest(MobActs& a) {
         }
         if (m.bed[1] < 0) return false;
     }
+    if (!rest) return false;
+    m.resting = true;
     const double x = m.bed[0] + 0.5 - m.x, z = m.bed[2] + 0.5 - m.z;
     if (x * x + z * z < 1.0) a.stop();
     else a.walkTo(m.bed[0] + 0.5, m.bed[1], m.bed[2] + 0.5, 0.5f);
@@ -985,6 +985,7 @@ void breakDoorGoal(MobActs& a) {
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
+    m.resting = false;  // (villagerRest says when it is)
     if (id == "snow_golem") snowGolem(a);
     if (id == "wolf" && !m.dead()) wolfBegs(a);
     if (id == "enderman" && m.target == 0) endermanBlocks(a);

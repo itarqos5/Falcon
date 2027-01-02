@@ -408,7 +408,8 @@ struct Mob {
     int pickupTimer = 0;  // a sheared sulfur cube: the ticks it leaves blocks on the ground alone
     bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     Block carried = Block::Air;  // the block an enderman is walking about with
-    std::array<int, 3> bed{-1, -1, -1};  // where a villager sleeps tonight (found again each night, not saved)
+    std::array<int, 3> bed{-1, -1, -1};  // a villager's home: the bed it has claimed (y -1: none)
+    bool resting = false;                // it is the rest activity and the villager is making for that bed or lying on it
     int hornsLost = 0;           // a goat that rammed something hard leaves a horn behind, two of them in all
     int teleportTimer = 0;
     int eggTimer = 0;

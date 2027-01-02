@@ -288,7 +288,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.eyesGlowing = std::string_view(m.species->id) == "creaking" && m.target != 0 && !m.dead();
         // Villager SleepInBed: a villager that has come to its bed (within a block of its middle) lies on it, turned by the way the bed faces
         // (LivingEntityRenderer.sleepDirectionToRotation, the same mapping as the player's bed).
-        if (std::string_view(m.species->id) == "villager" && m.bed[1] >= 0 && !m.dead()) {
+        if (std::string_view(m.species->id) == "villager" && m.resting && m.bed[1] >= 0 && !m.dead()) {
             const double bedX = m.bed[0] + 0.5 - m.x, bedZ = m.bed[2] + 0.5 - m.z;
             if (bedX * bedX + bedZ * bedZ < 1.0) {
                 const std::string facing(registry_->get(renderer_.level().block(m.bed[0], m.bed[1], m.bed[2]), "facing"));
