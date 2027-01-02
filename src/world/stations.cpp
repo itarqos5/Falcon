@@ -405,10 +405,10 @@ std::optional<LoomResult> loomResult(const ItemStack& banner, const ItemStack& d
     if (banner.isEmpty() || dye.isEmpty()) return std::nullopt;
     const std::string colour = dyeColour(items.item(dye.item).name);
     if (colour.empty()) return std::nullopt;
-    // The game keeps at most 20 layers on a banner (LoomMenu / BannerItem): past that the loom makes nothing.
+    // LoomMenu.slotsChanged: a banner that already has six layers gets no seventh, so the loom makes nothing.
     int layers = 0;
     for (std::size_t at = banner.components.find("\"pattern\":"); at != std::string::npos; at = banner.components.find("\"pattern\":", at + 10)) ++layers;
-    if (layers >= 20) return std::nullopt;
+    if (layers >= 6) return std::nullopt;
     LoomResult out;
     out.stack = banner;
     out.stack.count = 1;
