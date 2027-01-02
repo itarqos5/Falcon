@@ -388,6 +388,20 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "sulfur_bubbles") {  // SulfurBubbleParticle: rises (gravity -0.04), wiggles, grows from 0.02-0.04 to 0.15, and lasts until it is 3 blocks up or out of water
+        p.vx = xs * 0.2 + static_cast<double>(signedR() * 0.02f);
+        p.vy = 0.0;
+        p.vz = zs * 0.2 + static_cast<double>(signedR() * 0.02f);
+        p.riseSize = 0.02f + 0.02f * r();
+        p.size = p.riseSize;
+        p.riseStart = p.y;
+        p.riseEnd = p.y + 3.0;
+        p.gameGravity = -0.04f;
+        p.drag = 0.85f;
+        p.lifetime = 1.0e9;  // (Integer.MAX_VALUE: it is removed by the rise, not by age)
+        p.lifeFrames = false;
+        return true;
+    }
     if (name == "dust_plume") {  // DustPlumeParticle: a BaseAshSmokeParticle pushed out (0.7, 0.6, 0.7) and up 0.15, lit grey-violet, no physics
         scatterVelocity(0.0, 0.0, 0.0, p.vx, p.vy, p.vz);
         p.vx = p.vx * 0.7 + xs;
@@ -911,6 +925,23 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             break;
         case Motion::Gust: break;         // (GustParticle.tick only ages and steps the sprite: no move, no gravity, no collision)
         case Motion::GustEmitter: break;  // (handled in ParticleSystem::tick)
+        case Motion::Sulfur: {  // SulfurBubbleParticle.tick: its gravity (-0.04, so it rises) and friction, then it wiggles sideways, and it is gone once it
+                                // stops rising, leaves the water, or is 3 blocks up; its size grows to 0.15 as it goes
+            p.vy -= 0.04 * static_cast<double>(p.gameGravity);  // (gravity -0.04: a rise of 0.0016 a tick)
+            moveParticle(p, level);
+            slow(static_cast<double>(p.drag));
+            if (level != nullptr && !FluidSimulator::waterAt(level->block(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z)))).water) p.age = p.lifetime;
+            if (p.y >= p.riseEnd || p.y <= p.py) p.age = p.lifetime;
+            p.vx += static_cast<double>(random() * 0.003f * (randomInt(2) != 0 ? 1.0f : -1.0f) * 0.5f);
+            p.vz += static_cast<double>(random() * 0.003f * (randomInt(2) != 0 ? 1.0f : -1.0f) * 0.5f);
+            const double vy = p.vy;  // (the sideways move is made with no vertical speed: the rise is the move above)
+            p.vy = 0.0;
+            moveParticle(p, level);
+            p.vy = vy;
+            const double progress = (p.y - p.riseStart) / (p.riseEnd - p.riseStart);
+            p.size = p.riseSize + static_cast<float>(progress) * (0.15f - p.riseSize);
+            break;
+        }
         case Motion::Plume:  // DustPlumeParticle.tick: its gravity and its friction are each cut a little more every tick (0.88, 0.92); then it flies on
             p.gameGravity *= 0.88f;
             p.drag *= 0.92f;

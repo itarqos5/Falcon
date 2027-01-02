@@ -49,7 +49,7 @@ struct Particle {
     // and goes out).
     enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise, Grow, Ramp };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
-    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume };
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter, Breath, Ink, Snow, Plume, Sulfur };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
     enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 
@@ -104,6 +104,8 @@ struct Particle {
     float wind = 0.0f, windAngle = 0.0f;
     double emitterScale = 0.0;               // GustSeedParticle: the half-width of the box its gusts scatter over (scale)
     int emitterDelay = 0;                    // GustSeedParticle: ticks between emissions minus one (tickDelayInBetween)
+    double riseStart = 0.0, riseEnd = 0.0;   // SulfurBubbleParticle: the height it started at, and the one it goes out at (3 blocks up)
+    float riseSize = 0.0f;                   // SulfurBubbleParticle: its size at the start (it grows to 0.15 as it rises)
 
     [[nodiscard]] bool alive() const { return age < lifetime; }
     // What a curve leaves `t` of the way through a life (0 when it appears, 1 at the end). Constant is exactly 1.0 everywhere, so a particle that asks for no
