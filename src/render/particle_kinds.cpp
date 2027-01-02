@@ -52,6 +52,21 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         if (name == "small_flame") p.size *= 0.5f;
         return true;
     }
+    if (name == "dragon_breath") {  // DragonBreathParticle: a purple puff that drifts where it was thrown, through anything
+        p.vx = xs;
+        p.vy = ys;
+        p.vz = zs;
+        const float red = 0.7176471f + r() * (0.8745098f - 0.7176471f);
+        p.color = {red, 0.0f, 0.8235294f + r() * (0.9764706f - 0.8235294f)};
+        p.size *= 0.75f;
+        p.lifetime = lifeOf(20.0);
+        p.drag = 0.96f;
+        p.collide = false;
+        p.sizeCurve = Curve::Snap;
+        p.lifeFrames = true;
+        p.motion = Motion::Breath;
+        return true;
+    }
     if (name == "falling_dust") {  // FallingDustParticle: sinks at 0.003 a tick, stepping through its frames
         p.vx = p.vy = p.vz = 0.0;
         p.size *= 0.675f;
@@ -534,6 +549,16 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
             p.x = p.ox + p.vx * left;
             p.y = p.oy + p.vy * left - sag * 1.2;
             p.z = p.oz + p.vz * left;
+            break;
+        }
+        case Motion::Breath: {  // (its fall and rise are not slowed, only its way across; one that does not rise or fall spreads)
+            p.x += p.vx;
+            p.y += p.vy;
+            p.z += p.vz;
+            const double across = static_cast<double>(p.drag) * (p.vy == 0.0 ? 1.1 : 1.0);
+            p.vx *= across;
+            p.vz *= across;
+            if (p.frameCount > 1) p.frame = std::clamp(static_cast<int>(p.age * (p.frameCount - 1) / std::max(1.0, p.lifetime)), 0, p.frameCount - 1);
             break;
         }
         case Motion::Campfire:
