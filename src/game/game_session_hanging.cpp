@@ -310,7 +310,8 @@ void GameSession::tickLocalHangings() {
         bool survives = true;
         for (const std::array<int, 3>& cell : place.cells) {
             const Block wall = renderer_.level().block(cell[0] - dx, cell[1], cell[2] - dz);
-            if (registry_->isAir(wall) || !canHangOver(cell[0], cell[1], cell[2])) {
+            // HangingEntity.isSupportingBlock: a solid block or a repeater or comparator. A torch or a flower holds nothing up.
+            if (registry_->isAir(wall) || collisionShapes().shape(wall).empty() || !canHangOver(cell[0], cell[1], cell[2])) {
                 survives = false;
                 break;
             }
