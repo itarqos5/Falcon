@@ -42,6 +42,7 @@ struct MobPose {
     float death = 0.0f;  // ticks since it died (0: alive): it falls over on its side
     float flapTime = 0.0f;  // the Ender Dragon's wing beat (EnderDragon.flapTime, eased from oFlapTime)
     float tendril = 0.0f, heart = 0.0f;  // a warden's tendril and heart animations, 0..1 (Warden.getTendrilAnimation, getHeartAnimation)
+    float wetShade = 1.0f, shakeAnim = 0.0f;  // a wolf's wet shade of its body, 0.75..1 (Wolf.getWetShade), and how far its shake has come (getShakeAnim, 0..2)
     // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is
     // perched, or landing or taking off (and then how far off the podium is, squared), and how long it has been dying.
     const DragonFlightHistory* flight = nullptr;

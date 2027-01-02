@@ -1354,7 +1354,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         }
         body = loaded.dissolve.get();
     }
-    draw(vertices, *body, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f, static_cast<float>(tint & 0xFFu) / 255.0f);
+    // WolfRenderer.getModelTint: a wet wolf's body is greyed by its wet shade (ARGB.colorFromFloat(1, shade, shade, shade)).
+    const float wet = type == "wolf" ? pose.wetShade : 1.0f;
+    draw(vertices, *body, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f * wet, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f * wet,
+         static_cast<float>(tint & 0xFFu) / 255.0f * wet);
     if (loaded.pattern && loaded.patternTexture) {  // TropicalFishPatternLayer: the pattern over the body, in the pattern colour (coloredCutoutModelCopyLayerRender)
         EntityPart layer = *loaded.pattern;
         copyPose(layer, model);

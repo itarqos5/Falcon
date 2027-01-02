@@ -120,6 +120,17 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         const float tendrilX = pose.tendril * (std::cos(age * 2.25f) * 3.14159265f * 0.1f);
         if (EntityPart* tendril = model.find("left_tendril")) tendril->rotation[0] = tendrilX;
         if (EntityPart* tendril = model.find("right_tendril")) tendril->rotation[0] = -tendrilX;
+    } else if (type == "wolf") {  // WolfRenderState.getBodyRollAngle, as WolfModel.shakeOffWater and AdultWolfModel.shakeOffWater roll the parts: the body
+        // shakes from the back, the upper body and the tail from their own offsets (a baby has only the body's roll, and its head's is not drawn here)
+        const auto roll = [&pose](float offset) {
+            const float progress = std::clamp((pose.shakeAnim + offset) / 1.8f, 0.0f, 1.0f);
+            return std::sin(progress * 3.14159265f) * std::sin(progress * 3.14159265f * 11.0f) * 0.15f * 3.14159265f;
+        };
+        if (EntityPart* body = model.find("body")) body->rotation[2] = roll(-0.16f);
+        if (!pose.baby) {
+            if (EntityPart* upper = model.find("upper_body")) upper->rotation[2] = roll(-0.08f);
+            if (EntityPart* tail = model.find("real_tail")) tail->rotation[2] = roll(-0.2f);
+        }
     }
 }
 

@@ -3503,6 +3503,43 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     m.inLava = registry.state(atFeet).has(kStateLava) || registry.state(atBody).has(kStateLava);
     // Entity.isInWaterOrRain: rain puts a fire out, keeps the sun off the undead and hurts what water hurts.
     const bool rained = in.rainsAt && in.rainsAt(fl(m.x), fl(m.y + static_cast<double>(m.height)), fl(m.z));
+    // Wolf.aiStep and Wolf.tick: a wolf in water or rain is wet, and once it stands on the ground off any path it shakes the water off (entity event
+    // 8). The shake grows by 0.05 a tick to 2, when the wolf is dry again; from 0.4 on, splash particles fly off its body.
+    if (std::string_view(m.species->id) == "wolf") {
+        if (m.dead()) {  // Wolf.die: dry, and not shaking
+            m.wolfWet = m.wolfShaking = false;
+            m.shakeAnim = m.shakeAnimO = 0.0f;
+        } else {
+            const bool pathing = m.pathIndex < m.path.size();
+            if (m.wolfWet && !m.wolfShaking && !pathing && m.onGround) {  // Wolf.aiStep: it starts to shake
+                m.wolfShaking = true;
+                m.shakeAnim = m.shakeAnimO = 0.0f;
+            }
+            if (m.inWater || rained) {  // Entity.isInWaterOrRain: wet, and the water stops a shake (entity event 56)
+                m.wolfWet = true;
+                m.wolfShaking = false;
+                m.shakeAnim = m.shakeAnimO = 0.0f;
+            } else if (m.wolfShaking) {
+                if (m.shakeAnim == 0.0f && host_.sound) host_.sound("entity.wolf.shake", m.x, m.y, m.z, 0.4f, (random() - random()) * 0.2f + 1.0f, false);
+                m.shakeAnimO = m.shakeAnim;
+                m.shakeAnim += 0.05f;
+                if (m.shakeAnimO >= 2.0f) {
+                    m.wolfWet = false;
+                    m.wolfShaking = false;
+                    m.shakeAnimO = 0.0f;
+                    m.shakeAnim = 0.0f;
+                }
+                if (m.shakeAnim > 0.4f && host_.particle) {
+                    const int count = static_cast<int>(std::sin((m.shakeAnim - 0.4f) * 3.14159265f) * 7.0f);
+                    const double width = static_cast<double>(m.width);
+                    for (int i = 0; i < count; ++i) {
+                        const double xo = (random() * 2.0 - 1.0) * width * 0.5, zo = (random() * 2.0 - 1.0) * width * 0.5;
+                        host_.particle("splash", m.x + xo, m.y + 0.8, m.z + zo, m.vx, m.vy, m.vz);
+                    }
+                }
+            }
+        }
+    }
 
     if (!m.dead()) {
         // Sheep.aiStep on the client: the head dip runs down from 40 ticks. A shorn sheep's wool grows back only by eating (Sheep.ate, in mob_goals.cpp).

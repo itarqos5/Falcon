@@ -198,6 +198,10 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         }
         pose.hurt = m.hurtTime > 0 || (m.dead() && !dragon) ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead() && !dragon) pose.hurt = 1.0f;
+        if (std::string_view(m.species->id) == "wolf") {  // Wolf.getShakeAnim, and getWetShade (a wet wolf's body goes grey, down to 0.75 at the start of a shake)
+            pose.shakeAnim = m.shakeAnimO + (m.shakeAnim - m.shakeAnimO) * partial;
+            pose.wetShade = m.wolfWet ? std::min(0.75f + pose.shakeAnim / 2.0f * 0.25f, 1.0f) : 1.0f;
+        }
         if (std::string_view(m.species->id) == "warden") {  // Warden.getTendrilAnimation / getHeartAnimation: lerped over the partial tick, out of 10
             pose.tendril = (static_cast<float>(m.tendrilOld) + (static_cast<float>(m.tendril) - static_cast<float>(m.tendrilOld)) * partial) / 10.0f;
             pose.heart = (static_cast<float>(m.heartOld) + (static_cast<float>(m.heart) - static_cast<float>(m.heartOld)) * partial) / 10.0f;
