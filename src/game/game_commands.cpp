@@ -1371,7 +1371,10 @@ void CommandRunner::effectCommand() {
     if (named.empty()) return fail("Usage: /effect give <targets> <effect> [<seconds>] [<amplifier>] [<hideParticles>]");
     const CommandContext context = s.commandContext();  // (the registry names the session reads once and keeps)
     const std::vector<std::string>& known = context.names("minecraft:mob_effect");
-    if (std::find(known.begin(), known.end(), "minecraft:" + named) == known.end()) return fail("Unknown effect '" + arg("effect") + "'");
+    // ResourceArgument.ERROR_UNKNOWN_RESOURCE: "Can't find element '<id>' of type '<registry>'" (minecraft:mob_effect).
+    if (std::find(known.begin(), known.end(), "minecraft:" + named) == known.end()) {
+        return fail(tr("argument.resource.not_found", {"minecraft:" + named, "minecraft:mob_effect"}));
+    }
     const std::vector<Target> picked = targets(arg("targets"));
     if (picked.empty()) return;
     // Infinite (the game's -1) is kept as a duration long enough that no life of a world reaches its end.
@@ -1408,7 +1411,7 @@ void CommandRunner::enchant() {
     const EnchantmentRegistry* registry = s.enchantments();
     const std::string id = "minecraft:" + stripNamespace(arg("enchantment"));
     const EnchantmentDef* def = registry != nullptr ? registry->find(id) : nullptr;
-    if (def == nullptr) return fail("Unknown enchantment '" + arg("enchantment") + "'");
+    if (def == nullptr) return fail(tr("argument.resource.not_found", {id, "minecraft:enchantment"}));  // ResourceArgument.ERROR_UNKNOWN_RESOURCE
     Mob* mob = !who.player && s.mobSim_ != nullptr ? s.mobSim_->find(who.mobId) : nullptr;
     if (!who.player && mob == nullptr) return fail(tr("commands.enchant.failed.entity", {who.name}));
     ItemStack& held = who.player ? s.inventory_.item(s.inventory_.selected) : mob->equipment[kMobHand];
@@ -1861,11 +1864,27 @@ void CommandRunner::titleCommand() {
         return say(tr("commands.title.reset.single", {s.services_.playerName}));
     }
     if (has("times")) {
-        const auto ticks = [&](const char* name) {
-            const auto parsed = daycycle::parseTime(arg(name));
-            return parsed ? static_cast<int>(*parsed) : 0;
-        };
-        overlays.setTitleTimes(ticks("fadeIn"), ticks("stay"), ticks("fadeOut"));
+        // TitleCommand.setTimes: each time is a TimeArgument.time() with a minimum of 0. A number that does not read or an unknown unit fails with the
+        // argument's own message, and a negative count fails with argument.time.tick_count_too_low; nothing is set then. Units: none or t (ticks),
+        // s (seconds), d (days), as TimeArgument.UNITS. ("day", "noon" are /time's words, not this argument's.)
+        const char* names[3] = {"fadeIn", "stay", "fadeOut"};
+        int ticks[3] = {0, 0, 0};
+        for (int i = 0; i < 3; ++i) {
+            const std::string text = arg(names[i]);
+            char* end = nullptr;
+            const double value = std::strtod(text.c_str(), &end);
+            if (end == text.c_str()) return fail(timeArgumentError(text));
+            const std::string unit(end);
+            double factor = 0.0;
+            if (unit.empty() || unit == "t") factor = 1.0;
+            else if (unit == "s") factor = 20.0;
+            else if (unit == "d") factor = static_cast<double>(daycycle::kTicksPerDay);
+            else return fail(timeArgumentError(text));
+            const long long rounded = std::llround(value * factor);
+            if (rounded < 0) return fail(tr("argument.time.tick_count_too_low", {"0", std::to_string(rounded)}));
+            ticks[i] = static_cast<int>(rounded);
+        }
+        overlays.setTitleTimes(ticks[0], ticks[1], ticks[2]);
         return say(tr("commands.title.times.single", {s.services_.playerName}));
     }
     const StyledText text = component(arg("title"));
