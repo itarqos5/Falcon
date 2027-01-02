@@ -396,8 +396,8 @@ bool GameSession::useShelf(ItemStack& stack, const BlockHit& hit) {
 
 // ShelfBlock.useItemOn (the main hand, a shelf that is not powered): the front has one row of three places, and ShelfBlock.getHitSlot picks the one aimed
 // at by the column the hit is in, across the face from the left as it is looked at. A held item goes into that place (one of the stack, as the game
-// puts one) and what was there comes into the hand (swapSingleItem); an empty hand takes what is there. A powered shelf is swapped from the hotbar
-// instead, which is not made here, and it is left alone.
+// puts one) and what was there comes into the hand (swapSingleItem); an empty hand takes what is there. A powered shelf is swapped with the hotbar
+// instead (ShelfBlock.swapHotbar, below).
 bool GameSession::useShelfBlock(ItemStack& stack, const BlockHit& hit) {
     const Block shelf = renderer_.level().block(hit.x, hit.y, hit.z);
     // (the game's shelves are named for their wood: oak_shelf, bamboo_shelf ..., which Blocks.OAK_SHELF registers with ShelfBlock::new)
@@ -405,14 +405,34 @@ bool GameSession::useShelfBlock(ItemStack& stack, const BlockHit& hit) {
     const std::string_view facing = registry_->get(shelf, "facing");
     const int front = facing == "east" ? kEast : facing == "west" ? kWest : facing == "south" ? kSouth : kNorth;
     if (hit.face != front) return false;
-    if (registry_->get(shelf, "powered") == "true") return false;
+    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
+    if (registry_->get(shelf, "powered") == "true") {
+        // ShelfBlock.swapHotbar, for a shelf on its own: each of its three places trades with the hotbar slot that lies under it (9 - 3 + slot,
+        // the last three of the bar). Whatever is in the place goes to the hotbar and the hotbar's stack comes in; nothing moved is a click that
+        // is used up with no sound (ShelfBlock.useItemOn returns CONSUME).
+        BlockStorage& powered = storages_.ensure({hit.x, hit.y, hit.z}, StorageKind::Shelf);
+        bool swapped = false;
+        for (int slot = 0; slot < 3; ++slot) {
+            ItemStack& hotbar = inventory_.item(6 + slot);
+            ItemStack& place = powered.items.item(slot);
+            ItemStack taken = std::move(hotbar);
+            hotbar = ItemStack();
+            ItemStack removed = std::move(place);
+            place = std::move(taken);
+            if (!place.isEmpty() || !removed.isEmpty()) {
+                hotbar = std::move(removed);
+                swapped = true;
+            }
+        }
+        if (swapped) playWorldSound("block.shelf.multi_swap", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        return true;
+    }
     const std::array<double, 3> at = hitPoint(hit);
     const double x = at[0] - hit.x, z = at[2] - hit.z;
     const double across = front == kNorth ? 1.0 - x : front == kSouth ? x : front == kWest ? z : 1.0 - z;
     const int slot = across < 1.0 / 3.0 ? 0 : across < 2.0 / 3.0 ? 1 : 2;  // (getSection(across, 3), clamped to the three places)
     BlockStorage& storage = storages_.ensure({hit.x, hit.y, hit.z}, StorageKind::Shelf);
     ItemStack& place = storage.items.item(slot);
-    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
     if (stack.isEmpty()) {
         if (place.isEmpty()) return false;
         ItemStack out = place;
