@@ -473,7 +473,12 @@ void GameSession::tickLocalMinecarts() {
         if (cart.type == "tnt_minecart") {
             const double speedSq = cart.body.vx * cart.body.vx + cart.body.vz * cart.body.vz;
             // MinecartTNT.activateMinecart: a lit activator rail primes it (primeFuse sets the fuse to 80); a powered rail only pushes it.
-            if (activatorLit && cart.fuse < 0 && physics_ && physics_->tntExplodes()) cart.fuse = 80;
+            // (primeFuse also plays entity.tnt.primed where the cart is, unless it is silent.)
+            if (activatorLit && cart.fuse < 0 && physics_ && physics_->tntExplodes()) {
+                cart.fuse = 80;
+                const std::array<double, 3> at = {cart.body.x, cart.body.y, cart.body.z};
+                playWorldSound("entity.tnt.primed", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            }
             if (cart.fuse > 0) {
                 --cart.fuse;
                 // MinecartTNT.tick: a lit cart puts out a smoke puff at its middle as the fuse burns.
