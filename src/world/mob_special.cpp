@@ -1509,28 +1509,59 @@ bool goat(MobActs& a) {
     return true;
 }
 
-// Witch.performRangedAttack and aiStep: a splash potion every three seconds, chosen by how far off the player is, and a drink of healing when
-// it is hurt. stateTicks: the ticks left of a drink.
+// Witch.aiStep: a witch drinks a potion of its own before it does anything else: water breathing in water (15 in 100 a tick), fire resistance
+// on fire (15), healing when it is hurt (5), swiftness when the player is over 11 blocks off (50). The drink takes 33 ticks (the potion's 32 and
+// the game's one more tick), then the effects come. While it drinks the drinking modifier (-0.25) takes its whole walking speed (0.25): it stands still.
+// stateTicks: the ticks left of a drink; witchPotion: the potion it drinks.
 void witch(MobActs& a) {
     Mob& m = a.m;
-    if (m.stateTicks > 0) {
-        if (--m.stateTicks == 0) m.health = std::min(m.healthValue(), m.health + 8.0f);
-    } else if (m.health < m.healthValue() && a.randomInt(20) == 0) {
-        m.stateTicks = 32;
-        a.sound("entity.witch.drink", 1.0f, 1.0f);
-    }
     const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.canSeePlayer();
     m.target = hunting ? 1 : 0;
+    const auto has = [&m](std::string_view effect) {
+        for (const Mob::Effect& e : m.effects) {
+            if (e.id == effect) return true;
+        }
+        return false;
+    };
+    if (m.stateTicks > 0) {
+        if (--m.stateTicks == 0) {
+            switch (m.witchPotion) {
+                case 1: a.mobs.addEffect(m.id, "water_breathing", 3600, 0); break;  // Potions.WATER_BREATHING
+                case 2: a.mobs.addEffect(m.id, "fire_resistance", 3600, 0); break;  // Potions.FIRE_RESISTANCE
+                case 3: a.mobs.addEffect(m.id, "instant_health", 1, 0); break;      // Potions.HEALING: four hearts
+                case 4: a.mobs.addEffect(m.id, "speed", 3600, 0); break;            // Potions.SWIFTNESS
+                default: break;
+            }
+            m.witchPotion = 0;
+        }
+    } else {
+        const bool wetEye = wet(a.level, static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.eyeY())), static_cast<int>(std::floor(m.z)));
+        int potion = 0;
+        if (a.random() < 0.15f && wetEye && !has("water_breathing")) potion = 1;
+        else if (a.random() < 0.15f && m.burn > 0 && !has("fire_resistance")) potion = 2;
+        else if (a.random() < 0.05f && m.health < m.healthValue()) potion = 3;
+        else if (a.random() < 0.5f && hunting && !has("speed") && a.distSq > 121.0) potion = 4;
+        if (potion != 0) {
+            m.witchPotion = potion;
+            m.stateTicks = 33;
+            a.sound("entity.witch.drink", 1.0f, 0.8f + a.random() * 0.4f);  // Witch.aiStep: WITCH_DRINK at 0.8 to 1.2
+        }
+    }
     if (!hunting) {
-        a.wander();
+        if (m.stateTicks > 0) a.stop();
+        else a.wander();
         return;
     }
     a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
     a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    if (m.stateTicks > 0) {  // drinking: no walk and no throw
+        a.stop();
+        return;
+    }
     if (a.distSq > 100.0) a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
     else a.stop();
     if (m.shootCooldown > 0) --m.shootCooldown;
-    if (m.stateTicks > 0 || m.shootCooldown > 0 || a.distSq > 100.0) return;
+    if (m.shootCooldown > 0 || a.distSq > 100.0) return;
     m.shootCooldown = 60;
     const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
     const MobEffectSpec effect = horizontal >= 8.0 ? MobEffectSpec{"slowness", 1800, 0, true, 1.0f}

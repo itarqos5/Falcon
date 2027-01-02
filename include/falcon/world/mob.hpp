@@ -431,6 +431,7 @@ struct Mob {
     int preyId = -1;        // the mob an axolotl is biting (its AxolotlAi target): told to Axolotl.onStopAttacking when that one dies; -1 for none
     bool needsLook = false;  // fresh from spawn(): its biome's look is still to be rolled (Mobs::tickMob)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
+    int witchPotion = 0;    // the potion a witch is drinking: 1 water breathing, 2 fire resistance, 3 healing, 4 swiftness (world/mob_special.cpp witch)
     // The illusioner's spells (SpellcasterIllager): the spell being prepared (0 none, 1 mirror, 2 blindness) and the ticks it has left to cast, the ticks
     // until each spell may come again (its own goal's nextAttackTickCount), and the target the blindness last went to (-1: the player). Not saved.
     int spellKind = 0, spellWarmup = 0, mirrorNext = 0, blindNext = 0, blindLastTarget = 0;
