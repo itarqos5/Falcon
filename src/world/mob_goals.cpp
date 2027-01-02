@@ -582,6 +582,32 @@ static bool pandaGoals(MobActs& a) {
     return false;
 }
 
+// PiglinSpecificSensor.findNearestRepellent: the nearest piglin repellent (the piglin_repellents tag: soul fire, a soul torch, lantern or wall torch,
+// and a soul campfire only when lit), eight blocks across and four up, by Manhattan distance.
+static bool nearestRepellent(MobActs& a, const Mob& m, std::array<int, 3>& at) {
+    const BlockRegistry& registry = blockRegistry();
+    const int fx = floorCell(m.x), fy = floorCell(m.y), fz = floorCell(m.z);
+    int best = -1;
+    for (int dy = -4; dy <= 4; ++dy) {
+        for (int dx = -8; dx <= 8; ++dx) {
+            for (int dz = -8; dz <= 8; ++dz) {
+                const int x = fx + dx, y = fy + dy, z = fz + dz;
+                const Block b = a.level.block(x, y, z);
+                const std::string_view name = registry.type(b).name;
+                const bool repels = name == "soul_fire" || name == "soul_torch" || name == "soul_lantern" || name == "soul_wall_torch" ||
+                                    (name == "soul_campfire" && registry.get(b, "lit") == "true");
+                if (!repels) continue;
+                const int distance = std::abs(dx) + std::abs(dy) + std::abs(dz);
+                if (best < 0 || distance < best) {
+                    best = distance;
+                    at = {x, y, z};
+                }
+            }
+        }
+    }
+    return best >= 0;
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -937,6 +963,15 @@ bool tickGoals(MobActs& a) {
                 strike(a, *foe, m.species->attack);
                 return true;
             }
+        }
+    }
+    // PiglinAi.avoidRepellent (the idle activity, after the hunting of hoglins and the wither skeletons): a piglin with nothing to fight walks away
+    // from a repellent it can see within eight blocks across and four up, eight blocks from it at the walk speed.
+    if (id == "piglin" && m.target == 0) {
+        std::array<int, 3> repellent{};
+        if (nearestRepellent(a, m, repellent)) {
+            fleeFrom(a, repellent[0] + 0.5, repellent[2] + 0.5, 1.0f);
+            return true;
         }
     }
     // EatBlockGoal (priority 5, any sheep): one tick in 500 (in 25 for a lamb; the game's 1000 and 50, halved by Goal.adjustedTickDelay) when there is grass
