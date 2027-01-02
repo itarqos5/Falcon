@@ -400,7 +400,8 @@ bool GameSession::useShelf(ItemStack& stack, const BlockHit& hit) {
 // instead, which is not made here, and it is left alone.
 bool GameSession::useShelfBlock(ItemStack& stack, const BlockHit& hit) {
     const Block shelf = renderer_.level().block(hit.x, hit.y, hit.z);
-    if (registry_->type(shelf).name != "shelf") return false;
+    // (the game's shelves are named for their wood: oak_shelf, bamboo_shelf ..., which Blocks.OAK_SHELF registers with ShelfBlock::new)
+    if (!registry_->type(shelf).name.ends_with("_shelf")) return false;
     const std::string_view facing = registry_->get(shelf, "facing");
     const int front = facing == "east" ? kEast : facing == "west" ? kWest : facing == "south" ? kSouth : kNorth;
     if (hit.face != front) return false;
