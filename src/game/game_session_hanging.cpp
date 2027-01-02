@@ -244,8 +244,7 @@ void GameSession::hitLocalHanging(int id) {
         if (!creative() && gameRuleOn("entity_drops")) {
             itemEntities_.spawn(hanging->item, where[0], where[1] - 0.125, where[2], (randomFloat() - 0.5) * 0.2, 0.1, (randomFloat() - 0.5) * 0.2, 10, randomFloat() * 6.2831855f);
         }
-        hanging->item = ItemStack();
-        hanging->rotation = 0;
+        hanging->item = ItemStack();  // (ItemFrame.dropItem: the item goes, but the frame keeps its turn)
         return;  // (the frame stays on the wall: it takes another blow)
     }
     playWorldSound(hanging->glow ? "entity.glow_item_frame.break" : "entity.item_frame.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
@@ -279,8 +278,7 @@ void GameSession::interactLocalHanging(int id, bool offhand) {
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
     if (hanging->item.isEmpty()) {
         if (held.isEmpty()) return;
-        hanging->item = held.copyWithCount(1);
-        hanging->rotation = 0;
+        hanging->item = held.copyWithCount(1);  // (ItemFrame.setItem: the frame keeps the turn it had)
         if (!creative()) {
             held.shrink(1);
             if (held.isEmpty()) held = ItemStack();
