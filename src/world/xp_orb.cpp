@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace falcon {
@@ -15,6 +16,17 @@ namespace {
 constexpr int kRungs[] = {2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1};
 
 int blockFloor(double v) { return static_cast<int>(std::floor(v)); }
+
+// A number in [0, 1) that changes with the orb and the tick. The game draws the lava jitter from the orb's own random (ExperienceOrb.tick);
+// an orb here has no random source of its own, so the number is hashed from its id and the tick instead.
+double orbRandom(int id, long long tick, int salt) {
+    std::uint64_t h = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(id)) << 32) ^ (static_cast<std::uint64_t>(tick) * 0x9E3779B97F4A7C15ULL) ^
+                      (static_cast<std::uint64_t>(salt) * 0xC2B2AE3D27D4EB4FULL);
+    h ^= h >> 33;
+    h *= 0xFF51AFD7ED558CCDULL;
+    h ^= h >> 33;
+    return static_cast<double>(h >> 11) * (1.0 / 9007199254740992.0);
+}
 
 }  // namespace
 
@@ -125,6 +137,13 @@ void XpOrbs::tick(const Level& level, const XpOrbTarget& target, const std::func
             orb.vz += flow[2] * 0.014;
         } else {
             orb.vy -= XpOrb::kGravity;
+        }
+        // ExperienceOrb.tick: in lava (the fluid at the orb's own block) its velocity is set anew each tick: a sideways jitter of up to 0.2 of a
+        // block a tick each way and a steady 0.2 up, so it floats out of the lava.
+        if (registry.state(level.block(blockFloor(orb.x), blockFloor(orb.y), blockFloor(orb.z))).has(kStateLava)) {
+            orb.vx = (orbRandom(orb.id, tickCount_, 0) - orbRandom(orb.id, tickCount_, 1)) * 0.2;
+            orb.vy = 0.2;
+            orb.vz = (orbRandom(orb.id, tickCount_, 2) - orbRandom(orb.id, tickCount_, 3)) * 0.2;
         }
         // A block was put where it is: the game pushes it to the nearest free space, here it is lifted out.
         if (aabbCollides(level, orb.box().deflated(1.0E-7))) {
