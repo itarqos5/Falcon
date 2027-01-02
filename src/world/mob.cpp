@@ -2774,6 +2774,31 @@ struct MobBrain final : MobActs {
         return true;
     }
 
+    // BabyFollowAdult (HappyGhastAi.initIdleActivity, priorities 2 and 3, at 1.1; ADULT_FOLLOW_RANGE 3 to 16): a baby happy ghast walks after the nearest player
+    // it can see at that range (to the eye), and failing that after the nearest adult happy ghast. Its distance is closerThan(17) and not closerThan(3).
+    bool happyGhastFollow() {
+        if (!m.baby() || m.panic > 0) return false;
+        if (in.playerTargetable && canSeePlayer() && distSq >= 9.0 && distSq < 289.0) {
+            lookAt(in.player[0], in.playerEyeY, in.player[2]);
+            walkToEntity(in.player[0], in.playerEyeY, in.player[2], 1.1f);
+            return true;
+        }
+        const Mob* adult = nullptr;
+        double best = 289.0;
+        for (const Mob& other : mobs.mobs_) {
+            if (&other == &m || other.dead() || other.species != m.species || other.baby()) continue;
+            const double ddx = other.x - m.x, ddy = other.y - m.y, ddz = other.z - m.z;
+            const double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+            if (d2 < 9.0 || d2 >= best) continue;
+            best = d2;
+            adult = &other;
+        }
+        if (adult == nullptr) return false;
+        lookAt(adult->x, adult->y, adult->z);
+        walkToEntity(adult->x, adult->y, adult->z, 1.1f);
+        return true;
+    }
+
     // BreedGoal.getFreePartner: the nearest of its kind that it can mate with and that is not running in a panic, within eight blocks.
     // PARTNER_TARGETING is non-combat, range 8.0, ignoring line of sight: distanceToSqr <= 64.0, measured from the mob's feet.
     Mob* freePartner() {
@@ -3909,7 +3934,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
-        else if (std::string_view(sp.id) == "happy_ghast" && brain.happyGhastTempted()) {}
+        else if (std::string_view(sp.id) == "happy_ghast" && (brain.happyGhastTempted() || brain.happyGhastFollow())) {}
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) tickDragon(m, in);
         else if (flies) brain.flyer();
