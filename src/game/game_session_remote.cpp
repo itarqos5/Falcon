@@ -793,6 +793,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     h.mapPatch = [this](int id, int x, int y, int width, int height, const std::vector<std::uint8_t>& packed) {
         if (MapData* map = maps_.fetch(id, dimension_)) applyMapPatch(*map, x, y, width, height, packed);
     };
+    // The server's difficulty (Options' difficulty is the server's on a server; the locked flag is not shown yet)
+    h.difficulty = [this](int level) { setDifficulty(level); };
     // ClientPacketListener.handleGameEvent: the events that are shown or heard here (the rain and the game mode are handled where they are read).
     h.gameEvent = [this](int event, float value) {
         (void)value;

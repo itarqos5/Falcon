@@ -2324,6 +2324,12 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.borderWarningBlocks) h.borderWarningBlocks(blocks);
             break;
         }
+        case 10: {  // change_difficulty (ClientboundChangeDifficultyPacket): Difficulty by its id (a varint: 0 peaceful to 3 hard), then whether it is locked
+            const int level = r.varint();
+            (void)r.boolean();
+            if (r.ok && h.difficulty) h.difficulty(level);
+            break;
+        }
         case 99: {  // set_default_spawn_position (ClientboundSetDefaultSpawnPositionPacket): the RespawnData, a dimension's name and a block, then the
                     // yaw and the pitch the player would have there (not kept)
             const std::string dimension = r.string();

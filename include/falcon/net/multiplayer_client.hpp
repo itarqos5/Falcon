@@ -313,6 +313,7 @@ struct RemoteHandler {
     std::function<void(double from, double to, long long ticks)> borderSize;
     std::function<void(int blocks)> borderWarningBlocks;
     std::function<void(int ticks)> borderWarningTime;
+    std::function<void(int level)> difficulty;  // the server's difficulty (change_difficulty): 0 peaceful .. 3 hard
     // Every game event, the rain and the game mode included: the ones the player hears or reads (no bed, an arrow that hits, a puffer fish's sting,
     // an elder guardian's look). A game event is the client's to show (ClientPacketListener.handleGameEvent).
     std::function<void(int event, float value)> gameEvent;
