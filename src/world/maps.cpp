@@ -146,6 +146,14 @@ void checkBanners(MapData& map, const MapView& view, int x, int z) {
                     map.marks.end());
 }
 
+// MapItem.update's columnY: the surface of a column, walked down past the blocks a map shows as nothing (air, a flower, a torch) to the
+// first that shows, or to the bottom of the world (the game's do { --columnY } while (MapColor.NONE && columnY > minY)).
+int mapShowingY(const MapView& view, int x, int z) {
+    int y = view.surfaceY(x, z);
+    while (y > kMinY && view.mapColor(view.blockAt(x, y, z)) == 0) --y;
+    return y;
+}
+
 // One pixel's sample, as MapItem.update takes it for its averaging area (scale x scale blocks from the pixel's corner): whether its chunk is
 // made, the mean height of its columns (averageAreaHeight), and the colour of its surface block (0 when the block shows as nothing, or the
 // column is void). A pixel whose chunk is not made is not sampled, and the next pixel is not shaded against it.
@@ -167,7 +175,7 @@ MapSample sampleMapPixel(MapData& map, const MapView& view, int wx, int wz, int 
     for (int dz = 0; dz < step; ++dz) {
         for (int dx = 0; dx < step; ++dx) {
             const int x = wx + dx, z = wz + dz;
-            const int top = view.surfaceY(x, z);
+            const int top = mapShowingY(view, x, z);
             total += top;
             if (top <= kMinY || view.mapColor(view.blockAt(x, top, z)) != kWaterMapColour) continue;
             // MapItem.update: counts down from the water's surface, one block at a time, through the water and then the first block that is not
@@ -183,7 +191,7 @@ MapSample sampleMapPixel(MapData& map, const MapView& view, int wx, int wz, int 
     }
     s.height = total / (static_cast<double>(step) * step);
     s.depth = depth / (step * step);
-    const int y = view.surfaceY(wx, wz);
+    const int y = mapShowingY(view, wx, wz);
     if (y >= kMinY) s.colour = view.mapColor(view.blockAt(wx, y, wz));  // (a void column keeps 0: the void the map does not draw)
     s.water = s.colour == kWaterMapColour;
     return s;
