@@ -78,7 +78,10 @@ bool GameSession::fillBottle(ItemStack& stack, bool offhand) {
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     // BottleItem on a cauldron: one of its levels of water goes into the bottle (CauldronInteraction's own WATER entry, through
     // AbstractCauldronBlock.useItemOn, which comes before the water a bottle is otherwise dipped in).
-    if (useCauldron(eye, look, offhand)) return true;
+    if (useCauldron(eye, look, offhand)) {
+        addStat("used/glass_bottle");  // CauldronInteractions: a bottle dipped in a cauldron is Stats.ITEM_USED, as one dipped in a source is
+        return true;
+    }
     // The first water source along the look, five blocks out (BottleItem looks at the fluid it is dipped in; the same reach as a bucket).
     std::array<int, 3> found = {-1, -1, -1};
     std::array<int, 3> previous = {static_cast<int>(std::floor(eye[0])), static_cast<int>(std::floor(eye[1])), static_cast<int>(std::floor(eye[2]))};
@@ -107,6 +110,7 @@ bool GameSession::fillBottle(ItemStack& stack, bool offhand) {
     water.potion = makePotionContents("water");
     water.tintColor = water.potion.color;
     const std::array<double, 3> where = {found[0] + 0.5, found[1] + 0.5, found[2] + 0.5};
+    addStat("used/glass_bottle");  // BottleItem.turnBottleIntoItem: Stats.ITEM_USED for the bottle
     playWorldSound("item.bottle.fill", SoundSource::Players, 1.0f, 1.0f, &where);
     if (creative()) {
         if (!inventory_.add(water)) dropFromPlayer(water);
