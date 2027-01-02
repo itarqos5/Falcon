@@ -1407,6 +1407,8 @@ void GameSession::interact(double dt, bool active) {
             }
             // (the piece's own equip sound, read before the swap puts the old one in the hand)
             const char* equipSound = armorEquipSound(useStack.type().name);
+            // (Equippable.swapWithEquipmentSlot: Stats.ITEM_USED for the piece, unless the same piece is already worn there)
+            if (!isSameItemSameComponents(useStack, worn)) addStat("used/" + useStack.type().name);
             std::swap(useStack, worn);
             placeCooldown_ = kPlaceDelay;
             playWorldSound(equipSound, SoundSource::Players, 1.0f, 1.0f);
