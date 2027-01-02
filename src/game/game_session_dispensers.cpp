@@ -214,7 +214,9 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             // already said it would, so a "no" here only happens if the block changed in between).
             if (physics_ != nullptr && physics_->boneMeal(plan.cell[0], plan.cell[1], plan.cell[2])) {
                 growthParticles(plan.cell[0], plan.cell[1], plan.cell[2], 15);
-                playWorldSound("item.bone_meal.use", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                // Level event 1505 plays BONE_MEAL_USE at the block that grew (LevelEventHandler), not at the dispenser.
+                const std::array<double, 3> grown = {plan.cell[0] + 0.5, plan.cell[1] + 0.5, plan.cell[2] + 0.5};
+                playWorldSound("item.bone_meal.use", SoundSource::Blocks, 1.0f, 1.0f, &grown);
             } else {
                 throwOut();
             }
