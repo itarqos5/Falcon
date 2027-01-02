@@ -361,6 +361,18 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 const Aabb spinBefore = player_.boundingBox();
                 player_.tick(input, renderer_.level());
                 if (!remote_ && spinTicks_ > 0) tickAutoSpin(spinBefore, player_.boundingBox());  // (a riptide spin: LivingEntity.baseTick)
+                // HoneyBlock.showParticles: `count` bits of the honey block's picture at the feet, with no speed. The game sends the client the event 54 when
+                // an entity lands on honey (HoneyBlock.fallOn: ten bits) and the event 53 now and then as it slides down (maybeDoSlideEffects: five).
+                const auto honeyBits = [this](int count) {
+                    const auto honey = registry_->find("honey_block");
+                    if (!honey) return;
+                    const int layer = static_cast<int>(models_.render(*honey).particleLayer);
+                    for (int i = 0; i < count; ++i) particles_.spawnTerrainBit(player_.x, player_.y, player_.z, 0.0, 0.0, 0.0, layer, 0xFFFFFFu);
+                };
+                if (!wasOnGround && player_.onGround && !remote_) {  // (the block under the feet: floor(y - 0.500001), as a mob's)
+                    const Block under = renderer_.level().block(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y - 0.500001)), static_cast<int>(std::floor(player_.z)));
+                    if (const auto honey = registry_->find("honey_block"); honey && under == *honey) honeyBits(10);
+                }
                 // HoneyBlock.maybeDoSlideAchievement: a player who slides down honey is told every twenty ticks.
                 // ServerPlayer.trackStartFallingPosition and resetFallDistance: a fall begins where the fall distance first counts, and when it is
                 // forgotten (a landing, or water) with the health still above 0, FallFromHeightTrigger hears where it began and ended.
@@ -398,6 +410,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 }
                 if (player_.slidingDown) {
                     player_.slidingDown = false;
+                    if (randomInt(5) == 0) honeyBits(5);  // HoneyBlock.maybeDoSlideEffects: one tick in five, the slide's event
                     if (gameTime_ % 20 == 0) advancementEvent("slide_down_block", {}, {}, "honey_block");
                 }
                 // LivingEntity: on a climbable the player is on, that block is remembered; landing forgets it (checkFallDamage).
