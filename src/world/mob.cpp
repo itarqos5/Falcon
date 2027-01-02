@@ -3847,9 +3847,13 @@ struct MobBrain final : MobActs {
             if (m.shootCooldown == 10 && mobs.host_.sound) mobs.host_.sound("entity.ghast.warn", m.x, m.y, m.z, 10.0f, 1.0f, true);
             if (m.shootCooldown >= 20) {
                 m.shootCooldown = -40;
-                const double vx = in.player[0] - m.x, vy = in.player[1] + 1.0 - (m.y + static_cast<double>(m.height) / 2.0), vz = in.player[2] - m.z;
+                // Ghast.GhastShootFireballGoal: the fireball starts four blocks in front of the ghast, half a block above its middle, and flies
+                // at the middle of the player (getY(0.5)). A ghast turns its yaw to the player but never pitches, so its view is level.
+                const double viewX = -std::sin(static_cast<double>(m.yaw) / kDegrees), viewZ = std::cos(static_cast<double>(m.yaw) / kDegrees);
+                const double sx = m.x + viewX * 4.0, sy = m.y + static_cast<double>(m.height) / 2.0 + 0.5, sz = m.z + viewZ * 4.0;
+                const double vx = in.player[0] - sx, vy = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - sy, vz = in.player[2] - sz;
                 const double l = std::sqrt(vx * vx + vy * vy + vz * vz);
-                mobs.shoot(Projectile::Kind::LargeFireball, m.x, m.y + static_cast<double>(m.height) / 2.0, m.z, vx / l * 0.1, vy / l * 0.1, vz / l * 0.1, 6.0f, m.id);
+                mobs.shoot(Projectile::Kind::LargeFireball, sx, sy, sz, vx / l * 0.1, vy / l * 0.1, vz / l * 0.1, 6.0f, m.id);
                 if (mobs.host_.sound) mobs.host_.sound("entity.ghast.shoot", m.x, m.y, m.z, 10.0f, 1.0f, true);
             }
         } else {  // blaze: volleys of three small fireballs, a few seconds apart
