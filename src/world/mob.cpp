@@ -3477,6 +3477,11 @@ struct MobBrain final : MobActs {
                 if (e.id == "strength") strength += 3.0f * static_cast<float>(e.amplifier + 1);
             }
             if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon + strength, in.difficulty), m.x, m.z, shove);
+            // EnchantmentHelper.doPostAttackEffects: a weapon with fire aspect sets the player it hit alight (4 seconds a level, the data's ignite).
+            if (mobs.host_.burnPlayer && !blocked && mobs.enchantments_ != nullptr && !held.enchantments.empty()) {
+                const float igniteSeconds = enchantmentIgniteSeconds(held, *mobs.enchantments_);
+                if (igniteSeconds > 0.0f) mobs.host_.burnPlayer(static_cast<int>(igniteSeconds * 20.0f));
+            }
             // Warden.doHurtTarget broadcasts entity event 4, which starts the attack animation (handleEntityEvent: the roar stops)
             if (std::string_view(sp().id) == "warden") m.animStart[kAnimWardenAttack] = m.age;
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
