@@ -338,6 +338,15 @@ void CreativeScreen::charTyped(unsigned int codePoint) {
 }
 
 bool CreativeScreen::keyPressed(int key, int mods) {
+    // CreativeModeInventoryScreen.keyPressed: outside the search tab the chat key opens it (and that letter is not typed into its box).
+    if (logic_->tab().type != CreativeTabType::Search && bound("key.chat", key)) {
+        if (const CreativeTab* search = tabs_->find("minecraft:search"); search != nullptr) {
+            logic_->selectTab(*search);
+            g_lastTab = search->id;
+            if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) ignoreChar_ = true;  // (the letter's character comes next; it is not text)
+            return true;
+        }
+    }
     if (logic_->tab().type == CreativeTabType::Search) {
         // A number key over an item of the grid takes it to that hotbar slot; every other key is the search box's.
         const bool isDigit = key >= GLFW_KEY_0 && key <= GLFW_KEY_9;
