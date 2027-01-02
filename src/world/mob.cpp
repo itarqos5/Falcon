@@ -1,3 +1,4 @@
+#include "falcon/world/block_tags.hpp"
 #include "falcon/world/mob.hpp"
 #include "falcon/world/sulfur_cube.hpp"
 #include "falcon/world/copper_golem.hpp"
