@@ -3880,6 +3880,7 @@ void Mobs::tickShots(const MobTick& in) {
                 m.killedByFireball = p.kind == Projectile::Kind::LargeFireball && p.ownerId < 0;
                 const bool landed = hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f, /*byPlayer=*/p.ownerId < 0);
                 if (landed && m.dead() && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.arrowKill) host_.arrowKill(std::string(m.species->id), p.fromCrossbow);
+                if (landed && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.playerArrowHurt) host_.playerArrowHurt(amount, p.spectral);
                 m.killedByFireball = false;
                 if (landed && p.knockback > 0.0f) {
                     const double horizontal = std::sqrt(p.vx * p.vx + p.vz * p.vz);
