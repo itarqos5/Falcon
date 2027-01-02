@@ -197,6 +197,10 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
     worldgen::PlacementTarget target;
     target.existing = [](int, int, int) { return Block::Air; };  // (the world is not read: nothing here protects a block)
     target.set = [&](int x, int y, int z, Block state) {
+        if (piece.lavaSubmerged && (x >> 4) == at.chunkX && (z >> 4) == at.chunkZ && !registry_.state(state).has(kStateFullCollision)) {
+            const Block there = at.chunk.at(x - at.chunkX * 16, y, z - at.chunkZ * 16);
+            if (registry_.type(there).name == "lava") state = there;
+        }
         placed.push_back({{x, y, z}, state});
         at.put(x - at.ox, y, z - at.oz, state);
     };
@@ -571,7 +575,7 @@ void Structures::iglooPieces(Placer& at) const {
 // set into the ground at a height its vertical placement decides, and - once, by the chunk the portal's middle is in - the
 // patch of netherrack that came through the portal with it (spreadNetherrack and its drip columns).
 //
-// Not ported: LavaSubmergedBlockProcessor, ProtectedBlockProcessor (a structure here never stands on a world that is already
+// Not ported: ProtectedBlockProcessor (a structure here never stands on a world that is already
 // built), and the vines and leaves an overgrown portal grows (those templates are not in the world this client generates).
 void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     if (kind.portalSetups.empty()) return;
@@ -700,6 +704,7 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
         blackstone.kind = worldgen::TemplateProcessors::Step::Kind::Blackstone;
         piece.processors.steps.push_back(std::move(blackstone));
     }
+    piece.lavaSubmerged = true;
     const auto placed = stampPiece(at, piece);
     // RuinedPortalPiece.postProcess: the spread only happens in the one chunk the portal's middle is in.
     const std::array<int, 6> finalBox = mirror ? mirroredPieceBox(*templ, piece.x, piece.y, piece.z, pivot, rotation) : pieceBox(*templ, piece.x, piece.y, piece.z, pivot, rotation);
@@ -720,7 +725,7 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     };
     const auto netherrackOrMagma = [&](int bx, int by, int bz) {
         if (!solidThere(bx, by, bz)) return;
-        if (const auto it = written.find(blockKey(bx, by, bz)); it != written.end() && registry_.type(it->second).name == "minecraft:obsidian") return;
+        if (const auto it = written.find(blockKey(bx, by, bz)); it != written.end() && registry_.type(it->second).name == "obsidian") return;
         if (!setup->canBeCold && random2.nextFloat() < 0.07f) {
             at.put(bx - at.ox, by, bz - at.oz, registry_.parse("magma_block").value_or(Block::Air));
         } else {
@@ -754,7 +759,7 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     for (int x = finalBox[0] + 1; x < finalBox[3]; ++x) {
         for (int z = finalBox[2] + 1; z < finalBox[5]; ++z) {
             const auto it = written.find(blockKey(x, finalBox[1], z));
-            if (it == written.end() || registry_.type(it->second).name != "minecraft:netherrack") continue;
+            if (it == written.end() || registry_.type(it->second).name != "netherrack") continue;
             int below = finalBox[1];
             for (int depth = 8; depth > 0 && random2.nextFloat() < 0.5f; --depth) {
                 --below;

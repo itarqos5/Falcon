@@ -14,7 +14,6 @@ What the code does have is not proven to match the game: much of it has never be
 
 Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.61 %, End 99.99 %. Most blocks are air or stone, so this flatters the details.
 
-- Structure processors not ported: lava submersion (ruined portals in lava).
 - Nether fossils do not reshape the ground around them.
 - LODs show the surface only, without mineshafts, trial chambers or ancient cities.
 

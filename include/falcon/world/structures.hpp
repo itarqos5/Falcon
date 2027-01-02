@@ -276,6 +276,8 @@ private:
         // `to`, drawn from a positional random over the whole piece (see stampPiece).
         int cap = 0;
         Block from = Block::Air, to = Block::Air;
+        // LavaSubmergedBlockProcessor (ruined portals): where the ground already holds lava, what is not a full block stays lava.
+        bool lavaSubmerged = false;
     };
     // Writes one piece into `at` and answers the blocks it wrote (world positions, in the template's order).
     std::vector<std::pair<std::array<int, 3>, Block>> stampPiece(Placer& at, const TemplatePiece& piece) const;
