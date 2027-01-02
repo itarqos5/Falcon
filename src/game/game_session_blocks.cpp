@@ -13,6 +13,7 @@
 #include "falcon/game/menu_background.hpp"
 #include "falcon/platform/memory.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/text/styled_text.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/water_fog.hpp"
@@ -1993,6 +1994,13 @@ void GameSession::interact(double dt, bool active) {
             if (!remote_ && !placing.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
                 BlockStorage& box = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Shulker);
                 for (int i = 0; i < box.items.size() && i < static_cast<int>(placing.contents.size()); ++i) box.items.item(i) = placing.contents[static_cast<std::size_t>(i)];
+            }
+            // (BlockEntity.applyComponentsFromItemStack: a chest, barrel or shulker box put down with a name keeps it, and its window is titled by it)
+            if (!remote_ && !placing.customName.empty()) {
+                const StorageKind named = storageKindOf(registry_->type(placed).name);
+                if (named == StorageKind::Chest || named == StorageKind::Barrel || named == StorageKind::Shulker) {
+                    storages_.ensure({place[0], place[1], place[2]}, named).customName = plainText(placing.customName);
+                }
             }
             // (DecoratedPotBlockEntity.applyImplicitComponents: a pot put down has the sherds its item carried)
             if (!remote_ && registry_->type(placed).name == "decorated_pot") {

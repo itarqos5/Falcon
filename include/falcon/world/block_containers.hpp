@@ -163,6 +163,7 @@ struct BlockStorage {
     std::vector<HiveBee> bees;  // a beehive's or a bee nest's occupants
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
     std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
+    std::string customName;  // the name a chest, barrel or shulker box was put down with (BlockEntity.applyComponentsFromItemStack): its window's title, plain text
     // TheEndGatewayBlockEntity: the ticks it has lived (its Age, which makes it spawn for the first 200) and the ticks it is dark after carrying someone
     // (teleportCooldown, 40 ticks). Made by placing or by the first touch, not by a chunk load.
     std::int64_t gatewayAge = 0;

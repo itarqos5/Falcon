@@ -694,25 +694,35 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
                     BlockStorage& partner = containerStorage({px, y, pz}, kind);
                     // The right half is the first of the two (DoubleBlockCombiner: the "first" block of a double chest is the right one).
                     openCompound_ = type == "right" ? std::make_unique<CompoundContainer>(self.items, partner.items) : std::make_unique<CompoundContainer>(partner.items, self.items);
-                    openLocalMenu(RemoteMenuKind::Chest, 6, openCompound_.get(), false, text("container.chestDouble"), kind, &pos);
+                    // ChestBlock.MENU_PROVIDER_COMBINER's title: the first half's name, else the second's, else "Large Chest" (the right half is the first).
+                    const BlockStorage& firstHalf = type == "right" ? self : partner;
+                    const BlockStorage& secondHalf = type == "right" ? partner : self;
+                    const std::string doubleTitle = !firstHalf.customName.empty() ? firstHalf.customName : !secondHalf.customName.empty() ? secondHalf.customName : text("container.chestDouble");
+                    openLocalMenu(RemoteMenuKind::Chest, 6, openCompound_.get(), false, doubleTitle, kind, &pos);
                     angerPiglins();
                     return true;
                 }
             }
-            openLocalMenu(RemoteMenuKind::Chest, 3, &self.items, false, text("container.chest"), kind, &pos);
+            openLocalMenu(RemoteMenuKind::Chest, 3, &self.items, false, self.customName.empty() ? text("container.chest") : self.customName, kind, &pos);
             angerPiglins();
             return true;
         }
         case StorageKind::Barrel:
             addStat("custom/open_barrel");
-            openLocalMenu(RemoteMenuKind::Chest, 3, &containerStorage(pos, kind).items, false, text("container.barrel"), kind, &pos);
+            {
+                BlockStorage& barrel = containerStorage(pos, kind);
+                openLocalMenu(RemoteMenuKind::Chest, 3, &barrel.items, false, barrel.customName.empty() ? text("container.barrel") : barrel.customName, kind, &pos);
+            }
             angerPiglins();
             return true;
         case StorageKind::Shulker:
             // ShulkerBoxBlock.useWithoutItem: a closed box whose lid has no room to come up does not open (the click still counts).
             if (chestLids_.count(pos) == 0 && !shulkerLidClear(pos)) return true;
             addStat("custom/open_shulker_box");
-            openLocalMenu(RemoteMenuKind::Shulker, 3, &containerStorage(pos, kind).items, false, text("block.minecraft." + name), kind, &pos);
+            {
+                BlockStorage& box = containerStorage(pos, kind);
+                openLocalMenu(RemoteMenuKind::Shulker, 3, &box.items, false, box.customName.empty() ? text("block.minecraft." + name) : box.customName, kind, &pos);
+            }
             angerPiglins();
             return true;
         case StorageKind::Hopper:
