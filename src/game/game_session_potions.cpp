@@ -73,6 +73,36 @@ void GameSession::applyPotionEffects(const PotionContents& contents, double dist
 bool GameSession::fillBottle(ItemStack& stack, bool offhand) {
     (void)offhand;
     if (remote_ || stack.isEmpty() || stack.type().name != "glass_bottle") return false;
+    // BottleItem.use, first: a dragon's breath cloud within two blocks of the player fills the bottle with its breath, not with water. The cloud
+    // is the dragon's (its owner is an EnderDragon: a perched dragon's flame too) and its radius drops by half a block. The cloud's box is its
+    // radius across and half a block high, from its foot up; the player's box is grown by two blocks, as BottleItem's inflate(2.0) does.
+    const Aabb me = player_.boundingBox();
+    for (PotionCloud& cloud : clouds_) {
+        if (!cloud.dragonBreath && !cloud.flame) continue;
+        const double r = static_cast<double>(cloud.radius);
+        if (me.minX - 2.0 > cloud.x + r || me.maxX + 2.0 < cloud.x - r || me.minY - 2.0 > cloud.y + 0.5 || me.maxY + 2.0 < cloud.y ||
+            me.minZ - 2.0 > cloud.z + r || me.maxZ + 2.0 < cloud.z - r) {
+            continue;
+        }
+        const auto breath = itemRegistry().find("dragon_breath");
+        if (!breath) return false;
+        cloud.radius -= 0.5f;  // (AreaEffectCloud.setRadius(getRadius() - 0.5))
+        ItemStack bottle(*breath, 1);
+        const std::array<double, 3> at = {player_.x, player_.y, player_.z};
+        addStat("used/glass_bottle");  // BottleItem.turnBottleIntoItem: Stats.ITEM_USED for the bottle
+        playWorldSound("item.bottle.fill_dragonbreath", SoundSource::Neutral, 1.0f, 1.0f, &at);  // (the player's place, as level.playSound(null, player))
+        if (creative()) {
+            if (!inventory_.add(bottle)) dropFromPlayer(bottle);
+            return true;
+        }
+        stack.shrink(1);
+        if (stack.isEmpty()) {
+            stack = std::move(bottle);
+        } else if (!inventory_.add(bottle)) {
+            dropFromPlayer(bottle);
+        }
+        return true;
+    }
     const Level& world = renderer_.level();
     const auto look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
