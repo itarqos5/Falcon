@@ -660,6 +660,8 @@ NbtTag saveToNbt(const WorldSave& save) {
         t.put("age", integer(e.age)).put("pickupDelay", integer(e.pickupDelay)).put("bob", flt(static_cast<double>(e.bobOffset)));
         if (e.portalCooldown > 0) t.put("portalCooldown", integer(e.portalCooldown));  // (Entity.portalCooldown: 300 after a portal)
         if (e.portalArrival) t.put("portalArrival", NbtTag::ofBool(true));           // (not yet put at the matching portal)
+        // (ItemEntity.setThrower: who threw it, so that the advancement for taking it back still knows; the game saves it as Owner/Thrower)
+        if (e.thrower != ItemEntity::Thrower::None) t.put("thrower", integer(static_cast<int>(e.thrower)));
         items.push_back(std::move(t));
     }
     root.put("items", NbtTag::ofList(std::move(items)));
@@ -960,6 +962,7 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
             e.bobOffset = static_cast<float>(t.getDouble("bob"));
             e.portalCooldown = static_cast<int>(t.getInt("portalCooldown", 0));
             e.portalArrival = t.getBool("portalArrival");
+            e.thrower = static_cast<ItemEntity::Thrower>(std::clamp<std::int64_t>(t.getInt("thrower", 0), 0, 2));
             loaded.items.push_back(std::move(e));
         }
     }
