@@ -1000,10 +1000,9 @@ void GameSession::interact(double dt, bool active) {
             const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
             playWorldSound("block.end_portal_frame.fill", SoundSource::Blocks, 1.0f, 1.0f, &where);
             swingArm(useOffHand);
-            if (!creative()) {
-                useStack.shrink(1);
-                if (useStack.isEmpty()) useStack = ItemStack();
-            }
+            // (EnderEyeItem.useOn shrinks the stack with no creative check: a creative player's eye is used up too)
+            useStack.shrink(1);
+            if (useStack.isEmpty()) useStack = ItemStack();
             tryActivateEndPortal(target_->x, target_->y, target_->z);
             placeCooldown_ = kPlaceDelay;
             return;
