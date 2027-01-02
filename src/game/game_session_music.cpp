@@ -343,6 +343,70 @@ void GameSession::tickBeeSounds() {
     }
 }
 
+// GuardianAttackSoundInstance.tick and SnifferSoundInstance.tick, for every guardian and sniffer that is alive. A guardian's beam loops while it has a
+// target (the game starts the loop when the target comes, with entity event 21): its attack time counts up to its attack duration (80, 60 for an elder)
+// while it hunts, its volume is a*a and its pitch 0.7 + 0.5a, with a the attack's scale, and it has no falloff (the beam is heard everywhere). A sniffer's
+// dig is one play of its sound, started as the dig starts (event 63), which follows the sniffer while it digs or searches (Sniffer.canPlayDiggingSound),
+// at volume 1 and pitch 1, heard from the sniffer like the world's sounds.
+void GameSession::tickGuardianAndSnifferSounds() {
+    std::set<int> guardians, sniffers;
+    if (mobSim_ != nullptr) {
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.dead()) continue;
+            const std::string_view id = m.species->id;
+            if (id == "guardian" || id == "elder_guardian") guardians.insert(m.id);
+            else if (id == "sniffer") sniffers.insert(m.id);
+        }
+    }
+    // (a guardian or sniffer that is gone takes its sound with it)
+    for (auto it = guardianBeams_.begin(); it != guardianBeams_.end();) {
+        if (guardians.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        services_.sounds.fadeOutLoop(it->second.voice, 0.0f);
+        it = guardianBeams_.erase(it);
+    }
+    for (auto it = digVoices_.begin(); it != digVoices_.end();) {
+        if (sniffers.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        services_.sounds.fadeOutLoop(it->second, 0.0f);
+        it = digVoices_.erase(it);
+    }
+    if (mobSim_ == nullptr) return;
+    const auto eye = player_.eye();
+    for (const Mob& m : mobSim_->mobs()) {
+        if (guardians.contains(m.id)) {
+            GuardianBeam& beam = guardianBeams_[m.id];
+            if (m.target == 0) {  // (no target: the beam's sound stops; the next target starts a new one)
+                services_.sounds.fadeOutLoop(beam.voice, 0.0f);
+                beam = GuardianBeam{};
+                continue;
+            }
+            if (beam.voice == 0) beam.voice = services_.sounds.startLoop("entity.guardian.attack", SoundSource::Hostile, 1.0f, 1.0f, 0.0f);
+            const int duration = std::string_view(m.species->id) == "elder_guardian" ? 60 : 80;  // (Guardian.getAttackDuration; ElderGuardian's is 60)
+            beam.attackTime = std::min(beam.attackTime + 1, duration);
+            const float scale = static_cast<float>(beam.attackTime) / static_cast<float>(duration);  // (Guardian.getAttackAnimationScale)
+            if (beam.voice != 0) services_.sounds.setLoop(beam.voice, scale * scale, 0.7f + 0.5f * scale);
+        } else if (sniffers.contains(m.id)) {
+            const bool digging = m.sniffer.state == SnifferMind::State::Digging || m.sniffer.state == SnifferMind::State::Searching;
+            auto dig = digVoices_.find(m.id);
+            if (!digging) {
+                if (dig != digVoices_.end()) {
+                    services_.sounds.fadeOutLoop(dig->second, 0.0f);
+                    digVoices_.erase(dig);
+                }
+                continue;
+            }
+            if (dig == digVoices_.end()) dig = digVoices_.emplace(m.id, services_.sounds.startTickable("entity.sniffer.digging", SoundSource::Neutral, 1.0f, 1.0f)).first;
+            const double dx = m.x - eye[0], dy = m.y - eye[1], dz = m.z - eye[2];
+            if (dig->second != 0) services_.sounds.setLoop(dig->second, heardAt(1.0f, std::sqrt(dx * dx + dy * dy + dz * dz)), 1.0f);
+        }
+    }
+}
+
 // BiomeAmbientSoundsHandler.tick, the loop part. The loop of the biome at the feet repeats while the player stays in it. When the biome's loop
 // changes, every loop fades out, and the new one fades in (one that was already there fades back in from where it is). A loop's count moves by one
 // a tick, so a fade takes 40 ticks; once a fading-out loop's count is below zero it is stopped (LoopSoundInstance.tick).

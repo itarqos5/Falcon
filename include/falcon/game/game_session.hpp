@@ -637,6 +637,8 @@ private:
     void stopMinecartSounds();
     // The bees' buzz (game_session_music.cpp).
     void tickBeeSounds();
+    // The guardians' beams and the sniffers' digs (game_session_music.cpp).
+    void tickGuardianAndSnifferSounds();
     // The biome's loop the player is in, faded in and out (game_session_music.cpp).
     void tickBiomeLoops();
     void footsteps(bool sneakKey);
@@ -1949,6 +1951,14 @@ private:
         bool angry = false;
     };
     std::map<int, BeeBuzz> beeBuzz_;
+    // GuardianAttackSoundInstance (a guardian's beam, looping while it has a target) and SnifferSoundInstance (a sniffer's dig: one play, following
+    // it while it digs), by mob id (not saved). attackTime is Guardian.clientSideAttackTime.
+    struct GuardianBeam {
+        std::uint64_t voice = 0;
+        int attackTime = 0;
+    };
+    std::map<int, GuardianBeam> guardianBeams_;
+    std::map<int, std::uint64_t> digVoices_;
     // BiomeAmbientSoundsHandler's loops: the biome loop the player is in repeats, faded in, and the ones of other biomes fade out (LoopSoundInstance:
     // its count goes by its direction a tick, out of 40). Keyed by sound name (not saved).
     struct BiomeLoop {

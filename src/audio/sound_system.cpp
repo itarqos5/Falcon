@@ -107,6 +107,22 @@ std::uint64_t SoundSystem::startLoop(const std::string& event, SoundSource sourc
     return id;
 }
 
+std::uint64_t SoundSystem::startTickable(const std::string& event, SoundSource source, float volume, float pitch) {
+    const auto picked = registry_.pick(event, rng_);
+    if (!picked) return 0;
+    const auto sound = loadSound(picked->name);
+    if (!sound) return 0;
+
+    const float gain = calculateVolume(volume * picked->volume, source);
+    if (gain <= 0.0f) return 0;
+    const std::uint64_t id = engine_.playSound(sound, gain, std::clamp(pitch * picked->pitch, kPitchMin, kPitchMax));
+    if (id != 0) {
+        std::erase_if(loops_, [this](const auto& entry) { return !engine_.isSoundActive(entry.first); });
+        loops_[id] = LoopVoice{source, picked->volume, picked->pitch};
+    }
+    return id;
+}
+
 void SoundSystem::setLoop(std::uint64_t id, float volume, float pitch) {
     const auto it = loops_.find(id);
     if (it == loops_.end()) return;

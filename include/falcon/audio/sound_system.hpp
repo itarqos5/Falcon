@@ -45,6 +45,11 @@ public:
     void setLoop(std::uint64_t id, float volume, float pitch);
     void fadeOutLoop(std::uint64_t id, float seconds);
 
+    // A sound that plays once, but is ticked like the game's TickableSoundInstance that is not looping (SnifferSoundInstance: it follows the
+    // sniffer while it digs): the caller sets its volume and pitch with setLoop and ends it with fadeOutLoop, as for a loop. Returns the voice id,
+    // 0 if silent or unknown.
+    std::uint64_t startTickable(const std::string& event, SoundSource source, float volume, float pitch);
+
     // AbstractWidget.playButtonClickSound: SimpleSoundInstance.forUI(ui.button.click, 1.0F),
     // which has the default UI volume of 0.25.
     void playButtonClick();

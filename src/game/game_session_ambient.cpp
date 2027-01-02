@@ -89,6 +89,7 @@ void GameSession::tickAmbientParticles() {
     tickElytraWind();
     tickMinecartSounds();
     tickBeeSounds();
+    tickGuardianAndSnifferSounds();
     tickUnderwaterSounds();
     const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
     // ClientLevel.getMarkerParticleTarget: a creative player with a barrier or a light in the main hand sees every one of that block round them as a marker.

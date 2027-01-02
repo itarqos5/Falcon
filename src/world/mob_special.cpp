@@ -368,7 +368,7 @@ void guardian(MobActs& a) {
     a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
     a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
     ++m.stateTicks;
-    if (m.stateTicks == 1) a.sound("entity.guardian.attack", 1.0f, 1.0f);
+    // (the charge's sound is the looping beam the client plays while it has a target: GameSession.tickGuardianAndSnifferSounds)
     // (the beam, drawn as a run of bubbles from its eye to the player)
     if (m.stateTicks > 10 && m.stateTicks % 2 == 0) {
         for (double t = 0.1; t < 1.0; t += 0.1) {
