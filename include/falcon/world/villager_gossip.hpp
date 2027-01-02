@@ -41,6 +41,9 @@ private:
     std::map<int, std::array<int, kGossipTypes>> gossips_;  // target id -> value per type (zero: none)
 };
 
+// The target of every gossip about the player (there is one, the local player: the game keys them by the player's UUID).
+inline constexpr int kPlayerGossipTarget = 0;
+
 // A villager's own memory: its gossips, when it last gossiped, and the last day's decay it has had.
 struct VillagerGossip {
     GossipContainer gossips;

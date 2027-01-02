@@ -2,6 +2,7 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/villager_gossip.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -95,11 +96,13 @@ bool GameSession::interactVillager(int mobId) {
     return true;
 }
 
-// Villager.updateSpecialPrices, its hero part: every offer's special price is reset, and a player with the hero of the village effect pays less of each
-// offer: its first cost times 0.3 plus 0.0625 a level, rounded down, and at least one off. (The gossip part is not modelled: there is no reputation yet.)
-static void updateHeroPrices(VillagerTrader& trader, int heroAmplifier) {
+// Villager.updateSpecialPrices: every offer's special price is reset, then the player's reputation with the villager takes off
+// floor(reputation * priceMultiplier) of each offer (a reputation of zero takes nothing), then a player with the hero of the village effect pays less
+// of each offer: its first cost times 0.3 plus 0.0625 a level, rounded down, and at least one off.
+static void updateSpecialPrices(VillagerTrader& trader, int reputation, int heroAmplifier) {
     for (MerchantOffer& offer : trader.offers) {
         offer.specialPriceDiff = 0;
+        if (reputation != 0) offer.specialPriceDiff -= static_cast<int>(std::floor(static_cast<float>(reputation) * offer.priceMultiplier));
         if (heroAmplifier < 0) continue;
         const float share = 0.3f + 0.0625f * static_cast<float>(heroAmplifier);
         offer.specialPriceDiff -= std::max(1, static_cast<int>(std::floor(static_cast<double>(share) * static_cast<double>(offer.costA.count))));
@@ -127,7 +130,7 @@ bool GameSession::openVillagerTrades(int mobId) {
     remoteMenu_->onSelectTrade = [this](int index) { selectVillagerTrade(index); };
     remoteMenu_->canTakeTrade = [this] { return canTakeVillagerTrade(); };
     remoteMenu_->onTradeTaken = [this] { takeVillagerTrade(); };
-    updateHeroPrices(*villager->trader, effectAmplifier("hero_of_the_village"));
+    updateSpecialPrices(*villager->trader, villagerReputation(mobId, kPlayerGossipTarget, gameTime_), effectAmplifier("hero_of_the_village"));
     const VillagerTrader& trader = *villager->trader;
     remoteMenu_->offers.clear();
     for (const MerchantOffer& offer : trader.offers) remoteMenu_->offers.push_back(listedOffer(offer));
