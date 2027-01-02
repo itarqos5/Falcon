@@ -11,6 +11,8 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 
 namespace falcon {
 namespace {
@@ -181,6 +183,64 @@ static bool villagerRest(MobActs& a) {
     if (x * x + z * z < 1.0) a.stop();
     else a.walkTo(m.bed[0] + 0.5, m.bed[1], m.bed[2] + 0.5, 0.5f);
     a.lookAhead();
+    return true;
+}
+
+// VillagerProfession's workSound, as Villager.playWorkSound makes it. The jobs with no sound (the nitwit, and no job) make none.
+static const char* villagerWorkSound(std::string_view job) {
+    static constexpr std::pair<std::string_view, const char*> kSounds[] = {
+        {"armorer", "entity.villager.work_armorer"},
+        {"butcher", "entity.villager.work_butcher"},
+        {"cartographer", "entity.villager.work_cartographer"},
+        {"cleric", "entity.villager.work_cleric"},
+        {"farmer", "entity.villager.work_farmer"},
+        {"fisherman", "entity.villager.work_fisherman"},
+        {"fletcher", "entity.villager.work_fletcher"},
+        {"leatherworker", "entity.villager.work_leatherworker"},
+        {"librarian", "entity.villager.work_librarian"},
+        {"mason", "entity.villager.work_mason"},
+        {"shepherd", "entity.villager.work_shepherd"},
+        {"toolsmith", "entity.villager.work_toolsmith"},
+        {"weaponsmith", "entity.villager.work_weaponsmith"},
+    };
+    for (const auto& [name, sound] : kSounds) {
+        if (job == name) return sound;
+    }
+    return nullptr;
+}
+
+// WorkAtPoi.lastCheck, by villager id: the game keeps it on the behaviour (not saved), and Falcon's Mob has no field for it yet. A time ahead of
+// the world's clock is from an earlier world, so that one starts again.
+std::unordered_map<int, long long> villagerWorkChecks;
+
+// The work activity (villager_schedule.json's villager_activity track: work from 2000 to 9000 of the day). A villager with a job site walks to it
+// (SetWalkTargetFromBlockMemory for JOB_SITE, at 0.5) and stands by it once within 1.73 blocks of its centre (WorkAtPoi.checkExtraStartConditions).
+// There, every 300 ticks and on a coin flip, it plays its profession's work sound (WorkAtPoi.start, Villager.playWorkSound).
+// (The restock that goes with the work, Villager.shouldRestock, is still on the villager's timer in Mobs::tickVillager.)
+static bool villagerWork(MobActs& a) {
+    Mob& m = a.m;
+    if (!m.trader || m.trader->workstation[0] < 0) return false;
+    const long long time = ((a.in.dayTime % 24000) + 24000) % 24000;
+    if (a.in.dimension != 0 || time < 2000 || time >= 9000) return false;
+    const std::array<int, 3> site = m.trader->workstation;
+    const double sx = site[0] + 0.5, sy = site[1] + 0.5, sz = site[2] + 0.5;
+    const double dx = sx - m.x, dy = sy - m.y, dz = sz - m.z;
+    if (dx * dx + dy * dy + dz * dz >= 1.73 * 1.73) {
+        a.walkTo(sx, site[1], sz, 0.5f);
+        return true;
+    }
+    a.stop();
+    long long last = 0;
+    if (const auto found = villagerWorkChecks.find(m.id); found != villagerWorkChecks.end()) last = found->second;
+    if (last > a.in.gameTime) last = 0;
+    // (checkExtraStartConditions: the 300-tick wait first, and only then the coin flip)
+    if (a.in.gameTime - last < 300 || a.randomInt(2) != 0) return true;
+    villagerWorkChecks[m.id] = a.in.gameTime;
+    if (const char* sound = villagerWorkSound(m.trader->profession)) {
+        const float first = a.random();
+        const float second = a.random();
+        a.sound(sound, 1.0f, (first - second) * 0.2f + 1.0f);  // (Villager.getVoicePitch)
+    }
     return true;
 }
 
@@ -834,6 +894,7 @@ bool tickGoals(MobActs& a) {
             return true;
         }
         if (id == "villager" && villagerRest(a)) return true;
+        if (id == "villager" && villagerWork(a)) return true;
         // GiveGiftToHero: a villager that can see a player with the hero of the village effect within sixteen blocks counts down to its next gift
         // (600 to 6600 ticks, and only while the hero is in sight). Then it walks to the hero and, within five blocks, throws one roll of its gift table.
         if (id == "villager" && m.trader && a.in.playerHasHero && a.distSq <= 256.0 && a.canSeePlayer()) {
