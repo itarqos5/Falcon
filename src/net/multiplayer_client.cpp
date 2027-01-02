@@ -1265,6 +1265,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.block) h.block(x, y, z, static_cast<Block>(state));
             break;
         }
+        case 7: {  // block_event (ClientboundBlockEventPacket): the place, the two unsigned bytes (b0, b1), then the block's registry id, which is not needed here
+            int x, y, z;
+            unpackBlockPos(r.i64(), x, y, z);
+            const int type = r.u8();
+            const int data = r.u8();
+            (void)r.varint();
+            if (r.ok && h.blockEvent) h.blockEvent(x, y, z, type, data);
+            break;
+        }
         case 86: {  // section_blocks_update
             const std::int64_t section = r.i64();
             const int sx = static_cast<int>(section >> 42), sy = static_cast<int>(section << 44 >> 44), sz = static_cast<int>(section << 22 >> 42);

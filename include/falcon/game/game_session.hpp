@@ -2058,6 +2058,7 @@ private:
     std::vector<BellRing> bells_;
     void ringBell(int x, int y, int z, int face);  // BellBlock.onHit and BellBlockEntity.triggerEvent(1): the bell swings from now on, leaning away from `face`
     void tickBells();                    // BellBlockEntity.serverTick: the swing, the resonance and the glow of the raiders it hears
+    void tickRemoteBellSwings();         // BellBlockEntity.clientTick on a server: only the swing counts down (the resonance is the server's own)
     int sinceAttack_ = 100;         // ticks since the player last swung at a mob (the attack cooldown)
     int spinTicks_ = 0;             // LivingEntity.autoSpinAttackTicks: a riptide spin left (20 at the launch)
     float spinDamage_ = 0.0f;       // LivingEntity.autoSpinAttackDmg: 8 for a riptide
@@ -2443,7 +2444,7 @@ private:
         bool wanted = true;
     };
     std::map<std::array<int, 3>, ChestLid> chestLids_;
-    void openChestLids(const std::array<int, 3>& at);
+    void openChestLids(const std::array<int, 3>& at, bool open = true);  // open false: the lid (and its partner's) is told to go down
     void tickChestLids();
     void renderChestLids(const std::array<double, 3>& camPos);
     // ShulkerBoxRenderer: a placed shulker box facing up is hidden from the mesh while its lid is up or moving (the same map as the chests), and its

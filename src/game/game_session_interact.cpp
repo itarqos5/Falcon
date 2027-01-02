@@ -549,4 +549,17 @@ void GameSession::tickBells() {
     std::erase_if(bells_, [](const BellRing& b) { return !b.shaking && !b.resonating; });
 }
 
+// BellBlockEntity.clientTick: a bell rung on a server swings for 50 ticks on the client too. The resonance and the glow are the server's own
+// (tickBells is not run here), so only the count goes on.
+void GameSession::tickRemoteBellSwings() {
+    for (BellRing& bell : bells_) {
+        if (!bell.shaking) continue;
+        if (++bell.ticks >= 50) {
+            bell.shaking = false;
+            bell.ticks = 0;
+        }
+    }
+    std::erase_if(bells_, [](const BellRing& b) { return !b.shaking && !b.resonating; });
+}
+
 }  // namespace falcon

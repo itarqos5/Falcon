@@ -495,6 +495,27 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (!isSignBlockName(registry_->type(b).name)) signs_.erase({x, y, z});
         renderer_.receiveBlock(x, y, z, b);
     };
+    // ClientboundBlockEventPacket: what the block does on the client (Level.blockEvent, then Block.triggerEvent). The sounds come from the server's own
+    // sound packets; what is left here is what the client shows by itself.
+    h.blockEvent = [this](int x, int y, int z, int type, int data) {
+        const Block block = renderer_.level().block(x, y, z);
+        const std::string name(registry_->type(block).name);
+        if (type == 1 && (name.ends_with("chest") || name.ends_with("shulker_box"))) {  // ChestBlockEntity.triggerEvent(1, viewers): the lid is up while anyone has it open
+            const std::array<int, 3> at = {x, y, z};
+            if (name.ends_with("shulker_box") && registry_->get(block, "facing") != "up") chestLids_[at].wanted = data > 0;  // (a box not facing up keeps its mesh)
+            else openChestLids(at, data > 0);
+        } else if (type == 1 && name == "bell") {  // BellBlockEntity.triggerEvent(1, direction): the bell swings away from the side it was rung on
+            ringBell(x, y, z, data);
+        } else if (type == 0 && name == "note_block") {  // NoteBlock.triggerEvent: the note's particle, unless the instrument is a mob head (not tunable)
+            const std::string_view instrument = registry_->get(block, "instrument");
+            const bool head = instrument == "zombie" || instrument == "skeleton" || instrument == "creeper" || instrument == "dragon" || instrument == "wither_skeleton" ||
+                              instrument == "piglin";
+            if (!head) {
+                const int note = std::atoi(std::string(registry_->get(block, "note")).c_str());
+                particles_.spawnNamed("note", x + 0.5, y + 1.2, z + 0.5, note / 24.0, 0.0, 0.0);
+            }
+        }
+    };
     h.teleport = [this](double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative) {
         // PositionMoveRotation.calculateAbsolute, the rule the server itself uses (net::resolveTeleport): what is relative is added,
         // what is not is the packet's own value, the pitch is clamped, and with ROTATE_DELTA the motion turns with the body.

@@ -272,6 +272,9 @@ struct RemoteHandler {
     std::function<void(int x, int y, int z, const NbtTag& data)> blockEntity;  // a block entity's data, in a chunk or on its own (only signs read it)
     std::function<void(int x, int y, int z, bool front)> openSignEditor;
     std::function<void(int, int, int, Block)> block;
+    // ClientboundBlockEventPacket (7): a block is told of an event at its place (Level.blockEvent on the client): the chest's viewers (1), a bell's
+    // ring with its direction (1), a note block's note (0). `type` and `data` are the two unsigned bytes the packet carries.
+    std::function<void(int x, int y, int z, int type, int data)> blockEvent;
     // The server moves the player: absolute values (the relative parts have been resolved). The player must be moved to these and left like this.
     // `relative` has a bit for every part that is added to what the player has (x 1, y 2, z 4, yaw 8, pitch 16, dx 32, dy 64, dz 128).
     std::function<void(double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative)> teleport;

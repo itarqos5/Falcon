@@ -343,12 +343,17 @@ void GameSession::awardFurnaceExperience(BlockStorage& storage) {
     addExperience(collectFurnaceExperience(storage.furnace, recipes.get(), randomFloat()));
 }
 
-void GameSession::openChestLids(const std::array<int, 3>& at) {
-    const auto open = [this](const std::array<int, 3>& pos) {
-        chestLids_[pos].wanted = true;
-        renderer_.setHidden(pos, true);
+void GameSession::openChestLids(const std::array<int, 3>& at, bool open) {
+    // A closing lid is only told to go down: it stays hidden until it has shut (tickChestLids unhides it then).
+    const auto set = [this, open](const std::array<int, 3>& pos) {
+        if (open) {
+            chestLids_[pos].wanted = true;
+            renderer_.setHidden(pos, true);
+        } else if (const auto lid = chestLids_.find(pos); lid != chestLids_.end()) {
+            lid->second.wanted = false;
+        }
     };
-    open(at);
+    set(at);
     const Block block = renderer_.level().block(at[0], at[1], at[2]);
     if (registry_->type(block).name.ends_with("shulker_box")) return;  // (a shulker box has one lid and no second half)
     const std::string_view type = registry_->get(block, "type");
@@ -357,7 +362,7 @@ void GameSession::openChestLids(const std::array<int, 3>& at) {
     const std::string_view facing = registry_->get(block, "facing");
     int dx = facing == "north" ? 1 : facing == "south" ? -1 : 0, dz = facing == "east" ? 1 : facing == "west" ? -1 : 0;
     if (type == "right") dx = -dx, dz = -dz;
-    open({at[0] + dx, at[1], at[2] + dz});
+    set({at[0] + dx, at[1], at[2] + dz});
 }
 
 void GameSession::tickChestLids() {
