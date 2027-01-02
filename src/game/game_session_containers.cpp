@@ -312,7 +312,7 @@ void GameSession::packBrokenShulkers() {
 
 // Player.giveExperiencePoints: the bar fills and the level rises, and the orb that was picked up is heard. This is the one place experience
 // reaches the bar, whether it came from an orb the player walked into (tickXpOrbs) or from something that pays straight into it as the game
-// does: a villager trade (MerchantResultSlot.onTake), a furnace's stored experience, a fishing catch, the enchanting table, /experience.
+// does: a villager trade (MerchantResultSlot.onTake), a fishing catch, the enchanting table, /experience.
 void GameSession::addExperience(int points) {
     if (points <= 0) return;
     xpGainedAt_ = playerAgeTicks_;  // (Player.giveExperiencePoints: the experience bar is shown for the next five seconds, over the locator)
@@ -337,10 +337,12 @@ void GameSession::awardExperienceOrbs(int points, double x, double y, double z) 
     falcon::log::line("xp: %d point(s) dropped at %.1f %.1f %.1f as %d orb(s), %zu lying in the world\n", points, x, y, z, orbs, xpOrbs_.orbs().size());
 }
 
-// The experience a furnace owes for what it made is paid when something is taken out of its output.
+// The experience a furnace owes for what it made is dropped when something is taken out of its output, as orbs at the player's feet
+// (AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience(player): getRecipesToAwardAndPopExperience(level, player.position())).
+// The player walks into them and the bar fills then, as for any orb.
 void GameSession::awardFurnaceExperience(BlockStorage& storage) {
     const auto recipes = currentRecipeManager();
-    addExperience(collectFurnaceExperience(storage.furnace, recipes.get(), randomFloat()));
+    awardExperienceOrbs(collectFurnaceExperience(storage.furnace, recipes.get(), randomFloat()), player_.x, player_.y, player_.z);
 }
 
 void GameSession::openChestLids(const std::array<int, 3>& at, bool open) {
