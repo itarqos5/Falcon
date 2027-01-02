@@ -9,6 +9,7 @@
 
 #include "falcon/text/styled_text.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -95,6 +96,11 @@ struct BossBar {
     float progress = 0.0f;  // 0..1, drawn as that much of the 182 pixels
     BossBarColor color = BossBarColor::Pink;
     BossBarStyle style = BossBarStyle::Progress;
+    // BossEvent's flags (ClientboundBossEventPacket's properties): the sky darkens (nothing in 26.3 reads it), the boss music plays (Musics.END_BOSS),
+    // and the world fog comes in close (AtmosphericFogEnvironment clamps it to 10 and 96 blocks).
+    bool darkenScreen = false;
+    bool playMusic = false;
+    bool createFog = false;
 };
 
 // The boss bars on screen, in the order they were added (the first is the top one).
@@ -107,6 +113,21 @@ public:
     bool setProgress(const std::string& id, float progress);  // (clamped to 0..1)
     bool setName(const std::string& id, const StyledText& name);
     bool setStyle(const std::string& id, BossBarColor color, BossBarStyle style);
+    bool setFlags(const std::string& id, bool darkenScreen, bool playMusic, bool createFog) {
+        BossBar* bar = find(id);
+        if (bar == nullptr) return false;
+        bar->darkenScreen = darkenScreen;
+        bar->playMusic = playMusic;
+        bar->createFog = createFog;
+        return true;
+    }
+    // BossHealthOverlay.shouldPlayMusic / shouldCreateWorldFog: one bar with the flag is enough.
+    [[nodiscard]] bool anyPlayMusic() const {
+        return std::any_of(bars_.begin(), bars_.end(), [](const BossBar& bar) { return bar.playMusic; });
+    }
+    [[nodiscard]] bool anyCreateFog() const {
+        return std::any_of(bars_.begin(), bars_.end(), [](const BossBar& bar) { return bar.createFog; });
+    }
     bool remove(const std::string& id);
     void clear() { bars_.clear(); }
     [[nodiscard]] const std::vector<BossBar>& bars() const { return bars_; }
@@ -175,6 +196,9 @@ public:
     bool setBossBarName(const std::string& id, const StyledText& name) { return bossBars_.setName(id, name); }
     bool setBossBarName(const std::string& id, const std::string& name);
     bool setBossBarStyle(const std::string& id, BossBarColor color, BossBarStyle style) { return bossBars_.setStyle(id, color, style); }
+    bool setBossBarFlags(const std::string& id, bool darkenScreen, bool playMusic, bool createFog) {
+        return bossBars_.setFlags(id, darkenScreen, playMusic, createFog);
+    }
     bool removeBossBar(const std::string& id) { return bossBars_.remove(id); }
     void clearBossBars() { bossBars_.clear(); }
 

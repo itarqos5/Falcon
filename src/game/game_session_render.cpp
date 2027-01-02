@@ -440,6 +440,12 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             }
         }
     }
+    // BossHealthOverlay.shouldCreateWorldFog (AtmosphericFogEnvironment.setupFog): a boss bar with the fog flag clamps the fog to 10 and 96 blocks. Not with
+    // LODs, as the dragon's fog above (which this covers too, on a server).
+    if (overlays_.bossBars().anyCreateFog() && !services_.options.lodsEnabled) {
+        fogStart = std::min(fogStart, 10.0f);
+        fogEnd = std::min(fogEnd, 96.0f);
+    }
     if (hasEffect("blindness")) {
         fogStart = 1.0f;
         fogEnd = 5.0f;

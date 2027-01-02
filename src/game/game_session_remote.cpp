@@ -784,6 +784,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         switch (update.operation) {
             case net::BossBarUpdate::Operation::Add:
                 overlays_.addBossBar(id, update.name, update.progress, bossBarColorFromNumber(update.color), bossBarStyleFromNumber(update.style));
+                (void)overlays_.setBossBarFlags(id, (update.flags & 1) != 0, (update.flags & 2) != 0, (update.flags & 4) != 0);
                 break;
             case net::BossBarUpdate::Operation::Remove: (void)overlays_.removeBossBar(id); break;
             case net::BossBarUpdate::Operation::Progress: (void)overlays_.setBossBarProgress(id, update.progress); break;
@@ -792,7 +793,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
                 (void)overlays_.setBossBarStyle(id, bossBarColorFromNumber(update.color), bossBarStyleFromNumber(update.style));
                 break;
             case net::BossBarUpdate::Operation::Properties:
-                break;  // the flags (darken the sky, boss music, world fog) are not drawn: Falcon has no boss music and no boss fog
+                (void)overlays_.setBossBarFlags(id, (update.flags & 1) != 0, (update.flags & 2) != 0, (update.flags & 4) != 0);  // (BossEvent.setDarkenScreen, setPlayBossMusic, setCreateWorldFog)
+                break;
         }
     };
     // ClientboundSetActionBarTextPacket: the one line above the hotbar, which is Gui.setOverlayMessage, so a chat's overlay message and this packet write the same line.

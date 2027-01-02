@@ -41,6 +41,8 @@ const worldgen::BiomeInfo* GameSession::biomeInfoAt(int x, int y, int z) {
 }
 
 MusicTrack GameSession::musicTrack() {
+    // Minecraft.getSituationalMusic: a boss bar with the music flag takes the music over first (BossHealthOverlay.shouldPlayMusic, Musics.END_BOSS).
+    if (overlays_.bossBars().anyPlayMusic()) return MusicTrack{"music.dragon", 0, 0, true};
     // Minecraft.getSituationalMusic: the End's fight has its own music while the dragon is in it (Musics.END_BOSS, which replaces the track playing).
     if (dimension_ == 2 && mobSim_ != nullptr) {
         for (const Mob& m : mobSim_->mobs()) {
