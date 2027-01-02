@@ -570,8 +570,7 @@ void Structures::iglooPieces(Placer& at) const {
 // set into the ground at a height its vertical placement decides, and - once, by the chunk the portal's middle is in - the
 // patch of netherrack that came through the portal with it (spreadNetherrack and its drip columns).
 //
-// Not ported: BlockAgeProcessor (the mossiness: a share of the stone bricks become cracked or mossy, and slabs and stairs are
-// eaten away), LavaSubmergedBlockProcessor, ProtectedBlockProcessor (a structure here never stands on a world that is already
+// Not ported: LavaSubmergedBlockProcessor, ProtectedBlockProcessor (a structure here never stands on a world that is already
 // built), and the vines and leaves an overgrown portal grows (those templates are not in the world this client generates).
 void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     if (kind.portalSetups.empty()) return;
@@ -691,6 +690,15 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     else addRule(worldgen::TemplateProcessors::Rule::Input::RandomBlockMatch, "lava", 0.2f, "magma_block");
     if (!setup->canBeCold) addRule(worldgen::TemplateProcessors::Rule::Input::RandomBlockMatch, "netherrack", 0.07f, "magma_block");
     piece.processors.steps.push_back(std::move(rules));
+    worldgen::TemplateProcessors::Step age;  // BlockAgeProcessor, after the rules
+    age.kind = worldgen::TemplateProcessors::Step::Kind::BlockAge;
+    age.mossiness = setup->mossiness;
+    piece.processors.steps.push_back(std::move(age));
+    if (setup->blackstone) {
+        worldgen::TemplateProcessors::Step blackstone;
+        blackstone.kind = worldgen::TemplateProcessors::Step::Kind::Blackstone;
+        piece.processors.steps.push_back(std::move(blackstone));
+    }
     const auto placed = stampPiece(at, piece);
     // RuinedPortalPiece.postProcess: the spread only happens in the one chunk the portal's middle is in.
     const std::array<int, 6> finalBox = mirror ? mirroredPieceBox(*templ, piece.x, piece.y, piece.z, pivot, rotation) : pieceBox(*templ, piece.x, piece.y, piece.z, pivot, rotation);

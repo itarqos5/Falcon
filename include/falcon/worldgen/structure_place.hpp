@@ -59,12 +59,13 @@ struct TemplateProcessors {
         std::string appendLoot;  // an append_loot modifier's table, without the namespace (trail ruins' suspicious gravel)
     };
     struct Step {
-        enum class Kind : std::uint8_t { BlockRot, ProtectedBlocks, RuleList, Capped };
+        enum class Kind : std::uint8_t { BlockRot, ProtectedBlocks, RuleList, Capped, BlockAge, Blackstone };
         Kind kind = Kind::RuleList;
         float integrity = 1.0f;
         std::string protectedTag;
         std::vector<Rule> rules;  // (Capped: its delegate's rules)
         int limit = 0;            // Capped: at most this many blocks of the piece are changed
+        float mossiness = 0.0f;   // BlockAge
     };
     std::vector<Step> steps;
     // BlockIgnoreProcessor.STRUCTURE_AND_AIR, which a legacy_single_pool_element adds: the template's air (after the other processors) is

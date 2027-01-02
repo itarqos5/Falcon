@@ -245,6 +245,67 @@ Block mirrorBlockState(const BlockRegistry& registry, Block state, bool leftRigh
 }
 
 namespace {
+bool endsWith(const std::string& name, std::string_view end) { return name.size() >= end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0; }
+
+// Block.withPropertiesOf, for the properties a stair, slab or wall carries.
+Block withPropertiesOf(const BlockRegistry& registry, const std::string& name, Block from) {
+    Block made = registry.parse(name).value_or(Block::Air);
+    if (made == Block::Air) return from;
+    for (const char* key : {"facing", "half", "shape", "type", "north", "east", "south", "west", "up", "waterlogged"}) {
+        const std::string value(registry.get(from, key));
+        if (!value.empty()) made = registry.with(made, key, value);
+    }
+    return made;
+}
+
+// BlockAgeProcessor: stone bricks crack, moss over or wear to stairs; stairs, slabs and walls moss over or wear away; obsidian weeps.
+Block aged(const BlockRegistry& registry, Block state, float mossiness, JavaRandom& random) {
+    const std::string name = registry.type(state).name;
+    const auto block = [&](const char* id) { return registry.parse(id).value_or(state); };
+    const auto facingStairs = [&](const char* id) {  // getRandomFacingStairs: Direction.Plane.HORIZONTAL, then Half.values
+        static constexpr const char* kFacings[4] = {"north", "east", "south", "west"};
+        const char* facing = kFacings[random.nextInt(4)];
+        const char* half = random.nextInt(2) == 0 ? "top" : "bottom";
+        return registry.with(registry.with(block(id), "facing", facing), "half", half);
+    };
+    const auto pick = [&](const std::array<Block, 2>& plain, const std::array<Block, 2>& mossy) {
+        const bool moss = random.nextFloat() < mossiness;
+        return (moss ? mossy : plain)[static_cast<std::size_t>(random.nextInt(2))];
+    };
+    if (name == "stone_bricks" || name == "stone" || name == "chiseled_stone_bricks") {
+        if (random.nextFloat() >= 0.5f) return state;
+        const std::array<Block, 2> plain{block("cracked_stone_bricks"), facingStairs("stone_brick_stairs")};
+        const std::array<Block, 2> mossy{block("mossy_stone_bricks"), facingStairs("mossy_stone_brick_stairs")};
+        return pick(plain, mossy);
+    }
+    if (endsWith(name, "_stairs")) {
+        if (random.nextFloat() >= 0.5f) return state;
+        return pick({block("stone_slab"), block("stone_brick_slab")}, {withPropertiesOf(registry, "mossy_stone_brick_stairs", state), block("mossy_stone_brick_slab")});
+    }
+    if (endsWith(name, "_slab")) return random.nextFloat() < mossiness ? withPropertiesOf(registry, "mossy_stone_brick_slab", state) : state;
+    if (endsWith(name, "_wall")) return random.nextFloat() < mossiness ? withPropertiesOf(registry, "mossy_stone_brick_wall", state) : state;
+    if (name == "obsidian") return random.nextFloat() < 0.15f ? block("crying_obsidian") : state;
+    return state;
+}
+
+// BlackstoneReplaceProcessor: a Nether portal's masonry is blackstone.
+Block blackstoned(const BlockRegistry& registry, Block state) {
+    static const std::pair<const char*, const char*> kReplaced[] = {
+        {"cobblestone", "blackstone"}, {"mossy_cobblestone", "blackstone"}, {"stone", "polished_blackstone"}, {"stone_bricks", "polished_blackstone_bricks"},
+        {"mossy_stone_bricks", "polished_blackstone_bricks"}, {"cobblestone_stairs", "blackstone_stairs"}, {"mossy_cobblestone_stairs", "blackstone_stairs"},
+        {"stone_stairs", "polished_blackstone_stairs"}, {"stone_brick_stairs", "polished_blackstone_brick_stairs"}, {"mossy_stone_brick_stairs", "polished_blackstone_brick_stairs"},
+        {"cobblestone_slab", "blackstone_slab"}, {"mossy_cobblestone_slab", "blackstone_slab"}, {"smooth_stone_slab", "polished_blackstone_slab"},
+        {"stone_slab", "polished_blackstone_slab"}, {"stone_brick_slab", "polished_blackstone_brick_slab"}, {"mossy_stone_brick_slab", "polished_blackstone_brick_slab"},
+        {"stone_brick_wall", "polished_blackstone_brick_wall"}, {"mossy_stone_brick_wall", "polished_blackstone_brick_wall"}, {"cobblestone_wall", "blackstone_wall"},
+        {"mossy_cobblestone_wall", "blackstone_wall"}, {"chiseled_stone_bricks", "chiseled_polished_blackstone"}, {"cracked_stone_bricks", "cracked_polished_blackstone_bricks"},
+        {"iron_bars", "iron_chain"}};
+    const std::string name = registry.type(state).name;
+    for (const auto& [from, to] : kReplaced) {
+        if (name == from) return withPropertiesOf(registry, to, state);
+    }
+    return state;
+}
+
 NbtTag lootTag(const std::string& table) {
     NbtTag tag = NbtTag::compound();
     tag.put("LootTable", NbtTag::ofString(table));
@@ -302,6 +363,11 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
                     const Block existing = target.existing(x, y, z);
                     if (tags->contains(step.protectedTag, registry.state(existing).block)) dropped = true;
                 }
+            } else if (step.kind == TemplateProcessors::Step::Kind::BlockAge) {
+                JavaRandom random(positionSeed(x, y, z));
+                state = aged(registry, state, step.mossiness, random);
+            } else if (step.kind == TemplateProcessors::Step::Kind::Blackstone) {
+                state = blackstoned(registry, state);
             } else if (step.kind == TemplateProcessors::Step::Kind::RuleList) {
                 if (step.rules.empty()) continue;
                 if (!haveDice) {
