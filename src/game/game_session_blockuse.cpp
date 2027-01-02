@@ -65,7 +65,11 @@ bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
         if (physics_) physics_->explodeByBlock(where[0], where[1], where[2], 5.0f, true);
         return true;
     }
-    spawn_ = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
+    // RespawnAnchorBlock.useWithoutItem: an anchor that already is the player's respawn point (same dimension, same block) is CONSUME, with
+    // no sound and no message; only a new point is set (ServerPlayer.setRespawnPosition shows the message then).
+    const std::array<double, 3> at = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
+    if (personalSpawn_ && spawnDimension_ == 1 && spawn_ == at) return true;
+    spawn_ = at;
     spawnDimension_ = 1;
     spawnSet_ = personalSpawn_ = spawnAnchor_ = true;  // (kept with the world, as the player's own)
     spawnBed_ = false;
