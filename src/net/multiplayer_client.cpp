@@ -2478,6 +2478,12 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.explosion) h.explosion(fx);
             break;
         }
+        case 69: {  // player_combat_kill (ClientboundPlayerCombatKillPacket): the entity that died, then the death message; only our own death is shown
+            const int id = r.varint();
+            const std::string message = plainText(readComponent(r));
+            if (r.ok && id == selfEntity_ && h.ownDeath) h.ownDeath(message);
+            break;
+        }
         case 43: {  // hurt_animation: the entity and the yaw the blow came from
             const int id = r.varint();
             const float yaw = r.f32();

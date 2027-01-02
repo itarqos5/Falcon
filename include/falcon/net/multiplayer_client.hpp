@@ -351,6 +351,9 @@ struct RemoteHandler {
     std::function<void(const NbtTag& dialog)> showDialog;
     std::function<void()> clearDialog;  // ClientboundClearDialogPacket (142): a dialog on the screen is closed (ClientCommonPacketListenerImpl.clearDialog)
     std::function<void(float health, int food, float saturation)> health;
+    // ClientboundPlayerCombatKillPacket (69) about the player's own entity: the death message the server built, as plain text. The game shows it on the
+    // death screen (DeathScreen.causeOfDeath); in a server's game the chat line comes from the server as a system message.
+    std::function<void(const std::string& message)> ownDeath;
     // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
     std::function<void(float yaw)> selfHurt;
     // ClientboundDamageEventPacket (25) on the player's own entity: the damage type's effects name ("hurt", "burning", "drowning", "freezing", "poking").

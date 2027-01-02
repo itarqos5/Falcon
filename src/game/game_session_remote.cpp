@@ -1053,6 +1053,9 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (particle == "vibration" && !extras.hasTarget) return;  // (a vibration that arrives at an entity: the entity moves, and its place is not followed)
         addLevelParticles(particle, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter || alwaysShow, particleOptionsOf(particle, extras));
     };
+    // ClientPacketListener.handlePlayerCombatKill: the server's death message is the line the death screen shows (composeDeathMessage builds one only
+    // when there is no server, so nothing else fills it in a game on a server)
+    h.ownDeath = [this](const std::string& message) { deathMessage_ = message; };
     h.explosion = [this](const net::ExplosionEffects& fx) {
         const std::array<double, 3> at = {fx.x, fx.y, fx.z};
         // ClientPacketListener.handleExplosion: the sound at volume 4 and a pitch of (1 + (a - b) * 0.2) * 0.7 (ClientLevel.playLocalSound, the blocks' source)
