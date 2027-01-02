@@ -165,7 +165,15 @@ void dolphin(MobActs& a) {
             return;
         }
         swimTo(a, tx, m.y, tz, 0.3);
-        if (a.m.age % 80 == 0) a.particle("happy_villager", m.x, m.y + 0.5, m.z);  // (DolphinSwimToTreasureGoal.tick: entity event 38, one tick in 80)
+        // DolphinSwimToTreasureGoal.tick sends entity event 38 one tick in 80, and Dolphin.handleEntityEvent then calls addParticlesAroundSelf: seven
+        // bits of happy villager in the dolphin's box (0.9 wide, 0.6 tall, Entity.getRandomX/Z/Y), the height starting 0.2 above its feet. (The
+        // particles' small starting speeds, gaussian times 0.01, are not passed: the particle host takes a position only.)
+        if (a.m.age % 80 == 0) {
+            for (int i = 0; i < 7; ++i) {
+                const double px = m.x + 0.9 * (2.0 * a.random() - 1.0), py = m.y + 0.6 * a.random() + 0.2, pz = m.z + 0.9 * (2.0 * a.random() - 1.0);
+                a.particle("happy_villager", px, py, pz);
+            }
+        }
         return;
     }
     const bool targetable = a.in.playerTargetable && a.distSq < 100.0;
@@ -1522,7 +1530,12 @@ bool goat(MobActs& a) {
     m.vz = m.flyTargetZ * 0.45;
     m.moveSpeed = 1.0f;
     if (a.distSq < 2.0) {
-        a.hurtPlayer(m.species->attack, 1.2f);
+        // RamTarget.tick: the blow is the goat's ATTACK_DAMAGE (2 as an adult, 1 as a baby, Goat.registerGoalsAndAttributes) and it knocks back by
+        // speedFactor times the knockback force (GoatAi: 2.5 adult, 1.0 baby). speedFactor is clamp(getSpeed * 1.65, 0.2, 3.0): a goat ramming at
+        // the 3.0 of its WalkTarget moves at 3.0 times its 0.2 movement speed (MoveControl), so getSpeed is 0.6 and the factor 0.99.
+        const bool baby = m.baby();
+        const float speedFactor = std::clamp(0.6f * 1.65f, 0.2f, 3.0f);
+        a.hurtPlayer(baby ? 1.0f : m.species->attack, speedFactor * (baby ? 1.0f : 2.5f));
         a.sound("entity.goat.ram_impact", 1.0f, 1.0f);
         m.variant = 0;
     } else if (m.horizontalCollision) {
