@@ -688,13 +688,13 @@ bool mobWantsItem(const std::array<ItemStack, kMobSlotCount>& items, const ItemS
     return better;
 }
 
-MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random) {
+MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random, float specialArg) {
     MobKit kit;
     const KitRule* rule = kitRuleOf(type);
     if (rule == nullptr || !random) return kit;
-    // DifficultyInstance.getSpecialMultiplier: nothing on Peaceful, 0.75 on Easy, 1.0 on Normal, 1.5 on Hard. (The game's own adds to it with the
-    // time a chunk has been inhabited and the phase of the moon; Falcon keeps neither, so the difficulty is the whole of it here.)
-    const float special = difficulty <= 0 ? 0.0f : difficulty == 1 ? 0.75f : difficulty == 2 ? 1.0f : 1.5f;
+    // DifficultyInstance.getSpecialMultiplier of the place: nothing on Peaceful, 0.75 on Easy, 1.0 on Normal, 1.5 on Hard with no time in it, and
+    // the time the world and the chunk have run and the moon add to it (difficultyAt). With no place given, the world's difficulty alone.
+    const float special = specialArg >= 0.0f ? specialArg : difficulty <= 0 ? 0.0f : difficulty == 1 ? 0.75f : difficulty == 2 ? 1.0f : 1.5f;
     if (rule->pickUp != 0) kit.canPickUpLoot = rule->pickUp > 0 || random() < 0.55f * special;
     const auto roll = [&](int bound) { return std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound))); };
     if (type == "zombie" || type == "husk" || type == "zombie_villager") {  // Zombie: a sword one time in six, a spear one, a shovel the other four
@@ -841,11 +841,17 @@ Mobs::Mobs(MobsHost host, std::uint64_t seed)
     if (const int override = kitDifficultyOverride(); override >= 0) kitDifficulty_ = override;  // (a test aid: see kitDifficultyOverride)
 }
 
+// ServerLevel.getCurrentDifficultyAt for a place: the world's difficulty (kitDifficulty_, which the tick keeps at the world's), the overworld clock and
+// the dimension as the last tick saw them, and the inhabited time of the chunk the place is in.
+DifficultyInstance Mobs::difficultyAt(double x, double z) const {
+    return falcon::difficultyAt(kitDifficulty_, overworldTime_, dimension_, inhabited_, static_cast<int>(std::floor(x)), static_cast<int>(std::floor(z)));
+}
+
 // Mob.finalizeSpawn's equipment half: the kit the species comes with, put on a mob that has just been made. The game rolls it once, when a mob is
 // spawned (by the world, by /summon or by a spawn egg); so does this, from the difficulty of the world it is spawned into.
 void Mobs::rollEquipment(Mob& m) {
     if (m.species == nullptr || m.baby()) return;  // (a baby carries nothing: the game's babies come without equipment)
-    const MobKit kit = rollMobKit(m.species->id, kitDifficulty_, [this] { return equipUniform_(equipRng_); });
+    const MobKit kit = rollMobKit(m.species->id, kitDifficulty_, [this] { return equipUniform_(equipRng_); }, difficultyAt(m.x, m.z).specialMultiplier());
     m.canPickUpLoot = kit.canPickUpLoot;
     for (std::size_t piece = 0; piece < 4; ++piece) {
         if (kit.armor[piece] == nullptr) continue;
@@ -984,7 +990,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     // leader: 0.5 to 0.75 more chance, and its health multiplied by 2 to 5 (an ADD_MULTIPLIED_TOTAL of 1 to 4 on the base).
     if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") {
         m.reinforcementChance = random() * 0.1f;
-        const float special = kitDifficulty_ <= 0 ? 0.0f : kitDifficulty_ == 1 ? 0.75f : kitDifficulty_ == 2 ? 1.0f : 1.5f;
+        const float special = difficultyAt(m.x, m.z).specialMultiplier();  // (the regional one: the time the place has been lived in counts)
         if (random() < special * 0.05f) {
             m.reinforcementChance += 0.5f + random() * 0.25f;
             m.baseHealth = species->health * (2.0f + random() * 3.0f);
@@ -4666,6 +4672,9 @@ void Mobs::tick(const MobTick& in) {
         for (const auto& action : work) action();
     }
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
+    overworldTime_ = in.dayTime;  // (the regional difficulty of a mob spawned between ticks: difficultyAt)
+    dimension_ = in.dimension;
+    inhabited_ = in.inhabited;
     ++tickCount_;
     playerSurvives_ = in.playerTargetable;
     playerSpeed_ = std::hypot(in.player[0] - playerAt_[0], in.player[2] - playerAt_[1]);

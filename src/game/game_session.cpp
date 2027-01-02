@@ -1095,6 +1095,7 @@ void GameSession::loadSave() {
     if (mobSim_ && saved.mobs.type == NbtTag::Type::Compound) mobSim_->fromNbt(saved.mobs);
     dayTime_ = saved.dayTime >= 0 ? saved.dayTime : daycycle::kNoon;  // (a world from before there was a clock was always noon)
     gameTime_ = saved.gameTime;
+    inhabited_[0] = std::move(saved.inhabited);
     // The weather comes back as it was left (a save from before there was weather starts clear, and the cycle picks a spell for itself). The
     // levels the frame draws are set to what they eases towards, so a world reopened in the rain is wet from its first frame.
     if (saved.hasWeather) {
@@ -1180,6 +1181,7 @@ void GameSession::save(bool inBackground) {
     out.dimension = (dead_ && !info_.hardcore) ? 0 : dimension_;
     out.dragonState = dragonDead_ ? 2 : dragonPreviouslyKilled_ ? 3 : dragonStarted_ ? 1 : 0;
     out.gameTime = gameTime_;
+    out.inhabited = inhabited_[0];
     // Everything to be written is now a copy (the block edits, shared with the game, lock themselves): making the files and writing them needs no more of the game.
     struct OtherDimension {
         int dimension;
@@ -1204,6 +1206,7 @@ void GameSession::save(bool inBackground) {
         other.maps = dim.maps;
         other.mobs = dim.mobs;
         other.modData = dim.modData;
+        other.inhabited = inhabited_[static_cast<std::size_t>(d)];
         others.push_back({d, dimensionSavePath(d), dim.edits, std::move(other)});
     }
     lastSaveTicks_ = playerAgeTicks_;

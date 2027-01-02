@@ -64,6 +64,7 @@ bool GameSession::prepareDimension(int dimension) {
     std::string readError;
     finishSaving();
     if (info_.madeByFalcon && readWorldSave(dimensionSavePath(dimension), saved, *dim.edits, *registry_, readError)) {
+        inhabited_[static_cast<std::size_t>(dimension)] = std::move(saved.inhabited);
         dim.items = std::move(saved.items);
         dim.orbs = std::move(saved.orbs);
         dim.boats = std::move(saved.boats);

@@ -195,10 +195,11 @@ private:
 // One world's own save, <world folder>/falcon_save.dat: the player, the items lying about and the rest of it as NBT, and the block edits in the region
 // files of editsDirectory. Version 1 kept everything in this one file; such a save is ported to the new form as it is loaded.
 struct WorldSave {
+    // 8: how long each chunk of the dimension has been lived in (the regional difficulty: world/difficulty.hpp).
     // 7: the maps of the dimension (their pixels and where they are); 6: the mods' own data for the world, and the mod entities a mod
     // asked to keep; 5: the experience orbs; 4: the minecarts; 3: the paintings and item frames ("hangings"). A save from before one
     // simply has none of it.
-    static constexpr int kVersion = 7;
+    static constexpr int kVersion = 8;
     bool hasPlayer = false;
     SavedPlayer player;
     std::vector<ItemEntity> items;
@@ -218,6 +219,7 @@ struct WorldSave {
     int dimension = 0;                             // the dimension the player is in: 0 Overworld, 1 Nether, 2 End
     long long dayTime = -1;                        // the time of day in ticks (world/day_cycle.hpp); -1: not stored (a world from before there was a clock)
     long long gameTime = 0;                        // the ticks the world has run
+    InhabitedTimes inhabited;                      // the ticks each chunk of this dimension has been lived in near a player (world/difficulty.hpp)
     // The weather (world/weather.hpp): what ServerLevelData keeps of it. The levels the frame draws are not stored: they ease towards
     // these again from the first tick. `hasWeather` false: a save from before there was weather (a clear sky, and the cycle picks a spell).
     bool hasWeather = false;

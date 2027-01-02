@@ -1057,6 +1057,7 @@ private:
     void shatterPot(int x, int y, int z);  // a projectile into a decorated pot
     void breakExtras(Block broken, int x, int y, int z);  // what mining a block gives besides its loot: experience, silverfish
     void tickMobs();
+    void tickInhabitedTime();  // ServerChunkCache.tickSpawningChunk: the chunks near a player are lived in one tick more (game_session_player.cpp)
     // ---- buckets and what the fluids do to each other (game_session_buckets.cpp)
     bool useBucket(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand = false);
     // AbstractCauldronBlock.useItemOn through CauldronInteraction: the cauldron the look meets takes the click with what the hand holds (a
@@ -2062,6 +2063,8 @@ private:
     std::vector<std::string> debugTagNames_;  // the block tags F3 lists (read once)
     long long dayTime_ = 0;   // a new world starts at sunrise, as the game's do
     long long gameTime_ = 0;
+    // How long each chunk has been lived in near a player, for each dimension (world/difficulty.hpp): the regional difficulty reads it, and the save keeps it.
+    std::array<InhabitedTimes, 3> inhabited_;
     bool timeFrozen_ = false;  // --time
     // The weather (world/weather.hpp): the cycle the world keeps, the rain and thunder it is easing towards, and the flash of the last bolt. Saved with the world.
     weather::Weather weather_;

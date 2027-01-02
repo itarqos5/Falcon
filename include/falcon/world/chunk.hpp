@@ -131,6 +131,10 @@ struct ChunkPosHash {
     }
 };
 
+// How many ticks each chunk has been lived in near a player (ChunkAccess.inhabitedTime). Kept by the session for each dimension, not in the
+// chunk, so that a chunk which is unloaded and made again keeps it. A chunk never lived in is not in the map.
+using InhabitedTimes = std::unordered_map<ChunkPos, long long, ChunkPosHash>;
+
 // The chunks that are loaded. Only the main thread touches it; other threads work on SectionPtr snapshots.
 class Level {
 public:

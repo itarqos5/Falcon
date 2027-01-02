@@ -830,6 +830,15 @@ NbtTag saveToNbt(const WorldSave& save) {
         root.put("dimension", integer(save.dimension));
         root.put("dragonState", integer(save.dragonState));
         root.put("gameTime", NbtTag::ofInteger(NbtTag::Type::Long, save.gameTime));
+        {  // (the chunks lived in, as a list of x, z and the ticks: ChunkAccess.inhabitedTime is saved with each chunk in the game)
+            std::vector<NbtTag> lived;
+            for (const auto& [pos, ticks] : save.inhabited) {
+                NbtTag t = NbtTag::compound();
+                t.put("x", integer(pos.x)).put("z", integer(pos.z)).put("ticks", NbtTag::ofInteger(NbtTag::Type::Long, ticks));
+                lived.push_back(std::move(t));
+            }
+            root.put("inhabited", NbtTag::ofList(std::move(lived)));
+        }
         // The weather (ServerLevelData's own: whether it rains and thunders, and when that changes).
         NbtTag weatherTag = NbtTag::compound();
         weatherTag.put("raining", NbtTag::ofBool(save.weatherRaining)).put("thundering", NbtTag::ofBool(save.weatherThundering));
@@ -925,6 +934,9 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
     }
     if (const NbtTag* mobs = root.get("mobs"); mobs != nullptr) loaded.mobs = *mobs;
     loaded.gameTime = root.getInt("gameTime", 0);
+    if (const NbtTag* lived = root.get("inhabited"); lived != nullptr && lived->type == NbtTag::Type::List) {  // (a save from before version 8 has none)
+        for (const NbtTag& t : lived->items) loaded.inhabited[ChunkPos{static_cast<int>(t.getInt("x", 0)), static_cast<int>(t.getInt("z", 0))}] = t.getInt("ticks", 0);
+    }
     if (const NbtTag* items = root.get("items"); items != nullptr) {
         for (const NbtTag& t : items->items) {
             ItemStack stack = stackFromNbt(t);

@@ -552,8 +552,25 @@ void GameSession::tickFluids() {
     fluidTouched_.clear();
 }
 
+// ServerChunkCache.tickSpawningChunk: every tick, each loaded chunk that is a spawn candidate (within eight chunks of a player, and the player less
+// than 128 blocks from the chunk's middle, as ChunkMap.collectSpawningChunks asks; a spectator does not count) is lived in one tick more.
+void GameSession::tickInhabitedTime() {
+    if (info_.gameType == 3) return;
+    const int pcx = chunkOf(static_cast<int>(std::floor(player_.x))), pcz = chunkOf(static_cast<int>(std::floor(player_.z)));
+    InhabitedTimes& times = inhabited_[static_cast<std::size_t>(dimension_)];
+    for (int dz = -8; dz <= 8; ++dz) {
+        for (int dx = -8; dx <= 8; ++dx) {
+            const ChunkPos pos{pcx + dx, pcz + dz};
+            if (renderer_.level().chunk(pos) == nullptr) continue;
+            const double mx = pos.x * 16.0 + 8.0 - player_.x, mz = pos.z * 16.0 + 8.0 - player_.z;
+            if (mx * mx + mz * mz < 16384.0) ++times[pos];
+        }
+    }
+}
+
 void GameSession::tickMobs() {
     if (!mobSim_) return;
+    tickInhabitedTime();
     MobTick in;
     in.playerHolds = {inventory_.selectedItem().item, inventory_.offhand().item};
     if (const auto bone = itemRegistry().find("bone")) in.boneItem = *bone;
@@ -577,6 +594,7 @@ void GameSession::tickMobs() {
     in.dayTime = dayTime_;
     in.gameTime = gameTime_;
     in.dimension = dimension_;
+    in.inhabited = &inhabited_[static_cast<std::size_t>(dimension_)];
     if (dimension_ == 2) in.dragonPerch = {0.5, static_cast<double>(exitPortalY_ >= 0 ? exitPortalY_ + 4 : 68), 0.5};  // (the block above the pillar of the exit podium)
     in.darkSteps = dimension_ != 0 ? 0.0f : (timeline_ ? timeline_->sky(static_cast<double>(dayTime_)) : daycycle::sky(static_cast<double>(dayTime_))).darkSteps;
     in.spawnMobs = gameRuleOn("spawn_mobs");

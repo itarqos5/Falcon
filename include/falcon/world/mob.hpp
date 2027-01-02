@@ -11,6 +11,7 @@
 #include "falcon/world/breeding.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/collision_shapes.hpp"
+#include "falcon/world/difficulty.hpp"
 #include "falcon/world/dragon.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
@@ -155,7 +156,9 @@ struct MobKit {
     float handDropChance = 0.085f;  // Mob's DEFAULT_EQUIPMENT_DROP_CHANCE for most weapons; a zombie's iron sword is the game's 2.0 (always drops)
     bool canPickUpLoot = false;
 };
-[[nodiscard]] MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random);
+// special is the regional DifficultyInstance.getSpecialMultiplier of the place the mob is spawned at; a negative one takes the world's
+// difficulty alone (the plain multiplier, with no time or moon in it).
+[[nodiscard]] MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random, float special = -1.0f);
 
 // Where an item goes on a mob (its own equippable slot: a helmet on the head, a sword in the hand) — kMobSlotCount for an item a mob never wants
 // (a block, food, a tool it cannot use). Mob.canHoldItem, which asks the item's Equipable.
@@ -578,6 +581,7 @@ struct MobTick {
     int difficulty = 2;              // 0 peaceful .. 3 hard
     long long dayTime = 0;
     long long gameTime = 0;          // the ticks the world has run (when a villager restocked)
+    const InhabitedTimes* inhabited = nullptr;  // how long each chunk of this dimension has been lived in (the regional difficulty: world/difficulty.hpp)
     float darkSteps = 0.0f;          // how many levels of sky light the night takes away
     int dimension = 0;               // 0 overworld, 1 the Nether, 2 the End
     bool spawnMobs = true, spawnMonsters = true, mobGriefing = true, daylightBurns = true;
@@ -734,6 +738,9 @@ private:
     void tickLead(Mob& m, const MobTick& in);  // what the lead does to the one on it, and when it snaps
     // The kit a species comes with, put on a mob that has just been spawned (Mob.finalizeSpawn, which rolls it once, at spawn).
     void rollEquipment(Mob& m);
+    // DifficultyInstance of the place (x, z) at the last tick (ServerLevel.getCurrentDifficultyAt): the world's difficulty scaled by the time the
+    // world has run, the time the chunk has been lived in and the moon (world/difficulty.hpp).
+    [[nodiscard]] DifficultyInstance difficultyAt(double x, double z) const;
     // A test aid: FALCON_TEST_MOB_PACK puts a row of real mobs in front of the player (world/mob.cpp says how they are placed).
     void openTestPack(const MobTick& in);
     // The jukeboxes that started or stopped playing since the last tick: an allay within ten blocks dances to a new one (and keeps on until it stops
@@ -793,6 +800,9 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     std::uniform_real_distribution<float> uniform_{0.0f, 1.0f};
     int nextId_ = 1;
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
+    long long overworldTime_ = 0;                // the overworld clock, the dimension and its inhabited times at the last tick: what difficultyAt reads
+    int dimension_ = 0;
+    const InhabitedTimes* inhabited_ = nullptr;  // (the session owns the map and keeps it for as long as the world is open)
     long long tickCount_ = 0;
     std::set<std::array<int, 3>> jukeboxesPlaying_;  // the jukeboxes that played at the last tick (hearJukeboxes finds the ones that changed)
     bool playerSurvives_ = true;       // in survival or adventure at the last tick (a creative player's blow drops no cushion)
