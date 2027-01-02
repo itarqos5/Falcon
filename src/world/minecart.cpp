@@ -398,8 +398,8 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     applyFurnacePush();
     double speed = std::min(2.0, std::hypot(vx, vz));
     if (onPoweredRail && !poweredRailLit) {
-        // A powered rail with no power holds a cart on its slope (it does not roll back down) and brakes one on flat ground.
-        speed = railShapeAscends(railShape) ? 0.0 : speed < 0.03 ? 0.0 : speed * 0.5;
+        // An unpowered powered rail brakes the cart: a slower one stops, a faster one loses half its speed (OldMinecartBehavior's haltTrack).
+        speed = speed < 0.03 ? 0.0 : speed * 0.5;
     }
     // The height under the cart before it moves (OldMinecartBehavior.moveAlongTrack's oldPos), read where it is, before it is put on the line.
     const std::optional<double> startHeight = heightUnder(x, z);
@@ -409,19 +409,6 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     const double onLine = lineX == 0.0 ? z - rz : lineZ == 0.0 ? x - rx : ((x - x0) * lineX + (z - z0) * lineZ) * 2.0;
     x = x0 + lineX * onLine;
     z = z0 + lineZ * onLine;
-    if (onPoweredRail && poweredRailLit) {
-        if (speed < kStill) {
-            // Nothing says which way the rail runs while the cart stands still: it leaves the way it points.
-            const double heading = static_cast<double>(yaw) / kRadToDeg;
-            if (std::cos(heading) * dirX + std::sin(heading) * dirZ < 0.0) {
-                dirX = -dirX;
-                dirZ = -dirZ;
-            }
-            speed = kLaunched;
-        } else {
-            speed += kPoweredPush;
-        }
-    }
     // NewMinecartBehavior.getMaxSpeed: a plain cart's top speed is halved in water; MinecartFurnace.getMaxSpeed halves it again on dry rail
     // and takes three quarters of it in water.
     const double base = inWater ? maxSpeed * 0.5 : maxSpeed;
@@ -481,6 +468,25 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
         } else {
             vx = step * moveX;
             vz = step * moveZ;
+        }
+    }
+
+    // OldMinecartBehavior.moveAlongTrack's powerTrack: a lit powered rail adds 0.06 to a cart going faster than 0.01 along it, in the way it
+    // goes. A cart that is (nearly) standing still on a flat lit rail is kicked 0.02 away from the redstone conductor beside it (a solid block
+    // that carries power; the game's isRedstoneConductor is read here as an opaque cube).
+    if (onPoweredRail && poweredRailLit) {
+        if (std::fabs(speed) > 0.01) {
+            vx += std::copysign(kPoweredPush, speed) * dirX;
+            vz += std::copysign(kPoweredPush, speed) * dirZ;
+        } else {
+            const auto conductor = [&](int cx, int cy, int cz) { return registry.state(level.block(cx, cy, cz)).has(kStateOpaqueCube); };
+            if (railShape == RailShape::EastWest) {
+                if (conductor(rx - 1, ry, rz)) vx = kLaunched;
+                else if (conductor(rx + 1, ry, rz)) vx = -kLaunched;
+            } else if (railShape == RailShape::NorthSouth) {
+                if (conductor(rx, ry, rz - 1)) vz = kLaunched;
+                else if (conductor(rx, ry, rz + 1)) vz = -kLaunched;
+            }
         }
     }
 
