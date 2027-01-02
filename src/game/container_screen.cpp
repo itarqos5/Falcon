@@ -205,7 +205,9 @@ bool ContainerScreen::mouseClicked(double x, double y, int button) {
     const SlotView* slot = hoveredSlot(x, y);
     doubleClick_ = lastClickSlot_ == (slot != nullptr ? slot->slot : nullptr) && nowMillis_ - lastClickMillis_ < kDoubleClickMillis;
     skipNextRelease_ = false;
-    if (button == 0 || button == 1 || clone) {
+    if (button != 0 && button != 1 && !clone) {
+        checkHotbarMouseClicked(slot, button);  // (a button that is neither left nor right: the middle one, or a side button)
+    } else {
         const bool outside = hasClickedOutside(x, y);
         int id = -1;
         if (slot != nullptr) id = slot->slot->index;
@@ -301,6 +303,26 @@ bool ContainerScreen::checkHotbarKeyPressed(int key) {
         }
     }
     return false;
+}
+
+// AbstractContainerScreen.checkHotbarMouseClicked: the offhand key, then each hotbar key, when the button is bound to it (no return after a
+// hotbar slot: every bound one swaps in turn, as in the game).
+void ContainerScreen::checkHotbarMouseClicked(const SlotView* slot, int button) {
+    if (slot == nullptr || !menu().carried().isEmpty()) return;
+    const auto mouseBound = [this, button](const char* action) {
+        const std::size_t index = keyMappingIndex(action);
+        if (index >= kKeyMappingCount) return false;
+        const KeyId key = services_.options.keyBindings.key(index);
+        return key.type == KeyId::Type::Mouse && key.code == button;
+    };
+    if (mouseBound("key.swapOffhand")) {
+        slotClicked(slot, slot->slot->index, 40, ClickType::Swap);
+        return;
+    }
+    for (int i = 0; i < 9; ++i) {
+        const std::string name = "key.hotbar." + std::to_string(i + 1);
+        if (mouseBound(name.c_str())) slotClicked(slot, slot->slot->index, i, ClickType::Swap);
+    }
 }
 
 bool ContainerScreen::keyPressed(int key, int mods) {

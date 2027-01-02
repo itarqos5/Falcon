@@ -63,6 +63,8 @@ protected:
     [[nodiscard]] bool bound(const char* action, int key) const;
     // A number key (or F) over a slot while the cursor is empty: swaps it with that hotbar slot (or the offhand).
     bool checkHotbarKeyPressed(int key);
+    // The same for a mouse button bound to one of those actions (a side button, the middle one): AbstractContainerScreen.checkHotbarMouseClicked.
+    void checkHotbarMouseClicked(const SlotView* slot, int button);
     [[nodiscard]] const SlotView* hovered() const { return hovered_; }
     [[nodiscard]] double nowMillis() const { return nowMillis_; }
 
