@@ -2774,6 +2774,21 @@ struct MobBrain final : MobActs {
         return true;
     }
 
+    // HappyGhast.tick and scanPlayerAboveGhast: a player whose feet are in the box one block round the ghast and up to half its height above its top keeps
+    // it still at 10 ticks; otherwise the count runs down once it is past its first three seconds (tickCount above 60). While it is still it does not move.
+    bool happyGhastStill() {
+        if (m.ghastStill > 0 && m.age > 60) --m.ghastStill;
+        const double top = m.y + static_cast<double>(m.height);
+        const double halfWidth = static_cast<double>(m.width) / 2.0 + 1.0;
+        if (in.playerTargetable && in.player[0] >= m.x - halfWidth && in.player[0] < m.x + halfWidth && in.player[2] >= m.z - halfWidth && in.player[2] < m.z + halfWidth
+            && in.player[1] >= top - 1.0e-5 && in.player[1] < top + static_cast<double>(m.height) / 2.0) {
+            m.ghastStill = 10;
+        }
+        if (m.ghastStill <= 0) return false;
+        m.vx = m.vy = m.vz = 0.0;
+        return true;
+    }
+
     // BabyFollowAdult (HappyGhastAi.initIdleActivity, priorities 2 and 3, at 1.1; ADULT_FOLLOW_RANGE 3 to 16): a baby happy ghast walks after the nearest player
     // it can see at that range (to the eye), and failing that after the nearest adult happy ghast. Its distance is closerThan(17) and not closerThan(3).
     bool happyGhastFollow() {
@@ -3934,6 +3949,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
+        else if (std::string_view(sp.id) == "happy_ghast" && brain.happyGhastStill() && !m.baby()) {}
         else if (std::string_view(sp.id) == "happy_ghast" && (brain.happyGhastTempted() || brain.happyGhastFollow())) {}
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) tickDragon(m, in);

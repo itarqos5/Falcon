@@ -411,6 +411,7 @@ struct Mob {
     // and the crop it makes for to eat (RaidGardenGoal's block, the farmland under a ripe carrot) and the ticks before it looks again. Not saved yet (the
     // game saves MoreCarrotTicks).
     int rabbitJumpDelay = 0, rabbitHopTicks = 0, rabbitHopDuration = 0, rabbitIdleTimeout = -1, moreCarrotTicks = 0, rabbitRaidDelay = 0;
+    int ghastStill = 0;  // HappyGhast.serverStillTimeout: the ticks an adult happy ghast stays still (a player stands on it: 10 each tick they do)
     bool rabbitWasOnGround = false;
     std::optional<std::array<int, 3>> rabbitCrop;
     // A camel (Camel): whether it is dashing (Camel.isDashing: from a rider's dash until it is on the ground with under 50 ticks of its cooldown left, which is
