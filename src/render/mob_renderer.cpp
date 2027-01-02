@@ -1335,6 +1335,35 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
+    // The glowing outline (Entity.isCurrentlyGlowing, the game's outline pass): the mob's shape again, 4 percent larger about its feet, in white (the
+    // colour of no team), drawn with no depth test so it shows through walls. The mob is drawn over it as usual, so only the rim is seen. Only the
+    // faces that look at the viewer are drawn (the back faces are culled), which makes a filled silhouette that the mob covers.
+    if (pose.glowing) {
+        constexpr double kGrow = 1.04;
+        if (hookTexture_ == nullptr) {  // (a white pixel, as the other flat shapes use)
+            Image white;
+            white.width = white.height = 1;
+            white.rgba = {255, 255, 255, 255};
+            hookTexture_ = std::make_unique<Texture2D>(white, FilterMode::Nearest);
+        }
+        const V3 feet = entity.t;
+        const Xf grown = mul(translation(feet), mul(scaling({kGrow, kGrow, kGrow}), mul(translation({-feet.x, -feet.y, -feet.z}), entity)));
+        std::vector<Vertex> shell;
+        collect(model, Xf{}, grown, all, shell);
+        if (!shell.empty()) {
+            gl::Enable(gl::CULL_FACE);
+            gl::CullFace(gl::BACK);
+            gl::Disable(gl::DEPTH_TEST);
+            bindShader();
+            gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+            hookTexture_->bind(0);
+            gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(shell.size() * sizeof(Vertex)), shell.data(), gl::STREAM_DRAW);
+            gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(shell.size()));
+            gl::Enable(gl::DEPTH_TEST);
+            gl::Disable(gl::CULL_FACE);
+        }
+    }
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
     const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
     const Texture2D& skin = coat != nullptr ? *coat : pose.skin != nullptr ? *pose.skin : pose.shooting && loaded.shootingTexture ? *loaded.shootingTexture : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : pose.angry && loaded.angryTexture ? *loaded.angryTexture : *loaded.texture;

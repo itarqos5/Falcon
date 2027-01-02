@@ -4247,6 +4247,8 @@ void Mobs::tickShots(const MobTick& in) {
                     }
                 }
                 if (p.flame || fireball) m.burn = std::max(m.burn, 100);
+                // SpectralArrow.doPostHurtEffects: a spectral arrow that hurt a living thing gives it the glowing effect for its 200 ticks (the outline).
+                if (landed && p.spectral && !m.dead()) addEffect(m.id, "glowing", 200, 0);
                 if (dragonFire && host_.dragonBreath) host_.dragonBreath(p.x, p.y, p.z);  // (flame: four seconds alight, as fire aspect's own)
                 // #creeper_drop_music_discs: a creeper a skeleton shoots dead leaves a disc.
                 if (mobArrow && m.dead() && std::string_view(m.species->id) == "creeper" && host_.dropItem) {

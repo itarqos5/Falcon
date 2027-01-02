@@ -170,6 +170,9 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.angry = m.angry > 0 && !m.dead();
         pose.carrying = m.carried != Block::Air;
         pose.creepy = m.target != 0 && std::string_view(m.species->id) == "enderman";  // Enderman.isCreepy: it has a target
+        for (const Mob::Effect& effect : m.effects) {  // Entity.isCurrentlyGlowing: the glowing effect (a potion, or a spectral arrow's hit) draws the outline
+            if (effect.id == "glowing") pose.glowing = true;
+        }
         pose.healthFraction = m.health / std::max(1.0f, m.healthValue());
         pose.casting = pose.aggressive && std::string_view(m.species->id) == "evoker" && (m.stateTicks > 240 || m.shootCooldown > 60);  // (the summon, or fangs just cast)
         pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
