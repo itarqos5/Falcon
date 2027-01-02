@@ -4229,7 +4229,9 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (sky >= 15 && helmet.isEmpty()) {
                 m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
             } else if (sky >= 15 && helmet.isDamageable() && random() < 0.5f) {
-                if (++helmet.damage >= helmet.maxDamage()) helmet = ItemStack();
+                // Zombie.burnUndead: hurtAndBreak(nextInt(2)) on the helmet, so unbreaking (its remove_binomial roll) may save the point.
+                const bool saved = enchantments_ != nullptr && !helmet.enchantments.empty() && durabilityIgnoreChance(helmet, *enchantments_) > random();
+                if (!saved && ++helmet.damage >= helmet.maxDamage()) helmet = ItemStack();
             }
         }
         if ((sp.traits & kMobHurtByWater) != 0 && (m.inWater || rained) && m.age % 10 == 0) {
