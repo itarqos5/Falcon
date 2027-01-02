@@ -1647,13 +1647,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             draw(list, *wingTexture, 1.0f, 1.0f, 1.0f);
         }
     }
-    if (!pose.bodyArmor.empty() && (type == "horse" || type == "wolf") && !pose.baby) {  // HorseArmorModel, or WolfArmorLayer's model for a wolf: drawn like any armour layer
+    // HorseArmorModel, WolfArmorLayer's model for a wolf, or NautilusArmorModel (NautilusRenderer's NAUTILUS_BODY layer): drawn like any armour layer.
+    if (!pose.bodyArmor.empty() && (type == "horse" || type == "wolf" || type == "nautilus") && !pose.baby) {
         if (!loaded.bodyArmorTried) {
             loaded.bodyArmorTried = true;
             std::string error;
-            if (auto layer = loadEntityModel(dataDir_, type == "wolf" ? "minecraft:wolf_armor#main" : "minecraft:horse_armor#main", error)) loaded.bodyArmor = std::move(*layer);
+            const char* armorModel = type == "wolf" ? "minecraft:wolf_armor#main" : type == "nautilus" ? "minecraft:nautilus_armor#main" : "minecraft:horse_armor#main";
+            if (auto layer = loadEntityModel(dataDir_, armorModel, error)) loaded.bodyArmor = std::move(*layer);
         }
-        const Texture2D* texture = armorTexture(type == "wolf" ? "wolf_body" : "horse_body", pose.bodyArmor);
+        const Texture2D* texture = armorTexture(type == "wolf" ? "wolf_body" : type == "nautilus" ? "nautilus_body" : "horse_body", pose.bodyArmor);
         if (loaded.bodyArmor && texture != nullptr) {
             EntityPart worn = *loaded.bodyArmor;
             copyPose(worn, model);
