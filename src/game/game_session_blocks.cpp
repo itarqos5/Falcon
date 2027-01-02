@@ -1819,6 +1819,10 @@ void GameSession::interact(double dt, bool active) {
                 const std::array<double, 3> where = {place[0] + 0.5, place[1] + 0.5, place[2] + 0.5};
                 const BlockType& type = registry_->type(placed);
                 playBlockSound(placed, "place", breakOrPlaceMix(type.soundVolume, type.soundPitch), SoundSource::Blocks, &where);
+                // DriedGhastBlock.setPlacedBy: the dried ghast's own place sound (its SoundType has none), the splash one when it went into water.
+                if (type.name == "dried_ghast") {
+                    playWorldSound(registry_->get(placed, "waterlogged") == "true" ? "block.dried_ghast.place_in_water" : "block.dried_ghast.place", SoundSource::Blocks, 1.0f, 1.0f, &where);
+                }
             }
             // (a shulker box put down has what it was carrying)
             if (!remote_ && !placing.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
