@@ -99,6 +99,16 @@ bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& con
             facts->insert("ominous_banner_head");
             continue;
         }
+        if (facts != nullptr && key == "minecraft:equipment" && value.is_object() && value.size() == 1 && value.contains("body") && value["body"].is_object()) {
+            // (a wolf's armour in the body slot with no damage: repair_wolf_armor, as the fact "body_armor_undamaged=wolf_armor")
+            const nlohmann::json& body = value["body"];
+            std::set<std::string> items;
+            if (body.size() != 2 || !body.contains("items") || !body.contains("components") || body["components"] != nlohmann::json{{"minecraft:damage", 0}}) return false;
+            collectNames(base, "item", body["items"], items);
+            if (items.size() != 1) return false;
+            facts->insert("body_armor_undamaged=" + *items.begin());
+            continue;
+        }
         if (facts != nullptr && key == "minecraft:components" && value.is_object()) {  // (DataComponentPredicate: a variant, as "minecraft:frog/variant=minecraft:cold")
             for (const auto& [component, want] : value.items()) facts->insert(component + "=" + (want.is_string() ? want.get<std::string>() : want.dump()));
             continue;
