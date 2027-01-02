@@ -37,6 +37,7 @@ struct Sky {
     float skyLightFactor = 1.0f;                         // how much of the sky's light the light map lets through (the game's SkyFactor)
     std::array<float, 3> skyLightColor{1.0f, 1.0f, 1.0f};  // the colour of the sky's light: blue at night
     std::array<float, 3> ambient{0.0f, 0.0f, 0.0f};        // the light every place has, however dark (the dimension's ambient light colour)
+    std::array<float, 4> cloud{1.0f, 1.0f, 1.0f, 0.8f};    // the clouds' colour and alpha (visual/cloud_color: #ccffffff by day, dark blue-grey at night); each face is shaded by it
 };
 // The sky for a time by the closed-form approximation (the tick count, with the part of the tick that has passed).
 [[nodiscard]] Sky sky(double dayTime);
@@ -76,6 +77,7 @@ private:
     std::array<float, 3> baseSky_{0.470588f, 0.654902f, 1.0f};  // #78a7ff
     std::array<float, 3> baseFog_{0.752941f, 0.847059f, 1.0f};  // #c0d8ff
     std::array<float, 3> baseAmbient_{0.039216f, 0.039216f, 0.039216f};  // #0a0a0a
+    std::array<float, 4> baseCloud_{1.0f, 1.0f, 1.0f, 0.8f};             // #ccffffff, the Overworld's visual/cloud_color
 };
 
 }  // namespace falcon::daycycle

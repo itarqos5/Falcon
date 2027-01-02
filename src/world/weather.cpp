@@ -24,6 +24,15 @@ float towards(float value, bool on) {
     return std::clamp(next, 0.0f, 1.0f);
 }
 
+// ColorModifier.BlendToGray on an ARGB colour, at the weather's level: the colour's light as grey (0.3 red, 0.59 green, 0.11 blue) dimmed to
+// `brightness`, mixed in by `factor` at full strength. The alpha stays.
+std::array<float, 4> blendToGray(std::array<float, 4> c, float level, float factor, float brightness) {
+    const float grey = (0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]) * brightness;
+    const float t = factor * std::clamp(level, 0.0f, 1.0f);
+    for (std::size_t i = 0; i < 3; ++i) c[i] += (grey - c[i]) * t;
+    return c;
+}
+
 void towardsWhite(std::array<float, 3>& color, float amount) {
     for (float& c : color) c = std::clamp(c + (1.0f - c) * amount, 0.0f, 1.0f);
 }
@@ -103,6 +112,10 @@ void applyToSky(daycycle::Sky& sky, const Weather& w) {
     for (float& c : sky.zenith) c = std::clamp(c * grey, 0.0f, 1.0f);
     sky.glow[3] *= grey;
     sky.stars *= dim;  // (no stars through a storm)
+    // WeatherAttributes.RAIN and THUNDER on CLOUD_COLOR: the clouds go grey as it rains (24 per cent grey at half its light) and darker in a
+    // storm (9.5 per cent at 94 per cent). Each layer takes hold as its level rises.
+    sky.cloud = blendToGray(sky.cloud, w.rainLevel, 0.24f, 0.5f);
+    sky.cloud = blendToGray(sky.cloud, w.thunderLevel, 0.095f, 0.94f);
     const float bolt = flash(w);
     if (bolt > 0.0f) {  // the world turns white for the ticks of the strike
         towardsWhite(sky.horizon, bolt * 0.8f);

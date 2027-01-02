@@ -291,6 +291,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}},  // east
             };
             static constexpr float kShade[6] = {0.7f, 1.0f, 0.8f, 0.8f, 0.9f, 0.9f};
+            // CloudRenderer's uniform and clouds.vsh: each face's shade times the cloud colour (the sky's, grey in rain, dark at night), alpha too.
+            const std::array<float, 4> cloudColour = skyState_.cloud;
             sprites_.begin(viewProj, fog, {1.0e9f, 1.0e9f + 1.0f}, cloudPlain_, nullptr, lightmapTex_);  // (the fade is in the alpha of each face, not the colour)
             cloudCellsBegun = true;
             for (const CloudCell& c : cloudCache_) {
@@ -305,14 +307,14 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                     const float shade = kShade[dir];
                     std::array<std::array<float, 3>, 4> p;
                     for (int i = 0; i < 4; ++i) p[static_cast<std::size_t>(i)] = {ox + kFaces[dir][i][0] * 12.0f, cloudY + kFaces[dir][i][1] * 4.0f, oz + kFaces[dir][i][2] * 12.0f};
-                    sprites_.quad(p[0], p[1], p[2], p[3], 0.0f, 0.0f, 1.0f, 1.0f, {shade, shade, shade}, alpha);
+                    sprites_.quad(p[0], p[1], p[2], p[3], 0.0f, 0.0f, 1.0f, 1.0f, {shade * cloudColour[0], shade * cloudColour[1], shade * cloudColour[2]}, alpha * cloudColour[3]);
                 }
                 for (int dir = 0; dir < 6; ++dir) {
                     if ((c.extra & (1u << dir)) == 0) continue;
                     const float shade = kShade[dir];
                     std::array<std::array<float, 3>, 4> p;
                     for (int i = 0; i < 4; ++i) p[static_cast<std::size_t>(i)] = {ox + kFaces[dir][i][0] * 12.0f, cloudY + kFaces[dir][i][1] * 4.0f, oz + kFaces[dir][i][2] * 12.0f};
-                    sprites_.quad(p[0], p[1], p[2], p[3], 0.0f, 0.0f, 1.0f, 1.0f, {shade, shade, shade}, alpha);
+                    sprites_.quad(p[0], p[1], p[2], p[3], 0.0f, 0.0f, 1.0f, 1.0f, {shade * cloudColour[0], shade * cloudColour[1], shade * cloudColour[2]}, alpha * cloudColour[3]);
                 }
             }
         }

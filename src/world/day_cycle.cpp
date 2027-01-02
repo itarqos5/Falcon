@@ -170,6 +170,11 @@ std::shared_ptr<const Timeline> Timeline::fromJson(const std::string& dayJson, c
                 read("minecraft:visual/sky_color", timeline->baseSky_);
                 read("minecraft:visual/fog_color", timeline->baseFog_);
                 read("minecraft:visual/ambient_light_color", timeline->baseAmbient_);
+                // The clouds' base is an ARGB colour: its alpha is what the clouds are drawn at (the game's CLOUD_COLOR, multiplied by the track).
+                if (const worldgen::JsonValue* v = member(*attributes, "minecraft:visual/cloud_color"); v != nullptr && v->isString()) {
+                    std::array<double, 4> c{};
+                    if (parseColor(v->text, c)) timeline->baseCloud_ = {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2]), static_cast<float>(c[3])};
+                }
             }
         }
     }
@@ -238,6 +243,10 @@ Sky Timeline::sky(double dayTime) const {
     if (const auto v = track("sunrise_sunset_color")) s.glow = {static_cast<float>((*v)[0]), static_cast<float>((*v)[1]), static_cast<float>((*v)[2]), static_cast<float>((*v)[3])};
     if (const auto v = track("sky_light_factor")) s.skyLightFactor = static_cast<float>((*v)[0]);
     if (const auto v = track("sky_light_color")) s.skyLightColor = rgb(*v);
+    // The clouds' colour is the dimension's base times the track (the timeline's "multiply" modifier): white by day, dark at night.
+    if (const auto v = track("cloud_color")) {
+        for (std::size_t c = 0; c < 4; ++c) s.cloud[c] = baseCloud_[c] * static_cast<float>((*v)[c]);
+    }
     if (const auto v = evaluate("minecraft:gameplay/sky_light_level", dayTime)) s.darkSteps = static_cast<float>((1.0 - (*v)[0]) * 15.0);
     s.ambient = baseAmbient_;
     return s;
