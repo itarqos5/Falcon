@@ -717,12 +717,20 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
                 if (!readItemTemplate(r, ids, depth)) return false;
             }
             return r.ok;
-        case ComponentKind::UseCooldown:
-            r.f32();
-            return optionally(r, [&] {
-                (void)r.string();
-                return r.ok;
-            });
+        case ComponentKind::UseCooldown: {  // UseCooldown: the seconds, and the cooldown group when it has one (else the item's own)
+            const float seconds = r.f32();
+            std::string group;
+            if (!optionally(r, [&] {
+                    group = r.string();
+                    return r.ok;
+                }))
+                return false;
+            if (stack != nullptr && r.ok) {
+                stack->useCooldownSeconds = seconds;
+                stack->cooldownGroup = group;
+            }
+            return r.ok;
+        }
         case ComponentKind::Tool:
             if (!readCount(r, 256, n)) return false;
             for (int i = 0; i < n; ++i) {

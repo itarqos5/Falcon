@@ -56,7 +56,7 @@ void GameSession::startUsingItem(bool offhand) {
     if (kind == UseKind::None) return;
     // Player.disableShield: an axe has taken the shield out for five seconds, and it cannot be raised until they are over.
     if (type.name == "shield" && shieldDisabled_ > 0) return;
-    if (coolingDown(type.name)) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
+    if (coolingDown(held.cooldownKey())) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
     const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1)
                       : kind == UseKind::Dump || kind == UseKind::Brush ? 200  // (BundleItem and BrushItem.getUseDuration)
                                                : projectiles::kLongUseTicks;
@@ -341,7 +341,9 @@ void GameSession::completeUsingItem() {
     } else if (type.name == "honey_bottle") {
         removeEffect("poison");
     }
-    if (type.name == "chorus_fruit") startCooldown(type.name, 20);  // (its use_cooldown component: one second)
+    // (the use_cooldown component: its seconds, for its group; a chorus fruit has one second in its data)
+    if (before.useCooldownSeconds) startCooldown(before.cooldownKey(), static_cast<int>(*before.useCooldownSeconds * 20.0f));
+    else if (type.name == "chorus_fruit") startCooldown(type.name, 20);
     // A potion carries its effects in the bottle rather than in the item's data (the potion_contents component): PotionContents.forEachEffect,
     // which is what a sip of a brewed potion applies — whatever its kind (a mundane one does nothing, it has no effects).
     const PotionContents potion = potionOfStack(before);
@@ -392,7 +394,7 @@ void GameSession::startCooldown(const std::string& item, int ticks) {
 
 float GameSession::cooldownFraction(const ItemStack& stack) const {
     if (stack.isEmpty() || cooldowns_.empty()) return 0.0f;
-    const auto it = cooldowns_.find(stack.type().name);
+    const auto it = cooldowns_.find(stack.cooldownKey());
     if (it == cooldowns_.end()) return 0.0f;
     return std::clamp((static_cast<float>(it->second.left) - static_cast<float>(partialTick_)) / static_cast<float>(it->second.total), 0.0f, 1.0f);
 }
