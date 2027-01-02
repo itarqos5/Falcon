@@ -5,6 +5,7 @@
 #include "falcon/text/styled_text.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/copper_golem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -228,6 +229,21 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
         playWorldSound("entity.iron_golem.repair", SoundSource::Neutral, 1.0f, 1.0f, &at);
         return true;
+    }
+    // CopperGolem.mobInteract: honeycomb waxes it (the honeycomb is used up); an axe scrapes the wax off first, and otherwise takes a weathering stage
+    // off, and wears the axe as it would on a block.
+    if (std::string_view(mob->species->id) == "copper_golem" && !held.isEmpty()) {
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        if (held.type().name == "honeycomb" && copperGolemWax(*mob)) {
+            if (!creative()) useUpOne(held);
+            playWorldSound("item.honeycomb.wax_on", SoundSource::Neutral, 1.0f, 1.0f, &at);
+            return true;
+        }
+        if (held.type().name.ends_with("_axe") && copperGolemAxe(*mob)) {
+            playWorldSound("item.axe.scrape", SoundSource::Neutral, 1.0f, 1.0f, &at);
+            wearTool(held, 1);
+            return true;
+        }
     }
     // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
     if (std::string_view(mob->species->id) == "allay") {

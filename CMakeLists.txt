@@ -592,6 +592,7 @@ add_library(falcon_core
     src/world/menu.cpp
     src/world/chunk.cpp
     src/world/light.cpp
+    src/world/copper_golem.cpp
     src/world/decoration.cpp
     src/world/features.cpp
     src/world/proto_window.cpp
