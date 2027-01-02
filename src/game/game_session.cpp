@@ -920,7 +920,14 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     addStat("custom/animals_bred");  // Animal.spawnChildFromBreeding: cause.awardStat(Stats.ANIMALS_BRED), once for the pair
                 }
             };
-            mobHost.arrowKill = [this](const std::string& species, bool crossbow) { advancementEvent("killed_by_arrow", species, crossbow ? "crossbow" : "bow"); };
+            mobHost.arrowKill = [this](const std::string& species, bool crossbow) {
+                advancementEvent("killed_by_arrow", species, crossbow ? "crossbow" : "bow");
+                // Mob.awardKillScore through LivingEntity.die: a player's arrow that kills counts like a blow (the kill statistics and player_killed_entity).
+                if (remote_) return;
+                ++stats_["custom/mob_kills"];
+                ++stats_["killed/" + species];
+                advancementEvent("player_killed_entity", species);
+            };
             mobHost.arrowInBlock = [this](int x, int y, int z) {
                 if (redstone_) redstone_->arrowPress(x, y, z);
             };
