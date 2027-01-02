@@ -273,18 +273,22 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
     for (const TransmuteRecipe& r : transmute_) {
         int materials = 0;
         if (!r.matches(input, &materials)) continue;
-        // TransmuteRecipe.computeResultSize: one result per material as well, when add_material_count_to_result says so.
-        ItemStack out(r.result, r.addMaterialCount ? materials + r.resultCount : r.resultCount);
         // The result item takes over the components (and name) of the item that was transmuted.
+        const ItemStack* source = nullptr;
         for (const ItemStack& s : input.items) {
             if (!s.isEmpty() && r.input.test(s.item)) {
-                out.customName = s.customName;
-                out.components = s.components;
-                out.contents = s.contents;  // (a dyed shulker box or bundle keeps what is in it)
-                out.mapId = s.mapId;  // (a copied map is the same map: the map_id goes with the components)
+                source = &s;
                 break;
             }
         }
+        if (source == nullptr) continue;
+        // TransmuteRecipe.computeResultSize: one result per material as well, when add_material_count_to_result says so. A result with no
+        // id is the item that was transmuted itself (TransmuteResult.KEEP_INPUT_ITEM: map_cloning makes maps of the map it copies).
+        ItemStack out(r.result == Item::Air ? source->item : r.result, r.addMaterialCount ? materials + r.resultCount : r.resultCount);
+        out.customName = source->customName;
+        out.components = source->components;
+        out.contents = source->contents;  // (a dyed shulker box or bundle keeps what is in it)
+        out.mapId = source->mapId;  // (a copied map is the same map: the map_id goes with the components)
         return CraftingMatch{out, index};
     }
     for (const ImbueRecipe& r : imbue_) {
@@ -325,7 +329,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'D'};  // (D: cooking recipes keep their recipe book category; C: map extending is a recipe now; B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'E'};  // (E: a transmute recipe with no result id (map_cloning) is kept; D: cooking recipes keep their recipe book category; C: map extending is a recipe now; B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -789,10 +793,17 @@ public:
         r.minMaterials = std::clamp(r.minMaterials, 1, 8);
         r.maxMaterials = std::clamp(r.maxMaterials, r.minMaterials, 8);
         r.addMaterialCount = doc.value("add_material_count_to_result", false);
-        ItemStack out;
-        if (!result(doc.value("result", json()), out)) return;
-        r.result = out.item;
-        r.resultCount = out.count;
+        // TransmuteResult: a result object with no id keeps the input's item (Item::Air here, see RecipeManager::find).
+        const json resultDoc = doc.value("result", json());
+        if (resultDoc.is_object() && !resultDoc.contains("id")) {
+            r.result = Item::Air;
+            r.resultCount = resultDoc.value("count", 1);
+        } else {
+            ItemStack out;
+            if (!result(resultDoc, out)) return;
+            r.result = out.item;
+            r.resultCount = out.count;
+        }
         m_.transmute_.push_back(std::move(r));
     }
 
