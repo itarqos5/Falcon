@@ -102,7 +102,7 @@ void GameSession::tickBees() {
         }
         // BeehiveBlockEntity.serverTick: while it still holds bees, one tick in 200 it hums (block.beehive.work at the hive's centre, no lift).
         if (!storage.bees.empty() && randomFloat() < 0.005f) {
-            const std::array<double, 3> hum = {pos[0] + 0.5, pos[1], pos[2] + 0.5};
+            const std::array<double, 3> hum = {pos[0] + 0.5, static_cast<double>(pos[1]), pos[2] + 0.5};
             playWorldSound("block.beehive.work", SoundSource::Blocks, 1.0f, 1.0f, &hum);
         }
         if (changed) honeyed.emplace_back(pos, block);
