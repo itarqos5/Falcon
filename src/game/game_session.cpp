@@ -522,16 +522,15 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 };
                 host.levelEvent = [this](int event, int x, int y, int z) { levelEventParticles(event, x, y, z, 0); };
                 host.pushPlayer = [this](double dx, double dy, double dz) {
-                    // ServerPlayer.onExplosionHit (only for a blast the player is in, and only while one is being made): the impact is where the
-                    // player was hit; a wind charge's blast also ignores the fall damage of the impulse (LivingEntity.setIgnoreFallDamageFromCurrentImpulse).
-                    if (!explosionPushCause_.empty()) {
-                        explosionImpactSet_ = true;
-                        explosionImpactX_ = player_.x;
-                        explosionImpactY_ = player_.y;
-                        explosionImpactZ_ = player_.z;
-                        explosionCause_ = explosionPushCause_;
-                        player_.setIgnoreFallDamageFromCurrentImpulse(explosionPushCause_ == "wind_charge", player_.x, player_.y, player_.z);
-                    }
+                    // ServerPlayer.onExplosionHit, for every blast that pushes the player (this host is only the block physics' explosions): the impact is
+                    // where the player was hit; only a wind charge's blast also ignores the fall damage of the impulse
+                    // (LivingEntity.setIgnoreFallDamageFromCurrentImpulse). The cause is empty for a blast whose source is not named here (TNT, creepers).
+                    explosionImpactSet_ = true;
+                    explosionImpactX_ = player_.x;
+                    explosionImpactY_ = player_.y;
+                    explosionImpactZ_ = player_.z;
+                    explosionCause_ = explosionPushCause_;
+                    player_.setIgnoreFallDamageFromCurrentImpulse(explosionPushCause_ == "wind_charge", player_.x, player_.y, player_.z);
                     player_.vx += dx;
                     player_.vy += dy;
                     player_.vz += dz;
