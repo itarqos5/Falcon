@@ -200,6 +200,7 @@ bool Mobs::feedMount(int id, std::string_view item) {
     // only shows as hearts and never finds a partner).
     if (food.love && m->tamed && animalCanFallInLove(m->growingAge, m->love)) {
         m->love = kAnimalLoveTicks;
+        m->loveFromPlayer = true;  // (AbstractHorse.handleEating: setInLove(player), so the love cause is the player who fed it)
         emitAround(*m, "heart", 7);
         used = true;
     }
