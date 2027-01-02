@@ -827,6 +827,7 @@ bool GameSession::useEmptyMap(ItemStack& stack) {
     }
     const auto filledItem = itemRegistry().find("filled_map");
     if (!filledItem || *filledItem == Item::Air) return false;
+    addStat("used/map");  // EmptyMapItem.use: Stats.ITEM_USED for the empty map, once the map is made
     ItemStack filled(*filledItem, 1);
     filled.mapId = map->id;
     if (creative() || stack.count == 1) {
