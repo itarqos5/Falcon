@@ -441,6 +441,19 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     if (saddleMob(mobId, offhand)) return true;  // (a pig and a strider take one too)
     // Pig.mobInteract, Strider.mobInteract and AbstractHorse.mobInteract: get on. A horse that nobody has tamed bucks until it gives in or throws the rider.
     if (interactMount(mobId, offhand)) return true;
+    // Wolf.mobInteract: a sitting wolf in damaged wolf armour takes an armadillo scute (the armour's repair item) and mends an eighth of its durability
+    // (repairUnit: the max damage times 0.125, as an int). The advancement sees the armour as it is after the mending (repair_wolf_armor).
+    if (species == "wolf" && mob->tamed && mob->sitting && itemName == "armadillo_scute" && !mob->mount.bodyArmor.isEmpty() &&
+        mob->mount.bodyArmor.type().name == "wolf_armor" && mob->mount.bodyArmor.isDamaged()) {
+        playWorldSound("item.wolf_armor.repair", SoundSource::Neutral, 1.0f, 1.0f, &neck);
+        ItemStack& armor = mob->mount.bodyArmor;
+        armor.damage = std::max(0, armor.damage - static_cast<int>(static_cast<float>(armor.maxDamage()) * 0.125f));
+        std::set<std::string> facts;
+        if (armor.damage == 0) facts.insert("body_armor_undamaged=wolf_armor");  // (the body slot's predicate: wolf_armor with minecraft:damage 0)
+        advancementEvent("player_interacted_with_entity", std::string(species), itemName, "", "", "", "", -1, -1.0, facts);
+        useOne();
+        return true;
+    }
     // Wolf.mobInteract / Cat.mobInteract: an empty hand on a tamed one tells it to sit down where it is, and another tells it to come along.
     if (mob->tamed && empty && (species == "wolf" || species == "cat" || species == "ocelot" || species == "parrot")) {
         mobSim_->setSitting(mobId, !mob->sitting);
