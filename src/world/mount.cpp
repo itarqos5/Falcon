@@ -208,7 +208,8 @@ bool Mobs::feedMount(int id, std::string_view item) {
         m->health = std::min(m->healthValue(), m->health + food.heal);
         used = true;
     }
-    if (m->baby() && food.growSeconds > 0) {  // AgeableMob.ageUp: seconds, twenty ticks each
+    // AbstractHorse.handleEating: a baby grows on the food only when it is not age-locked (a golden dandelion holds it, AgeableMob.isAgeLocked).
+    if (m->baby() && food.growSeconds > 0 && !m->ageLocked) {  // AgeableMob.ageUp: seconds, twenty ticks each
         emitAround(*m, "happy_villager", 1);
         m->growingAge = std::min(0, m->growingAge + food.growSeconds * 20);
         if (m->growingAge == 0) applyAgeSize(*m);
