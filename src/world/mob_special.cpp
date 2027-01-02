@@ -1869,6 +1869,19 @@ void witch(MobActs& a) {
         }
         return false;
     };
+    // Witch.aiStep: one tick in 7.5E-4 the witch broadcasts entity event 15, and Witch.handleEntityEvent then puts out 10 to 44 magic particles
+    // (ParticleTypes.WITCH) over its head: a gaussian spread of 0.13 round the middle of its top, half a block up. Box-Muller draws, as the game's.
+    if (a.random() < 7.5e-4f) {
+        const auto gaussian = [&a] {
+            const double u = std::max(1.0e-12, static_cast<double>(a.random())), v = static_cast<double>(a.random());
+            return std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * 3.14159265358979323846 * v);
+        };
+        const int puffs = 10 + a.randomInt(35);
+        for (int i = 0; i < puffs; ++i) {
+            const double px = m.x + gaussian() * 0.13, py = m.y + m.height + 0.5 + gaussian() * 0.13, pz = m.z + gaussian() * 0.13;
+            a.particle("witch", px, py, pz);
+        }
+    }
     if (m.stateTicks > 0) {
         if (--m.stateTicks == 0) {
             switch (m.witchPotion) {
