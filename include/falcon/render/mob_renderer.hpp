@@ -66,6 +66,7 @@ struct MobPose {
     float chickenFlap = 0.0f, chickenFlapSpeed = 0.0f;  // a chicken's wing beat: its phase and how far the wings are out (ChickenRenderState.flap, flapSpeed)
     int eatTick = 0;          // a sheep's Sheep.eatAnimationTick: 40 when a graze starts, run down to 0 (its head dips while above 0)
     bool sitting = false;     // a tamed wolf (or cat) told to sit (TamableAnimal.sitting): WolfModel.setSittingPose takes over its body and legs
+    bool eating = false;      // a panda eating what it holds (Panda.isEating: its eat counter runs), so the item in its mouth moves
     float lieDown = 0.0f, lieDownTail = 0.0f, relaxOne = 0.0f;  // a cat on a bed (Cat.getLieDownAmount, getLieDownAmountTail, getRelaxStateOneAmount)
     float eatPartial = 0.0f;  // the partial tick the head's dip is taken at
     int entityId = 0;         // the mob's id: a witch's nose sways at a pace of its own (id % 10)

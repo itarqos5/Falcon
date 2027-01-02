@@ -1315,6 +1315,18 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                 hands->mouthValid = true;
             }
         }
+        // PandaHoldsItemLayer: while a panda sits (and is not scared) its item is held out in front of it, at the entity's own space; while it eats,
+        // the item moves with its chewing (the sine of its age, at 0.6 a tick).
+        if (type == "panda" && pose.sitting) {
+            double y = 1.4, z = -0.6;
+            if (pose.eating) {
+                const double chew = std::sin(static_cast<double>(pose.ageTicks) * 0.6);
+                z -= 0.2 * chew + 0.2;
+                y -= 0.09 * chew;
+            }
+            column(mul(entity, translation({0.1, y, z})), hands->mouth);
+            hands->mouthValid = true;
+        }
         // IronGolemFlowerLayer: the poppy, a block at half size, in the right arm (IronGolemModel.getFlowerHoldingArm), held out and tipped a quarter over.
         if (type == "iron_golem" && pose.flowerOffered) {
             if (const EntityPart* arm = model.find("right_arm")) {

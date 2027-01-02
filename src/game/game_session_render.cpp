@@ -307,8 +307,10 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.skyLight = sky;
         pose.blockLight = block;
         const ItemStack& held = m.equipment[kMobHand];
-        // A fox holds its item in its mouth (FoxHeldItemLayer), not in a hand: it is not swung or drawn in a hand, and the mouth is not drawn yet.
-        const bool mouth = std::string_view(m.species->id) == "fox";
+        // A fox or a panda holds its item in its mouth (FoxHeldItemLayer, PandaHoldsItemLayer), not in a hand: it is not swung or drawn in a hand. A
+        // panda's eating moves that item (Panda.isEating).
+        const bool mouth = std::string_view(m.species->id) == "fox" || std::string_view(m.species->id) == "panda";
+        pose.eating = m.pandaEat > 0;
         pose.mainHand = held.isEmpty() || mouth ? std::string() : held.type().name;
         pose.flowerOffered = m.offerFlowerTick > 0;
         // IllusionerRenderer.submit: an invisible illusioner is drawn as its four mirror images, each at its offset (eased over the move) with a small bob, and
