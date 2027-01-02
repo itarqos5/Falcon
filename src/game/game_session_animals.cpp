@@ -424,7 +424,14 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // parrot — and the item is used up whether or not the animal gave in (the game's smoke where the hearts did not come).
     if (rule != nullptr && !mob->tamed && !mob->baby() && !empty && animalTameItem(*rule, *foods, itemName, held.item)) {
         mobSim_->tame(mobId);
-        if (const Mob* tamed = mobSim_->find(mobId); tamed != nullptr && tamed->tamed) advancementEvent("tame_animal", std::string(species));
+        if (const Mob* tamed = mobSim_->find(mobId); tamed != nullptr && tamed->tamed) {
+            // (TameAnimalTrigger: the tamed animal as the criteria see it. A cat's coat is its cat_variant file's name, in the renderer's order, so
+            // complete_catalogue counts each of the eleven)
+            std::set<std::string> facts;
+            static const char* const kCatCoats[11] = {"tabby", "black", "red", "siamese", "british_shorthair", "calico", "persian", "ragdoll", "white", "jellie", "all_black"};
+            if (species == "cat") facts.insert(std::string("minecraft:cat/variant=minecraft:") + kCatCoats[std::clamp(tamed->variant - 1, 0, 10)]);
+            advancementEvent("tame_animal", std::string(species), {}, {}, {}, {}, {}, -1, -1.0, facts);
+        }
         useOne();
         return true;
     }
