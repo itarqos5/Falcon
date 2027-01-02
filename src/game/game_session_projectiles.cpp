@@ -181,10 +181,16 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
     if (rocket && !crossbow.contents.empty()) arrow = crossbow.contents.front();
     for (int i = 0; i < arrows; ++i) {
         const float aside = i == 0 ? 0.0f : (i == 1 ? projectiles::kMultishotAngle : -projectiles::kMultishotAngle);
-        if (rocket) {  // (a rocket leaves at 1.6 blocks a tick and flies straight)
+        if (rocket) {  // (a rocket leaves at 1.6 blocks a tick, scattered like any crossbow shot: Projectile.shoot with the uncertainty of 1)
             const std::array<double, 3> look = Look{player_.yaw + aside, player_.pitch}.forward();
             const std::array<double, 3> eye = player_.eyePosition(partialTick_);
-            launchRocket(arrow, {eye[0], eye[1] - 0.15, eye[2]}, {look[0] * 1.6, look[1] * 1.6, look[2] * 1.6}, true);
+            double dir[3] = {look[0], look[1], look[2]};
+            for (double& d : dir) d += static_cast<double>(randomFloat() - randomFloat()) * projectiles::kSpreadPerInaccuracy * projectiles::kArrowInaccuracy;
+            const double length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+            if (length > 1.0e-6) {
+                for (double& d : dir) d *= 1.6 / length;
+            }
+            launchRocket(arrow, {eye[0], eye[1] - 0.15, eye[2]}, {dir[0], dir[1], dir[2]}, true);
         } else {
             shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                                  static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside, /*crossbow=*/true);
