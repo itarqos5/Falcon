@@ -1162,7 +1162,10 @@ void GameSession::loadSave() {
     // What the mods keep of this world, which the file the player was in holds: travelTo below stashes the Overworld's own when the world opens in the
     // Nether or the End, and those dimensions' files bring theirs back when they are prepared.
     modData_.load(saved.modData);
-    if (mobSim_ && saved.mobs.type == NbtTag::Type::Compound) mobSim_->fromNbt(saved.mobs);
+    if (mobSim_ && saved.mobs.type == NbtTag::Type::Compound) {
+        mobSim_->fromNbt(saved.mobs);
+        if (const NbtTag* shots = saved.mobs.get("shots"); shots != nullptr) mobSim_->projectiles() = projectilesFromNbt(*shots);
+    }
     dayTime_ = saved.dayTime >= 0 ? saved.dayTime : daycycle::kNoon;  // (a world from before there was a clock was always noon)
     gameTime_ = saved.gameTime;
     inhabited_[0] = std::move(saved.inhabited);
