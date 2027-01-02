@@ -513,6 +513,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const long long hour = dayTime_ % 24000;
                     return dimension_ == 0 && hour >= 12600 && hour < 23401;
                 };
+                // A chest is open while its lid is wanted up (openChestLids); a closing lid has no viewer any more.
+                host.chestOpen = [this](int x, int y, int z) {
+                    const auto lid = chestLids_.find({x, y, z});
+                    return lid != chestLids_.end() && lid->second.wanted;
+                };
                 host.hatchBaby = [this](const char* species, double x, double y, double z) {
                     if (!mobSim_) return;
                     if (const Mob* mob = mobSim_->spawn(species, x, y, z, true)) mobSim_->setAge(mob->id, -24000);

@@ -12,10 +12,10 @@ namespace falcon {
 namespace {
 
 // WeatheringCopper.WeatherState of a block by its name: 0 bright to 3 oxidized, -1 for one that does not weather (waxed, or not copper).
-// (A copper chest is left out: its contents hang on its block here.)
+// (A copper golem statue does weather: WeatheringCopperGolemStatueBlock.randomTick is changeOverTime, like the plain blocks. So does a copper chest:
+// WeatheringCopperChestBlock.randomTick, checked in weatherCopper.)
 int copperStage(const std::string& name) {
-    // (A copper golem statue does weather: WeatheringCopperGolemStatueBlock.randomTick is changeOverTime, like the plain blocks.)
-    if (name.starts_with("waxed_") || name.ends_with("copper_chest")) return -1;
+    if (name.starts_with("waxed_")) return -1;
     if (name.find("copper") == std::string::npos && !name.ends_with("lightning_rod")) return -1;
     if (name.starts_with("oxidized_")) return 3;
     if (name.starts_with("weathered_")) return 2;
@@ -55,6 +55,8 @@ bool BlockPhysics::weatherCopper(int x, int y, int z, Block b) {
     const std::string& name = registry_.type(b).name;
     const int stage = copperStage(name);
     if (stage < 0) return false;
+    // WeatheringCopperChestBlock.randomTick: only the left half of a double chest (or a single chest) ages, and not while someone has it open.
+    if (name.ends_with("copper_chest") && (registry_.get(b, "type") == "right" || (host_.chestOpen && host_.chestOpen(x, y, z)))) return true;
     if (stage == 3 || registry_.get(b, "half") == "upper" || nextFloat() >= 0.05688889f) return true;
     const auto next = registry_.find(nextCopper(name));
     if (!next) return true;  // (copper ore and raw copper have no greener kind)

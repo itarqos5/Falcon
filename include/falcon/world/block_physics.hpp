@@ -118,6 +118,9 @@ public:
         // The last hours before dawn, when turtle eggs crack readily, and the baby turtles that come out of them. Unset: they never hatch.
         std::function<bool()> beforeDawn;
         std::function<bool()> nightTime;  // (the hours closed eyeblossoms open in) unset: they never change
+        // Whether someone has a chest open at a cell (ChestBlockEntity.getEntitiesWithContainerOpen is not empty): a copper chest does not weather then.
+        // Unset: no chest counts as open.
+        std::function<bool(int, int, int)> chestOpen;
         std::function<void(const char* species, double x, double y, double z)> hatchBaby;
         // A mob set down at a spot as it is made, grown up (age 0) and kept (setPersistenceRequired): the frogspawn's tadpoles. Unset: none come out.
         std::function<void(const char* species, double x, double y, double z)> spawnMob;
