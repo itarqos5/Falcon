@@ -134,7 +134,7 @@ struct FishingBobber {
         xo = x;
         yo = y;
         zo = z;
-        if (onGround) ++groundTicks;
+        groundTicks = onGround ? groundTicks + 1 : 0;  // FishingHook.tick: its life counts the ticks on the ground, and starts again off it
         double top = 0.0;
         const bool inWater = level.water != nullptr && level.water(x, y - fishing::kMiddle, z, top);
         if (state == State::Flying) {
