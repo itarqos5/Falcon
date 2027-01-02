@@ -1568,6 +1568,11 @@ private:
     void sweepAttack(const MeleeResult& result, const ItemStack& held, const EnchantmentRegistry* registry, const Aabb& victimBox, int victimMobId);
     // How far the attack has charged (the attack indicator draws this, and a hit's damage is scaled by it).
     [[nodiscard]] float attackStrengthScale();
+    // Hud.extractCrosshair / extractHotbarAndDecorations: the charge read at the given partial tick (the HUD reads it at 0), the ticks a full
+    // charge takes (Player.getCurrentItemAttackStrengthDelay), and whether what the crosshair is on is a living thing in reach.
+    [[nodiscard]] float hudAttackStrength(float partialTick);
+    [[nodiscard]] float attackDelayTicks();
+    [[nodiscard]] bool crosshairLivingTarget();
     void mobHitsPlayer(float amount, double fromX, double fromZ, float knockback);
     void renderLocalMobs(const std::array<double, 3>& camPos);
     void renderDragonBeams(const std::array<double, 3>& camPos);  // the beam from the crystal that heals the dragon, and a dying dragon's light

@@ -830,8 +830,12 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         if (perspective_ == 0) {
             g.blitSprite("hud/crosshair", (guiWidth - 15) / 2, (guiHeight - 15) / 2, 15, 15);
             if (services_.options.attackIndicator == AttackIndicator::Crosshair) {
-                const float strength = attackStrengthScale();
-                if (strength < 1.0f) {
+                // Hud.extractCrosshair: the charge is read at partial tick 0, and the full picture shows over a living thing when the charge is done and the
+                // delay is more than five ticks (a bare hand's is exactly five, so it never gets it).
+                const float strength = hudAttackStrength(0.0f);
+                if (strength >= 1.0f && attackDelayTicks() > 5.0f && crosshairLivingTarget()) {
+                    g.blitSprite("hud/crosshair_attack_indicator_full", guiWidth / 2 - 8, guiHeight / 2 - 7 + 16, 16, 16);
+                } else if (strength < 1.0f) {
                     const int x = guiWidth / 2 - 8, y = guiHeight / 2 - 7 + 16;
                     const int filled = std::min(16, static_cast<int>(strength * 17.0f));
                     g.blitSprite("hud/crosshair_attack_indicator_background", x, y, 16, 4);
@@ -862,6 +866,34 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         const auto alpha = static_cast<std::uint32_t>(220.0f * std::clamp(amount, 0.0f, 1.0f));
         if (alpha > 0) g.fill(0, 0, guiWidth, guiHeight, alpha << 24 | 0x101020u);
     }
+}
+
+// Player.getCurrentItemAttackStrengthDelay: 1 / attack speed, in ticks (a bare hand has 4, so 5 ticks; the haste and mining fatigue of the effects count).
+float GameSession::attackDelayTicks() {
+    const ItemStack& held = inventory_.selectedItem();
+    const float speed = (held.isEmpty() ? 4.0f : held.type().attackSpeed()) * effectAttackSpeedMultiplier(effectAmplifier("haste"), effectAmplifier("mining_fatigue"));
+    return 20.0f / speed;
+}
+
+// LivingEntity.getAttackStrengthScale(partialTick): the ticks since the last attack plus the part of this tick, over the delay, at most one.
+float GameSession::hudAttackStrength(float partialTick) {
+    return std::clamp((static_cast<float>(sinceAttack_) + partialTick) / attackDelayTicks(), 0.0f, 1.0f);
+}
+
+// Minecraft.crosshairPickEntity for the attack indicator: the mob or player the crosshair is on, within the reach of what is held (the block it meets
+// first stops it, as in pickBlockOrEntity). A living thing only: a boat or a painting does not get the full indicator.
+bool GameSession::crosshairLivingTarget() {
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    const auto look = Look{player_.yaw, player_.pitch}.forward();
+    const std::string& heldName = inventory_.selectedItem().type().name;
+    const bool spear = heldName.size() > 6 && heldName.compare(heldName.size() - 6, 6, "_spear") == 0;
+    const double reach = spear ? 4.0 : 3.0;
+    const double distance = target_ ? std::min(reach, target_->distance) : reach;
+    if (remote_) return entityUnderCrosshair(eye, look, distance) >= 0;
+    if (!mobSim_) return false;
+    const int id = mobSim_->pick(eye, look, distance);
+    const Mob* mob = id >= 0 ? mobSim_->find(id) : nullptr;
+    return mob != nullptr && !mob->dead();
 }
 
 void GameSession::drawSpyglassOverlay(GuiGraphics& g, int guiWidth, int guiHeight) {
@@ -954,7 +986,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
     // The attack indicator beside the hotbar: a bar that fills from the bottom, 18 pixels tall, while the attack is charging. It goes on the main hand's
     // side, the offhand taking the other one (Hud.extractItemHotbar's HOTBAR_ATTACK_INDICATOR code).
     if (services_.options.attackIndicator == AttackIndicator::Hotbar) {
-        const float strength = attackStrengthScale();
+        const float strength = hudAttackStrength(0.0f);  // (the HUD reads the charge at partial tick 0)
         if (strength < 1.0f) {
             const int x = offhandRight ? guiWidth / 2 - 91 - 22 : guiWidth / 2 + 91 + 6, y = guiHeight - 20;
             const int filled = std::min(18, static_cast<int>(strength * 19.0f));
