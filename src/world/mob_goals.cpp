@@ -652,6 +652,14 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // Spider.registerGoals (priority 2): an AvoidEntityGoal on an Armadillo within six blocks that is not scared (isScared is a state other than idle),
+    // at 1.0 walking and 1.2 sprinting within seven. CaveSpider inherits it. A spider keeps clear of it even when it is hunting.
+    if (id == "spider" || id == "cave_spider") {
+        if (const Mob* armadillo = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "armadillo" && o.armadilloState == 0; }, 3.0)) {
+            fleeFrom(a, armadillo->x, armadillo->z, 1.0f, 1.2f);
+            return true;
+        }
+    }
     // VillagerHostilesSensor: a villager runs from what it can see coming for it, each at the sensor's own distance.
     if (id == "villager" || id == "wandering_trader") {
         const Mob* threat = nullptr;
