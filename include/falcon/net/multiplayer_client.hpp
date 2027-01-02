@@ -359,6 +359,9 @@ struct RemoteHandler {
     std::function<void(int id, int start, int length, const std::vector<std::string>& suggestions)> commandSuggestions;
     // ClientboundStopSoundPacket (121): the sounds to stop, as /stopsound does: the event's name ("" for any) and the SoundSource's number (-1 for any).
     std::function<void(const std::string& event, int source)> stopSound;
+    // ClientboundUpdateAttributesPacket (134), for the player's own entity only: an attribute (its name without the namespace, "max_health") with the value the
+    // game works out from its base and its modifiers (AttributeInstance.calculateValue).
+    std::function<void(const std::string& attribute, double value)> attribute;
     std::function<void(const std::string&)> disconnect;
 };
 
@@ -427,6 +430,7 @@ public:
     void setParticleNames(std::map<int, std::string> names) { particleNames_ = std::move(names); }
     // The names of the status effects by their number ("regeneration"), from the game's mob_effect registry: what the effect packets carry is a number.
     void setEffectNames(std::vector<std::string> names) { effectNames_ = std::move(names); }
+    void setAttributeNames(std::vector<std::string> names) { attributeNames_ = std::move(names); }  // by the number of each attribute (minecraft:attribute)
     void setSoundNames(std::vector<std::string> names) { soundNames_ = std::move(names); }  // by the number the game gives each sound event
     void setDamageTypeEffects(std::vector<std::string> effects) { damageTypeEffects_ = std::move(effects); }  // the effects string of each minecraft:damage_type entry
     // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
@@ -643,6 +647,7 @@ private:
     std::unordered_map<int, ParticleData> particleKinds_;
     std::map<int, std::string> particleNames_;  // the name of each particle type of the game's registry, by its number
     std::vector<std::string> effectNames_;      // the name of each status effect, by its number (minecraft:mob_effect)
+    std::vector<std::string> attributeNames_;   // the name of each attribute, by its number (minecraft:attribute)
     // 26.3 keeps the day in a world clock of its own (minecraft:overworld, and the End's), and set_time gives every clock the server has: the one the day
     // of this world comes from is found by its name in the registry the server sent, and -1 (a server that sent none) falls back to the first it lists.
     std::vector<std::string> worldClockNames_;

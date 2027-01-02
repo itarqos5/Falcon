@@ -1274,6 +1274,30 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (r.ok && h.blockEvent) h.blockEvent(x, y, z, type, data);
             break;
         }
+        case 134: {  // update_attributes (ClientboundUpdateAttributesPacket): the entity, then its attributes: each one's number, its base value and its modifiers
+            // (an identifier, the amount, and the operation as a varint: 0 adds, 1 adds a share of the base, 2 multiplies by 1 + the amount). The value is
+            // worked out as AttributeInstance.calculateValue does. Only the player's own are followed.
+            const int entity = r.varint();
+            const int n = r.varint();
+            for (int i = 0; i < n && r.ok; ++i) {
+                const int attribute = r.varint();
+                const double base = r.f64();
+                const int modifiers = r.varint();
+                double add = 0.0, share = 0.0, total = 1.0;
+                for (int k = 0; k < modifiers && r.ok; ++k) {
+                    (void)r.string();
+                    const double amount = r.f64();
+                    const int operation = r.varint();
+                    if (operation == 0) add += amount;
+                    else if (operation == 1) share += amount;
+                    else total *= 1.0 + amount;
+                }
+                if (!r.ok || entity != selfEntity_ || !h.attribute || attribute < 0 || static_cast<std::size_t>(attribute) >= attributeNames_.size()) continue;
+                const double value = (base + add + base * share) * total;
+                h.attribute(attributeNames_[static_cast<std::size_t>(attribute)], value);
+            }
+            break;
+        }
         case 86: {  // section_blocks_update
             const std::int64_t section = r.i64();
             const int sx = static_cast<int>(section >> 42), sy = static_cast<int>(section << 44 >> 44), sz = static_cast<int>(section << 22 >> 42);

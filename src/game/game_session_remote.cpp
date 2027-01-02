@@ -168,6 +168,28 @@ std::vector<std::string> effectNameList(const std::filesystem::path& dataRoot) {
     return names;
 }
 
+// The names of the attributes by their number (registries.json, minecraft:attribute), without the namespace: update_attributes carries a number.
+std::vector<std::string> attributeNameList(const std::filesystem::path& dataRoot) {
+    std::vector<std::string> names;
+    std::ifstream in(dataRoot / "registries.json", std::ios::binary);
+    if (!in) return names;
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (!doc.is_object()) return names;
+    const auto registry = doc.find("minecraft:attribute");
+    if (registry == doc.end()) return names;
+    const auto entries = registry->find("entries");
+    if (entries == registry->end()) return names;
+    for (auto it = entries->begin(); it != entries->end(); ++it) {
+        const int id = it.value().value("protocol_id", -1);
+        if (id < 0 || id > 1000) continue;
+        if (names.size() <= static_cast<std::size_t>(id)) names.resize(static_cast<std::size_t>(id) + 1);
+        std::string name = it.key();
+        if (name.compare(0, 10, "minecraft:") == 0) name.erase(0, 10);
+        names[static_cast<std::size_t>(id)] = std::move(name);
+    }
+    return names;
+}
+
 // The names of the particle types by their number (registries.json, minecraft:particle_type), without the namespace: what a level_particles packet names
 // by a number, and what the particle engine knows a burst by ("flame").
 std::map<int, std::string> particleNameList(const std::filesystem::path& dataRoot) {
@@ -458,6 +480,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     remote_->setParticleKinds(particleKinds(dataRoot_));
     remote_->setParticleNames(particleNameList(dataRoot_));
     remote_->setEffectNames(effectNameList(dataRoot_));
+    remote_->setAttributeNames(attributeNameList(dataRoot_));
     remote_->setSoundNames(soundEventNames(dataRoot_));
     menuTypeNames_ = menuTypeNameList(dataRoot_);
     physics_.reset();  // the server runs the world: no falling blocks, fire, redstone or random ticks of ours on its chunks
@@ -757,6 +780,12 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         sleepCounter_ = inBed ? 0 : 100;
         if (inBed) sleepBed_ = {x, y, z};
         player_.setSleeping(inBed);
+    };
+    // ClientPacketListener.handleUpdateAttributes: on a server the maximum health is the server's attribute, with the health boost already in it.
+    h.attribute = [this](const std::string& attribute, double value) {
+        if (attribute != "max_health") return;
+        vitals_.maxHealth = static_cast<float>(std::clamp(value, 1.0, 1024.0));  // (Attributes.MAX_HEALTH's range)
+        vitals_.health = std::min(vitals_.health, vitals_.maxHealth);
     };
     // ClientPacketListener.handleStopSoundEvent: SoundManager.stop(sound, source), which is what /stopsound does (SoundSystem.stopWhere).
     h.stopSound = [this](const std::string& event, int source) {

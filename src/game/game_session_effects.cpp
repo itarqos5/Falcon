@@ -131,7 +131,8 @@ void GameSession::applyEffectAttributes() {
     player_.slowFalling = hasEffect("slow_falling");
     player_.weaving = hasEffect("weaving");  // WebBlock.entityInside checks the weaving effect on a living body
     player_.levitation = effectAmplifier("levitation");
-    vitals_.maxHealth = effectMaxHealth(effectAmplifier("health_boost"));
+    // (on a server the maximum is the server's attribute, which has the health boost in it: update_attributes)
+    if (!remote_) vitals_.maxHealth = effectMaxHealth(effectAmplifier("health_boost"));
     vitals_.health = std::min(vitals_.health, vitals_.maxHealth);
 }
 
