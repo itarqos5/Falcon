@@ -404,15 +404,19 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
     std::array<double, 3> where = {0.0, 0.0, 0.0};
     if (at != nullptr) where = {(*at)[0] + 0.5, (*at)[1] + 0.5, (*at)[2] + 0.5};
     const std::optional<std::array<int, 3>> menuAt = at != nullptr ? std::optional<std::array<int, 3>>(*at) : std::nullopt;
-    remoteMenu_->onRemoved = [this, soundBase, where, menuAt] {
+    remoteMenu_->onRemoved = [this, soundBase, where, menuAt, barrel = storageKind == StorageKind::Barrel] {
         remoteMenuOpen_ = false;
         openStoragePos_.reset();
         for (auto& [pos, lid] : chestLids_) lid.wanted = false;
+        // BarrelBlock.openerCountChanged: the lid comes down with the last window of the barrel.
+        if (barrel && menuAt) setBlock((*menuAt)[0], (*menuAt)[1], (*menuAt)[2], registry_->with(renderer_.level().block((*menuAt)[0], (*menuAt)[1], (*menuAt)[2]), "open", "false"));
         // ChestBlockEntity.signalOpenCount: a trapped chest tells its neighbours that its window shut (its signal is how many are open).
         if (redstone_ && menuAt) redstone_->blockChanged((*menuAt)[0], (*menuAt)[1], (*menuAt)[2]);
         if (!soundBase.empty()) playWorldSound(soundBase + ".close", SoundSource::Blocks, 0.5f, randomFloat() * 0.1f + 0.9f, &where);
     };
     if (at != nullptr && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) openChestLids(*at);
+    // BarrelBlock.openerCountChanged: the lid goes up with the first window of the barrel (its blockstate's open=true model).
+    if (at != nullptr && storageKind == StorageKind::Barrel) setBlock((*at)[0], (*at)[1], (*at)[2], registry_->with(renderer_.level().block((*at)[0], (*at)[1], (*at)[2]), "open", "true"));
     remoteMenu_->experienceLevel = [this] { return vitals_.level; };
     if (isFurnaceKind(storageKind) && at != nullptr) {
         const std::array<int, 3> pos = *at;
