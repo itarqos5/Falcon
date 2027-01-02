@@ -86,6 +86,10 @@ void GameSession::tickAmbientParticles() {
     tickBubbleColumnSound();
     tickUnderwaterSounds();
     const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
+    // ClientLevel.getMarkerParticleTarget: a creative player with a barrier or a light in the main hand sees every one of that block round them as a marker.
+    const ItemStack& carried = inventory_.selectedItem();
+    const std::string markerName = carried.isEmpty() || gameType() != 1 ? std::string() : carried.type().name;
+    const bool marking = markerName == "barrier" || markerName == "light";
     // ClientLevel.animateTick: 667 random blocks within 16 of the player and 667 within 32, each given a chance to put something out.
     for (int i = 0; i < 667; ++i) {
         for (const int radius : {16, 32}) {
@@ -94,6 +98,9 @@ void GameSession::tickAmbientParticles() {
             if (registry_->isAir(block)) {
                 biomeParticle(x, y, z);
                 continue;
+            }
+            if (marking && registry_->type(block).name == markerName) {  // (ClientLevel.doAnimateTick: addParticle(BLOCK_MARKER) at the block's centre)
+                particles_.spawnBlockMarker(x + 0.5, y + 0.5, z + 0.5, static_cast<int>(models_.render(block).particleLayer));
             }
             const std::size_t index = registry_->state(block).block;
             if (index >= ambientKinds_.size()) ambientKinds_.resize(index + 1, kUnknown);

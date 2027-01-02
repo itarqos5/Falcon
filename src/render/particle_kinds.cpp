@@ -1068,6 +1068,21 @@ void ParticleSystem::spawnTerrainBit(double x, double y, double z, double xs, do
     push(p);
 }
 
+void ParticleSystem::spawnBlockMarker(double x, double y, double z, int layer) {
+    quiesce();
+    if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;
+    Particle p;
+    p.x = p.px = x;
+    p.y = p.py = y;
+    p.z = p.pz = z;
+    p.lifetime = 80.0;               // BlockMarker.lifetime
+    p.size = 0.5f;                   // BlockMarker.getQuadSize
+    p.gameGravity = 0.0f;            // BlockMarker.gravity
+    p.collide = false;               // BlockMarker.hasPhysics = false
+    p.layer = layer;
+    push(p);
+}
+
 void ParticleSystem::spawnDustPillar(double x, double y, double z, double ySpeed, double gx, double gy, double gz, int layer, std::uint32_t blockTint) {
     quiesce();
     if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;

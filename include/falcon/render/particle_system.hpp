@@ -229,6 +229,9 @@ public:
     void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer);
     // TerrainParticle with a speed: one bit of a block's picture, as kicked up by a sprinting foot or a hard landing.
     void spawnTerrainBit(double x, double y, double z, double xs, double ys, double zs, int layer, std::uint32_t blockTint);
+    // BlockMarker (the BLOCK_MARKER particle a creative player's held barrier or light sends to every one of its blocks): a still, untinted picture of
+    // the block, 0.5 half-width, for 80 ticks, which no gravity or physics moves. `layer` is the block's picture.
+    void spawnBlockMarker(double x, double y, double z, int layer);
     // TerrainParticle.DustPillarProvider (dust_pillar, the mace smash attack's dust): a bit of a block's picture whose speed is replaced by
     // (gx / 30, ySpeed + gy / 2, gz / 30) and whose life is 20 + nextInt(20) ticks; `ySpeed` is the burst's own y speed.
     void spawnDustPillar(double x, double y, double z, double ySpeed, double gx, double gy, double gz, int layer, std::uint32_t blockTint);
