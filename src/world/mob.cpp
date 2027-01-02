@@ -1200,6 +1200,11 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         worn.points += m->mount.bodyArmor.type().armor;
         worn.toughness += m->mount.bodyArmor.type().armorToughness;
     }
+    // The ARMOR attribute a species has of its own: Zombie.createAttributes gives every zombie (husk, drowned, zombie villager and zombified piglin
+    // alike) 2, and MagmaCube.setSize sets it to three a size.
+    const std::string_view wornKind = m->species->id;
+    if (wornKind == "zombie" || wornKind == "husk" || wornKind == "drowned" || wornKind == "zombie_villager" || wornKind == "zombified_piglin") worn.points += 2.0f;
+    if (wornKind == "magma_cube") worn.points += 3.0f * static_cast<float>(m->size);
     if ((m->species->traits & kMobRooted) != 0 && m->action <= 0.0f) worn.points += 20.0f;  // (a closed shulker: Shulker's covered armour modifier)
     if (std::string_view(m->species->id) == "wither") {
         if (m->stateTicks > 0) return false;  // (WitherBoss: nothing hurts it while it forms)
