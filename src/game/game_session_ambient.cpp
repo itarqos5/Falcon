@@ -983,6 +983,9 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
             });
             break;
         }
+        case 3008:  // a brushed block is done: the block's own bits (BrushableBlockEntity.brushingCompleted's addDestroyBlockEffect, the state is the suspicious one)
+            spawnBlockBreakParticles(static_cast<Block>(data), x, y, z);
+            break;
         case 2011:    // a bee's growth of a crop
         case 2012: {  // a turtle egg clutch's change (TurtleEggBlock.onPlace, when it comes from a server)
             // LevelEventHandler 2011/2012: ParticleUtils.spawnParticleInBlock(level, pos, data, HAPPY_VILLAGER). `data` is the count: that many

@@ -114,6 +114,7 @@ void GameSession::tickBrush(ItemStack& brush) {
     }
     brushStrokes_ = 0;
     playWorldSound(sand ? "item.brush.brushing.sand.complete" : "item.brush.brushing.gravel.complete", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    levelEventParticles(3008, at[0], at[1], at[2], static_cast<int>(block));  // the suspicious block's own bits fly off as it turns into plain sand or gravel
     setBlock(at[0], at[1], at[2], registry_->parse(sand ? "sand" : "gravel").value_or(Block::Air));
     // BrushableBlockEntity.brushingCompleted -> dropContent: the item the strokes turned up drops, and nothing else is rolled now.
     if (std::unique_ptr<BlockStorage> brushed = storages_.take(at); brushed && !brushed->items.item(0).isEmpty()) {
