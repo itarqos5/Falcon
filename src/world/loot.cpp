@@ -617,9 +617,11 @@ bool BlockLoot::entityMet(const json& condition, Context& c) const {
                 std::string have;
                 if (name2 == "sheep/color" && self) have = mob.sheepColour;
                 else if (name2 == "mooshroom/variant" && self) have = mob.mooshroomVariant;
+                else if (name2 == "chicken/variant" && self) have = mob.chickenVariant;
                 else if (name2 == "frog/variant") have = variant;
                 else return false;
-                if (!want.is_string() || have != want.get<std::string>()) return false;
+                // (a variant is written with its namespace in some tables: "minecraft:warm"; a colour without one)
+                if (!want.is_string() || have != withoutNamespace(want.get<std::string>())) return false;
             }
         } else if (name == "type_specific/sheep") {  // SheepPredicate: sheared (and its colour, above)
             if (!self || !value.is_object()) return false;
@@ -676,7 +678,7 @@ bool BlockLoot::damageMet(const json& predicate, Context& c) const {
             if (const auto comps = value.find("minecraft:components"); comps != value.end()) {
                 if (!comps->is_object()) return false;
                 for (const auto& [component, want] : comps->items()) {
-                    if (withoutNamespace(component) != "frog/variant" || !want.is_string() || want.get<std::string>() != mob.attackerVariant) return false;
+                    if (withoutNamespace(component) != "frog/variant" || !want.is_string() || withoutNamespace(want.get<std::string>()) != mob.attackerVariant) return false;
                 }
             }
         } else if (name == "direct_entity") {  // the arrow, the fireball ...

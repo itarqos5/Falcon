@@ -161,8 +161,9 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     }
     // Armadillo.mobInteract: a brush takes a scute off a grown one, and wears by sixteen.
     if (std::string_view(mob->species->id) == "armadillo" && !mob->baby() && !held.isEmpty() && held.type().name == "brush") {
-        if (const auto scute = itemRegistry().find("armadillo_scute")) {
-            itemEntities_.spawn(ItemStack(*scute, 1), mob->x, mob->y + 0.3, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        // Armadillo.brushOffScute: the gift table gameplay/armadillo_shed gives the scute.
+        if (loot_) {
+            for (const ItemStack& stack : loot_->rollMob("gameplay/armadillo_shed", mobLootOf(*mob, false, nullptr), rng_)) itemEntities_.spawn(stack, mob->x, mob->y + 0.3, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         }
         const std::array<double, 3> at = {mob->x, mob->y + 0.3, mob->z};
         playWorldSound("entity.armadillo.brush", SoundSource::Neutral, 1.0f, 1.0f, &at);

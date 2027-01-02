@@ -32,6 +32,7 @@ struct MobLoot {
     int size = 0;                         // type_specific/cube_mob: size (a slime, a magma cube); 0 for others
     bool captain = false;                 // type_specific/raider: is_captain (a raid's leader)
     std::string mooshroomVariant;         // components mooshroom/variant ("red", "brown"), for a mooshroom
+    std::string chickenVariant;           // components chicken/variant ("temperate", "warm", "cold"), for a chicken
     std::string frogVariant;              // components frog/variant ("temperate", "warm", "cold"), for a frog
     std::string vehicle;                  // the entity it rides (vehicle's entity_type), "" for none
     std::string attacker;                 // ATTACKING_ENTITY's type: "player", "skeleton", "frog" ...; "" for none

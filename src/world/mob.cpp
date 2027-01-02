@@ -1490,6 +1490,7 @@ MobLoot mobLootOf(const Mob& m, bool byPlayer, const Mob* vehicle) {
     loot.captain = m.captain;
     if (std::string_view(m.species->id) == "frog") loot.frogVariant = m.variant == 1 ? "warm" : m.variant == 2 ? "cold" : "temperate";
     if (std::string_view(m.species->id) == "mooshroom") loot.mooshroomVariant = m.variant == 1 ? "brown" : "red";  // (MushroomCow: red is the usual)
+    if (std::string_view(m.species->id) == "chicken") loot.chickenVariant = m.variant == 1 ? "warm" : m.variant == 2 ? "cold" : "temperate";
     if (vehicle != nullptr) loot.vehicle = vehicle->species->id;
     loot.attacker = !m.killAttacker.empty() ? m.killAttacker : byPlayer ? "player" : "";
     loot.attackerVariant = m.killAttackerVariant;
@@ -3166,9 +3167,10 @@ struct MobBrain final : MobActs {
         if (has(kMobLaysEggs) && !m.baby() && !m.jockeyed && --m.eggTimer <= 0) {
             m.eggTimer = 6000 + mobs.randomInt(6000);
             if (mobs.host_.sound) mobs.host_.sound("entity.chicken.egg", m.x, m.y, m.z, 1.0f, 1.0f + (mobs.random() - mobs.random()) * 0.2f, false);
-            // chicken_lay.json: the egg's colour is the chicken's variant (temperate egg, warm brown_egg, cold blue_egg).
-            const auto egg = itemRegistry().find(m.variant == 1 ? "brown_egg" : m.variant == 2 ? "blue_egg" : "egg");
-            if (egg && mobs.host_.dropItem) mobs.host_.dropItem(ItemStack(*egg, 1), m.x, m.y + 0.1, m.z);
+            // gameplay/chicken_lay: the egg's colour is the chicken's variant (temperate egg, warm brown_egg, cold blue_egg).
+            if (mobs.host_.dropItem && mobs.host_.rollTable) {
+                for (const ItemStack& stack : mobs.host_.rollTable("gameplay/chicken_lay", mobLootOf(m, false, nullptr))) mobs.host_.dropItem(stack, m.x, m.y + 0.1, m.z);
+            }
         }
     }
 
@@ -3905,8 +3907,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.growingAge += young ? 1 : -1;
         if (m.growingAge == 0) applyAgeSize(m);
         // Turtle.ageBoundaryReached: growing up sheds a scute.
-        if (m.growingAge == 0 && young && std::string_view(sp.id) == "turtle" && host_.dropItem) {
-            if (const auto scute = itemRegistry().find("turtle_scute")) host_.dropItem(ItemStack(*scute, 1), m.x, m.y + 0.1, m.z);
+        if (m.growingAge == 0 && young && std::string_view(sp.id) == "turtle" && host_.dropItem && host_.rollTable) {  // gameplay/turtle_grow: a gift
+            for (const ItemStack& stack : host_.rollTable("gameplay/turtle_grow", mobLootOf(m, false, nullptr))) host_.dropItem(stack, m.x, m.y + 0.1, m.z);
         }
     }
     if (m.growingAge != 0) m.love = 0;  // (Animal.aiStep: hearts are only for a grown animal that is not in a cooldown)

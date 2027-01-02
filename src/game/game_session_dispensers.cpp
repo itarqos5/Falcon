@@ -343,8 +343,9 @@ void GameSession::dispenseFrom(int x, int y, int z) {
                     if (m.dead() || !space.intersects(m.box()) || std::string_view(m.species->id) != "armadillo" || m.baby()) continue;
                     const std::array<double, 3> body = {m.x, m.y + 0.3, m.z};
                     playWorldSound("entity.armadillo.brush", SoundSource::Neutral, 1.0f, 1.0f, &body);
-                    if (const auto scute = itemRegistry().find("armadillo_scute")) {
-                        itemEntities_.spawn(ItemStack(*scute, 1), body[0], body[1], body[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+                    // gameplay/armadillo_shed: the gift table gives the scute.
+                    if (loot_) {
+                        for (const ItemStack& stack : loot_->rollMob("gameplay/armadillo_shed", mobLootOf(m, false, nullptr), rng_)) itemEntities_.spawn(stack, body[0], body[1], body[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
                     }
                     brushed = true;
                     break;
