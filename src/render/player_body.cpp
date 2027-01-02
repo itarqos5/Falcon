@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
+#include <optional>
 #include <vector>
 
 namespace falcon {
@@ -134,6 +137,49 @@ const Texture2D& PlayerBodyRenderer::skinTexture(int index) {
         it = skins_.emplace(index, std::move(texture)).first;
     }
     return it->second ? *it->second : skin_;
+}
+
+// EquipmentLayerRenderer's trim: the pattern's picture for this layer (textures/trims/entity/<layer>/<pattern>), whose shades are the colours of
+// the base palette (palettes/trim_base.png), each changed to the colour at the same place in the material's palette
+// (palettes/trim/<material>.png): PalettedTextureManager with PaletteMapping.create. Null when a file is missing or the palettes differ in size.
+const Texture2D* PlayerBodyRenderer::trimTexture(const std::string& layer, const std::string& material, const std::string& pattern) {
+    const std::string key = layer + "/" + material + "/" + pattern;
+    if (const auto found = trimTextures_.find(key); found != trimTextures_.end()) return found->second.get();
+    std::unique_ptr<Texture2D> texture;
+    if (resources_ != nullptr) {
+        const auto readPicture = [this](const std::string& path) -> std::optional<Image> {
+            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", path));
+            return bytes ? decodePng(*bytes) : std::nullopt;
+        };
+        const auto shades = readPicture("textures/trims/entity/" + layer + "/" + pattern + ".png");
+        const auto base = readPicture("textures/palettes/trim_base.png");
+        const auto target = readPicture("textures/palettes/trim/" + material + ".png");
+        if (shades && base && target && base->rgba.size() == target->rgba.size()) {
+            const auto rgbAt = [](const std::vector<unsigned char>& px, std::size_t i) {
+                return (static_cast<std::uint32_t>(px[i]) << 16) | (static_cast<std::uint32_t>(px[i + 1]) << 8) | static_cast<std::uint32_t>(px[i + 2]);
+            };
+            // PaletteMapping.create: an opaque colour of the base palette maps to the colour of the material's palette in the same place.
+            std::map<std::uint32_t, std::size_t> mapping;  // the colour -> the byte offset of its target
+            for (std::size_t i = 0; i + 3 < base->rgba.size(); i += 4) {
+                if (base->rgba[i + 3] != 0) mapping[rgbAt(base->rgba, i)] = i;
+            }
+            Image mapped = *shades;
+            for (std::size_t i = 0; i + 3 < mapped.rgba.size(); i += 4) {
+                if (mapped.rgba[i + 3] == 0) continue;  // PaletteMapping.apply: a clear pixel stays clear
+                const auto hit = mapping.find(rgbAt(mapped.rgba, i));
+                if (hit == mapping.end()) continue;
+                const std::size_t at = hit->second;
+                mapped.rgba[i] = target->rgba[at];
+                mapped.rgba[i + 1] = target->rgba[at + 1];
+                mapped.rgba[i + 2] = target->rgba[at + 2];
+                // ARGB.color(baseAlpha * valueAlpha / 255, targetRgb)
+                mapped.rgba[i + 3] = static_cast<unsigned char>(static_cast<unsigned>(mapped.rgba[i + 3]) * target->rgba[at + 3] / 255u);
+            }
+            texture = std::make_unique<Texture2D>(mapped, FilterMode::Nearest);
+        }
+    }
+    const auto inserted = trimTextures_.emplace(key, std::move(texture)).first;
+    return inserted->second.get();
 }
 
 // The picture of the riptide's spin (SpinAttackEffectLayer.TEXTURE, textures/entity/trident/trident_riptide.png); null when the game has none.
@@ -480,6 +526,13 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: the colour of undyed leather)
         if (leather) {
             if (const Texture2D* overlay = armorTexture(slot == 2 ? "humanoid_leggings" : "humanoid", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+        }
+        // EquipmentLayerRenderer: a trimmed piece has its trim drawn over it, on the same model.
+        const std::size_t slash = pose.armorTrim[slot].find('/');
+        if (slash != std::string::npos) {
+            if (const Texture2D* trim = trimTexture(slot == 2 ? "humanoid_leggings" : "humanoid", pose.armorTrim[slot].substr(0, slash), pose.armorTrim[slot].substr(slash + 1))) {
+                draw(list, *trim, 1.0f, 1.0f, 1.0f);
+            }
         }
     }
     if (pose.autoSpin && haveSpin_) {  // SpinAttackEffectLayer: two boxes of the trident's picture, each turned about Y at its own pace (SpinAttackEffectModel.setupAnim)

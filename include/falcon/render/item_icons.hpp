@@ -205,6 +205,9 @@ public:
     [[nodiscard]] ItemModelProperties propertiesFor(const ItemStack& stack) const;
     // What the stack alone says, with no owner: worn down, loaded, broken.
     [[nodiscard]] static ItemModelProperties stackProperties(const ItemStack& stack);
+    // ArmorTrim.getTrim of a worn piece: "<material>/<pattern>" with the namespaces dropped (the pictures EquipmentLayerRenderer draws the
+    // trim with), or "" for a piece with no trim.
+    [[nodiscard]] static std::string armorTrimKey(const ItemStack& stack);
     // The world a frame is drawn in, for a clock: the game time in ticks, the sun's turn (0 at noon, 0..1) and the dimension. Set once
     // a frame, before the pictures and the hand are made.
     static void setWorldContext(long long gameTick, float sunTurn, int dimension);

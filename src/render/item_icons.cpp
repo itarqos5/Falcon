@@ -1176,6 +1176,21 @@ ItemModelProperties ItemIcons::stackProperties(const ItemStack& stack) {
     return properties;
 }
 
+// ArmorTrim.getTrim: the trim component's material and pattern, as strings ("minecraft:quartz", "minecraft:sentry"), namespace dropped.
+std::string ItemIcons::armorTrimKey(const ItemStack& stack) {
+    if (stack.isEmpty()) return {};
+    const std::string_view trim = componentValue(stack.components, "trim");
+    const auto plain = [](std::string_view text) {
+        if (text.size() >= 2 && text.front() == '"') text = text.substr(1, text.size() - 2);
+        if (text.starts_with("minecraft:")) text.remove_prefix(10);
+        return std::string(text);
+    };
+    const std::string material = plain(compoundField(trim, "material"));
+    const std::string pattern = plain(compoundField(trim, "pattern"));
+    if (material.empty() || pattern.empty()) return {};
+    return material + "/" + pattern;
+}
+
 // The same plus the local player's use state: the game's GUI resolves every item it draws against the player.
 ItemModelProperties ItemIcons::propertiesFor(const ItemStack& stack) const {
     ItemModelProperties properties = stackProperties(stack);

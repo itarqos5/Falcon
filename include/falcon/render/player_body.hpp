@@ -57,6 +57,8 @@ struct BodyPose {
     bool inWater = false;
     // What is worn, as item names ("iron_helmet"): head, chest, legs, feet; empty for nothing.
     std::array<std::string, 4> armor;
+    // The trim of each worn piece as "<material>/<pattern>" (ItemIcons::armorTrimKey), "" for a plain piece: the trim is drawn over it.
+    std::array<std::string, 4> armorTrim;
     // How the right and the left arm are held (the arm that holds the main hand's item is the main arm: the left one for a left-handed player).
     ArmPose rightArmPose = ArmPose::Empty;
     ArmPose leftArmPose = ArmPose::Empty;
@@ -135,6 +137,8 @@ private:
     const ResourceManager* resources_ = nullptr;
     IrisPipeline* pack_ = nullptr;  // (a pack's gbuffers_entities program draws the body instead of shader_)
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
+    std::map<std::string, std::unique_ptr<Texture2D>> trimTextures_;  // by "humanoid/quartz/sentry"; null for one that cannot be made
+    const Texture2D* trimTexture(const std::string& layer, const std::string& material, const std::string& pattern);
     Texture2D skin_;
     ShaderProgram shader_;
     gl::GLint uProj_ = -1, uLight_ = -1, uSkin_ = -1, uTint_ = -1;

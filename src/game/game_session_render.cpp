@@ -597,7 +597,10 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             for (std::size_t i = 0; i < 4; ++i) {  // head, chest, legs, feet
                 static constexpr int kSlots[4] = {Inventory::kHead, Inventory::kChest, Inventory::kLegs, Inventory::kFeet};
                 const ItemStack& worn = inventory_.item(kSlots[i]);
-                if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) pose.armor[i] = worn.type().name;
+                if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) {
+                    pose.armor[i] = worn.type().name;
+                    pose.armorTrim[i] = ItemIcons::armorTrimKey(worn);
+                }
             }
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 1.0)), static_cast<int>(std::floor(pose.position[2])), sky, block);
