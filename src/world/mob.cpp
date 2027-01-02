@@ -874,7 +874,11 @@ void Mobs::rollEquipment(Mob& m) {
             if (stack.isEmpty() || enchantUnit_(enchantRng_) >= chance * special) return;
             for (const AppliedEnchantment& e : rollMobSpawnEnchantments(stack.item, special, *enchantments_, enchantRng_)) applyEnchantment(stack, e.id, e.level);
         };
-        if (std::string_view(m.species->id) != "pillager") enchantSpawned(m.equipment[kMobHand], 0.25f);
+        enchantSpawned(m.equipment[kMobHand], 0.25f);  // (Mob.enchantSpawnedWeapon: the ordinary roll, for a pillager too)
+        // Pillager.enchantSpawnedWeapon: one crossbow in 300 gets piercing from the PILLAGER_SPAWN_CROSSBOW provider, a single level one (no difficulty).
+        if (std::string_view(m.species->id) == "pillager" && m.equipment[kMobHand].type().name == "crossbow" && enchantRng_() % 300u == 0u) {
+            applyEnchantment(m.equipment[kMobHand], "piercing", 1);
+        }
         for (const MobSlot slot : {kMobFeet, kMobLegs, kMobChest, kMobHead}) enchantSpawned(m.equipment[slot], 0.5f);
     }
     if (mobLogEnabled()) {
