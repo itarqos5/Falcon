@@ -524,6 +524,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.motion = Motion::Gust;
         return true;
     }
+    if (name == "cloud") {  // PlayerCloudParticle: a near-white puff that grows over its first 1/32 of life, with no physics
+        scattered(0.1);
+        p.vx += xs;
+        p.vy += ys;
+        p.vz += zs;
+        const float shade = 1.0f - r() * 0.3f;
+        p.color = {shade, shade, shade};
+        p.size *= 1.875f;
+        const int base = static_cast<int>(8.0 / (static_cast<double>(r()) * 0.8 + 0.3));  // baseLifetime
+        p.lifetime = static_cast<double>(static_cast<int>(std::max(static_cast<float>(base) * 2.5f, 1.0f)));
+        p.drag = 0.96f;
+        p.collide = false;
+        p.sizeCurve = Curve::Snap;
+        p.lifeFrames = true;
+        return true;
+    }
     return false;
 }
 
