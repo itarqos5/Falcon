@@ -3707,9 +3707,10 @@ struct MobBrain final : MobActs {
             arrow.knockback = enchantmentEffectValue(bow, "minecraft:knockback", *mobs.enchantments_);
             arrow.flame = enchantmentLevel(bow, "minecraft:flame") > 0;
         }
-        // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
+        // Stray.getArrow, Bogged.getArrow and Parched.getArrow: tipped with slowness (30 s), poison (5 s) or weakness (30 s).
         if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
         if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
+        if (std::string_view(sp().id) == "parched") mobs.shots_.back().effects.push_back({"weakness", 600, 0, true, 1.0f});
         if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
     }
 
@@ -3885,6 +3886,7 @@ void Mobs::addEffect(int id, const std::string& effect, int duration, int amplif
     const std::string_view name = m->species->id;
     const bool undead = name.find("zombie") != std::string_view::npos || name.find("skeleton") != std::string_view::npos || name.find("zombified") != std::string_view::npos ||
                         name == "husk" || name == "drowned" || name == "stray" || name == "bogged" || name == "phantom" || name == "wither" || name == "zoglin";
+    if (name == "parched" && effect == "weakness") return;  // Parched.canBeAffected: a parched is immune to weakness, which its own arrows carry
     if (effect == "instant_health" || effect == "instant_damage") {  // HealOrHarmMobEffect
         const bool heals = (effect == "instant_health") != undead;
         if (heals) {
