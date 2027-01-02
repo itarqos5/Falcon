@@ -462,8 +462,8 @@ void GameSession::tickLocalMinecarts() {
         // MinecartHopper.activateMinecart: the hopper cart is enabled while its rail is not powered.
         if (onActivator) cart.hopperEnabled = !activatorLit;
         if (cart.type == "hopper_minecart") tryHopperCart(cart);
-        // MinecartCommandBlock.activateMinecart: a powered rail runs the command, and not again for four ticks (command_blocks_work turns it off).
-        if (cart.type == "command_block_minecart" && cart.body.onPoweredRail && cart.body.poweredRailLit && !cart.command.empty() && gameRuleOn("command_blocks_work") &&
+        // MinecartCommandBlock.activateMinecart: a lit activator rail runs the command, and not again for four ticks (command_blocks_work turns it off).
+        if (cart.type == "command_block_minecart" && activatorLit && !cart.command.empty() && gameRuleOn("command_blocks_work") &&
             gameTime() - cart.lastActivated >= 4) {
             cart.lastActivated = gameTime();
             commandRuns.emplace_back(cart.id, cart.command);
