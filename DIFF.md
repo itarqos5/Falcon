@@ -26,7 +26,7 @@ Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.6
 - `/test` (the game test framework: test instance blocks and its runner) is not there.
 - `/publish` always fails: there is no integrated server to open to others.
 - `/posteffect` changes the picture on OpenGL only, not on Vulkan or Direct3D.
-- `data`/`team`/`attribute`: attribute modifiers cannot be added by a command.
+- `/attribute` changes only the player's movement attributes, and what it sets is gone after a reload.
 - A styled number format keeps named colours and text styles, not hex colours.
 
 ## Mobs and AI

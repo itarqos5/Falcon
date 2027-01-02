@@ -388,9 +388,6 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         localSkins_->requestProfile(services.playerUuid);
     }
     models_.setBiomes(overworld_ ? &overworld_->biomes() : nullptr);  // grass, leaves and water follow the biomes
-    // The attributes the effects work their modifiers out from: what the player has before any effect is on them.
-    baseMovementSpeed_ = player_.attributes.movementSpeed;
-    baseJumpStrength_ = player_.attributes.jumpStrength;
     inventory_.infiniteMaterials = info.gameType == 1;
     MenuPlayer menuPlayer;
     menuPlayer.inventory = &inventory_;

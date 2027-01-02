@@ -2132,8 +2132,8 @@ void CommandRunner::lootCommand() {
 
 // ---- /attribute (AttributeCommand) ------------------------------------------------------------------------------
 // attribute <target> <attribute> get [<scale>] | base get|set|reset ...
-// The attributes Falcon simulates are the ones a PlayerAttributes holds (world/player.hpp); anything else is the game's "has no attribute". The
-// modifiers are left out: the effects own theirs (GameSession::applyEffectAttributes rewrites them every time an effect comes or goes).
+// The attributes Falcon simulates are the ones a PlayerAttributes holds (world/player.hpp); anything else is the game's "has no attribute". A
+// command's modifiers sit beside the effects' and the gear's (GameSession::modifiedAttribute).
 void CommandRunner::attributeCommand() {
     const std::string id = stripNamespace(arg("attribute"));
     if (id == "waypoint_transmit_range") {  // what makes a mob show on the locator bar
@@ -2179,19 +2179,41 @@ void CommandRunner::attributeCommand() {
     const std::string shown = "minecraft:" + id;
     if (field == nullptr) return fail(tr("commands.attribute.failed.no_attribute", {s.services_.playerName, shown}));
     PlayerAttributes& attributes = s.player_.attributes;
-    if (has("modifier")) return fail("Falcon cannot add attribute modifiers from a command yet: the effects own them (see applyEffectAttributes)");
+    if (has("modifier")) {
+        const std::string modifier = arg("id").find(':') == std::string::npos ? "minecraft:" + arg("id") : arg("id");
+        auto& all = s.attributeModifiers_;
+        const auto found = std::find_if(all.begin(), all.end(), [&](const auto& m) { return m.attribute == id && m.id == modifier; });
+        const auto refresh = [&] { attributes.*field = s.modifiedAttribute(id, s.baseAttributes_.*field); };  // (the next tick adds the gear's and the effects')
+        if (has("add")) {
+            if (found != all.end()) return fail(tr("commands.attribute.failed.modifier_already_present", {modifier, shown, s.services_.playerName}));
+            const int operation = has("add_multiplied_base") ? 1 : has("add_multiplied_total") ? 2 : 0;
+            all.push_back({id, modifier, std::atof(arg("value").c_str()), operation});
+            refresh();
+            s.applyEffectAttributes();
+            return say(tr("commands.attribute.modifier.add.success", {modifier, shown, s.services_.playerName}));
+        }
+        if (found == all.end()) return fail(tr("commands.attribute.failed.no_modifier", {shown, s.services_.playerName, modifier}));
+        if (has("remove")) {
+            all.erase(found);
+            refresh();
+            s.applyEffectAttributes();
+            return say(tr("commands.attribute.modifier.remove.success", {modifier, shown, s.services_.playerName}));
+        }
+        const double of = find("scale") != nullptr ? std::atof(arg("scale").c_str()) : 1.0;
+        result = static_cast<int>(found->amount * of);
+        return say(tr("commands.attribute.modifier.value.get.success", {modifier, shown, s.services_.playerName, decimals(found->amount * of)}));
+    }
     const double scale = find("scale") != nullptr ? std::atof(arg("scale").c_str()) : 1.0;
     const auto show = [&](double value, const char* key) { say(tr(key, {shown, s.services_.playerName, decimals(value * scale)})); };
     if (has("base")) {
-        if (has("set")) {
-            attributes.*field = std::atof(arg("value").c_str());
-            return show(attributes.*field, "commands.attribute.base_value.set.success");
+        double& base = s.baseAttributes_.*field;
+        if (has("set") || has("reset")) {
+            base = has("set") ? std::atof(arg("value").c_str()) : PlayerAttributes{}.*field;
+            attributes.*field = s.modifiedAttribute(id, base);
+            s.applyEffectAttributes();
+            return show(base, has("set") ? "commands.attribute.base_value.set.success" : "commands.attribute.base_value.reset.success");
         }
-        if (has("reset")) {
-            attributes.*field = PlayerAttributes{}.*field;
-            return show(attributes.*field, "commands.attribute.base_value.reset.success");
-        }
-        return show(attributes.*field, "commands.attribute.base_value.get.success");
+        return show(base, "commands.attribute.base_value.get.success");
     }
     show(attributes.*field, "commands.attribute.value.get.success");
 }

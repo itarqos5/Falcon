@@ -318,16 +318,23 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                     // LivingEntity.tryAddFrost: a body that has some cold and stands on a block gets a transient ADD_VALUE of -0.05 times its percent frozen
                     // (Entity.getPercentFrozen: the ticks over 140, at most 1), so it is added to the base before the multipliers below.
                     const double frost = player_.freezeTime > 0 && under != "air" ? -0.05 * static_cast<double>(std::min(player_.freezeTime, powdersnow::kFreezeTicks)) / powdersnow::kFreezeTicks : 0.0;
-                    double movement = baseMovementSpeed_ + frost + (onSoul ? static_cast<double>(wornAttribute(feet, "movement_speed", 0.0f)) : 0.0);
+                    double movement = modifiedAttribute("movement_speed", baseAttributes_.movementSpeed + frost + (onSoul ? static_cast<double>(wornAttribute(feet, "movement_speed", 0.0f)) : 0.0));
                     if (const int speed = effectAmplifier("speed"); speed >= 0) movement *= 1.0 + 0.2 * (speed + 1);
                     if (const int slow = effectAmplifier("slowness"); slow >= 0) movement *= 1.0 - 0.15 * (slow + 1);
                     player_.attributes.movementSpeed = movement;
                     // Soul speed's movement_efficiency of 1 takes soul sand's own speed factor away (Player::blockSpeedFactor).
-                    player_.attributes.movementEfficiency = onSoul ? static_cast<double>(wornAttribute(feet, "movement_efficiency", 0.0f)) : 0.0;
+                    player_.attributes.movementEfficiency = modifiedAttribute("movement_efficiency", baseAttributes_.movementEfficiency + (onSoul ? static_cast<double>(wornAttribute(feet, "movement_efficiency", 0.0f)) : 0.0));
                     // Swift sneak (sneaking_speed, its base 0.3) and depth strider (water_movement_efficiency).
-                    player_.attributes.sneakingSpeed = static_cast<double>(wornAttribute(legs, "sneaking_speed", 0.3f));
+                    player_.attributes.sneakingSpeed = modifiedAttribute("sneaking_speed", static_cast<double>(wornAttribute(legs, "sneaking_speed", static_cast<float>(baseAttributes_.sneakingSpeed))));
                     // (the attribute's own range is 0..1: depth strider I to III is a third, two thirds, all of it)
-                    player_.attributes.waterMovementEfficiency = std::min(1.0, static_cast<double>(wornAttribute(feet, "water_movement_efficiency", 0.0f)));
+                    player_.attributes.waterMovementEfficiency = std::clamp(modifiedAttribute("water_movement_efficiency", static_cast<double>(wornAttribute(feet, "water_movement_efficiency", static_cast<float>(baseAttributes_.waterMovementEfficiency)))), 0.0, 1.0);
+                    // The ones nothing but /attribute changes.
+                    player_.attributes.stepHeight = modifiedAttribute("step_height", baseAttributes_.stepHeight);
+                    player_.attributes.gravity = modifiedAttribute("gravity", baseAttributes_.gravity);
+                    player_.attributes.fallDamageMultiplier = modifiedAttribute("fall_damage_multiplier", baseAttributes_.fallDamageMultiplier);
+                    player_.attributes.airDragModifier = modifiedAttribute("air_drag_modifier", baseAttributes_.airDragModifier);
+                    player_.attributes.frictionModifier = modifiedAttribute("friction_modifier", baseAttributes_.frictionModifier);
+                    player_.attributes.bounciness = modifiedAttribute("bounciness", baseAttributes_.bounciness);
                     if (wornRegistry != nullptr) {  // (nothing enchanted is worn: no wear and no ice)
                         // Soul speed wears the boots a point now and then while it carries the player (a chance of 0.04 a level a tick).
                         const int soulSpeed = enchantmentLevel(feet, "minecraft:soul_speed");

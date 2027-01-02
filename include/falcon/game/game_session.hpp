@@ -1980,8 +1980,15 @@ private:
     std::vector<ActiveEffect> effects_;
     LodestoneTracker lastDeath_;  // where the player last died (present once they have)
     float absorption_ = 0.0f;
-    double baseMovementSpeed_ = 0.10000000149011612;
-    double baseJumpStrength_ = 0.41999998688697815;
+    PlayerAttributes baseAttributes_{};  // the base values, which /attribute base set changes
+    // /attribute modifier add: AttributeModifier, its operation 0 add_value, 1 add_multiplied_base, 2 add_multiplied_total.
+    struct AttributeModifier {
+        std::string attribute, id;
+        double amount = 0.0;
+        int operation = 0;
+    };
+    std::vector<AttributeModifier> attributeModifiers_;
+    [[nodiscard]] double modifiedAttribute(std::string_view attribute, double value) const;  // with those modifiers on it
     std::shared_ptr<WorldEdits> edits_ = std::make_shared<WorldEdits>();
     std::filesystem::path savePath_;
     bool savingEnabled_ = true;

@@ -118,17 +118,28 @@ int GameSession::effectAmplifier(const std::string& id) const {
 // Dolphin's Grace sets the swimmer's slow factor to 0.96 in the water (LivingEntity.travelInWater; the effect has no attribute), which is what lets a swimmer keep
 // their speed under water; Health Boost is MAX_HEALTH +4 a level, so the hearts go up and, when it ends, the game takes off whatever was above the new maximum.
 // Levitation and slow falling are not attributes: the session hands them to the body, which does the falling.
+double GameSession::modifiedAttribute(std::string_view attribute, double value) const {
+    double added = 0.0, ofBase = 0.0, total = 1.0;
+    for (const AttributeModifier& modifier : attributeModifiers_) {
+        if (modifier.attribute != attribute) continue;
+        if (modifier.operation == 0) added += modifier.amount;
+        else if (modifier.operation == 1) ofBase += modifier.amount;
+        else total *= 1.0 + modifier.amount;
+    }
+    return (value + added) * (1.0 + ofBase) * total;
+}
+
 void GameSession::applyEffectAttributes() {
     const int speed = effectAmplifier("speed");
     const int slow = effectAmplifier("slowness");
     const int jump = effectAmplifier("jump_boost");
-    double movement = baseMovementSpeed_;
+    double movement = modifiedAttribute("movement_speed", baseAttributes_.movementSpeed);
     if (speed >= 0) movement *= 1.0 + 0.2 * (speed + 1);
     if (slow >= 0) movement *= 1.0 - 0.15 * (slow + 1);
     player_.attributes.movementSpeed = movement;
-    player_.attributes.jumpStrength = baseJumpStrength_ + (jump >= 0 ? 0.1 * (jump + 1) : 0.0);
+    player_.attributes.jumpStrength = modifiedAttribute("jump_strength", baseAttributes_.jumpStrength + (jump >= 0 ? 0.1 * (jump + 1) : 0.0));
     // SAFE_FALL_DISTANCE: the player starts at 3 blocks and jump boost adds one a level (the effect's ADD_VALUE, scaled by its level).
-    player_.attributes.safeFallDistance = 3.0 + (jump >= 0 ? static_cast<double>(jump + 1) : 0.0);
+    player_.attributes.safeFallDistance = modifiedAttribute("safe_fall_distance", baseAttributes_.safeFallDistance + (jump >= 0 ? static_cast<double>(jump + 1) : 0.0));
     player_.dolphinsGrace = hasEffect("dolphins_grace");
     player_.slowFalling = hasEffect("slow_falling");
     player_.weaving = hasEffect("weaving");  // WebBlock.entityInside checks the weaving effect on a living body
