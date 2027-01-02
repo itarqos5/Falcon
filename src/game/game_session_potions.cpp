@@ -312,6 +312,14 @@ void GameSession::splashMobs(const PotionContents& contents, double x, double y,
     }
     for (const auto& [id, distance] : near) {
         for (const MobEffectSpec& spec : contents.effects) mobSim_->addEffect(id, spec.id, splashDuration(spec.duration, distance), spec.amplifier, splashScale(distance));
+        // A potion of harming that leaves the creature dead is the player's kill (ThrownPotion's owner is the killer): the kill statistics and
+        // player_killed_entity, as a blow gives them.
+        if (const Mob* killed = mobSim_->find(id); killed != nullptr && killed->dead() && killed->species != nullptr) {
+            const std::string species(killed->species->id);
+            ++stats_["custom/mob_kills"];
+            ++stats_["killed/" + species];
+            advancementEvent("player_killed_entity", species);
+        }
     }
 }
 
