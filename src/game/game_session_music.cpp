@@ -49,19 +49,22 @@ MusicTrack GameSession::musicTrack() {
             if (std::string_view(m.species->id) == "ender_dragon") return MusicTrack{"music.dragon", 0, 0, true};
         }
     }
+    // BackgroundMusic.select(creativeFlying, underwater): creative music is for a player who may fly in creative mode (Abilities.instabuild
+    // and mayfly), not for every creative player. Spectators may fly but are not creative, so they do not get it.
+    const bool creativeFlying = creative() && player_.canFly;
     // The biome at the eyes (the camera). Its background_music attribute replaces the dimension's whole value (BackgroundMusic.select).
     const auto eye = player_.eye();
     const worldgen::BiomeInfo* biome = biomeInfoAt(static_cast<int>(std::floor(eye[0])), static_cast<int>(std::floor(eye[1])), static_cast<int>(std::floor(eye[2])));
     if (biome != nullptr && biome->hasBackgroundMusic) {  // the eyes in water pick the underwater track first, then creative mode the creative one
         if (player_.isUnderWater() && !biome->underwaterMusic.sound.empty()) return trackOf(biome->underwaterMusic);
-        if (creative() && !biome->creativeMusic.sound.empty()) return trackOf(biome->creativeMusic);
+        if (creativeFlying && !biome->creativeMusic.sound.empty()) return trackOf(biome->creativeMusic);
         return trackOf(biome->defaultMusic);
     }
     // No biome track: the dimension's (dimension_type JSON). The overworld plays game and creative music, the End its own, and the Nether
     // has none (its biomes all bring theirs).
     if (dimension_ == 2) return MusicTrack{"music.end", 6000, 24000, true};  // the_end.json: background_music default, replace_current_music
     if (dimension_ == 1) return MusicTrack{"", 0, 0, false};
-    return creative() ? MusicTrack{"music.creative", 12000, 24000, false} : MusicTrack{"music.game", 12000, 24000, false};
+    return creativeFlying ? MusicTrack{"music.creative", 12000, 24000, false} : MusicTrack{"music.game", 12000, 24000, false};
 }
 
 // BiomeAmbientSoundsHandler.tick, the mood part: the light at a random block near the player's head charges the mood. In the dark
