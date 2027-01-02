@@ -2375,8 +2375,13 @@ void GameSession::setGameType(int gameType) {
     player_.spectator = gameType == 3;
     if (gameType == 3) {
         player_.flying = true;
-    } else if (gameType != 1) {
-        player_.flying = false;
+        // ServerPlayer.setGameMode: a spectator stops riding (Entity.stopRiding), and the camera is no longer on a mob from /spectate.
+        if (ridingLocalBoat()) dismountLocalBoat();
+        if (ridingLocalMinecart()) dismountLocalMinecart();
+        if (ridingMobId_ >= 0) dismountMob();
+    } else {
+        if (gameType != 1) player_.flying = false;
+        spectateId_ = -1;  // ServerPlayer.setCamera(this): leaving spectator puts the camera back on the player
     }
     sneakLatched_ = sprintLatched_ = false;
 }
