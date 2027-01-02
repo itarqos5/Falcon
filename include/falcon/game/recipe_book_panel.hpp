@@ -41,8 +41,10 @@ public:
     RecipeBookPanel(int gridWidth, int gridHeight);
     ~RecipeBookPanel();
 
-    // The screen's menu: its grid starts at `gridStart`, the player's own slots are [invStart, invEnd).
-    void bind(ContainerMenu& menu, int gridStart, int invStart, int invEnd, RecipeBookState& state, const Font& font, const Language& language);
+    // The screen's menu: its grid starts at `gridStart`, the player's own slots are [invStart, invEnd). `kind` says which recipes the page lists: a
+    // furnace's menu has its input at `gridStart` (and its fuel and result after it), which is why the furnace's book is one cell.
+    void bind(ContainerMenu& menu, int gridStart, int invStart, int invEnd, RecipeBookState& state, const Font& font, const Language& language,
+              RecipeBookKind kind = RecipeBookKind::Crafting);
 
     [[nodiscard]] bool visible() const { return book_.open(); }
     void setVisible(bool visible);

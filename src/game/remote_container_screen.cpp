@@ -50,8 +50,13 @@ std::string formatText(const std::string& pattern, const std::vector<std::string
 
 void RemoteContainerScreen::init() {
     ContainerScreen::init();
-    // CraftingMenu: the grid is slots 1-9, the player's own 36 are 10-45.
-    if (hasRecipeBook()) book_.bind(menu_, 1, 10, 46, session().recipeBookState(), services_.font, services_.language);
+    // CraftingMenu: the grid is slots 1-9, the player's own 36 are 10-45. AbstractFurnaceMenu: the input is slot 0 (the fuel and the result follow), the
+    // player's own 36 are 3-38.
+    if (recipeBookKind() == RecipeBookKind::Crafting) {
+        if (hasRecipeBook()) book_.bind(menu_, 1, 10, 46, session().recipeBookState(), services_.font, services_.language);
+    } else if (hasRecipeBook()) {
+        book_.bind(menu_, 0, 3, 39, session().recipeBookState(), services_.font, services_.language, recipeBookKind());
+    }
     layout();
     rename_ = nullptr;
     renamedFor_ = -2;
@@ -464,6 +469,7 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
             const char* texture = menu_.kind() == RemoteMenuKind::Furnace ? "gui/container/furnace.png" : menu_.kind() == RemoteMenuKind::BlastFurnace ? "gui/container/blast_furnace.png" : "gui/container/smoker.png";
             const char* sprites = menu_.kind() == RemoteMenuKind::Furnace ? "container/furnace/" : menu_.kind() == RemoteMenuKind::BlastFurnace ? "container/blast_furnace/" : "container/smoker/";
             picture(texture);
+            book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);  // AbstractFurnaceScreen: the book's button at the furnace's left, under the top
             // AbstractFurnaceScreen: the flame (14 x 14, shrinking from the top as the fuel runs down) and the arrow (24 x 16, filling from the left as the food cooks).
             if (menu_.data(0) > 0) {
                 const int total = menu_.data(1) == 0 ? 200 : menu_.data(1);

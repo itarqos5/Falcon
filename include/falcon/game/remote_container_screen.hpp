@@ -55,9 +55,19 @@ private:
     int loomScroll_ = 0;    // the first loom row in view
 
     // ---- the recipe book (a crafting table, this game's own or a server's) ----
-    [[nodiscard]] bool hasRecipeBook() const { return menu_.kind() == RemoteMenuKind::Crafting; }
+    // A furnace, blast furnace or smoker has the same book for its one input (FurnaceRecipeBookComponent), listing its own cooking recipes.
+    [[nodiscard]] RecipeBookKind recipeBookKind() const {
+        switch (menu_.kind()) {
+            case RemoteMenuKind::Furnace: return RecipeBookKind::Furnace;
+            case RemoteMenuKind::BlastFurnace: return RecipeBookKind::BlastFurnace;
+            case RemoteMenuKind::Smoker: return RecipeBookKind::Smoker;
+            default: return RecipeBookKind::Crafting;
+        }
+    }
+    [[nodiscard]] bool hasRecipeBook() const { return menu_.kind() == RemoteMenuKind::Crafting || recipeBookKind() != RecipeBookKind::Crafting; }
     void layout();  // the window, 177 to the right of the middle of the pair while the page is open
-    [[nodiscard]] int bookButtonX() const { return leftPos_ + 5; }  // CraftingScreen: (leftPos + 5, height / 2 - 49)
+    // CraftingScreen: (leftPos + 5, height / 2 - 49); AbstractFurnaceScreen.getRecipeBookButtonPosition: (leftPos + 20, height / 2 - 49)
+    [[nodiscard]] int bookButtonX() const { return leftPos_ + (recipeBookKind() == RecipeBookKind::Crafting ? 5 : 20); }
     [[nodiscard]] int bookButtonY() const { return topPos_ + 34; }
     [[nodiscard]] bool insideBookButton(double x, double y) const { return RecipeBookPanel::insideButton(bookButtonX(), bookButtonY(), x, y); }
 

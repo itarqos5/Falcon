@@ -32,6 +32,51 @@ constexpr TabIcons kTabIcons[RecipeBook::kTabs] = {
     {"minecraft:redstone", nullptr},
 };
 
+// FurnaceRecipeBookComponent's tabs (AbstractFurnaceScreen.TABS): the search tab's compass, then the tabs of the kind in order. A tab the kind does
+// not have is never shown, so its icon is not drawn.
+constexpr TabIcons kFurnaceTabIcons[RecipeBook::kTabs] = {
+    {"minecraft:compass", nullptr},
+    {"minecraft:porkchop", nullptr},
+    {"minecraft:stone", nullptr},
+    {"minecraft:lava_bucket", "minecraft:emerald"},
+    {"minecraft:compass", nullptr},
+};
+constexpr TabIcons kBlastFurnaceTabIcons[RecipeBook::kTabs] = {
+    {"minecraft:compass", nullptr},
+    {"minecraft:redstone_ore", nullptr},
+    {"minecraft:iron_shovel", "minecraft:golden_leggings"},
+    {"minecraft:compass", nullptr},
+    {"minecraft:compass", nullptr},
+};
+constexpr TabIcons kSmokerTabIcons[RecipeBook::kTabs] = {
+    {"minecraft:compass", nullptr},
+    {"minecraft:porkchop", nullptr},
+    {"minecraft:compass", nullptr},
+    {"minecraft:compass", nullptr},
+    {"minecraft:compass", nullptr},
+};
+
+const TabIcons* tabIconsOf(RecipeBookKind kind) {
+    switch (kind) {
+        case RecipeBookKind::Furnace: return kFurnaceTabIcons;
+        case RecipeBookKind::BlastFurnace: return kBlastFurnaceTabIcons;
+        case RecipeBookKind::Smoker: return kSmokerTabIcons;
+        case RecipeBookKind::Crafting: break;
+    }
+    return kTabIcons;
+}
+
+// The filter's words in its tooltip (RecipeBookComponent.getRecipeFilterName): "Showing Craftable", or "Showing Smeltable" and so on.
+const char* filterKeyOf(RecipeBookKind kind) {
+    switch (kind) {
+        case RecipeBookKind::Furnace: return "gui.recipebook.toggleRecipes.smeltable";
+        case RecipeBookKind::BlastFurnace: return "gui.recipebook.toggleRecipes.blastable";
+        case RecipeBookKind::Smoker: return "gui.recipebook.toggleRecipes.smokable";
+        case RecipeBookKind::Crafting: break;
+    }
+    return "gui.recipebook.toggleRecipes.craftable";
+}
+
 constexpr std::uint32_t kGhostRed = 0x30FF0000u, kGhostWhite = 0x30FFFFFFu;
 
 ItemStack named(const char* id) {
@@ -54,12 +99,13 @@ RecipeBookPanel::RecipeBookPanel(int gridWidth, int gridHeight) : book_(gridWidt
 RecipeBookPanel::~RecipeBookPanel() = default;
 
 void RecipeBookPanel::bind(ContainerMenu& menu, int gridStart, int invStart, int invEnd, RecipeBookState& state, const Font& font,
-                           const Language& language) {
+                           const Language& language, RecipeBookKind kind) {
     menu_ = &menu;
     gridStart_ = gridStart;
     invStart_ = invStart;
     invEnd_ = invEnd;
     language_ = &language;
+    book_.setKind(kind);
     book_.bind(&state);
     book_.matcher = [&language](const ItemStack& result, const std::string& query) {
         return lower(itemDisplayName(result, language)).find(query) != std::string::npos || result.type().name.find(query) != std::string::npos;
@@ -75,7 +121,7 @@ void RecipeBookPanel::update() {
     if (menu_ == nullptr) return;
     RecipeBook::Stock stock;
     for (int i = invStart_; i < invEnd_; ++i) RecipeBook::addToStock(stock, menu_->slot(i).getItem());
-    for (int i = gridStart_; i < gridStart_ + book_.gridWidth() * book_.gridHeight(); ++i) RecipeBook::addToStock(stock, menu_->slot(i).getItem());
+    for (int i = gridStart_; i < gridStart_ + book_.stockSlots(); ++i) RecipeBook::addToStock(stock, menu_->slot(i).getItem());
     if (!stale_ && stock == stock_ && knownSeen_ == book_.state().knownRevision) return;
     stale_ = false;
     stock_ = std::move(stock);
@@ -201,7 +247,7 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
             g.pose().translate(static_cast<float>(-(left + 8)), static_cast<float>(-(top + 12)));
         }
         g.blitSprite(selected ? "recipe_book/tab_selected" : "recipe_book/tab", left + shift, top, kTabWidth, kTabHeight);
-        const TabIcons& t = kTabIcons[tab];
+        const TabIcons& t = tabIconsOf(book_.kind())[tab];
         if (t.second != nullptr) {
             drawItem(g, icons, named(t.first), left + 3 + shift, top + 5);
             drawItem(g, icons, named(t.second), left + 14 + shift, top + 5);
@@ -214,9 +260,10 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
 
     const bool filtering = book_.state().filterCraftable;
     const bool onFilter = over(mouseX, mouseY, px + kFilterX, py + kFilterY, kFilterWidth, kFilterHeight);
-    g.blitSprite(filtering ? (onFilter ? "recipe_book/filter_enabled_highlighted" : "recipe_book/filter_enabled")
-                           : (onFilter ? "recipe_book/filter_disabled_highlighted" : "recipe_book/filter_disabled"),
-                 px + kFilterX, py + kFilterY, kFilterWidth, kFilterHeight);
+    // The furnace's filter has pictures of its own (FurnaceRecipeBookComponent.FILTER_SPRITES).
+    const std::string filterSprite = std::string(book_.kind() == RecipeBookKind::Crafting ? "recipe_book/filter_" : "recipe_book/furnace_filter_") +
+                                     (filtering ? "enabled" : "disabled") + (onFilter ? "_highlighted" : "");
+    g.blitSprite(filterSprite, px + kFilterX, py + kFilterY, kFilterWidth, kFilterHeight);
 
     const std::vector<RecipeBook::Button>& buttons = book_.buttons();
     const int first = book_.page() * RecipeBook::kPerPage;
@@ -267,7 +314,7 @@ void RecipeBookPanel::drawBook(GuiGraphics& g, ItemIcons& icons, int mouseX, int
         if (button.recipes.size() > 1) lines.push_back({language_->get("gui.recipebook.moreRecipes"), 0xFFFFFFFFu});
         g.setItemTooltip(std::move(lines), mouseX, mouseY);
     } else if (onFilter) {
-        say(filtering ? "gui.recipebook.toggleRecipes.craftable" : "gui.recipebook.toggleRecipes.all");
+        say(filtering ? filterKeyOf(book_.kind()) : "gui.recipebook.toggleRecipes.all");
     } else if (back && onBack) {
         say("gui.recipebook.previous_page");
     } else if (forward && onForward) {
@@ -322,8 +369,11 @@ void RecipeBookPanel::drawGhost(GuiGraphics& g, ItemIcons& icons, int leftPos, i
         const Ingredient& ingredient = entry.ingredients[c];
         if (cells[c] >= 0 && !ingredient.empty()) draw(gridStart_ + cells[c], ItemStack(static_cast<Item>(ingredient.items[cycle() % ingredient.items.size()]), 1), false);
     }
-    draw(0, entry.result, book_.gridWidth() == 3);  // (the result is slot 0 of both menus)
-    drawItemDecorations(g, entry.result, leftPos + menu_->slot(0).x, topPos + menu_->slot(0).y);
+    // The result is slot 0 of a crafting menu (big when it is a crafting table's), and slot 2 of a furnace's, which is not a grid: nothing is big there.
+    const bool furnace = book_.kind() != RecipeBookKind::Crafting;
+    const int resultSlot = furnace ? 2 : 0;
+    draw(resultSlot, entry.result, !furnace && book_.gridWidth() == 3);
+    drawItemDecorations(g, entry.result, leftPos + menu_->slot(resultSlot).x, topPos + menu_->slot(resultSlot).y);
 }
 
 void RecipeBookPanel::drawPage(GuiGraphics& g, ItemIcons& icons, int width, int height, int mouseX, int mouseY, bool advanced) {
@@ -419,7 +469,7 @@ bool RecipeBookPanel::clicked(double x, double y, int button, bool shift) {
 }
 
 void RecipeBookPanel::slotClicked(int menuSlot) {
-    if (menuSlot >= 0 && menuSlot < gridStart_ + book_.gridWidth() * book_.gridHeight()) {
+    if (menuSlot >= 0 && menuSlot < gridStart_ + book_.stockSlots()) {
         ghost_ = -1;
         lastPlaced_ = -1;
     }
