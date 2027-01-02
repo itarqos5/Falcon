@@ -71,6 +71,16 @@ public:
     void stopSound(std::uint64_t id);
     [[nodiscard]] bool isSoundActive(std::uint64_t id) const;
 
+    // Starts a sound that repeats until it is stopped or faded out (the game's looping
+    // TickableSoundInstance). It rises from silence to `volume` over `fadeInSeconds`; the caller
+    // changes it with setVoice() and ends it with fadeOutVoice() or stopSound().
+    std::uint64_t playLoop(std::shared_ptr<const PcmSound> sound, float volume, float pitch,
+                           float fadeInSeconds);
+    // Sets a voice's gain and pitch at once (gain 0..1, pitch = playback speed). Unknown ids are ignored.
+    void setVoice(std::uint64_t id, float volume, float pitch);
+    // Ramps a voice down to silence over `seconds`, then removes it. Unknown ids are ignored.
+    void fadeOutVoice(std::uint64_t id, float seconds);
+
     // Starts streaming music, replacing whatever music was playing.
     void playMusic(std::unique_ptr<OggStream> stream, float volume);
     void setMusicVolume(float volume);
@@ -94,7 +104,11 @@ private:
         std::shared_ptr<const PcmSound> sound;
         double position = 0.0;  // in source frames
         double step = 1.0;      // source frames per output frame
-        float volume = 1.0f;
+        float volume = 1.0f;    // the gain the voice is heading for (set by setVoice, or a fade's target)
+        float gain = 1.0f;      // the gain used now: it moves towards `volume` by `ramp` each output frame
+        float ramp = 0.0f;      // per output frame; 0 when the gain is steady
+        bool loop = false;      // repeats from the start at the end, instead of finishing
+        bool removeAtSilence = false;  // a fade-out: removed once the gain reaches 0
     };
     struct Music {
         std::unique_ptr<OggStream> stream;
@@ -106,7 +120,8 @@ private:
         bool endOfStream = false;
     };
 
-    void mixVoice(Voice& voice, float* out, int frames, bool& finished) const;
+    void mixVoice(Voice& voice, float* out, int frames, bool& finished);
+    void addVoiceLocked(Voice voice);  // mutex_ must be held
     void mixMusic(float* out, int frames);
     void refillMusic();
 

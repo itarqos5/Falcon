@@ -38,6 +38,13 @@ public:
     // many it stopped. What is playing is remembered for the last few hundred voices, which is as long as a one-shot sound lasts.
     int stopWhere(const std::string& event, const std::string& sourceName);
 
+    // A sound that loops until it is faded out or stopped (the game's looping TickableSoundInstance). The event's entry is picked once, here;
+    // the caller sets the instance volume and pitch each tick with setLoop (the category and master sliders apply on top, as for play) and ends
+    // it with fadeOutLoop. Returns the voice id, 0 if silent or unknown.
+    std::uint64_t startLoop(const std::string& event, SoundSource source, float volume, float pitch, float fadeInSeconds);
+    void setLoop(std::uint64_t id, float volume, float pitch);
+    void fadeOutLoop(std::uint64_t id, float seconds);
+
     // AbstractWidget.playButtonClickSound: SimpleSoundInstance.forUI(ui.button.click, 1.0F),
     // which has the default UI volume of 0.25.
     void playButtonClick();
@@ -88,6 +95,14 @@ private:
         SoundSource source = SoundSource::Master;
     };
     std::deque<PlayedVoice> played_;
+
+    // The entry a looping sound was picked from: its own volume and pitch multiply what the caller sets.
+    struct LoopVoice {
+        SoundSource source = SoundSource::Master;
+        float entryVolume = 1.0f;
+        float entryPitch = 1.0f;
+    };
+    std::unordered_map<std::uint64_t, LoopVoice> loops_;
 
     std::uint64_t previewId_ = 0;
     SoundSource previewSource_ = SoundSource::Master;

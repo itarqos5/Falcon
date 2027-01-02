@@ -90,6 +90,35 @@ int SoundSystem::stopWhere(const std::string& event, const std::string& sourceNa
     return stopped;
 }
 
+std::uint64_t SoundSystem::startLoop(const std::string& event, SoundSource source, float volume, float pitch, float fadeInSeconds) {
+    const auto picked = registry_.pick(event, rng_);
+    if (!picked) return 0;
+    const auto sound = loadSound(picked->name);
+    if (!sound) return 0;
+
+    const float gain = calculateVolume(volume * picked->volume, source);
+    if (gain <= 0.0f) return 0;
+    const std::uint64_t id = engine_.playLoop(sound, gain, std::clamp(pitch * picked->pitch, kPitchMin, kPitchMax), fadeInSeconds);
+    if (id != 0) {
+        // Entries whose voice has gone (faded out, or dropped by the engine) are forgotten here, so the map stays small.
+        std::erase_if(loops_, [this](const auto& entry) { return !engine_.isSoundActive(entry.first); });
+        loops_[id] = LoopVoice{source, picked->volume, picked->pitch};
+    }
+    return id;
+}
+
+void SoundSystem::setLoop(std::uint64_t id, float volume, float pitch) {
+    const auto it = loops_.find(id);
+    if (it == loops_.end()) return;
+    const LoopVoice& loop = it->second;
+    engine_.setVoice(id, calculateVolume(volume * loop.entryVolume, loop.source), std::clamp(pitch * loop.entryPitch, kPitchMin, kPitchMax));
+}
+
+void SoundSystem::fadeOutLoop(std::uint64_t id, float seconds) {
+    if (loops_.erase(id) == 0) return;
+    engine_.fadeOutVoice(id, seconds);
+}
+
 void SoundSystem::playButtonClick() {
     play("ui.button.click", SoundSource::Ui, kButtonClickVolume, 1.0f);
 }

@@ -254,16 +254,79 @@ std::uint64_t AudioEngine::playSound(std::shared_ptr<const PcmSound> sound, floa
     if (!available_ || !sound || sound->frames() == 0 || volume <= 0.0f) return 0;
     Voice voice;
     voice.volume = volume;
+    voice.gain = volume;
 
     std::lock_guard<std::mutex> lock(mutex_);
     voice.step = static_cast<double>(pitch) * sound->sampleRate / sampleRate_.load();  // rate may change
     voice.sound = std::move(sound);
     voice.id = nextVoiceId_++;
     const std::uint64_t id = voice.id;
-    if (voices_.size() >= kMaxVoices) voices_.erase(voices_.begin());  // drop the oldest
-    voices_.push_back(std::move(voice));
+    addVoiceLocked(std::move(voice));
     ++soundsStarted_;
     return id;
+}
+
+std::uint64_t AudioEngine::playLoop(std::shared_ptr<const PcmSound> sound, float volume, float pitch,
+                                    float fadeInSeconds) {
+    if (!available_ || !sound || sound->frames() == 0 || volume <= 0.0f) return 0;
+    Voice voice;
+    voice.volume = volume;
+    voice.loop = true;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const double rate = sampleRate_.load();
+    voice.step = static_cast<double>(pitch) * sound->sampleRate / rate;
+    // A fade-in starts at silence; without one the loop is at full gain at once.
+    if (fadeInSeconds > 0.0f) {
+        voice.gain = 0.0f;
+        voice.ramp = volume / static_cast<float>(fadeInSeconds * rate);
+    } else {
+        voice.gain = volume;
+    }
+    voice.sound = std::move(sound);
+    voice.id = nextVoiceId_++;
+    const std::uint64_t id = voice.id;
+    addVoiceLocked(std::move(voice));
+    ++soundsStarted_;
+    return id;
+}
+
+void AudioEngine::setVoice(std::uint64_t id, float volume, float pitch) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (Voice& voice : voices_) {
+        if (voice.id != id) continue;
+        voice.volume = std::max(volume, 0.0f);
+        voice.gain = voice.volume;  // a change takes effect at once (a fade-in that is running stops)
+        voice.ramp = 0.0f;
+        voice.removeAtSilence = false;
+        voice.step = static_cast<double>(pitch) * voice.sound->sampleRate / sampleRate_.load();
+        return;
+    }
+}
+
+void AudioEngine::fadeOutVoice(std::uint64_t id, float seconds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (Voice& voice : voices_) {
+        if (voice.id != id) continue;
+        voice.volume = 0.0f;
+        voice.removeAtSilence = true;
+        if (seconds <= 0.0f) {
+            voice.gain = 0.0f;
+            voice.ramp = 0.0f;
+        } else {
+            voice.ramp = -voice.gain / static_cast<float>(seconds * sampleRate_.load());
+        }
+        return;
+    }
+}
+
+void AudioEngine::addVoiceLocked(Voice voice) {
+    // Over the limit, the oldest one-shot goes; a looping sound is only dropped when nothing else is left to drop.
+    if (voices_.size() >= kMaxVoices) {
+        const auto victim = std::find_if(voices_.begin(), voices_.end(), [](const Voice& v) { return !v.loop; });
+        voices_.erase(victim != voices_.end() ? victim : voices_.begin());
+    }
+    voices_.push_back(std::move(voice));
 }
 
 void AudioEngine::stopSound(std::uint64_t id) {
@@ -310,19 +373,20 @@ AudioEngine::Stats AudioEngine::stats() const {
 
 float AudioEngine::takePeak() { return peak_.exchange(0.0f); }
 
-void AudioEngine::mixVoice(Voice& voice, float* out, int frames, bool& finished) const {
+void AudioEngine::mixVoice(Voice& voice, float* out, int frames, bool& finished) {
     const PcmSound& s = *voice.sound;
     const std::size_t total = s.frames();
     const bool stereo = s.channels == 2;
     finished = false;
 
     for (int i = 0; i < frames; ++i) {
+        if (voice.loop && voice.position >= static_cast<double>(total)) voice.position -= static_cast<double>(total);
         const auto i0 = static_cast<std::size_t>(voice.position);
         if (i0 >= total) {
             finished = true;
             return;
         }
-        const std::size_t i1 = std::min(i0 + 1, total - 1);
+        const std::size_t i1 = voice.loop ? (i0 + 1) % total : std::min(i0 + 1, total - 1);
         const auto frac = static_cast<float>(voice.position - static_cast<double>(i0));
         float left;
         float right;
@@ -332,8 +396,20 @@ void AudioEngine::mixVoice(Voice& voice, float* out, int frames, bool& finished)
         } else {
             left = right = s.samples[i0] + (s.samples[i1] - s.samples[i0]) * frac;
         }
-        out[i * 2] += left * voice.volume;
-        out[i * 2 + 1] += right * voice.volume;
+        // The gain moves towards its target a step at a time (a fade); a steady voice has ramp 0.
+        if (voice.ramp != 0.0f) {
+            voice.gain += voice.ramp;
+            if ((voice.ramp > 0.0f && voice.gain >= voice.volume) || (voice.ramp < 0.0f && voice.gain <= voice.volume)) {
+                voice.gain = voice.volume;
+                voice.ramp = 0.0f;
+            }
+        }
+        if (voice.removeAtSilence && voice.gain <= 0.0f) {
+            finished = true;
+            return;
+        }
+        out[i * 2] += left * voice.gain;
+        out[i * 2 + 1] += right * voice.gain;
         voice.position += voice.step;
     }
 }
