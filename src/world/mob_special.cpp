@@ -1201,6 +1201,372 @@ void swimmer(MobActs& a) {
 
 }  // namespace
 
+// ---- Warden ------------------------------------------------------------------------------------------------------------------------------------------
+// The game's numbers: WardenAi (EMERGE 134 ticks, DIGGING 100, ROAR 84, SNIFFING 84, DIGGING_COOLDOWN 1200), AngerManagement (MAX_ANGER 150, and its
+// anger falls a point every 20 ticks), SonicBoom (60 ticks, the blow at 34, then a cooldown of 40; 200 after a roar) and Warden.hurtServer (100).
+namespace {
+constexpr int kWardenDigCooldown = 1200;  // WardenAi.DIGGING_COOLDOWN
+constexpr int kWardenEmergeTicks = 134;   // WardenAi.EMERGE_DURATION: Mth.ceil(133.6)
+constexpr int kWardenDigTicks = 100;      // WardenAi.DIGGING_DURATION
+constexpr int kWardenRoarTicks = 84;      // WardenAi.ROAR_DURATION
+constexpr int kWardenSniffTicks = 84;     // WardenAi.SNIFFING_DURATION: Mth.ceil(83.2)
+constexpr int kWardenMaxAnger = 150;      // AngerManagement.MAX_ANGER
+constexpr int kWardenAgitated = 40;       // AngerLevel.AGITATED
+constexpr int kWardenAngry = 80;          // AngerLevel.ANGRY
+constexpr int kWardenBoomTicks = 60;      // SonicBoom.DURATION
+constexpr int kWardenBoomHit = 34;        // SonicBoom.TICKS_BEFORE_PLAYING_SOUND: the blow lands when the charge's sound plays
+
+// Warden.isDiggingOrEmerging: no blow lands on it, and it does not feel a vibration
+bool wardenBusy(const Mob& m) { return m.warden.pose == WardenMind::Pose::Emerging || m.warden.pose == WardenMind::Pose::Digging; }
+
+// The pose, and the keyed animation that goes with it (Warden.onSyncedDataUpdated starts it, the behaviour's stop ends it)
+void setWardenPose(Mob& m, WardenMind::Pose pose, int length) {
+    WardenMind& w = m.warden;
+    switch (w.pose) {
+        case WardenMind::Pose::Emerging: m.animStart[kAnimWardenEmerge] = kAnimNotStarted; break;
+        case WardenMind::Pose::Digging: m.animStart[kAnimWardenDig] = kAnimNotStarted; break;
+        case WardenMind::Pose::Roaring: m.animStart[kAnimWardenRoar] = kAnimNotStarted; break;
+        case WardenMind::Pose::Sniffing: m.animStart[kAnimWardenSniff] = kAnimNotStarted; break;
+        case WardenMind::Pose::Standing: break;
+    }
+    w.pose = pose;
+    w.poseAge = 0;
+    w.poseLength = length;
+    switch (pose) {
+        case WardenMind::Pose::Emerging: m.animStart[kAnimWardenEmerge] = m.age; break;
+        case WardenMind::Pose::Digging: m.animStart[kAnimWardenDig] = m.age; break;
+        case WardenMind::Pose::Roaring: m.animStart[kAnimWardenRoar] = m.age; break;
+        case WardenMind::Pose::Sniffing: m.animStart[kAnimWardenSniff] = m.age; break;
+        case WardenMind::Pose::Standing: break;
+    }
+}
+
+bool hasSuspect(const WardenMind& w, int id) {
+    for (const WardenMind::Suspect& s : w.suspects) {
+        if (s.id == id) return true;
+    }
+    return false;
+}
+
+int angerOf(const WardenMind& w, int id) {
+    for (const WardenMind::Suspect& s : w.suspects) {
+        if (s.id == id) return s.anger;
+    }
+    return 0;
+}
+
+// AngerManagement.getActiveAnger: the anger of the target while it fights, else of the angriest suspect
+int activeAnger(const WardenMind& w) {
+    if (w.attacking) return angerOf(w, 0);
+    int best = 0;
+    for (const WardenMind::Suspect& s : w.suspects) best = std::max(best, s.anger);
+    return best;
+}
+
+// Warden.getEntityAngryAt: the player, while it is angry at them
+bool angryAtPlayer(const WardenMind& w) { return activeAnger(w) >= kWardenAngry && hasSuspect(w, 0); }
+
+// WardenAi.setDigCooldown: the clock starts again, where it is running
+void restartDigCooldown(WardenMind& w) {
+    if (w.digCooldown > 0) w.digCooldown = kWardenDigCooldown;
+}
+
+// AngerManagement.increaseAnger (up to 150) and Warden.increaseAngerAt for the player, who must be one it can target. The listening sound is
+// played unless it roars.
+void angerAt(Mob& m, int amount, bool playSound, bool canTarget, std::vector<WardenSound>& sounds) {
+    if (!canTarget) return;
+    WardenMind& w = m.warden;
+    restartDigCooldown(w);
+    bool found = false;
+    for (WardenMind::Suspect& s : w.suspects) {
+        if (s.id == 0) {
+            s.anger = std::min(kWardenMaxAnger, s.anger + amount);
+            found = true;
+        }
+    }
+    if (!found) w.suspects.push_back({0, std::min(kWardenMaxAnger, amount)});
+    if (playSound && w.pose != WardenMind::Pose::Roaring) {
+        sounds.push_back({activeAnger(w) >= kWardenAgitated ? "entity.warden.listening_angry" : "entity.warden.listening", 10.0f});
+    }
+}
+
+// Warden.setDisturbanceLocation: a place it can go and look at for five seconds, unless it is angry or fighting
+void setDisturbance(Mob& m, int x, int y, int z) {
+    WardenMind& w = m.warden;
+    if (w.attacking || angryAtPlayer(w)) return;
+    restartDigCooldown(w);
+    w.sniffCooldown = 100;
+    w.disturbance = 100;
+    w.disturbanceAt = {x, y, z};
+}
+
+// Warden.setAttackTarget: the roar (if any) is over, and the player is the one it fights; the next sonic boom is 200 ticks off
+void setAttack(WardenMind& w) {
+    w.roarTarget = false;
+    w.attacking = true;
+    w.sonicCooldown = 200;
+}
+
+// Warden in FIGHT (WardenAi.initFightActivity): it looks at the player, booms at them from fifteen blocks across and twenty up (SonicBoom), walks after
+// them and strikes when it is close (MeleeAttack, and each blow puts the next sonic boom 40 ticks off: SonicBoom.setCooldown in doHurtTarget).
+void wardenFights(MobActs& a) {
+    Mob& m = a.m;
+    WardenMind& w = m.warden;
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    const bool inBoomReach = a.dx * a.dx + a.dz * a.dz < 225.0 && std::abs(a.dy) < 20.0;  // closerThan(target, 15, 20)
+    if (w.sonicAge >= 0) {
+        ++w.sonicAge;
+        if (w.sonicAge == kWardenBoomHit && a.in.playerTargetable && inBoomReach) {
+            // The beam: particles along the line from its chest to the player's eyes, the sound, then 10 (not scaled by the difficulty) and the knock back
+            const double sx = m.x, sy = m.y + 1.6, sz = m.z;  // (the WARDEN_CHEST attachment, 1.6 up)
+            const double tx = a.in.player[0], ty = a.in.playerEyeY, tz = a.in.player[2];
+            const double lx = tx - sx, ly = ty - sy, lz = tz - sz;
+            const double length = std::sqrt(lx * lx + ly * ly + lz * lz);
+            if (length > 1.0e-6) {
+                const int steps = static_cast<int>(std::floor(length)) + 7;
+                for (int i = 1; i < steps; ++i) {
+                    const double f = static_cast<double>(i) / length;
+                    a.particle("sonic_boom", sx + lx * f, sy + ly * f, sz + lz * f);
+                }
+            }
+            a.sound("entity.warden.sonic_boom", 3.0f, 1.0f);
+            a.hurtPlayerAsIs(10.0f, 2.5f);  // (the push of 2.5 across; Falcon's knockback has no upward part)
+        }
+        if (w.sonicAge >= kWardenBoomTicks) {  // SonicBoom.stop
+            w.sonicAge = -1;
+            w.sonicCooldown = 40;
+            m.animStart[kAnimWardenSonicBoom] = kAnimNotStarted;
+        }
+    } else if (w.sonicCooldown <= 0 && a.in.playerTargetable && inBoomReach) {
+        // SonicBoom.start: the charge begins (entity event 62), and no melee while it lasts (ATTACK_COOLING_DOWN)
+        w.sonicAge = 0;
+        w.attackCooling = kWardenBoomTicks;
+        m.animStart[kAnimWardenSonicBoom] = m.age;
+        a.sound("entity.warden.sonic_charge", 3.0f, 1.0f);
+    }
+    if (w.attackCooling <= 0) {
+        bool attack = false;
+        const bool melee = a.meleeGoal(a.in.player[0], a.in.player[1], a.in.player[2], a.in.playerEyeY, static_cast<double>(a.in.playerWidth),
+                                       static_cast<double>(a.in.playerHeight), 0, a.canSeePlayer(), false, 1.2f, attack);
+        if (!melee) a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.2f);
+        if (attack) {
+            a.resetAttackCooldown();
+            a.hurtPlayer(m.species->attack, 1.5f);  // (Warden.doHurtTarget: ATTACK_DAMAGE 30, scaled by the difficulty like any mob's blow)
+            w.sonicCooldown = 40;
+            m.animStart[kAnimWardenAttack] = m.age;  // (entity event 4)
+            a.sound("entity.warden.attack_impact", 10.0f, 1.0f);
+        }
+    }
+}
+
+// The warden's brain (Warden.customServerAiStep, WardenAi's activities in their order: emerge, dig, roar, fight, investigate, sniff, idle).
+void wardenBrain(MobActs& a) {
+    Mob& m = a.m;
+    WardenMind& w = m.warden;
+    const bool canTarget = a.in.playerTargetable;
+    std::vector<WardenSound> sounds;
+    // Warden.customServerAiStep: the darkness, every six seconds, for the players within twenty blocks (applyDarknessAround: 260 ticks)
+    if ((m.age + m.id) % 120 == 0 && canTarget && a.distSq < 400.0) a.effectPlayer("darkness", 260, 0);
+    // AngerManagement.tick, every 20 ticks: a suspect that cannot be targeted is forgotten; the others lose a point of anger each (a suspect at one
+    // or less is forgotten)
+    if (m.age % 20 == 0) {
+        if (!canTarget) w.suspects.clear();
+        std::erase_if(w.suspects, [](const WardenMind::Suspect& s) { return s.anger <= 1; });
+        for (WardenMind::Suspect& s : w.suspects) --s.anger;
+    }
+    // The memories that run out. The dig clock is held while it fights (DIG_COOLDOWN_SETTER), and a warden that is kept (persistent) never digs.
+    const auto countDown = [](int& ticks) {
+        if (ticks > 0) --ticks;
+    };
+    countDown(w.vibrationCooldown);
+    countDown(w.sniffCooldown);
+    countDown(w.sonicCooldown);
+    countDown(w.attackCooling);
+    countDown(w.recentProjectile);
+    countDown(w.disturbance);
+    if (w.digCooldown > 0) {
+        if (w.attacking || m.persistent) {
+            w.digCooldown = kWardenDigCooldown;
+        } else {
+            --w.digCooldown;
+        }
+    }
+    // SetRoarTarget (idle, investigate and sniff): an angry warden with the player in reach roars at them first
+    if (!w.roarTarget && !w.attacking && canTarget && angryAtPlayer(w)) w.roarTarget = true;
+    m.target = w.attacking ? 1 : 0;
+
+    if (w.pose != WardenMind::Pose::Standing) ++w.poseAge;
+    switch (w.pose) {
+        case WardenMind::Pose::Emerging:
+            if (w.poseAge >= w.poseLength) setWardenPose(m, WardenMind::Pose::Standing, 0);
+            return;
+        case WardenMind::Pose::Digging:
+            // Digging.stop: it is removed from the world (the death is not one: nothing drops)
+            if (w.poseAge >= w.poseLength) {
+                m.health = 0.0f;
+                m.deathTime = 100;
+            }
+            return;
+        case WardenMind::Pose::Roaring:
+            if (w.poseAge == 25) a.sound("entity.warden.roar", 3.0f, 1.0f);  // Roar.tick: the roar sounds 25 ticks in, once
+            a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+            if (w.poseAge >= w.poseLength) {
+                setWardenPose(m, WardenMind::Pose::Standing, 0);
+                if (w.roarTarget) setAttack(w);  // Roar.stop: the target it roared at is the one it fights
+            }
+            return;
+        case WardenMind::Pose::Sniffing: {
+            if (!w.roarTarget && w.poseAge < w.poseLength) return;
+            // Sniffing.stop (also when a roar cuts it short): a player who is within six blocks across and twenty up is angered, and the place it
+            // sniffed is the one it goes to look at
+            setWardenPose(m, WardenMind::Pose::Standing, 0);
+            if (canTarget) {
+                if (a.dx * a.dx + a.dz * a.dz < 36.0 && std::abs(a.dy) < 20.0) angerAt(m, 35, true, canTarget, sounds);
+                if (w.disturbance == 0) {
+                    setDisturbance(m, static_cast<int>(std::floor(a.in.player[0])), static_cast<int>(std::floor(a.in.player[1])),
+                                   static_cast<int>(std::floor(a.in.player[2])));
+                }
+            }
+            for (const WardenSound& s : sounds) a.sound(s.event, s.volume, 1.0f);
+            sounds.clear();
+            break;
+        }
+        case WardenMind::Pose::Standing:
+            break;
+    }
+
+    // Roar (ROAR): the roar begins, and angers the player 20 more (Roar.start)
+    if (w.roarTarget && !w.attacking) {
+        setWardenPose(m, WardenMind::Pose::Roaring, kWardenRoarTicks);
+        angerAt(m, 20, false, canTarget, sounds);
+        a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+        return;
+    }
+    // Dig (DIG, before anything else once the clock has run out): on the ground it digs for five seconds and is gone; in water it is gone at once
+    if (w.digCooldown <= 0 && !w.roarTarget && !w.attacking && (m.onGround || m.inWater)) {
+        if (m.onGround) {
+            setWardenPose(m, WardenMind::Pose::Digging, kWardenDigTicks);
+            a.sound("entity.warden.dig", 5.0f, 1.0f);
+        } else {
+            a.sound("entity.warden.agitated", 5.0f, 1.0f);  // Digging.start: it cannot dig in a liquid
+            m.health = 0.0f;
+            m.deathTime = 100;
+        }
+        return;
+    }
+    // Fight (FIGHT): it stops when the player is not angry enough or cannot be targeted (StopAttackingIfTargetInvalid, onTargetInvalid)
+    if (w.attacking) {
+        if (canTarget && activeAnger(w) >= kWardenAngry) {
+            wardenFights(a);
+            return;
+        }
+        if (!canTarget) std::erase_if(w.suspects, [](const WardenMind::Suspect& s) { return s.id == 0; });
+        restartDigCooldown(w);
+        w.attacking = false;
+        return;
+    }
+    // Investigate (INVESTIGATE): it walks to within two blocks of the place it was disturbed at, at 0.7 (GoToTargetLocation)
+    if (w.disturbance > 0) {
+        const double tx = static_cast<double>(w.disturbanceAt[0]) + 0.5, tz = static_cast<double>(w.disturbanceAt[2]) + 0.5;
+        const double px = tx - m.x, pz = tz - m.z;
+        if (px * px + pz * pz > 4.0) {
+            a.walkTo(tx, static_cast<double>(w.disturbanceAt[1]), tz, 0.7f);
+        } else {
+            a.stop();
+        }
+        return;
+    }
+    // TryToSniff (idle): a player within sixteen blocks, once the sniff cooldown is over, makes it sniff for 84 ticks
+    if (w.sniffCooldown <= 0 && canTarget && a.distSq < 256.0) {
+        w.sniffCooldown = 100 + a.randomInt(101);  // UniformInt.of(100, 200)
+        setWardenPose(m, WardenMind::Pose::Sniffing, kWardenSniffTicks);
+        a.sound("entity.warden.sniff", 5.0f, 1.0f);  // Sniffing.start
+        return;
+    }
+    // Idle (RunOne of RandomStroll, weight two, and DoNothing for 30 to 60 ticks, weight one)
+    if (m.stateTicks > 0) {
+        --m.stateTicks;
+        a.stop();
+        return;
+    }
+    if (a.randomInt(3) == 0) {
+        m.stateTicks = 30 + a.randomInt(31);
+        a.stop();
+    } else {
+        a.wander();
+    }
+}
+
+// A vibration the warden hears (VibrationUser.canReceiveVibration and onReceiveVibration): the tendrils click and twitch, the cooldown starts (40
+// ticks), and whoever made it is angered. `byPlayer` the player made it, `byProjectile` a projectile of theirs did (its owner), and `player` their feet.
+void wardenHearsNow(Mob& m, double x, double y, double z, bool byPlayer, bool byProjectile, bool canTarget, const std::array<double, 3>& player,
+                    std::vector<WardenSound>& sounds) {
+    WardenMind& w = m.warden;
+    if (m.dead() || wardenBusy(m) || w.vibrationCooldown > 0) return;
+    if (byPlayer && !canTarget) return;  // (a living source must be one it can target)
+    w.vibrationCooldown = 40;
+    m.tendril = 10;  // (entity event 61: the tendrils twitch)
+    sounds.push_back({"entity.warden.tendril_clicks", 5.0f});
+    int sx = static_cast<int>(std::floor(x)), sy = static_cast<int>(std::floor(y)), sz = static_cast<int>(std::floor(z));  // the place it suspects
+    if (byProjectile) {
+        const double dx = player[0] - m.x, dy = player[1] - m.y, dz = player[2] - m.z;
+        if (dx * dx + dy * dy + dz * dz < 900.0) {  // (closerThan(projectileOwner, 30))
+            if (w.recentProjectile > 0) {
+                if (canTarget) {
+                    sx = static_cast<int>(std::floor(player[0]));
+                    sy = static_cast<int>(std::floor(player[1]));
+                    sz = static_cast<int>(std::floor(player[2]));
+                }
+                angerAt(m, 35, true, canTarget, sounds);
+            } else {
+                angerAt(m, 10, true, canTarget, sounds);  // (PROJECTILE_ANGER)
+            }
+        }
+        w.recentProjectile = 100;
+    } else if (byPlayer) {
+        angerAt(m, 35, true, canTarget, sounds);
+    }
+    // A sound that does not come from what is angry at it is investigated: when the player is not its top suspect, or made the sound or shot the
+    // projectile itself (setDisturbanceLocation)
+    if (activeAnger(w) < kWardenAngry) {
+        const bool topIsPlayer = canTarget && hasSuspect(w, 0);
+        if (byProjectile || !topIsPlayer || byPlayer) setDisturbance(m, sx, sy, sz);
+    }
+}
+
+}  // namespace
+
+// Warden.finalizeSpawn's emerge (the pose EMERGING, 134 ticks): nothing else happens meanwhile.
+void wardenEmerge(Mob& m) { setWardenPose(m, WardenMind::Pose::Emerging, kWardenEmergeTicks); }
+
+// Warden.isInvulnerableTo: no blow lands while it digs or emerges.
+bool wardenInvulnerable(const Mob& m) { return wardenBusy(m); }
+
+// AngerManagement.getActiveAnger of the warden now (the heart beats by it, and its ambient sound follows it).
+int wardenActiveAnger(const Mob& m) { return activeAnger(m.warden); }
+
+// Warden.getAmbientSound: its sound follows its anger, and it is silent while it roars, digs or emerges.
+std::string wardenAmbient(const Mob& m) {
+    if (m.warden.pose == WardenMind::Pose::Roaring || wardenBusy(m)) return "";
+    const int anger = activeAnger(m.warden);
+    if (anger >= kWardenAngry) return "entity.warden.angry";
+    if (anger >= kWardenAgitated) return "entity.warden.agitated";
+    return "entity.warden.ambient";
+}
+
+// Warden.hurtServer: a blow from the player angers it by 100, and a player within five blocks (or a blow struck by hand) is the one it fights.
+void wardenHurt(Mob& m, bool byPlayer, bool close, bool canTarget) {
+    if (wardenBusy(m) || !byPlayer) return;
+    std::vector<WardenSound> none;
+    angerAt(m, 100, false, canTarget, none);
+    if (canTarget && close && !m.warden.attacking) setAttack(m.warden);
+}
+
+void wardenHears(Mob& m, double x, double y, double z, bool byPlayer, bool byProjectile, bool canTarget, const std::array<double, 3>& player,
+                 std::vector<WardenSound>& sounds) {
+    wardenHearsNow(m, x, y, z, byPlayer, byProjectile, canTarget, player, sounds);
+}
+
 // Parrot.MOB_SOUND_MAP: the creature kinds a parrot copies, and the sound it makes for each (PARROT_IMITATE_<KIND>; a cave spider copies the spider,
 // and a happy ghast's is EMPTY, so it is "" here). A kind not in the map gives the parrot's own ambient.
 namespace {
@@ -1266,6 +1632,10 @@ std::string parrotMimicOf(std::string_view species) {
 }
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "warden") {
+        wardenBrain(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "creaking") {
         creaking(a);
         return true;

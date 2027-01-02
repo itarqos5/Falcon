@@ -512,6 +512,8 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (!remote_ && registry_->type(broken).name == "creaking_heart") breakCreakingHeart(broken, x, y, z, survival);
     // A sculk sensor within eight blocks hears the block come apart (VibrationSystem: BLOCK_DESTROY).
     if (redstone_) redstone_->vibrate(x, y, z, vibration::blockDestroy);
+    // (a block broken by the player in survival is the player's doing: the wardens near by hear and blame them; the other callers are no one)
+    if (mobSim_) mobSim_->hearVibration(x + 0.5, y + 0.5, z + 0.5, survival, survival, false);
     // Falcon's own mods hear of it (kEventBlockBroken), by the name the game gives the block ("minecraft:stone").
     if (wasm::ModHost* wasmHost = wasmMods()) {
         wasmHost->blockGone(x, y, z);
@@ -1701,6 +1703,7 @@ void GameSession::interact(double dt, bool active) {
             }
             // A sculk sensor within eight blocks hears the block go down (VibrationSystem: BLOCK_PLACE).
             if (redstone_) redstone_->vibrate(place[0], place[1], place[2], vibration::blockPlace);
+            if (mobSim_) mobSim_->hearVibration(place[0] + 0.5, place[1] + 0.5, place[2] + 0.5, true, survivalBars(), false);  // (the player placed it)
             if (!remote_) connectChest(place[0], place[1], place[2]);  // a chest next to a single chest makes a double one
             // (a hive put down has its block entity from the start, and is empty: only a nest the world grew comes with bees)
             if (!remote_ && storageKindOf(registry_->type(placed).name) == StorageKind::Beehive) storages_.ensure({place[0], place[1], place[2]}, StorageKind::Beehive);

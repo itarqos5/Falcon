@@ -185,6 +185,7 @@ void GameSession::strikeLightning(int x, int y, int z, bool channeled, bool visu
         redstone_->lightningStrike(x, y, z);
         redstone_->vibrate(x, y, z, vibration::lightningStrike);
     }
+    if (mobSim_) mobSim_->hearVibration(x + 0.5, y + 0.5, z + 0.5, false, false, false);  // (the bolt is no one's doing)
     if (registry_->type(renderer_.level().block(x, y, z)).name.ends_with("lightning_rod")) levelEventParticles(3002, x, y, z, 0);
     if (physics_) physics_->lightningCleansCopper(x, y, z);
     // The fire: the block the bolt hit and a third of the eight round it, where the ground can hold a flame.

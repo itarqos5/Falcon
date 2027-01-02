@@ -897,6 +897,7 @@ void GameSession::footsteps(bool sneakKey) {
         stepClock_.played();
         // A foot on a block is a game event of its own (Entity.walkOnBlock → GameEvent.STEP), which a sculk sensor hears and a warden does.
         if (redstone_) redstone_->vibrate(bx, by, bz, vibration::step);
+        if (mobSim_) mobSim_->hearVibration(bx + 0.5, by + 0.5, bz + 0.5, true, survivalBars(), false);  // (the player's own step: a warden hears it)
         if (player_.inWater) {  // WaterSwimSound, then the muffled step
             const float volume = std::min(1.0f, std::sqrt(static_cast<float>(player_.vx * player_.vx * 0.2 + player_.vy * player_.vy + player_.vz * player_.vz * 0.2)) * 0.4f);
             playWorldSound("entity.player.swim", SoundSource::Players, volume, 1.0f + (randomFloat() - randomFloat()) * 0.4f);

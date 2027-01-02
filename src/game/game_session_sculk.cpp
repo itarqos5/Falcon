@@ -86,7 +86,11 @@ bool GameSession::summonWarden(const std::array<int, 3>& pos) {
             bool room = true;
             for (int dy = 0; dy < 3 && room; ++dy) room = collisionShapes().shape(level.block(x, y + dy, z)).empty();
             if (!room) continue;
-            return mobSim_->spawn("warden", x + 0.5, y, z + 0.5, true) != nullptr;
+            // Warden.finalizeSpawn (TRIGGERED): not persistent (a persistent one would keep its dig clock held and never dig), and it emerges
+            Mob* warden = mobSim_->spawn("warden", x + 0.5, y, z + 0.5, false);
+            if (warden == nullptr) return false;
+            mobSim_->summonWarden(*warden);
+            return true;
         }
     }
     return false;

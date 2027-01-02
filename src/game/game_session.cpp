@@ -599,6 +599,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                         redstone_->vibrate(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)),
                                            vibration::explode);
                     }
+                    if (mobSim_) mobSim_->hearVibration(x, y, z, false, false, false);  // (a blast with no one to blame: the wardens near by hear it)
                 };
                 physics_ = std::make_unique<BlockPhysics>(renderer_.level(), behaviours_, itemEntities_, std::move(host), static_cast<std::uint32_t>(rng_()));
                 Redstone::Host redstone;

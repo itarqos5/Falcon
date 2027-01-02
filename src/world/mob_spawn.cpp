@@ -335,8 +335,10 @@ void Mobs::despawn(const MobTick& in) {
             m.deathTime = 100;
             continue;
         }
-        // (an animal stays, and so does a named, summoned or tamed one; bats and the water's creatures go like monsters do)
-        if (m.persistent || m.tamed || m.carried != Block::Air || (m.species->kind != MobKind::Hostile && spawnCategoryOf(m.species->id) == SpawnCategory::Creature)) continue;
+        // (an animal stays, and so does a named, summoned or tamed one; bats and the water's creatures go like monsters do; a warden is never taken away:
+        // Warden.removeWhenFarAway is false, and it leaves only by digging)
+        if (m.persistent || m.tamed || m.carried != Block::Air || std::string_view(m.species->id) == "warden") continue;
+        if (m.species->kind != MobKind::Hostile && spawnCategoryOf(m.species->id) == SpawnCategory::Creature) continue;
         const double dx = m.x - in.player[0], dy = m.y - in.player[1], dz = m.z - in.player[2];
         const double distSq = dx * dx + dy * dy + dz * dz;
         const double maxDist = in.renderDistance > 0 ? static_cast<double>(in.renderDistance) * 16.0 : kDespawnDistance;

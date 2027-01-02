@@ -47,6 +47,8 @@ struct MobActs {
     [[nodiscard]] virtual bool canSeePlayer() const = 0;
     // A blow or a shot's worth of damage, as the game gives it on Normal: the difficulty scales it here.
     virtual void hurtPlayer(float amount, float knockback) = 0;
+    // A blow the game does without the difficulty's scaling (a warden's sonic boom: target.hurtServer with a flat 10).
+    virtual void hurtPlayerAsIs(float amount, float knockback) = 0;
     virtual void effectPlayer(const char* effect, int ticks, int amplifier) = 0;
     [[nodiscard]] virtual bool shielded() const = 0;  // the player's shield is up towards this mob (ask before hurtPlayer)
     virtual void sound(const char* event, float volume, float pitch) = 0;
@@ -70,6 +72,24 @@ protected:
 int parrotMimicCount();
 std::string parrotMimicSound(int index);
 std::string parrotMimicOf(std::string_view species);
+
+// A sound a warden makes from outside its brain (Mobs::hearVibration, Mobs::summonWarden): played where the warden stands.
+struct WardenSound {
+    const char* event;
+    float volume;
+};
+
+// Warden (world/mob_special.cpp). wardenEmerge: it comes up out of the ground (EMERGE). wardenInvulnerable: it digs or emerges, and no blow lands.
+// wardenActiveAnger: the anger of the player it targets, else of its angriest suspect (AngerManagement.getActiveAnger). wardenAmbient: the sound it
+// makes now ("" while it roars, digs or emerges). wardenHurt: a blow from the player (Warden.hurtServer): `close` is within five blocks.
+// wardenHears: a vibration within its reach (VibrationUser.canReceiveVibration, onReceiveVibration): `byPlayer` the player made it, `byProjectile` a
+// projectile of theirs did (the player is the owner), `canTarget` the player may be targeted, and (px, py, pz) the player's feet.
+void wardenEmerge(Mob& m);
+bool wardenInvulnerable(const Mob& m);
+int wardenActiveAnger(const Mob& m);
+std::string wardenAmbient(const Mob& m);
+void wardenHurt(Mob& m, bool byPlayer, bool close, bool canTarget);
+void wardenHears(Mob& m, double x, double y, double z, bool byPlayer, bool byProjectile, bool canTarget, const std::array<double, 3>& player, std::vector<WardenSound>& sounds);
 
 // True when the species is one of those here, which has then thought for this tick.
 bool tickSpecialBrain(MobActs& a);
