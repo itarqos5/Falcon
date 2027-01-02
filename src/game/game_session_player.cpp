@@ -1106,6 +1106,11 @@ void GameSession::tickStatistics(bool jumped) {
         const double travelled = std::hypot(now[0] - statPosition_[0], now[1] - statPosition_[1], now[2] - statPosition_[2]);
         if (travelled < 10.0) stats_["custom/happy_ghast_one_cm"] += std::llround(travelled * 100.0);
     }
+    // ServerPlayer.checkRidingStatistics: a vehicle that is an AbstractNautilus (the ones Falcon rides are the ids ending in "nautilus").
+    if (statPositionKnown_ && ridingMobId_ >= 0 && mobSim_ && [&] { const Mob* m = mobSim_->find(ridingMobId_); return m != nullptr && std::string_view(m->species->id).ends_with("nautilus"); }()) {
+        const double travelled = std::hypot(now[0] - statPosition_[0], now[1] - statPosition_[1], now[2] - statPosition_[2]);
+        if (travelled < 10.0) stats_["custom/nautilus_one_cm"] += std::llround(travelled * 100.0);
+    }
     if (statPositionKnown_ && ridingMobId_ >= 0 && mobSim_ && [&] { const Mob* m = mobSim_->find(ridingMobId_); return m != nullptr && (std::string_view(m->species->id) == "horse" || std::string_view(m->species->id) == "donkey" || std::string_view(m->species->id) == "mule"); }()) {
         const double travelled = std::hypot(now[0] - statPosition_[0], now[1] - statPosition_[1], now[2] - statPosition_[2]);
         if (travelled < 10.0) stats_["custom/horse_one_cm"] += std::llround(travelled * 100.0);
