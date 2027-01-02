@@ -197,6 +197,26 @@ void testAnimals() {
             LCHECK(experience > xpBeforeCow);
         }
     }
+    {  // absorption takes a blow first and ends with its last point; health boost gives hearts and takes them back
+        Mobs mobs(host, 32);
+        const MobTick in = calmTick(level);
+        Mob* cow = mobs.spawn("cow", 4.5, 0.0, 4.5, true);
+        const int id = cow != nullptr ? cow->id : 0;
+        LCHECK(id != 0);
+        if (id == 0) return;
+        const float full = mobs.find(id)->healthValue();
+        mobs.addEffect(id, "health_boost", 20, 0);
+        mobs.addEffect(id, "instant_health", 1, 3);
+        LCHECK(mobs.find(id)->health == full + 4.0f);
+        mobs.addEffect(id, "absorption", 600, 0);
+        LCHECK(mobs.hurt(id, 3.0f, 0.0, 0.0, 0.0f, false, true));
+        LCHECK(mobs.find(id)->health == full + 4.0f && mobs.find(id)->absorption == 1.0f);
+        for (int t = 0; t < 30; ++t) mobs.tick(in);
+        LCHECK(mobs.find(id)->health == full && mobs.find(id)->effectLevel("absorption") == 1);
+        LCHECK(mobs.hurt(id, 2.0f, 0.0, 0.0, 0.0f, false, true));
+        mobs.tick(in);
+        LCHECK(mobs.find(id)->health == full - 1.0f && mobs.find(id)->effectLevel("absorption") == 0);
+    }
     {  // standing in fire and on magma hurts
         const auto fire = blockRegistry().find("fire"), magma = blockRegistry().find("magma_block");
         LCHECK(fire && magma);

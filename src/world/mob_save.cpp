@@ -52,6 +52,24 @@ NbtTag Mobs::toNbt() const {
 
 // One mob as the world saves it (an entry of the list Mobs.toNbt writes): its species, where it is, what it wears and carries, and the tags
 // of the game's own save for its class (Entity, Mob and each class's addAdditionalSaveData). Also used to move a mob to another dimension.
+namespace {
+
+void readEffects(Mob& mob, const NbtTag& saved) {
+    const NbtTag* effects = saved.get("active_effects");
+    if (effects == nullptr) return;
+    mob.effects.clear();
+    for (const NbtTag& effect : effects->items) {
+        std::string id = effect.getString("id");
+        id.erase(0, id.find(':') + 1);
+        int duration = static_cast<int>(effect.getInt("duration", 0));
+        if (duration < 0) duration = 1000000000;  // (the game's endless effect)
+        if (!id.empty() && duration > 0) mob.effects.push_back({id, duration, static_cast<int>(effect.getInt("amplifier", 0)) & 0xFF});
+    }
+    mob.absorption = static_cast<float>(saved.getDouble("AbsorptionAmount", 0.0));
+}
+
+}  // namespace
+
 NbtTag Mobs::mobTag(const Mob& m) const {
     const auto dbl = [](double v) {
         NbtTag t;
@@ -71,6 +89,18 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     t.put("yaw", flt(static_cast<double>(m.yaw)));
     t.put("health", flt(static_cast<double>(m.health)));
     t.put("persistent", NbtTag::ofBool(m.persistent));
+    if (!m.effects.empty()) {  // (LivingEntity.addAdditionalSaveData: active_effects and AbsorptionAmount)
+        std::vector<NbtTag> effects;
+        for (const Mob::Effect& e : m.effects) {
+            NbtTag effect = NbtTag::compound();
+            effect.put("id", NbtTag::ofString("minecraft:" + e.id));
+            effect.put("amplifier", NbtTag::ofInteger(NbtTag::Type::Byte, e.amplifier));
+            effect.put("duration", NbtTag::ofInteger(NbtTag::Type::Int, e.duration));
+            effects.push_back(std::move(effect));
+        }
+        t.put("active_effects", NbtTag::ofList(std::move(effects)));
+        if (m.absorption > 0.0f) t.put("AbsorptionAmount", flt(static_cast<double>(m.absorption)));
+    }
     if (std::string_view(m.species->id) == "rabbit") {  // (Rabbit.addAdditionalSaveData: RabbitType in the game's ids, brown 0 to black 5 and the killer 99; MoreCarrotTicks)
         t.put("RabbitType", NbtTag::ofInteger(NbtTag::Type::Int, m.variant == 7 ? 99 : std::max(0, m.variant - 1)));
         t.put("MoreCarrotTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.moreCarrotTicks));
@@ -412,6 +442,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 }
                 m->canPickUpLoot = kit->getBool("canPickUpLoot");
             }
+            readEffects(*m, t);  // (before the health: a health boost raises what it may have)
             m->health = std::min(static_cast<float>(t.getDouble("health", static_cast<double>(m->health))), m->healthValue());
             applyAgeSize(*m);  // (a baby's box is half its species' again)
             if ((m->species->traits & kMobCrystal) != 0) {
@@ -494,6 +525,7 @@ void Mobs::applySavedEntity(Mob& mob, const NbtTag& saved) {
     mob.persistent = mob.persistent || saved.getBool("PersistenceRequired", false) || !mob.customName.empty();
     if ((mob.species->traits & kMobCube) != 0 && saved.get("Size") != nullptr) setCubeSize(mob, static_cast<int>(saved.getInt("Size")) + 1);
     if (const int age = static_cast<int>(saved.getInt("Age", 0)); age != 0) setAge(mob.id, age);
+    readEffects(mob, saved);
     if (saved.get("Health") != nullptr) mob.health = std::min(mob.healthValue(), static_cast<float>(saved.getDouble("Health", mob.health)));
     if (species == "sheep") {
         mob.woolColor = std::clamp(static_cast<int>(saved.getInt("Color", mob.woolColor)), 0, 15);

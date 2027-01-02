@@ -1922,6 +1922,8 @@ void Mobs::addEffect(int id, const std::string& effect, int duration, int amplif
         return;
     }
     if (duration <= 0 || (undead && (effect == "poison" || effect == "regeneration"))) return;
+    // AbsorptionMobEffect.onEffectStarted: four points a level, unless it already has more.
+    if (effect == "absorption") m->absorption = std::max(m->absorption, 4.0f * static_cast<float>(amplifier + 1));
     for (Mob::Effect& e : m->effects) {
         if (e.id != effect) continue;
         if (amplifier > e.amplifier || (amplifier == e.amplifier && duration > e.duration)) e = {effect, duration, amplifier};
@@ -2073,8 +2075,11 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (e.id == "poison" && m.age % std::max(1, 25 >> shift) == 0 && m.health > 1.0f) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
             if (e.id == "wither" && m.age % std::max(1, 40 >> shift) == 0) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
         }
+        const bool boosted = m.effectLevel("health_boost") > 0;
         for (Mob::Effect& e : m.effects) --e.duration;
-        std::erase_if(m.effects, [](const Mob::Effect& e) { return e.duration <= 0; });
+        // (AbsorptionMobEffect ends with the last of its hearts)
+        std::erase_if(m.effects, [&](const Mob::Effect& e) { return e.duration <= 0 || (e.id == "absorption" && m.absorption <= 0.0f); });
+        m.settleEffects(boosted);
     }
     const MobSpecies& sp = *m.species;
     const bool flies = (sp.traits & kMobFlies) != 0;

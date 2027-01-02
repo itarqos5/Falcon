@@ -305,7 +305,8 @@ struct Mob {
         std::string id;
         int duration = 0, amplifier = 0;
     };
-    std::vector<Effect> effects;  // status effects from a potion (not saved)
+    std::vector<Effect> effects;  // status effects from a potion
+    float absorption = 0.0f;      // what is left of the absorption effect's extra hearts, which a blow takes first
     float lastHurt = 0.0f;
     int killLooting = 0;  // the looting level of the player's blow that killed it (its drops roll with it)
     bool killedByFireball = false;  // set only while a large fireball's hit lands on it: a player's reflected one is the ghast's tears disc's killer
@@ -616,7 +617,14 @@ int eatAnimTick = 0;  // Sheep.eatAnimationTick: the head dip, 40 when a graze s
         }
         return speed;
     }
-    [[nodiscard]] float healthValue() const { return baseHealth > 0.0f ? baseHealth : species->health; }
+    [[nodiscard]] float baseMaxHealth() const { return baseHealth > 0.0f ? baseHealth : species->health; }
+    // MobEffects.HEALTH_BOOST: two more hearts a level.
+    [[nodiscard]] float healthValue() const { return baseMaxHealth() + 4.0f * static_cast<float>(effectLevel("health_boost")); }
+    // After effects were taken off it: absorption goes with its effect, and a health boost's extra hearts with theirs.
+    void settleEffects(bool wasBoosted) {
+        if (effectLevel("absorption") == 0) absorption = 0.0f;
+        if (wasBoosted) health = std::min(health, healthValue());
+    }
     [[nodiscard]] Aabb box() const {
         const double h = static_cast<double>(width) / 2.0;
         return {x - h, y, z - h, x + h, y + static_cast<double>(height), z + h};

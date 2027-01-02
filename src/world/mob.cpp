@@ -384,6 +384,7 @@ void Mobs::convert(Mob& m, const char* into) {
     // Zombie.handleAttributes again for the drowned one a zombie becomes in the water (ZombieConversion: the leader roll is the place's).
     if (std::string_view(into) == "drowned") rollZombieAttributes(m);
     m.effects.clear();
+    m.absorption = 0.0f;
     m.path.clear();
     m.target = m.angry = m.fuse = m.stateTicks = m.variant = m.love = 0;
     if (std::string_view(into) == "villager") {
@@ -685,7 +686,9 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->invulnerable = 20;
         m->hurtTime = 10;
     }
-    m->health -= applied;
+    const float soaked = std::min(m->absorption, applied);  // (LivingEntity.actuallyHurt: the absorption hearts go first)
+    m->absorption -= soaked;
+    m->health -= applied - soaked;
     // Villager.setLastHurtByMob: a blow from the player is a MINOR_NEGATIVE gossip of 25 that the villager keeps about the player (VILLAGER_HURT).
     if (byPlayer && m->trader) addVillagerGossip(m->trader->gossip, gameTime_, kPlayerGossipTarget, GossipType::MinorNegative, 25);
     // WitherBoss.hurtServer: a blow adds three to each side head's count of looks (idleHeadUpdates), so they shoot sooner
@@ -1289,7 +1292,7 @@ void Mobs::finishBirths(const AnimalFoods* foods) {
         const int idA = a->id, idB = b->id;
         const int woolA = a->woolColor, woolB = b->woolColor;
         const float speed = animalInherit(a->speedValue(), b->speedValue(), random());
-        const float healthMax = animalInherit(a->healthValue(), b->healthValue(), random());
+        const float healthMax = animalInherit(a->baseMaxHealth(), b->baseMaxHealth(), random());
         const double x = (a->x + b->x) * 0.5, y = a->y, z = (a->z + b->z) * 0.5;
         // FoxBreedGoal.breed: the baby trusts the player that fed either parent (the love cause of each), and the parents' love is used up.
         const bool trusted = a->loveFromPlayer || b->loveFromPlayer;

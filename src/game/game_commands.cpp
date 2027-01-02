@@ -1349,7 +1349,9 @@ void CommandRunner::effectCommand() {
                 Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr;
                 if (mob == nullptr) continue;
                 const std::size_t had = mob->effects.size();
+                const bool boosted = mob->effectLevel("health_boost") > 0;
                 std::erase_if(mob->effects, [&](const Mob::Effect& e) { return named.empty() || e.id == named; });
+                mob->settleEffects(boosted);
                 if (mob->effects.size() == had) continue;
                 clearedName = t.name;
                 ++cleared;

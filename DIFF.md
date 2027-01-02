@@ -35,7 +35,6 @@ Last block-for-block comparison (not rerun here): Overworld 96.07 %, Nether 96.6
 - The AI is Falcon's own, not the game's goal and brain system, so behaviour differs in detail everywhere.
 - The mannequin does not draw its description, hidden skin layers or main hand; a nautilus has no body armour or inventory screen; redstone does not light a sulfur cube's TNT, and one holding a block cannot be bucketed. None of the four, nor the cushion, has been watched in game.
 - **Villagers**: bed claiming is partial, and gossip changes prices without all of the game's sources.
-- Status effects on mobs: absorption, health boost and hunger do nothing on them.
 - There are no spawn costs.
 
 ## Carried over from the earlier report, not rechecked
