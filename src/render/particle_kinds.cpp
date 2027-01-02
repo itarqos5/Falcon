@@ -382,7 +382,8 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
             p.lifetime = 100.0;
             return true;
         }
-        p.color = {0.522f, 0.408f, 0.094f};
+        p.color = {0.582f, 0.448f, 0.082f};  // HoneyFallAndLandParticle: gravity 0.01 a tick, 64 ticks at most, then it lands as landing_honey
+        p.motion = Motion::DripFall;
         p.gameGravity = 0.25f;
         p.lifetime = lifeOf(64.0);
         return true;
@@ -755,6 +756,7 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
                 p.age = p.lifetime;
                 if (p.lava) children_.push_back({"landing_lava", p.x, p.y, p.z, 0.0, 0.0, 0.0});
                 if (p.tear) children_.push_back({"landing_obsidian_tear", p.x, p.y, p.z, 0.0, 0.0, 0.0});
+                if (p.honey) children_.push_back({"landing_honey", p.x, p.y, p.z, 0.0, 0.0, 0.0});  // HoneyFallAndLandParticle
             }
             break;
         case Motion::DripLand:
