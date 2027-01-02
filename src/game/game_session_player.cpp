@@ -797,7 +797,8 @@ void GameSession::dropFromPlayer(const ItemStack& stack, bool scatter) {
         vy = static_cast<double>(-sp * 0.3f + 0.1f + (randomFloat() - randomFloat()) * 0.1f);
         vz = static_cast<double>(cy * cp * 0.3f) + std::sin(k) * l;
     }
-    itemEntities_.spawn(stack, player_.x, player_.eyeY() - 0.3, player_.z, vx, vy, vz, 40, randomFloat() * 6.2831855f);
+    // (Player.drop: the stack is thrown by this player, scattered or not.)
+    itemEntities_.spawn(stack, player_.x, player_.eyeY() - 0.3, player_.z, vx, vy, vz, 40, randomFloat() * 6.2831855f).thrower = ItemEntity::Thrower::Player;
 }
 
 void GameSession::playWorldSound(const std::string& event, SoundSource source, float volume, float pitch, const std::array<double, 3>* at) {

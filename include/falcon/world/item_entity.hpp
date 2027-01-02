@@ -35,6 +35,10 @@ struct ItemEntity {
     int pickupDelay = 10;  // ticks until the player may take it (a dropped block 10, a thrown item 40)
     int id = 0;
     bool onGround = false;
+    // Who threw it (ItemEntity.setThrower): the player (a throw from the hand, or what a death scatters: Player.drop), or an allay giving an
+    // item to its player (AllayAi.throwItem). Whoever takes it up is told (the thrown_item_picked_up advancements).
+    enum class Thrower : std::uint8_t { None, Player, Allay };
+    Thrower thrower = Thrower::None;
     bool noBob = false;  // entity-rendered flying item (Eye of Ender), not a dropped stack
     float bobOffset = 0.0f;  // radians: where in its bobbing and spinning this item starts
 
