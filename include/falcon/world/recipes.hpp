@@ -65,15 +65,20 @@ struct ShapelessRecipe {
 };
 
 // crafting_transmute: one `input` item and one `material` give the result item carrying the input's components
-// (a shulker box or bundle being dyed).
+// (a shulker box or bundle being dyed). material_count lets the grid hold more materials (map_cloning: one to eight empty maps), and
+// add_material_count_to_result makes one result per material as well (a map and its copies).
 struct TransmuteRecipe {
     std::string id;
     Ingredient input;
     Ingredient material;
+    int minMaterials = 1, maxMaterials = 1;
+    bool addMaterialCount = false;
     Item result = Item::Air;
+    int resultCount = 1;
     std::string group;
     RecipeCategory category = RecipeCategory::Misc;
-    [[nodiscard]] bool matches(const CraftingInput& input) const;
+    // (materials, when given, is how many materials the grid holds: TransmuteRecipe.matches)
+    [[nodiscard]] bool matches(const CraftingInput& input, int* materials = nullptr) const;
 };
 
 // crafting_imbue (ImbueRecipe): a 3 x 3 grid with the `source` bottle in the middle and `material` all round it gives the result,

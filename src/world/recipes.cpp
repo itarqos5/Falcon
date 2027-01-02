@@ -216,14 +216,23 @@ bool ShapelessRecipe::matches(const CraftingInput& input) const {
     return true;
 }
 
-bool TransmuteRecipe::matches(const CraftingInput& grid) const {
-    if (grid.ingredientCount != 2) return false;
-    std::vector<const ItemStack*> stacks;
+// TransmuteRecipe.matches: one input (and no second one), between minMaterials and maxMaterials materials, and nothing else in the grid.
+bool TransmuteRecipe::matches(const CraftingInput& grid, int* materials) const {
+    if (grid.ingredientCount < minMaterials + 1 || grid.ingredientCount > maxMaterials + 1) return false;
+    const ItemStack* found = nullptr;
+    int count = 0;
     for (const ItemStack& s : grid.items) {
-        if (!s.isEmpty()) stacks.push_back(&s);
+        if (s.isEmpty()) continue;
+        if (input.test(s.item)) {
+            if (found != nullptr) return false;
+            found = &s;
+        } else if (!material.test(s.item) || ++count > maxMaterials) {
+            return false;
+        }
     }
-    if (stacks.size() != 2) return false;
-    return (input.test(stacks[0]->item) && material.test(stacks[1]->item)) || (input.test(stacks[1]->item) && material.test(stacks[0]->item));
+    if (found == nullptr || count < minMaterials) return false;
+    if (materials != nullptr) *materials = count;
+    return true;
 }
 
 // ImbueRecipe.matches: a full 3 x 3, the source in the middle, the material in every other cell.
@@ -262,14 +271,17 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         ++index;
     }
     for (const TransmuteRecipe& r : transmute_) {
-        if (!r.matches(input)) continue;
+        int materials = 0;
+        if (!r.matches(input, &materials)) continue;
+        // TransmuteRecipe.computeResultSize: one result per material as well, when add_material_count_to_result says so.
+        ItemStack out(r.result, r.addMaterialCount ? materials + r.resultCount : r.resultCount);
         // The result item takes over the components (and name) of the item that was transmuted.
-        ItemStack out(r.result, 1);
         for (const ItemStack& s : input.items) {
             if (!s.isEmpty() && r.input.test(s.item)) {
                 out.customName = s.customName;
                 out.components = s.components;
                 out.contents = s.contents;  // (a dyed shulker box or bundle keeps what is in it)
+                out.mapId = s.mapId;  // (a copied map is the same map: the map_id goes with the components)
                 break;
             }
         }
@@ -313,7 +325,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'A'};  // (A: the special recipes keep their recipe book group and category, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', 'B'};  // (B: the transmute recipes keep material_count and add_material_count_to_result, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -451,6 +463,10 @@ public:
             put(out, indexOf(r.input));
             put(out, indexOf(r.material));
             put(out, itemId(r.result));
+            put(out, static_cast<std::uint8_t>(r.minMaterials));
+            put(out, static_cast<std::uint8_t>(r.maxMaterials));
+            put(out, static_cast<std::uint8_t>(r.addMaterialCount ? 1 : 0));
+            put(out, static_cast<std::uint8_t>(r.resultCount));
             putString(out, r.group);
             put(out, static_cast<std::uint8_t>(r.category));
         }
@@ -567,8 +583,14 @@ public:
             TransmuteRecipe r;
             std::uint32_t a = 0, b = 0;
             std::uint16_t result = 0;
+            std::uint8_t minMaterials = 0, maxMaterials = 0, addCount = 0, resultCount = 0;
             if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !get(in, result) || !ingredientAt(a, r.input) || !ingredientAt(b, r.material)) return false;
+            if (!get(in, minMaterials) || !get(in, maxMaterials) || !get(in, addCount) || !get(in, resultCount)) return false;
             r.result = static_cast<Item>(result);
+            r.minMaterials = minMaterials;
+            r.maxMaterials = maxMaterials;
+            r.addMaterialCount = addCount != 0;
+            r.resultCount = resultCount;
             if (!getBook(in, r.group, r.category)) return false;
             m.transmute_.push_back(std::move(r));
         }
@@ -742,9 +764,22 @@ public:
         r.group = doc.value("group", std::string());
         r.category = categoryOf(doc);
         if (!doc.contains("input") || !doc.contains("material") || !ingredient(doc["input"], r.input) || !ingredient(doc["material"], r.material)) return;
+        // TransmuteRecipe.MATERIAL_COUNT_BOUNDS: a number is the exact count, an object gives min and max (1 to 8 at the most; one by default).
+        if (const auto counts = doc.find("material_count"); counts != doc.end()) {
+            if (counts->is_number_integer()) {
+                r.minMaterials = r.maxMaterials = counts->get<int>();
+            } else if (counts->is_object()) {
+                r.minMaterials = counts->value("min", 1);
+                r.maxMaterials = counts->value("max", 8);
+            }
+        }
+        r.minMaterials = std::clamp(r.minMaterials, 1, 8);
+        r.maxMaterials = std::clamp(r.maxMaterials, r.minMaterials, 8);
+        r.addMaterialCount = doc.value("add_material_count_to_result", false);
         ItemStack out;
         if (!result(doc.value("result", json()), out)) return;
         r.result = out.item;
+        r.resultCount = out.count;
         m_.transmute_.push_back(std::move(r));
     }
 
