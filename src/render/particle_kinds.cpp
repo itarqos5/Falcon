@@ -388,6 +388,14 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "falling_nectar") {  // DripParticle.NectarFallProvider: a FallingParticle of 16 ticks at most (gravity 0.007 a tick), gone when it lands
+        p.color = {0.92f, 0.782f, 0.72f};
+        p.vx = p.vy = p.vz = 0.0;
+        p.gameGravity = 0.175f;
+        p.lifetime = lifeOf(16.0);
+        p.motion = Motion::DripFall;
+        return true;
+    }
     if (name == "landing_honey") {  // DripParticle.HoneyLandProvider: a DripLandParticle that lies 128 ticks at most
         p.color = {0.522f, 0.408f, 0.082f};
         p.vx = p.vy = p.vz = 0.0;
