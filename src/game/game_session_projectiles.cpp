@@ -368,7 +368,9 @@ void GameSession::teleportToPearl(const LocalPotion& pearl) {
 bool GameSession::blockingWithShield() const {
     if (remote_ || !usingItem_ || shieldDisabled_ > 0) return false;
     const ItemStack& held = inventory_.item(usedSlot_);
-    return !held.isEmpty() && held.type().name == "shield";
+    // LivingEntity.getItemBlockingWith: the shield only counts once its block_delay_seconds (0.25, five ticks) of raising are over.
+    constexpr int kShieldBlockDelayTicks = 5;
+    return !held.isEmpty() && held.type().name == "shield" && useDuration_ - useTicksLeft_ >= kShieldBlockDelayTicks;
 }
 
 // Player.disableShield: an axe blow takes the shield out for five seconds. It comes down at once and cannot be raised until they are over,
