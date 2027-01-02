@@ -308,6 +308,11 @@ void WorldOptionsScreen::addOptions() {
         if (services_.session != nullptr) services_.session->setDifficulty(i);
         difficultyRaw->tooltip = tip(i);
     };
+    // WorldOptionsScreen.DifficultyButtons.updateDifficultyButtonsState: a hardcore world's difficulty cannot be changed, and says so.
+    if (session->hardcore()) {
+        difficultyRaw->active = false;
+        difficultyRaw->tooltip = text("options.worldOptions.difficulty.disabled.hardcore.tooltip");
+    }
     addBig(std::move(difficulty));
 
     auto mode = makeChoice("Game Mode", {"gameMode.survival", "gameMode.creative", "gameMode.adventure", "gameMode.spectator"}, session->gameType(), kSmallWidth,
