@@ -1487,6 +1487,9 @@ private:
     void tickPortal();
     void tickDragonFight();
     void attackMob(int id);  // the player hits a mob: Player.attack's blow, the extra knockback, sweep, mace smash, post-attack effects, sounds
+    // LivingEntity.postPiercingAttack -> EnchantmentHelper.doPostPiercingAttackEffects: after each attack, the held weapon's lunge (the spear's
+    // forward push and its wear and exhaustion), when the player is not riding, gliding or in water and has the food for it.
+    void postPiercingAttack(ItemStack& weapon);
     // Player.attack's numbers from the current state (world/melee.hpp): the held item's attack damage and speed scaled by the attack
     // cooldown, enchantments (sharpness/smite/bane, density), the mace smash, the crit and the sweep test. No side effects.
     // attackDamageOverride >= 0 replaces the held item's attack damage as the base (a riptide spin's 8, LivingEntity.startAutoSpinAttack).

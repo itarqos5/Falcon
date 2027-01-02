@@ -197,6 +197,25 @@ void GameSession::sweepAttack(const MeleeResult& result, const ItemStack& held, 
     particles_.spawnNamed("sweep_attack", origin.x, origin.y, origin.z, origin.dx, 0.0, origin.dz);
 }
 
+// The lunge (enchantment effects post_piercing_attack, 26.3 enchantment/lunge.json): change_item_damage 1 (hurtAndBreak), apply_exhaustion
+// 4 + 4 a level beyond the first (so 4 a level), and apply_impulse along the look, flat, of 0.458 a level (scaled by the pitch's cosine, since
+// only the horizontal part of the look's unit vector is kept). The play_sound is one of the three spear lunges. Requirements: not in a vehicle,
+// not gliding, not in water, and a survival player has at least 7 food.
+void GameSession::postPiercingAttack(ItemStack& weapon) {
+    const int level = weapon.isEmpty() || weapon.enchantments.empty() ? 0 : enchantmentLevel(weapon, "minecraft:lunge");
+    if (level <= 0) return;
+    if (ridingLocalBoat() || ridingLocalMinecart() || ridingMobId_ >= 0) return;
+    if (player_.fallFlying || player_.inWater) return;
+    if (!creative() && vitals_.food < 7) return;
+    damageHeldTool(1);
+    causeExhaustion(4.0f * static_cast<float>(level));
+    const double magnitude = 0.458 * level * std::cos(static_cast<double>(player_.pitch) * 0.017453292519943295);
+    const double yawRad = static_cast<double>(player_.yaw) * 0.017453292519943295;
+    player_.vx += -std::sin(yawRad) * magnitude;
+    player_.vz += std::cos(yawRad) * magnitude;
+    playWorldSound("item.spear.lunge_" + std::to_string(1 + randomInt(3)), SoundSource::Players, 1.0f, 1.0f);
+}
+
 // Player.attack on a mob. The order of the game: the numbers from blowDamage (Player.attack's base, f, crit, mace bonus, sweep test);
 // the sprinting knockback sound before the hit; the hurt (LivingEntity.hurtServer, its own 0.4 knockback included); on a hit the
 // extra knockback from the stick and the knockback enchantment (causeExtraKnockback: a push along where the player looks, the
@@ -227,7 +246,10 @@ void GameSession::attackMob(int id) {
         }
     }
     MeleeResult result = blowDamage(true, species);
-    if (result.skipped) return;
+    if (result.skipped) {
+        postPiercingAttack(inventory_.selectedItem());  // (Player.attack: the lunge is after the blow, which did not happen here)
+        return;
+    }
     {
         wasm::ModAsk asked;
         asked.id = id;
@@ -247,6 +269,7 @@ void GameSession::attackMob(int id) {
     const bool hurtLanded = mobSim_ != nullptr && mobSim_->hurt(id, result.damage, player_.x, player_.z, 0.4f, true, false, killerLooting(), armorBreach);
     if (!hurtLanded) {  // Player.attack's else branch: PLAYER_ATTACK_NODAMAGE on the server-side channel (at the player)
         playWorldSound("entity.player.attack.nodamage", SoundSource::Players, 1.0f, 1.0f);
+        postPiercingAttack(inventory_.selectedItem());  // (Player.attack: postPiercingAttack follows the blow whether or not it landed)
         return;
     }
     // causeExtraKnockback: the player's ATTACK_KNOCKBACK attribute (0) modified by the weapon's knockback enchantment, plus the
@@ -335,6 +358,7 @@ void GameSession::attackMob(int id) {
         const MeleeParticleSpawn at = meleeDamageIndicator(mobX, mobY, mobZ, victimHeight, gaussian(), gaussian(), gaussian());
         particles_.spawnNamed("damage_indicator", at.x, at.y, at.z, at.vx, at.vy, at.vz);
     }
+    postPiercingAttack(inventory_.selectedItem());  // the lunge: Player.attack's postPiercingAttack, after the blow and its wear
     // The kill statistics (Mob.awardKillScore through LivingEntity.die): the mob was alive and the blow left it dead, or the dragon
     // dying (phase 9).
     if (wasAlive) {
