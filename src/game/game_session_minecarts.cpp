@@ -455,7 +455,12 @@ void GameSession::tickLocalMinecarts() {
                 if (lit != cart.body.poweredRailLit) setBlock(cell[0], cell[1], cell[2], registry_->with(rail, "powered", cart.body.poweredRailLit ? "true" : "false"));
             }
         }
-        if (cart.body.onPoweredRail) cart.hopperEnabled = !cart.body.poweredRailLit;  // (PoweredRailBlock.activateMinecart: the rail's power switches a hopper cart)
+        // Blocks.ACTIVATOR_RAIL: NewMinecartBehavior calls AbstractMinecart.activateMinecart every tick a cart is on one, with the rail's POWERED
+        // state. A powered rail does none of that; it only pushes the cart along.
+        const bool onActivator = cart.body.onRails && registry_->type(level.block(cart.body.railCell[0], cart.body.railCell[1], cart.body.railCell[2])).name == "activator_rail";
+        const bool activatorLit = onActivator && registry_->get(level.block(cart.body.railCell[0], cart.body.railCell[1], cart.body.railCell[2]), "powered") == "true";
+        // MinecartHopper.activateMinecart: the hopper cart is enabled while its rail is not powered.
+        if (onActivator) cart.hopperEnabled = !activatorLit;
         if (cart.type == "hopper_minecart") tryHopperCart(cart);
         // MinecartCommandBlock.activateMinecart: a powered rail runs the command, and not again for four ticks (command_blocks_work turns it off).
         if (cart.type == "command_block_minecart" && cart.body.onPoweredRail && cart.body.poweredRailLit && !cart.command.empty() && gameRuleOn("command_blocks_work") &&
