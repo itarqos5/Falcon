@@ -263,8 +263,9 @@ bool BlockPhysics::playerStands(double px, double py, double pz, double fallen) 
     if (name == "farmland" && fallen > 0.5 && nextFloat() < static_cast<float>(fallen - 0.5)) {  // FarmBlock.fallOn
         if (const auto dirt = registry_.find("dirt")) return host_.setBlock(x, y, z, *dirt);
     }
-    // TurtleEggBlock.stepOn and fallOn: an egg of the clutch is crushed, one time in three on landing and in a hundred underfoot.
-    if (name == "turtle_egg" && nextInt(fallen > 0.0 ? 3 : 100) == 0) {
+    // TurtleEggBlock.fallOn: landing from a fall crushes an egg of the clutch one time in three. The walking roll (stepOn, one in a
+    // hundred, skipped while sneaking) is made in GameSession::trampleTurtleEgg, so it is not rolled here a second time.
+    if (name == "turtle_egg" && fallen > 0.0 && nextInt(3) == 0) {
         const int eggs = std::atoi(std::string(registry_.get(b, "eggs")).c_str());
         host_.setBlock(x, y, z, eggs > 1 ? registry_.with(b, "eggs", std::to_string(eggs - 1)) : Block::Air);
         if (host_.sound) host_.sound("entity.turtle.egg_break", 0.7f, 0.9f + nextFloat() * 0.2f, x + 0.5, y + 0.5, z + 0.5);
