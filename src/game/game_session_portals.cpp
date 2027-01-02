@@ -223,6 +223,81 @@ void GameSession::tickPortal() {
 // Arriving
 
 // The first free place at (or near, within five blocks) where the player was put: out of the rock they might stand in.
+// Entity.handleInsidePortals for the things that are not the player: an item that stands in a nether or end portal goes to the other dimension
+// at once (PortalProcessor: no transition time for them), with x and z scaled as for the player, and it comes out with a cooldown of 300 ticks
+// (Entity.getDimensionChangingDelay). While it stands in a portal on cooldown that cooldown is kept at 300 (Entity.setAsInsidePortal); outside
+// one it counts down (Entity.processPortalCooldown). Falcon keeps one dimension loaded, so the item is put in the other dimension's saved
+// list, and is added when that dimension is entered, as the items that were dropped there already are.
+// Not made here: a mob, a boat or a minecart that goes through (they are not stored per dimension in a form that can be moved yet), and the
+// exit's own place (the item comes out where it went in, with its height kept, rather than at a built portal).
+void GameSession::tickEntityPortals() {
+    if (remote_ || !ready_ || dead_) return;
+    constexpr int kEntityPortalDelay = 300;  // (Entity.getDimensionChangingDelay's default for what is not a player)
+    std::vector<ItemEntity>& items = itemEntities_.items();
+    for (std::size_t i = 0; i < items.size();) {
+        ItemEntity& e = items[i];
+        if (e.stack.isEmpty()) {
+            ++i;
+            continue;
+        }
+        // (the box shrunk by 0.001 as Entity.handleInsidePortals does, so an item lying on the portal's edge is not taken)
+        const Aabb raw = e.box();
+        const Aabb box{raw.minX + 0.001, raw.minY + 0.001, raw.minZ + 0.001, raw.maxX - 0.001, raw.maxY - 0.001, raw.maxZ - 0.001};
+        const char* portal = nullptr;
+        for (int bx = fl(box.minX); bx <= fl(box.maxX) && portal == nullptr; ++bx) {
+            for (int by = fl(box.minY); by <= fl(box.maxY) && portal == nullptr; ++by) {
+                for (int bz = fl(box.minZ); bz <= fl(box.maxZ) && portal == nullptr; ++bz) {
+                    const Block b = renderer_.level().block(bx, by, bz);
+                    if (isBlockNamed(b, "nether_portal")) portal = "nether_portal";
+                    else if (isBlockNamed(b, "end_portal")) portal = "end_portal";
+                }
+            }
+        }
+        if (portal == nullptr) {
+            if (e.portalCooldown > 0) --e.portalCooldown;
+            ++i;
+            continue;
+        }
+        if (e.portalCooldown > 0) {
+            e.portalCooldown = kEntityPortalDelay;
+            ++i;
+            continue;
+        }
+        // NetherPortalBlock.getPortalDestination / EndPortalBlock.getPortalDestination: the Nether is entered only when the gamerule lets
+        // the ones who are not players use portals too (ServerLevel.isAllowedToEnterPortal), the End from the Overworld and back to it.
+        int target = -1;
+        if (std::string_view(portal) == "nether_portal" && dimension_ == 0 && gameRuleOn("allow_entering_nether_using_portals")) target = 1;
+        else if (std::string_view(portal) == "nether_portal" && dimension_ == 1) target = 0;
+        else if (std::string_view(portal) == "end_portal") target = dimension_ == 2 ? 0 : 2;
+        if (target < 0 || target == dimension_) {
+            ++i;
+            continue;
+        }
+        if (target != 0 && !prepareDimension(target)) {  // (the saved list of that dimension is read before an item is put in it)
+            ++i;
+            continue;
+        }
+        ItemEntity moved = e;
+        moved.portalCooldown = kEntityPortalDelay;
+        if (target == 2) {
+            moved.x = 100.5;  // (the End's platform: where EndPortalBlock puts an entity that is not a player)
+            moved.y = 49.0;
+            moved.z = 0.5;
+        } else if (dimension_ == 2) {  // back to the Overworld at the spawn
+            moved.x = spawn_[0];
+            moved.y = spawn_[1];
+            moved.z = spawn_[2];
+        } else {  // the Nether: x and z scaled by eight, as the player's are (DimensionType.getTeleportationScale)
+            const double scale = target == 1 ? 1.0 / 8.0 : 8.0;
+            moved.x = std::clamp(e.x * scale, -2.9999984e7, 2.9999984e7);
+            moved.z = std::clamp(e.z * scale, -2.9999984e7, 2.9999984e7);
+        }
+        moved.vx = moved.vy = moved.vz = 0.0;
+        dims_[static_cast<std::size_t>(target)].items.push_back(moved);
+        items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
 void GameSession::liftOutOfBlocks() {
     for (int i = 0; i < 120 && aabbCollides(renderer_.level(), player_.boundingBox()); ++i) player_.setPosition(player_.x, player_.y + 1.0, player_.z);
 }

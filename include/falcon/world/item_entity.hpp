@@ -32,6 +32,8 @@ struct ItemEntity {
     double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for drawing between ticks
     int age = 0;
     int fireTicks = 0;  // how long it has been in a flame (it burns away at kFireTicks)
+    // Entity.portalCooldown: 300 ticks after it has been through a portal (a player's is 10), kept full while it stands in one (see tickEntityPortals).
+    int portalCooldown = 0;
     int pickupDelay = 10;  // ticks until the player may take it (a dropped block 10, a thrown item 40)
     int id = 0;
     bool onGround = false;

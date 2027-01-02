@@ -1568,6 +1568,7 @@ private:
     // Every boss bar at the top of the screen, the Ender Dragon's own fight among them (BossHealthOverlay.render).
     void drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight);
     void tickPortal();
+    void tickEntityPortals();  // the items that stand in a portal go to the other dimension (Entity.handleInsidePortals)
     void tickDragonFight();
     void attackMob(int id);  // the player hits a mob: Player.attack's blow, the extra knockback, sweep, mace smash, post-attack effects, sounds
     // LivingEntity.postPiercingAttack -> EnchantmentHelper.doPostPiercingAttackEffects: after each attack, the held weapon's lunge (the spear's
