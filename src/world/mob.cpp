@@ -1534,7 +1534,8 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
             // AllayAi: it looks for dropped items like the one it holds, and gathers them up to a stack.
             double best = 16.0 * 16.0;
             const Aabb at = m.box();
-            const Aabb reach{at.minX - 0.6, at.minY - 0.6, at.minZ - 0.6, at.maxX + 0.6, at.maxY + 0.6, at.maxZ + 0.6};
+            // Allay.ITEM_PICKUP_REACH: one block on every side (Mob.ITEM_PICKUP_REACH is the generic one, a block across and none up and down).
+            const Aabb reach{at.minX - 1.0, at.minY - 1.0, at.minZ - 1.0, at.maxX + 1.0, at.maxY + 1.0, at.maxZ + 1.0};
             for (ItemEntity& item : items) {
                 if (item.stack.isEmpty() || item.pickupDelay > 0 || item.stack.item != m.equipment[kMobHand].item || m.stateTicks >= 64) continue;
                 if (item.box().intersects(reach)) {
