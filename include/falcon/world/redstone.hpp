@@ -110,6 +110,8 @@ public:
     void blockChanged(int x, int y, int z, const Block* previous = nullptr);
     // A right click on the block: a lever, button, door, trapdoor or fence gate does its thing. True if it did.
     bool use(int x, int y, int z);
+    // ButtonBlock.entityInside: an arrow in a wooden button presses it (canButtonBeActivatedByArrows: stone and metal ones are not).
+    void arrowPress(int x, int y, int z);
     // BlockBehaviour.onExplosionHit with an explosion whose block interaction is TRIGGER (canTriggerBlocks): a button is pressed, a
     // lever pulled, a bell rung, an unpowered wooden/copper door or trapdoor and any unpowered fence gate toggled, a lit candle
     // snuffed, nearby bees of a hive angered. Campfires, iron doors/trapdoors and everything else are left alone. True when the block

@@ -2106,6 +2106,11 @@ bool Redstone::windCharge(int x, int y, int z) {
     return false;
 }
 
+void Redstone::arrowPress(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (kindOf(b) == kWoodButton && !isTrue(b, "powered")) press(x, y, z, b, true);
+}
+
 bool Redstone::use(int x, int y, int z) {
     const Block b = block(x, y, z);
     switch (kindOf(b)) {
