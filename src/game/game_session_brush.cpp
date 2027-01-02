@@ -20,6 +20,27 @@ bool GameSession::brushable() const {
     return name == "suspicious_sand" || name == "suspicious_gravel";
 }
 
+// The table a structure puts on its suspicious blocks (the processors of the ocean ruins and trail ruins, DesertPyramidPiece,
+// DesertWellFeature). Falcon's chunks do not keep it, so it is told by where the block lies: under water it is an ocean ruin's; sand with
+// a pyramid's blocks about it is the desert pyramid's and otherwise a well's; gravel on land is a trail ruin's, now and then a rare one.
+std::string GameSession::archaeologyTable(const std::array<int, 3>& at, bool sand) {
+    constexpr int kSides[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
+    for (const auto& side : kSides) {
+        const Block next = renderer_.level().block(at[0] + side[0], at[1] + side[1], at[2] + side[2]);
+        if (registry_->state(next).has(kStateWater)) return sand ? "archaeology/ocean_ruin_warm" : "archaeology/ocean_ruin_cold";
+    }
+    if (!sand) return randomFloat() < 0.1f ? "archaeology/trail_ruins_rare" : "archaeology/trail_ruins_common";
+    for (int dy = -2; dy <= 3; ++dy) {
+        for (int dz = -4; dz <= 4; ++dz) {
+            for (int dx = -4; dx <= 4; ++dx) {
+                const std::string& name = registry_->type(renderer_.level().block(at[0] + dx, at[1] + dy, at[2] + dz)).name;
+                if (name == "chiseled_sandstone" || name == "orange_terracotta" || name == "tnt") return "archaeology/desert_pyramid";
+            }
+        }
+    }
+    return "archaeology/desert_well";
+}
+
 void GameSession::tickBrush(ItemStack& brush) {
     if (!brushable() || useTicksLeft_ <= 1) {
         stopUsingItem();
@@ -39,7 +60,7 @@ void GameSession::tickBrush(ItemStack& brush) {
         brushed.brushRolled = true;
         brushed.brushFace = target_->face;
         if (loot_) {
-            const std::vector<ItemStack> rolled = loot_->roll(sand ? "archaeology/ocean_ruin_warm" : "archaeology/ocean_ruin_cold", rng_);
+            const std::vector<ItemStack> rolled = loot_->roll(archaeologyTable(at, sand), rng_);
             if (!rolled.empty()) brushed.items.item(0) = rolled.front();
         }
     }
