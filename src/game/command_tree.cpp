@@ -192,7 +192,7 @@ ArgResult parseArgument(const CommandNode& node, const std::string& text, std::s
     }
     if (p == "minecraft:gamemode") {
         if (word.empty()) return missing();
-        if (word != "survival" && word != "creative" && word != "adventure" && word != "spectator") return fail("Invalid game mode '" + word + "'");
+        if (word != "survival" && word != "creative" && word != "adventure" && word != "spectator") return fail("Unknown game mode '" + word + "'");  // (GameModeArgument: argument.gamemode.invalid)
         return done(we);
     }
     if (p == "minecraft:entity" || p == "minecraft:game_profile") {
