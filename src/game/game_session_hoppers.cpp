@@ -237,6 +237,11 @@ bool GameSession::hopperCollect(int x, int y, int z, BlockStorage& hopper) {
         setBlock(x, y + 1, z, registry_->with(above, "level", "0"));
         return true;
     }
+    // HopperBlockEntity.suckInItems: with no container, a full block over the hopper stops the pickup, unless it is in
+    // the tag minecraft:does_not_block_hoppers (isGridAligned, isCollisionShapeFullBlock, DOES_NOT_BLOCK_HOPPERS).
+    const bool blocked = registry_->state(above).has(kStateFullCollision) &&
+                         !(blockTags_ && blockTags_->contains("#minecraft:does_not_block_hoppers", static_cast<std::size_t>(registry_->state(above).block)));
+    if (blocked) return false;
     const Aabb bowl{static_cast<double>(x), y + 0.6875, static_cast<double>(z), x + 1.0, y + 2.0, z + 1.0};
     for (ItemEntity& entity : itemEntities_.items()) {
         if (entity.stack.isEmpty() || !entity.box().intersects(bowl)) continue;
