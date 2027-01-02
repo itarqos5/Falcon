@@ -379,6 +379,9 @@ void Player::travelInFluid(Vec3 input) {
 // Swim steering by the look direction, and the creative flight wrapper (gravity is thrown away and the
 // vertical velocity decays by 0.6 a tick); LivingEntity.travel picks the medium.
 void Player::travel(Vec3 input) {
+    // LivingEntity.travel: slow falling and levitation take the fall distance away every tick, before the move, so a fall that ends after the
+    // effect ran out starts from the height where it ran out, not from the whole way down under the effect.
+    if (slowFalling || levitation >= 0) resetFallDistance();
     if (isSwimming()) {
         const double lookY = static_cast<double>(-mthSin(pitch * kDegToRad));
         const double e = lookY < -0.2 ? 0.085 : 0.06;
