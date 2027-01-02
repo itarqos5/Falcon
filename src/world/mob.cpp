@@ -2705,7 +2705,12 @@ struct MobBrain final : MobActs {
             // (HoglinBase.throwTarget: a hoglin's blow throws far harder than a fist.)
             const float shove = std::string_view(sp().id) == "hoglin" ? 1.2f : 0.4f;
             const bool blocked = shielded();  // (asked first: the blow may break the shield)
-            if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : sp().attack) + weapon, in.difficulty), m.x, m.z, shove);
+            // AbstractCubeMob.dealDamage: a slime or magma cube of size one is tiny and does no harm (isTiny); a bigger one hits for its size (Slime.setSize
+            // sets ATTACK_DAMAGE to it), and a magma cube two more (MagmaCube.getAttackDamage).
+            const bool cube = std::string_view(sp().id) == "slime" || std::string_view(sp().id) == "magma_cube";
+            const float cubeBlow = static_cast<float>(m.size) + (std::string_view(sp().id) == "magma_cube" ? 2.0f : 0.0f);
+            const float blow = cube ? cubeBlow : sp().attack;
+            if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon, in.difficulty), m.x, m.z, shove);
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
             // burning zombie passes on (Zombie.doHurtTarget).
             const std::string_view who = sp().id;
