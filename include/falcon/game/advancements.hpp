@@ -34,6 +34,7 @@ struct AdvancementDef {
     std::set<std::string> potions;                  // brewed_potion: the potions it is about (empty: any)
         std::set<std::string> recipes;
         std::set<std::string> parents, partners;  // bred_animals: the species of each parent (empty: any); they are met by bred(), not happened()
+        std::set<std::string> enchantments;       // bee_nest_destroyed: the enchantments the tool must have (each at level 1 or more)
         std::set<std::string> lootTables;  // player_generates_container_loot: the loot tables it is about
         std::set<std::string> biomes;      // location: the biomes the player is in (empty: any); the dimension is `dimension` as for changed_dimension
         bool hasY = false;                 // location (and fall_from_height's player): position.y is bounded by yMin and yMax
@@ -86,6 +87,9 @@ public:
     // A pair was bred (BredAnimalsTrigger): the child's species, and the species of each parent. Criteria that name a parent or a partner are met here only.
     void bred(std::set<std::string>& progress, const std::string& child, const std::string& parent, const std::string& partner,
               const std::function<void(const AdvancementDef&)>& onDone) const;
+    // A bee nest or hive was taken down by a player (BeehiveBlock.playerDestroy): its block, the enchantments of the tool and how many bees were inside.
+    void beeNestDestroyed(std::set<std::string>& progress, const std::string& block, const std::set<std::string>& enchantments, int bees,
+                          const std::function<void(const AdvancementDef&)>& onDone) const;
     // A villager was traded with by a player standing at height `y` (VillagerTradeTrigger): the criteria that name a height are met here only.
     void traded(std::set<std::string>& progress, double y, const std::function<void(const AdvancementDef&)>& onDone) const;
     // A fall that ended (FallFromHeightTrigger): from the height it began at, to the height it ended at, `distance` blocks down.

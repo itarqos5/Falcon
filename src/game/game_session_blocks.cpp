@@ -500,6 +500,9 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     // (what a pot's sides are, read before the block and what it holds are gone: a shattered one drops them)
     std::string sherds;
     if (const BlockStorage* pot = storages_.find({x, y, z}); pot != nullptr && pot->kind == StorageKind::DecoratedPot) sherds = pot->sherds;
+    // BeehiveBlock.playerDestroy: the bees inside a hive or nest, read before the block and its storage are gone (-1: not a hive).
+    int beesInside = -1;
+    if (const BlockStorage* hive = storages_.find({x, y, z}); hive != nullptr && hive->kind == StorageKind::Beehive) beesInside = static_cast<int>(hive->bees.size());
     // Level.destroyBlock: a waterlogged block leaves its water behind, not air.
     Block left = Block::Air;
     if (registry_->get(broken, "waterlogged") == "true") {
@@ -526,6 +529,15 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
         const ItemStack& held = inventory_.selectedItem();
         if (!held.isEmpty() && held.type().isTool) addStat("used/" + held.type().name);
         if (!mining_ || mining_->correctForDrops(held, broken)) ++stats_["mined/" + registry_->type(broken).name];
+        // BeehiveBlock.playerDestroy (after Block.playerDestroy, so only with the right tool): BEE_NEST_DESTROYED, with the tool's enchantments.
+        if (beesInside >= 0 && !remote_ && advancementTree_ && (!mining_ || mining_->correctForDrops(held, broken))) {
+            std::set<std::string> enchantments;
+            if (enchantmentLevel(held, "minecraft:silk_touch") > 0) enchantments.insert("silk_touch");
+            advancementTree_->beeNestDestroyed(advancements_, registry_->type(broken).name, enchantments, beesInside, [this](const AdvancementDef& d) {
+                advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
+                grantAdvancement(d.id);
+            });
+        }
     }
     if (survival) causeExhaustion(0.005f);  // (Player.destroyBlock's food exhaustion)
     {  // the break sound of the block, heard where it was (a fire put out hisses instead)

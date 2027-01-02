@@ -284,6 +284,23 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
         } else if (key == "fired_from_weapon" && c.trigger == "minecraft:killed_by_arrow") {  // KilledByArrowTrigger: the weapon that fired it
             if (!value.is_object() || value.size() != 1 || !value.contains("items")) c.unchecked = true;
             else collectNames(base, "item", value["items"], c.items);
+        } else if (key == "item" && c.trigger == "minecraft:bee_nest_destroyed" && value.is_object() && value.contains("predicates")) {  // BeeNestDestroyedTrigger: the tool's enchantments
+            // (minecraft:enchantments: each one named, at level 1 or more, which is all this file asks for)
+            const nlohmann::json& predicates = value["predicates"];
+            bool known = predicates.is_object() && predicates.size() == 1 && predicates.contains("minecraft:enchantments") && predicates["minecraft:enchantments"].is_array();
+            if (known) {
+                for (const auto& e : predicates["minecraft:enchantments"]) {
+                    if (!e.is_object() || !e.contains("enchantments") || !e["enchantments"].is_string() || e.size() != 2 || !e.contains("levels") || e["levels"] != nlohmann::json{{"min", 1}}) {
+                        known = false;
+                        break;
+                    }
+                    c.enchantments.insert(withoutNamespace(e["enchantments"].get<std::string>()));
+                }
+            }
+            if (!known) c.unchecked = true;
+        } else if (key == "num_bees_inside" && c.trigger == "minecraft:bee_nest_destroyed" && value.is_number_integer()) {  // the bees inside, exactly
+            c.levelMin = c.levelMax = value.get<int>();
+            c.hasLevel = true;
         } else if (key == "signal_strength" && value.is_number_integer()) {
             c.levelMin = c.levelMax = value.get<int>();
             c.hasLevel = true;
@@ -549,6 +566,24 @@ void AdvancementTree::bred(std::set<std::string>& progress, const std::string& c
             if (!c.entities.empty() && c.entities.count(child) == 0) continue;
             if (!c.parents.empty() && c.parents.count(parent) == 0) continue;
             if (!c.partners.empty() && c.partners.count(partner) == 0) continue;
+            changed = progress.insert(d.id + "#" + name).second || changed;
+        }
+        if (changed) complete(progress, d, onDone);
+    }
+}
+
+void AdvancementTree::beeNestDestroyed(std::set<std::string>& progress, const std::string& block, const std::set<std::string>& enchantments, int bees,
+                                       const std::function<void(const AdvancementDef&)>& onDone) const {
+    for (const AdvancementDef& d : defs_) {
+        if (progress.count(d.id) != 0) continue;
+        bool changed = false;
+        for (const auto& [name, c] : d.criteria) {
+            if (c.trigger != "minecraft:bee_nest_destroyed" || c.unchecked) continue;
+            if (!c.blocks.empty() && c.blocks.count(block) == 0) continue;
+            bool hasAll = true;
+            for (const std::string& wanted : c.enchantments) hasAll = hasAll && enchantments.count(wanted) != 0;
+            if (!hasAll) continue;
+            if (c.hasLevel && (bees < c.levelMin || bees > c.levelMax)) continue;
             changed = progress.insert(d.id + "#" + name).second || changed;
         }
         if (changed) complete(progress, d, onDone);
