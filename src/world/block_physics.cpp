@@ -974,8 +974,9 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
             if (nextInt(3) != 0) continue;
             const int x = pos[0], y = pos[1], z = pos[2];
             if (!registry_.isAir(block(x, y, z))) continue;
+            // ServerExplosion.createFire: the ground must be isSolidRender() (a full opaque face), so glass or leaves under a cell do not take fire.
             const Block under = block(x, y - 1, z);
-            if (!registry_.state(under).has(kStateFullCollision) && !registry_.state(under).has(kStateOpaqueCube)) continue;
+            if (!registry_.state(under).has(kStateOpaqueCube)) continue;
             if (!canPlaceFireAt(x, y, z)) continue;
             host_.setBlock(x, y, z, fireStateAt(x, y, z));
         }
