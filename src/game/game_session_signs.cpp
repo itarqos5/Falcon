@@ -90,6 +90,13 @@ int GameSession::signEditMaxWidth() const {
     return frame ? frame->maxWidth : 90;
 }
 
+int GameSession::signEditLineHeight() const {
+    if (!signEdit_) return 10;
+    const auto& p = signEdit_->pos;
+    const auto frame = signFrame(*registry_, renderer_.level().block(p[0], p[1], p[2]));
+    return frame ? frame->lineHeight : 10;
+}
+
 void GameSession::finishSignEdit(const std::array<std::string, 4>& lines) {
     if (!signEdit_) return;
     const SignEditTarget target = *signEdit_;

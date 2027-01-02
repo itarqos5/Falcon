@@ -14,7 +14,6 @@ constexpr int kKeyUp = 265;
 constexpr int kKeypadEnter = 335;
 constexpr std::size_t kMaxChars = 384;  // ServerboundSignUpdatePacket's limit on a line
 constexpr int kScale = 2;               // the typed text is shown at twice the menu's size
-constexpr int kRow = 10;
 
 }  // namespace
 
@@ -24,6 +23,7 @@ SignEditScreen::SignEditScreen(ScreenNavigator& navigator, ScreenServices& servi
         for (const char32_t c : decodeUtf8(lines[i])) lines_[i].push_back(c);
     }
     maxWidth_ = services_.session->signEditMaxWidth();
+    lineHeight_ = services_.session->signEditLineHeight();
     selection_.collapseTo(lines_[0].size());
 }
 
@@ -45,14 +45,14 @@ void SignEditScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const
 
     const float top = static_cast<float>(height_ / 4 + 40);
     const int half = maxWidth_ * kScale / 2 + 8;
-    graphics.fill(width_ / 2 - half, static_cast<int>(top) - 8, width_ / 2 + half, static_cast<int>(top) + 4 * kRow * kScale + 6, 0xC0000000u);
+    graphics.fill(width_ / 2 - half, static_cast<int>(top) - 8, width_ / 2 + half, static_cast<int>(top) + 4 * lineHeight_ * kScale + 6, 0xC0000000u);
     graphics.pushPose();
     graphics.pose().translate(static_cast<float>(width_) / 2.0f, top);
     graphics.pose().scale(static_cast<float>(kScale), static_cast<float>(kScale));
     for (int i = 0; i < 4; ++i) {
         const std::string line = encodeUtf8(lines_[static_cast<std::size_t>(i)]);
         const float x = -static_cast<float>(graphics.textWidth(line)) / 2.0f;
-        const float y = static_cast<float>(i * kRow);
+        const float y = static_cast<float>(i * lineHeight_);  // the pitch is SignBlockEntity.getTextLineHeight (9 on a hanging sign)
         graphics.text(line, x, y, kWhite);
         if (i != line_) continue;
         if (selection_.any()) {

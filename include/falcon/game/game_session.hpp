@@ -457,6 +457,7 @@ public:
     [[nodiscard]] bool signEditValid() const;  // the sign being written is still there and in reach
     [[nodiscard]] std::array<std::string, 4> signEditLines() const;
     [[nodiscard]] int signEditMaxWidth() const;
+    [[nodiscard]] int signEditLineHeight() const;  // the pitch of the four lines: 10, or 9 on a hanging sign
     void finishSignEdit(const std::array<std::string, 4>& lines);
     // MinecartCommandBlock.interact: an operator's right click opens the cart's command for editing (the screen is CommandEditScreen).
     void openCommandCart(int id);

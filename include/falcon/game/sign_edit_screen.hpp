@@ -34,6 +34,7 @@ private:
     TextSelection selection_;
     int line_ = 0;
     int maxWidth_ = 90;
+    int lineHeight_ = 10;  // SignBlockEntity.getTextLineHeight: 10 for a standing or wall sign, 9 for a hanging one
     double seconds_ = 0.0;
 };
 
