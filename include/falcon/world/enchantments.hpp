@@ -225,6 +225,9 @@ private:
 [[nodiscard]] std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random,
                                                                  bool treasure = false);
 
+// EnchantmentsByCostWithDifficulty (the mob_spawn_equipment provider) with EnchantmentHelper.selectEnchantment: what a mob's piece of gear
+// gets when it is spawned. `special` is the special multiplier of the place (0 on Peaceful, up to 1 from an effective difficulty of 4).
+[[nodiscard]] std::vector<AppliedEnchantment> rollMobSpawnEnchantments(Item item, float special, const EnchantmentRegistry& registry, std::mt19937& random);
 // The one enchantment an offer's clue names: a pick from that same roll (EnchantmentMenu.getEnchantmentList + the clue).
 [[nodiscard]] std::optional<AppliedEnchantment> clueOf(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random);
 

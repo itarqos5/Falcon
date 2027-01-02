@@ -755,6 +755,48 @@ std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const Enc
     return out;
 }
 
+// EnchantmentsByCostWithDifficulty.enchant (the game's mob_spawn_equipment provider), with EnchantmentHelper.selectEnchantment: the cost is a
+// number from min_cost (5) up to 5 + 17 times the special multiplier of the place, and the picks are from the enchantments of the
+// on_mob_spawn_equipment tag that the item supports, at the level whose cost range holds the power.
+std::vector<AppliedEnchantment> rollMobSpawnEnchantments(Item item, float special, const EnchantmentRegistry& registry, std::mt19937& random) {
+    std::vector<AppliedEnchantment> out;
+    // (the cost is drawn whatever the item is: Mth.randomBetweenInclusive comes first in the game)
+    std::uniform_int_distribution<int> costRoll(5, 5 + static_cast<int>(special * 17.0f));
+    int power = costRoll(random);
+    const int enchantability = item == Item::Air ? 0 : itemRegistry().item(item).enchantability;
+    if (enchantability <= 0) return out;  // (an item with no Enchantable component takes nothing)
+    std::uniform_int_distribution<int> extra(0, enchantability / 4);
+    power += 1 + extra(random) + extra(random);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const float wobble = (unit(random) + unit(random) - 1.0f) * 0.15f;
+    power = std::clamp(static_cast<int>(std::lround(static_cast<float>(power) + wobble * static_cast<float>(power))), 1, 1000000);
+    std::vector<AppliedEnchantment> candidates;
+    for (const EnchantmentDef& def : registry.all()) {
+        if (!registry.inTag("on_mob_spawn_equipment", def.id) || !def.supports(item)) continue;
+        for (int lvl = def.maxLevel; lvl >= 1; --lvl) {
+            if (power >= def.minCost.at(lvl) && power <= def.maxCost.at(lvl)) {
+                candidates.push_back({def.id, lvl});
+                break;
+            }
+        }
+    }
+    if (candidates.empty()) return out;
+    if (const AppliedEnchantment* first = weightedPick(candidates, registry, random)) out.push_back(*first);
+    std::uniform_int_distribution<int> fifty(0, 49);
+    while (!out.empty() && fifty(random) <= power) {
+        const std::string last = out.back().id;
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const AppliedEnchantment& e) { return !registry.compatible(last, e.id); }),
+                         candidates.end());
+        if (candidates.empty()) break;
+        const AppliedEnchantment* next = weightedPick(candidates, registry, random);
+        if (next == nullptr) break;
+        out.push_back(*next);
+        power /= 2;
+        if (out.size() >= 8) break;
+    }
+    return out;
+}
+
 std::optional<AppliedEnchantment> clueOf(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random) {
     const std::vector<AppliedEnchantment> list = rollEnchantments(level, item, registry, random);
     if (list.empty()) return std::nullopt;

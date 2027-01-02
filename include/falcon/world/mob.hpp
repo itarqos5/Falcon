@@ -800,6 +800,10 @@ private:           // PatrolSpawner.tick: a pack of pillagers in the daytime, ou
     // drawn from (a world saved before mobs wore anything still moves its zombies the same way).
     std::mt19937_64 equipRng_;
     std::uniform_real_distribution<float> equipUniform_{0.0f, 1.0f};
+    // The enchantments a mob's gear gets when it is spawned (Mob.populateDefaultEquipmentEnchantments), drawn on a source of their own.
+    std::mt19937 enchantRng_;
+    std::uniform_real_distribution<float> enchantUnit_{0.0f, 1.0f};
+    const EnchantmentRegistry* enchantments_ = nullptr;  // from the last tick (null until one has run: no gear is enchanted before that)
     std::mt19937 tradeRng_;  // the offers a villager draws (world/trading.hpp wants a 32-bit source)
     std::uniform_real_distribution<float> uniform_{0.0f, 1.0f};
     int nextId_ = 1;

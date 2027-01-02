@@ -3,6 +3,7 @@
 
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/world/enchantments.hpp"
 #include "falcon/world/player.hpp"
 #include "falcon/world/projectile_rules.hpp"
 #include "falcon/world/world_save.hpp"
@@ -836,7 +837,7 @@ void Mobs::bodyHurt(double x, double y, double z, const std::vector<std::string>
 
 Mobs::Mobs(MobsHost host, std::uint64_t seed)
     : host_(std::move(host)), rng_(seed ^ 0x6d6f62734d6f6273ull), equipRng_(seed ^ 0x65717569706b6974ull),
-      tradeRng_(static_cast<std::mt19937::result_type>(seed ^ 0x7472616465526e67ull)) {
+      enchantRng_(static_cast<std::mt19937::result_type>(seed ^ 0x656e636861726d21ull)), tradeRng_(static_cast<std::mt19937::result_type>(seed ^ 0x7472616465526e67ull)) {
     worldSeed_ = static_cast<std::int64_t>(seed);
     if (const int override = kitDifficultyOverride(); override >= 0) kitDifficulty_ = override;  // (a test aid: see kitDifficultyOverride)
 }
@@ -864,6 +865,17 @@ void Mobs::rollEquipment(Mob& m) {
             m.equipment[kMobHand] = ItemStack(*item, 1);
             m.equipmentDropChance[kMobHand] = kit.handDropChance;
         }
+    }
+    // Mob.populateDefaultEquipmentEnchantments: the weapon first (a quarter of the time, times the special multiplier of the place), then each piece
+    // of armour, feet up to head (half the time). A pillager's crossbow has a provider of its own in the game, which is not made here.
+    if (enchantments_ != nullptr) {
+        const float special = difficultyAt(m.x, m.z).specialMultiplier();
+        const auto enchantSpawned = [&](ItemStack& stack, float chance) {
+            if (stack.isEmpty() || enchantUnit_(enchantRng_) >= chance * special) return;
+            for (const AppliedEnchantment& e : rollMobSpawnEnchantments(stack.item, special, *enchantments_, enchantRng_)) applyEnchantment(stack, e.id, e.level);
+        };
+        if (std::string_view(m.species->id) != "pillager") enchantSpawned(m.equipment[kMobHand], 0.25f);
+        for (const MobSlot slot : {kMobFeet, kMobLegs, kMobChest, kMobHead}) enchantSpawned(m.equipment[slot], 0.5f);
     }
     if (mobLogEnabled()) {
         const MobArmor armor = mobArmorOf(m.equipment);
@@ -4696,6 +4708,7 @@ void Mobs::tick(const MobTick& in) {
     overworldTime_ = in.dayTime;  // (the regional difficulty of a mob spawned between ticks: difficultyAt)
     dimension_ = in.dimension;
     inhabited_ = in.inhabited;
+    enchantments_ = in.enchantments;
     ++tickCount_;
     playerSurvives_ = in.playerTargetable;
     playerSpeed_ = std::hypot(in.player[0] - playerAt_[0], in.player[2] - playerAt_[1]);
