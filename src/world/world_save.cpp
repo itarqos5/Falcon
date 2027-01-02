@@ -485,6 +485,7 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (stack.rarityComponent) t.put("rarity", integer(static_cast<int>(*stack.rarityComponent)));
     if (stack.enchantabilityComponent > 0) t.put("enchantable", integer(stack.enchantabilityComponent));
     if (stack.glider) t.put("glider", NbtTag::ofBool(true));
+    if (stack.hideTooltip) t.put("hideTooltip", NbtTag::ofBool(true));
     if (stack.useRemainderComponent) t.put("useRemainder", NbtTag::ofString(itemRegistry().item(*stack.useRemainderComponent).name));
     if (stack.consumeSecondsComponent) t.put("consumeSeconds", flt(*stack.consumeSecondsComponent));
     if (stack.weaponComponent) {
@@ -574,6 +575,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     stack.maxDamageComponent = static_cast<int>(tag.getInt("maxDamage", 0));
     stack.enchantabilityComponent = static_cast<int>(tag.getInt("enchantable", 0));
     stack.glider = tag.getBool("glider", false);
+    stack.hideTooltip = tag.getBool("hideTooltip", false);
     if (const std::string left = tag.getString("useRemainder"); !left.empty()) {
         if (const auto item = itemRegistry().find(left)) stack.useRemainderComponent = *item;
     }

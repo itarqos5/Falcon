@@ -26,9 +26,11 @@ namespace falcon {
 // "When in Main Hand:" attribute lines; with `advanced` (F3 + H) the item id and the durability. `extra` lines (the blue creative
 // tab names) go right after the name, like the game inserts them. `enchantments` (may be null) is read for that order.
 // `withPicture`: the caller draws a bundle's picture (bundleTooltipImage), which shows what it holds, so the text leaves that out.
+// `creative`: the creative player's tooltip flag, which shows what a tooltip_display hide_tooltip would hide (no lines at all otherwise).
 [[nodiscard]] std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language& language, bool advanced,
                                                         const std::vector<TooltipLine>& extra = {},
-                                                        const EnchantmentRegistry* enchantments = nullptr, bool withPicture = false);
+                                                        const EnchantmentRegistry* enchantments = nullptr, bool withPicture = false,
+                                                        bool creative = false);
 
 // 5592405 and friends: the colours the tooltip lines use (ChatFormatting).
 inline constexpr std::uint32_t kTooltipGray = 0xFFAAAAAAu;

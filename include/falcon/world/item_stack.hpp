@@ -98,6 +98,8 @@ struct ItemStack {
     // The consumable component's consume_seconds (empty: the item's own). How long eating or drinking it takes.
     std::optional<float> consumeSecondsComponent;
     [[nodiscard]] float consumeSeconds() const { return consumeSecondsComponent.value_or(type().consumeSeconds); }
+    // The tooltip_display component's hide_tooltip: the stack shows no tooltip at all, except to a creative player (ItemStack.getTooltipLines).
+    bool hideTooltip = false;
     // The weapon component (empty: the item's own). A weapon wears by its damage per attack on a hit, whichever way it has the component.
     std::optional<WeaponComponent> weaponComponent;
     [[nodiscard]] bool hasWeapon() const { return !isEmpty() && (weaponComponent.has_value() || type().weapon); }
@@ -173,7 +175,7 @@ struct ItemStack {
         a.enchantabilityComponent != b.enchantabilityComponent || a.glider != b.glider)
         return false;
     if (a.useRemainderComponent != b.useRemainderComponent || a.useCooldownSeconds != b.useCooldownSeconds || a.cooldownGroup != b.cooldownGroup) return false;
-    if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData || a.weaponComponent != b.weaponComponent) return false;
+    if (a.consumeSecondsComponent != b.consumeSecondsComponent || a.customModelData != b.customModelData || a.weaponComponent != b.weaponComponent || a.hideTooltip != b.hideTooltip) return false;
     if (a.foodComponent.has_value() != b.foodComponent.has_value()) return false;
     if (a.foodComponent && (a.foodComponent->nutrition != b.foodComponent->nutrition || a.foodComponent->saturation != b.foodComponent->saturation ||
                             a.foodComponent->canAlwaysEat != b.foodComponent->canAlwaysEat))

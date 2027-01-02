@@ -100,7 +100,7 @@ bool ContainerScreen::mouseScrolled(double x, double y, double dy) {
 
 std::vector<TooltipLine> ContainerScreen::tooltipLines(const SlotView& view) {
     // (a bundle's contents are left to its picture, which render() draws for every bundle it shows a tooltip of)
-    return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips(), {}, session().loadedEnchantments(), true);
+    return itemTooltipLines(view.slot->getItem(), services_.language, session().advancedTooltips(), {}, session().loadedEnchantments(), true, session().creative());
 }
 
 bool ContainerScreen::shouldAddToQuickCraft(const SlotView& view) const {

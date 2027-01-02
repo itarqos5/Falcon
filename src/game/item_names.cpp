@@ -83,9 +83,10 @@ StyledText itemNameStyled(const ItemStack& stack, const Language& language, std:
 }
 
 std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language& language, bool advanced, const std::vector<TooltipLine>& extra,
-                                          const EnchantmentRegistry* enchantments, bool withPicture) {
+                                          const EnchantmentRegistry* enchantments, bool withPicture, bool creative) {
     std::vector<TooltipLine> lines;
     if (stack.isEmpty()) return lines;
+    if (stack.hideTooltip && !creative) return lines;  // ItemStack.getTooltipLines: hide_tooltip leaves the list empty unless the flag is creative
     const ItemType& type = stack.type();
     TooltipLine name{itemDisplayName(stack, language), 0xFF000000u | rarityColor(stackRarity(stack))};
     if (!stack.customName.empty()) name.styled = stack.customName;  // a custom name keeps the colour it was sent with

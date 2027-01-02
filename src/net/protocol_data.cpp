@@ -636,11 +636,13 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
                 r.varint();  // its level
             }
             return r.ok;
-        case ComponentKind::TooltipDisplay:
-            r.boolean();  // hide everything
+        case ComponentKind::TooltipDisplay: {  // TooltipDisplay: hide_tooltip (the whole tooltip goes), then the components hidden from it
+            const bool hide = r.boolean();
             if (!readCount(r, 256, n)) return false;
             for (int i = 0; i < n && r.ok; ++i) r.varint();
+            if (stack != nullptr && r.ok) stack->hideTooltip = hide;
             return r.ok;
+        }
         case ComponentKind::Lore: {  // ItemLore: the lines, each merged with LORE_STYLE (italic unless the line says otherwise)
             if (!readCount(r, 256, n)) return false;
             std::vector<StyledText> lines;
