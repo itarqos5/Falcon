@@ -453,6 +453,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     for (const Features::Write& write : writes) (void)writePlaced(write.x, write.y, write.z, write.block);
                     return true;
                 };
+                // BellBlock.onHit for a shot: the bell swings from now on (a server's bell swings on the server, with its own ring).
+                host.ringBell = [this](int x, int y, int z, int face) {
+                    if (!remote_) ringBell(x, y, z, face);
+                };
                 host.sound = [this](const std::string& event, float volume, float pitch, double x, double y, double z) {
                     const std::array<double, 3> at = {x, y, z};
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);

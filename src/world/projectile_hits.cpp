@@ -18,7 +18,11 @@ void BlockPhysics::projectileHit(int x, int y, int z, int face, double hitY, boo
         const std::string_view facing = registry_.get(b, "facing"), attachment = registry_.get(b, "attachment");
         const bool sameAxis = (facing == "east" || facing == "west") == (face == 0 || face == 1);
         const bool rings = attachment == "floor" ? sameAxis : attachment == "ceiling" || !sameAxis;
-        if (rings) play("block.bell.use", 2.0f);
+        // BellBlock.onHit (the shot's own hit, with the side it struck): the bell rings and swings away from that side.
+        if (rings) {
+            play("block.bell.use", 2.0f);
+            if (host_.ringBell) host_.ringBell(x, y, z, face);
+        }
         return;
     }
     if (name == "chorus_flower") {  // ChorusFlowerBlock.onProjectileHit: the shot breaks it off

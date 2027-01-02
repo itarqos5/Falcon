@@ -101,7 +101,8 @@ public:
         // nether fungus: what it writes is written by the session. Unset: nothing grows.
         std::function<bool(const std::string& feature, int x, int y, int z)> placeFeature;
         std::function<void(const std::string&, float, float, double, double, double)> sound;     // event, volume, pitch, where
-        std::function<bool(ExplosionSource)> explosionDecay;                                      // the *_explosion_drop_decay game rules, for the source of the blast
+        std::function<void(int x, int y, int z, int face)> ringBell;                              // a shot rings a bell: it swings, leaning from the side struck
+        std::function<bool(ExplosionSource)> explosionDecay;                                     // the *_explosion_drop_decay game rules, for the source of the blast
         std::function<std::vector<ItemStack>(Block, float explosionRadius)> drops;                // what a block gives when it is destroyed (0 radius: no explosion)
         std::function<PhysicsPlayer()> player;
         std::function<void(float, const char*)> hurtPlayer;  // (the damage type's message id)
