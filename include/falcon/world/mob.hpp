@@ -426,6 +426,7 @@ struct Mob {
     int size = 1;           // AbstractCubeMob's size (slime, magma cube)
     int air = 300;          // ticks a water animal lasts out of water
     int variant = 0;        // which of its species' looks (an axolotl's colour, a frog's climate)
+    int preyId = -1;        // the mob an axolotl is biting (its AxolotlAi target): told to Axolotl.onStopAttacking when that one dies; -1 for none
     bool needsLook = false;  // fresh from spawn(): its biome's look is still to be rolled (Mobs::tickMob)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
     // The illusioner's spells (SpellcasterIllager): the spell being prepared (0 none, 1 mirror, 2 blindness) and the ticks it has left to cast, the ticks

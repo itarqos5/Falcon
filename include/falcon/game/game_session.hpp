@@ -381,6 +381,9 @@ public:
     void removeEffect(const std::string& id);
     [[nodiscard]] bool hasEffect(const std::string& id) const;
     [[nodiscard]] int effectAmplifier(const std::string& id) const;  // -1 when that effect is not running
+    // Axolotl.onStopAttacking: the mob with this id died by the player's blow; each axolotl that was biting it, within twenty blocks of the player,
+    // gives the player Regeneration and takes Mining Fatigue away (Axolotl.applySupportingEffects).
+    void axolotlSupport(int preyId);
     [[nodiscard]] const std::vector<ActiveEffect>& activeEffects() const { return effects_; }
     // The extra hearts an absorption effect gives: they are taken off first (LivingEntity.actuallyHurt) and drawn in yellow over the health.
     [[nodiscard]] float absorptionHealth() const { return absorption_; }

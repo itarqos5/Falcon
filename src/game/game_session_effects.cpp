@@ -79,6 +79,27 @@ bool GameSession::hasEffect(const std::string& id) const {
     return std::any_of(effects_.begin(), effects_.end(), [&](const ActiveEffect& e) { return e.id == id; });
 }
 
+// Axolotl.onStopAttacking (the player's blow killed the target) and Axolotl.applySupportingEffects: Regeneration I for 100 ticks, or for the rest of a
+// running one plus 100 (up to 2400) when it has 2399 or fewer left, and Mining Fatigue is taken away. Only axolotls within twenty blocks count
+// (the game's inflated box; the distance here is checked per axolotl, not by the box).
+void GameSession::axolotlSupport(int preyId) {
+    if (remote_ || dead_ || !mobSim_) return;
+    for (const Mob& body : mobSim_->mobs()) {
+        if (body.preyId != preyId || std::string_view(body.species->id) != "axolotl") continue;
+        if (std::abs(player_.x - body.x) > 20.0 || std::abs(player_.y - body.y) > 20.0 || std::abs(player_.z - body.z) > 20.0) continue;
+        int previous = 0;
+        bool running = false;
+        for (const ActiveEffect& e : activeEffects()) {
+            if (e.id == "regeneration") {
+                running = true;
+                previous = e.duration;
+            }
+        }
+        if (!running || previous <= 2399) addEffect("regeneration", std::min(2400, 100 + previous), 0);
+        removeEffect("mining_fatigue");
+    }
+}
+
 int GameSession::effectAmplifier(const std::string& id) const {
     for (const ActiveEffect& e : effects_) {
         if (e.id == id) return e.amplifier;

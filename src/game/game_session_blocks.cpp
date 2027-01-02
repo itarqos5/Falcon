@@ -388,6 +388,7 @@ void GameSession::attackMob(int id) {
                 ++stats_["custom/mob_kills"];
                 ++stats_["killed/" + species];
                 advancementEvent("player_killed_entity", species, {}, {}, {}, {}, {}, -1, -1.0, m.captain ? std::set<std::string>{"ominous_banner_head"} : std::set<std::string>());  // (a raid captain: its ominous banner)
+                axolotlSupport(id);
             }
         }
     }

@@ -266,6 +266,7 @@ void axolotl(MobActs& a) {
                id == "guardian" || id == "elder_guardian";
     });
     if (prey != nullptr) {
+        m.preyId = prey->id;
         if (m.inWater) swimTo(a, prey->x, prey->y, prey->z, 0.15);
         else a.walkToEntity(prey->x, prey->y, prey->z, 0.6f);
         const double x = prey->x - m.x, y = prey->y - m.y, z = prey->z - m.z;
@@ -276,6 +277,7 @@ void axolotl(MobActs& a) {
         }
         return;
     }
+    m.preyId = -1;
     if (m.inWater) swimAround(a, 0.1);
     else a.wander();
 }
