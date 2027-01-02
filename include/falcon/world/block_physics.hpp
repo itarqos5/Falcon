@@ -31,6 +31,7 @@ struct FallingBlock {
     double fallDistance = 0.0;
     bool onGround = false;
     bool cancelDrop = false;  // an anvil that broke on landing
+    bool dropItem = true;     // FallingBlockEntity.dropItem: false for a suspicious block (BrushableBlock.tick disableDrop), lost instead of dropped
     int id = 0;
     [[nodiscard]] Aabb box() const { return {x - 0.49, y, z - 0.49, x + 0.49, y + 0.98, z + 0.49}; }
 };

@@ -312,6 +312,8 @@ void BlockPhysics::tryFall(int x, int y, int z) {
     if (!isFree(block(x, y - 1, z))) return;
     host_.setBlock(x, y, z, Block::Air);
     spawnFalling(b, x + 0.5, y, z + 0.5);
+    // BrushableBlock.tick: a suspicious sand or gravel that falls is disableDrop()ed, so it is never given back as an item.
+    if (registry_.type(registry_.state(b).block).name.starts_with("suspicious_")) falling_.back().dropItem = false;
 }
 
 void BlockPhysics::tickFalling(FallingBlock& e) {
@@ -414,8 +416,11 @@ void BlockPhysics::landFalling(FallingBlock& e) {
         if (anvil && host_.sound) host_.sound("block.anvil.land", 0.3f, nextFloat() * 0.1f + 0.9f, bx + 0.5, by + 0.5, bz + 0.5);
         e.id = -1;
     } else {
-        const Item item = itemRegistry().itemOfBlock(index);
-        if (item != Item::Air) items_.spawn(ItemStack(item, 1), e.x, e.y, e.z, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
+        // FallingBlockEntity.tick: with nowhere to land, the block drops as its item unless it was disableDrop()ed (suspicious sand or gravel: lost).
+        if (e.dropItem) {
+            const Item item = itemRegistry().itemOfBlock(index);
+            if (item != Item::Air) items_.spawn(ItemStack(item, 1), e.x, e.y, e.z, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
+        }
         e.id = -1;
     }
 }
