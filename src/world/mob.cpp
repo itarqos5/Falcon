@@ -5788,6 +5788,20 @@ NbtTag Mobs::mobTag(const Mob& m) const {
         job.put("restocksToday", NbtTag::ofInteger(NbtTag::Type::Int, trader.restocksToday));
         job.put("lastRestock", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestock));
         job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
+        // (Villager.addAdditionalSaveData: the gossips, each with its target, type and value; and the clocks of the daily decay and of the last talk)
+        std::vector<NbtTag> gossips;
+        for (const auto& [target, values] : trader.gossip.gossips.entries()) {
+            for (std::size_t type = 0; type < kGossipTypes; ++type) {
+                if (values[type] == 0) continue;
+                NbtTag g = NbtTag::compound();
+                g.put("target", NbtTag::ofInteger(NbtTag::Type::Int, target)).put("type", NbtTag::ofInteger(NbtTag::Type::Int, static_cast<std::int64_t>(type)));
+                g.put("value", NbtTag::ofInteger(NbtTag::Type::Int, values[type]));
+                gossips.push_back(std::move(g));
+            }
+        }
+        if (!gossips.empty()) job.put("gossips", NbtTag::ofList(std::move(gossips)));
+        job.put("gossipDecay", NbtTag::ofInteger(NbtTag::Type::Long, trader.gossip.lastDecayTime));
+        job.put("lastGossip", NbtTag::ofInteger(NbtTag::Type::Long, trader.gossip.lastGossipTime));
         t.put("trader", std::move(job));
     }
     if (m.leashed && m.leashHolder == 0) t.put("Leashed", NbtTag::ofBool(true));  // (a lead on another mob is not saved: its holder's id is not kept)
@@ -5982,6 +5996,15 @@ void Mobs::fromNbt(const NbtTag& tag) {
             trader.restocksToday = static_cast<int>(job->getInt("restocksToday"));
             trader.lastRestock = static_cast<int>(job->getInt("lastRestock"));
             trader.lastRestockDay = static_cast<int>(job->getInt("lastRestockDay", -1));
+            trader.gossip = VillagerGossip{};
+            if (const NbtTag* gossips = job->get("gossips"); gossips != nullptr) {
+                for (const NbtTag& g : gossips->items) {
+                    const auto type = static_cast<std::size_t>(g.getInt("type"));
+                    if (type < kGossipTypes) trader.gossip.gossips.add(static_cast<int>(g.getInt("target")), static_cast<GossipType>(type), static_cast<int>(g.getInt("value")));
+                }
+            }
+            trader.gossip.lastDecayTime = job->getInt("gossipDecay");
+            trader.gossip.lastGossipTime = job->getInt("lastGossip");
             trader.workstation = {-1, -1, -1};
             if (const NbtTag* site = job->get("workstation"); site != nullptr && site->numbers.size() == 3) {
                 trader.workstation = {static_cast<int>(site->numbers[0]), static_cast<int>(site->numbers[1]), static_cast<int>(site->numbers[2])};

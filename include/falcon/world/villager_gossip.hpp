@@ -36,6 +36,8 @@ public:
     // Returns how many were picked.
     int transferFrom(const GossipContainer& source, const std::function<int(int)>& roll, int maxCount);
     [[nodiscard]] bool empty() const { return gossips_.empty(); }
+    // Every target with its value per type (zero: none), for the world's save.
+    [[nodiscard]] const std::map<int, std::array<int, kGossipTypes>>& entries() const { return gossips_; }
 
 private:
     std::map<int, std::array<int, kGossipTypes>> gossips_;  // target id -> value per type (zero: none)
