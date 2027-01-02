@@ -406,6 +406,16 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         useOne();
         return true;
     }
+    // Tadpole.mobInteract and Tadpole.feed: a slime ball (ItemTags.FROG_FOOD) speeds it up. It ages by AgeableMob.getSpeedUpSecondsWhenFeeding of
+    // the ticks left to be a frog (the seconds left over 20, times 0.1, cut to a whole number), times 20 ticks. Tadpole.ageUp turns it into a frog
+    // once its age reaches 24000 (the tadpole's own clock, stateTicks, in world/mob_special.cpp).
+    if (species == "tadpole" && !empty && itemName == "slime_ball") {
+        useOne();
+        const int ticksLeft = std::max(0, 24000 - mob->stateTicks);
+        const int secondsUp = static_cast<int>(static_cast<float>(ticksLeft / 20) * 0.1f);
+        mob->stateTicks += secondsUp * 20;
+        return true;
+    }
     if (rule != nullptr && !empty && foods->isFood(species, held.item)) {
         const Mobs::Fed fed = mobSim_->feed(mobId);
         const bool healed = species == "wolf" && mob->tamed && mob->health < mob->healthValue();
