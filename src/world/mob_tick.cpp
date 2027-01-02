@@ -1552,8 +1552,9 @@ struct MobBrain final : MobActs {
             float strength = 0.0f;
             for (const Mob::Effect& e : m.effects) {
                 if (e.id == "strength") strength += 3.0f * static_cast<float>(e.amplifier + 1);
+                if (e.id == "weakness") strength -= 4.0f * static_cast<float>(e.amplifier + 1);  // MobEffects.WEAKNESS: 4 less a level
             }
-            if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty((std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon + strength, in.difficulty), m.x, m.z, shove);
+            if (mobs.host_.hurtPlayer && (!cube || m.size > 1)) mobs.host_.hurtPlayer(scaleForDifficulty(std::max(0.0f, (std::string_view(sp().id) == "iron_golem" ? 7.5f + mobs.random() * 14.0f : blow) + weapon + strength), in.difficulty), m.x, m.z, shove);
             // EnchantmentHelper.doPostAttackEffects: a weapon with fire aspect sets the player it hit alight (4 seconds a level, the data's ignite).
             if (mobs.host_.burnPlayer && !blocked && mobs.enchantments_ != nullptr && !held.enchantments.empty()) {
                 const float igniteSeconds = enchantmentIgniteSeconds(held, *mobs.enchantments_);
@@ -2314,7 +2315,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         }
         // (Every blow the world itself deals goes through the armour: `#minecraft:bypasses_armor` holds in_fire, on_fire, lava, fall and the void, and
         // an enderman's water is the game's magic, which armour does not stop either. Only what a player, a mob or an explosion does is absorbed.)
-        const bool fireImmune = (sp.traits & kMobFireImmune) != 0;
+        const bool fireImmune = (sp.traits & kMobFireImmune) != 0 || m.effectLevel("fire_resistance") > 0;
         if (m.inLava && !fireImmune) {
             if (m.age % 10 == 0) hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             m.burn = 300;
@@ -2396,7 +2397,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             const std::string_view id = m.species->id;
             const bool breathless = id.find("zombi") != std::string_view::npos || id.find("skeleton") != std::string_view::npos || id.find("golem") != std::string_view::npos ||
                                     id == "cushion" || id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle" || id == "parched";  // (the undead tag's skeletons include parched)
-            if (breathless || !registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
+            if (breathless || m.effectLevel("water_breathing") > 0 || m.effectLevel("conduit_power") > 0 || !registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
                 m.air = 300;
             } else if (--m.air <= -20) {
                 m.air = 0;
@@ -2561,7 +2562,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (m.inWater && (m.wantsJump || eyesUnderWater)) {
             m.vy += 0.04;  // FloatGoal / JumpControl: it paddles up
         } else if (m.wantsJump && m.onGround) {
-            m.vy = 0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor);
+            // (MobEffects.JUMP_BOOST: 0.1 more a level, LivingEntity.getJumpBoostPower)
+            m.vy = 0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor) + 0.1 * m.effectLevel("jump_boost");
         }
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
         // (and Strider.setSuffocating: a strider out of the lava shivers along at two thirds of its pace)
@@ -2681,7 +2683,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                     }
                 }
                 const bool horse = isHorseKind(sp.id);  // (safe_fall_distance 6 and fall_damage_multiplier 0.5)
-                const double safe = horse ? 6.0 : 3.0;
+                const double safe = (horse ? 6.0 : 3.0) + m.effectLevel("jump_boost");  // (jump boost lengthens the safe fall)
                 if (fall > safe && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
                     m.invulnerable = 0;
                     const double damage = horse ? std::floor((fall + 1.0e-6 - safe) * 0.5) : std::ceil(fall - safe);
@@ -2689,7 +2691,11 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 }
             }
             if (m.onGround) m.fallDistance = 0.0;
-            m.vy = (m.vy - 0.08) * 0.98;
+            // LivingEntity.travelInAir: levitation pulls the climb towards 0.05 a level; slow falling lightens a fall to 0.01 a tick. Neither lands hard.
+            const int levitation = m.effectLevel("levitation");
+            const bool floating = m.effectLevel("slow_falling") > 0;
+            m.vy = (levitation > 0 ? m.vy + (0.05 * levitation - m.vy) * 0.2 : m.vy - (floating && m.vy <= 0.0 ? 0.01 : 0.08)) * 0.98;
+            if (levitation > 0 || floating) m.fallDistance = 0.0;
             if ((sp.traits & kMobSlowFall) != 0 && m.vy < -0.1) m.vy = -0.1;  // a chicken flaps
             m.vx *= friction;
             m.vz *= friction;

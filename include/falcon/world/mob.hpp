@@ -601,6 +601,13 @@ int eatAnimTick = 0;  // Sheep.eatAnimationTick: the head dip, 40 when a graze s
     void resetMaxVisitedNodesMultiplier() { maxVisitedNodesMultiplier = 1.0f; }
     // What the renderer draws it at: a slime's model is the smallest size's, a baby's is half.
     [[nodiscard]] float renderScale() const { return size > 1 ? static_cast<float>(size) : baby() ? babyScale : 1.0f; }
+    // A status effect on it, as a level (amplifier + 1); 0 without it.
+    [[nodiscard]] int effectLevel(std::string_view id) const {
+        for (const Effect& e : effects) {
+            if (e.id == id) return e.amplifier + 1;
+        }
+        return 0;
+    }
     [[nodiscard]] float speedValue() const {
         float speed = baseSpeed > 0.0f ? baseSpeed : species->speed;
         for (const Effect& e : effects) {  // MobEffects.SPEED and SLOWNESS: +20% and -15% a level
