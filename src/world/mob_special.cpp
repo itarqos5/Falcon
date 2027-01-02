@@ -893,7 +893,13 @@ bool sniffer(MobActs& a) {
     SnifferMind& s = m.sniffer;
     if (s.cooldown > 0) --s.cooldown;  // SNIFF_COOLDOWN
     if (m.age == s.seedAt) {  // Sniffer.dropSeed: on its tick, whatever the dig has done since
-        a.drop(a.randomInt(2) == 0 ? "torchflower_seeds" : "pitcher_pod", 1);
+        // (the gift table gameplay/sniffer_digging: torchflower seeds or a pitcher pod, one roll, from the block its head is in)
+        const MobsHost& host = a.mobs.host();
+        if (host.rollTable && host.dropItem) {
+            for (const ItemStack& stack : host.rollTable("gameplay/sniffer_digging", mobLootOf(m, false, nullptr))) {
+                host.dropItem(stack, std::floor(m.x), std::floor(m.eyeY()), std::floor(m.z));
+            }
+        }
         a.sound("entity.sniffer.drop_seed", 1.0f, 1.0f);
         s.seedAt = -1;
     }
