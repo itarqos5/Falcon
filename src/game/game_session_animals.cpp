@@ -335,7 +335,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     if (species == "sheep" && itemName == "shears") {
         const std::vector<ItemStack> wool = mobSim_->shear(mobId);
         if (wool.empty()) return false;
-        playWorldSound("entity.sheep.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        playWorldSound("entity.sheep.shear", SoundSource::Players, 1.0f, 1.0f, &where);  // (Sheep.shear from a player: SoundSource.PLAYERS)
         if (!creative()) damageHeldTool(1);  // (Sheep.shear wears the shears by one)
         for (const ItemStack& stack : wool) itemEntities_.spawn(stack, mob->x, mob->y + 0.5, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         return true;
@@ -366,7 +366,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (loot_) {
             for (const ItemStack& stack : loot_->rollMob("shearing/mooshroom", mobLootOf(*mob, false, nullptr), rng_)) itemEntities_.spawn(stack, x, y + 1.0, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         }
-        playWorldSound("entity.mooshroom.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        playWorldSound("entity.mooshroom.shear", SoundSource::Players, 1.0f, 1.0f, &where);  // (MushroomCow.mobInteract: shear(level, SoundSource.PLAYERS, ...))
         if (!creative()) damageHeldTool(1);
         mobSim_->remove([mobId](const Mob& other) { return other.id == mobId; });
         mobSim_->spawn("cow", x, y, z);
@@ -379,7 +379,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (loot_) {
             for (const ItemStack& stack : loot_->rollMob("shearing/bogged", mobLootOf(*mob, false, nullptr), rng_)) itemEntities_.spawn(stack, x, y, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         }
-        playWorldSound("entity.bogged.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        playWorldSound("entity.bogged.shear", SoundSource::Players, 1.0f, 1.0f, &where);  // (Bogged.mobInteract: shear(level, SoundSource.PLAYERS, ...))
         if (!creative()) damageHeldTool(1);
         mob->sheared = true;
         return true;
