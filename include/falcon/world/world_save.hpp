@@ -241,6 +241,11 @@ struct WorldSave {
 // An item stack as NBT ({id, count, damage, name, components}) and back (an item this game does not know gives an empty stack).
 [[nodiscard]] NbtTag stackToNbt(const ItemStack& stack);
 [[nodiscard]] ItemStack stackFromNbt(const NbtTag& tag);
+// The projectiles in flight of a dimension (Mobs.projectiles), saved with its mobs: the game keeps its arrows and fireballs with their chunks. A
+// list of compounds, the dead ones left out. Read back with negative ids (a session's counter starts again, so these could repeat a new shot's).
+struct Projectile;
+[[nodiscard]] NbtTag projectilesToNbt(const std::vector<Projectile>& shots);
+[[nodiscard]] std::vector<Projectile> projectilesFromNbt(const NbtTag& list);
 
 // Where the block edits of the save `file` are kept: <world folder>/edits, edits_nether or edits_end (one directory for each dimension's save).
 [[nodiscard]] std::filesystem::path editsDirectory(const std::filesystem::path& saveFile);

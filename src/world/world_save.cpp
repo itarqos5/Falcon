@@ -6,6 +6,7 @@
 #include "falcon/world/books.hpp"
 #include "falcon/world/item_registry.hpp"
 #include "falcon/world/maps.hpp"
+#include "falcon/world/mob.hpp"
 #include "falcon/world/potions.hpp"
 
 #include <stb_image.h>  // (only the declarations: stbi_zlib_decode_malloc)
@@ -1211,6 +1212,146 @@ bool readWorldSave(const std::filesystem::path& file, WorldSave& save, WorldEdit
     if (!existed && !spareExisted) return false;  // no save yet
     error = "the save " + file.string() + " is damaged";
     return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The projectiles in flight (Mobs.projectiles)
+
+namespace {
+
+NbtTag doubleTag(double v) {
+    NbtTag t;
+    t.type = NbtTag::Type::Double;
+    t.real = v;
+    return t;
+}
+
+NbtTag intTag(std::int64_t v) { return NbtTag::ofInteger(NbtTag::Type::Int, v); }
+
+const char* shotKindName(Projectile::Kind kind) {
+    switch (kind) {
+        case Projectile::Kind::Arrow: return "arrow";
+        case Projectile::Kind::SmallFireball: return "small_fireball";
+        case Projectile::Kind::LargeFireball: return "large_fireball";
+        case Projectile::Kind::Fangs: return "fangs";
+        case Projectile::Kind::ShulkerBullet: return "shulker_bullet";
+        case Projectile::Kind::WitherSkull: return "wither_skull";
+        case Projectile::Kind::WindCharge: return "wind_charge";
+        case Projectile::Kind::Snowball: return "snowball";
+        case Projectile::Kind::Potion: return "potion";
+        case Projectile::Kind::Spit: return "spit";
+        case Projectile::Kind::Trident: return "trident";
+        case Projectile::Kind::DragonFireball: return "dragon_fireball";
+    }
+    return "arrow";
+}
+
+Projectile::Kind shotKindFromName(const std::string& name) {
+    for (int k = 0; k <= static_cast<int>(Projectile::Kind::DragonFireball); ++k) {
+        const auto kind = static_cast<Projectile::Kind>(k);
+        if (name == shotKindName(kind)) return kind;
+    }
+    return Projectile::Kind::Arrow;
+}
+
+}  // namespace
+
+NbtTag projectilesToNbt(const std::vector<Projectile>& shots) {
+    std::vector<NbtTag> list;
+    for (const Projectile& p : shots) {
+        if (p.age >= 100000) continue;  // (gone)
+        NbtTag t = NbtTag::compound();
+        t.put("kind", NbtTag::ofString(shotKindName(p.kind)));
+        t.put("x", doubleTag(p.x));
+        t.put("y", doubleTag(p.y));
+        t.put("z", doubleTag(p.z));
+        t.put("vx", doubleTag(p.vx));
+        t.put("vy", doubleTag(p.vy));
+        t.put("vz", doubleTag(p.vz));
+        t.put("age", intTag(p.age));
+        t.put("stuck", intTag(p.stuck));
+        t.put("blockX", intTag(p.inBlock[0]));
+        t.put("blockY", intTag(p.inBlock[1]));
+        t.put("blockZ", intTag(p.inBlock[2]));
+        t.put("flightX", doubleTag(p.flight[0]));
+        t.put("flightY", doubleTag(p.flight[1]));
+        t.put("flightZ", doubleTag(p.flight[2]));
+        t.put("warmup", intTag(p.warmup));
+        t.put("damage", doubleTag(p.damage));
+        t.put("owner", intTag(p.ownerId));
+        t.put("crossbow", NbtTag::ofBool(p.fromCrossbow));
+        t.put("shotX", doubleTag(p.shotX));
+        t.put("shotZ", doubleTag(p.shotZ));
+        t.put("knockback", doubleTag(p.knockback));
+        t.put("pierce", intTag(p.pierce));
+        t.put("flame", NbtTag::ofBool(p.flame));
+        t.put("crit", NbtTag::ofBool(p.crit));
+        t.put("spectral", NbtTag::ofBool(p.spectral));
+        if (!p.effects.empty()) {
+            std::vector<NbtTag> effects;
+            for (const MobEffectSpec& e : p.effects) {
+                NbtTag fx = NbtTag::compound();
+                fx.put("id", NbtTag::ofString(e.id));
+                fx.put("duration", intTag(e.duration));
+                fx.put("amplifier", intTag(e.amplifier));
+                fx.put("showIcon", NbtTag::ofBool(e.showIcon));
+                fx.put("probability", doubleTag(e.probability));
+                effects.push_back(std::move(fx));
+            }
+            t.put("effects", NbtTag::ofList(std::move(effects)));
+        }
+        if (!p.pickup.isEmpty()) t.put("pickup", stackToNbt(p.pickup));
+        t.put("portalCooldown", intTag(p.portalCooldown));
+        t.put("portalArrival", NbtTag::ofBool(p.portalArrival));
+        list.push_back(std::move(t));
+    }
+    return NbtTag::ofList(std::move(list));
+}
+
+std::vector<Projectile> projectilesFromNbt(const NbtTag& list) {
+    std::vector<Projectile> out;
+    for (const NbtTag& t : list.items) {
+        Projectile p;
+        p.kind = shotKindFromName(t.getString("kind"));
+        p.x = p.xo = t.getDouble("x");
+        p.y = p.yo = t.getDouble("y");
+        p.z = p.zo = t.getDouble("z");
+        p.vx = t.getDouble("vx");
+        p.vy = t.getDouble("vy");
+        p.vz = t.getDouble("vz");
+        p.age = static_cast<int>(t.getInt("age"));
+        p.stuck = static_cast<int>(t.getInt("stuck"));
+        p.inBlock = {static_cast<int>(t.getInt("blockX")), static_cast<int>(t.getInt("blockY")), static_cast<int>(t.getInt("blockZ"))};
+        p.flight = {t.getDouble("flightX"), t.getDouble("flightY"), t.getDouble("flightZ")};
+        p.warmup = static_cast<int>(t.getInt("warmup"));
+        p.damage = static_cast<float>(t.getDouble("damage", 2.0));
+        p.ownerId = static_cast<int>(t.getInt("owner"));
+        p.fromCrossbow = t.getBool("crossbow");
+        p.shotX = t.getDouble("shotX");
+        p.shotZ = t.getDouble("shotZ");
+        p.knockback = static_cast<float>(t.getDouble("knockback"));
+        p.pierce = static_cast<int>(t.getInt("pierce"));
+        p.flame = t.getBool("flame");
+        p.crit = t.getBool("crit");
+        p.spectral = t.getBool("spectral");
+        if (const NbtTag* effects = t.get("effects"); effects != nullptr) {
+            for (const NbtTag& fx : effects->items) {
+                MobEffectSpec spec;
+                spec.id = fx.getString("id");
+                spec.duration = static_cast<int>(fx.getInt("duration"));
+                spec.amplifier = static_cast<int>(fx.getInt("amplifier"));
+                spec.showIcon = fx.getBool("showIcon", true);
+                spec.probability = static_cast<float>(fx.getDouble("probability", 1.0));
+                p.effects.push_back(spec);
+            }
+        }
+        if (const NbtTag* pickup = t.get("pickup"); pickup != nullptr) p.pickup = stackFromNbt(*pickup);
+        p.portalCooldown = static_cast<int>(t.getInt("portalCooldown"));
+        p.portalArrival = t.getBool("portalArrival");
+        p.id = -static_cast<int>(out.size()) - 2;  // (negative: no id a session hands out is one of these)
+        out.push_back(std::move(p));
+    }
+    return out;
 }
 
 }  // namespace falcon

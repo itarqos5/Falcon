@@ -95,7 +95,12 @@ void GameSession::stashDimension() {
     dim.containers = storages_.toNbt();
     dim.signs = signs_.toNbt();
     dim.maps = maps_.toNbt();
-    if (mobSim_) dim.mobs = mobSim_->toNbt();
+    if (mobSim_) {
+        dim.mobs = mobSim_->toNbt();
+        // The shots in flight are saved with the mobs (the game keeps its arrows and fireballs with their chunks).
+        NbtTag shots = projectilesToNbt(mobSim_->projectiles());
+        if (!shots.items.empty()) dim.mobs.put("shots", std::move(shots));
+    }
     dim.modData = modData_.data();
     dim.visited = true;
 }
@@ -154,7 +159,10 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     fluidTouched_.clear();
     if (mobSim_) {
         mobSim_->clear();
-        if (dim.mobs.type == NbtTag::Type::Compound) mobSim_->fromNbt(dim.mobs);
+        if (dim.mobs.type == NbtTag::Type::Compound) {
+            mobSim_->fromNbt(dim.mobs);
+            if (const NbtTag* shots = dim.mobs.get("shots"); shots != nullptr) mobSim_->projectiles() = projectilesFromNbt(*shots);
+        }
     }
     if (mobSim_) {  // (the arrows and fireballs that went through a portal into this dimension fly on from the portal)
         for (Projectile& shot : dim.shots) mobSim_->projectiles().push_back(std::move(shot));
