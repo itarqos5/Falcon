@@ -736,7 +736,8 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     }
     const std::string eyes = type == "enderman" ? "enderman/enderman_eyes"
                              : type == "spider" || type == "cave_spider" ? "spider/spider_eyes"
-                             : type == "phantom" ? "phantom/phantom_eyes" : type == "ender_dragon" ? "enderdragon/dragon_eyes" : "";
+                             : type == "phantom" ? "phantom/phantom_eyes" : type == "ender_dragon" ? "enderdragon/dragon_eyes"
+                             : type == "breeze" ? "breeze/breeze_eyes" : "";
     if (!eyes.empty()) {
         if (const auto eyesImage = readPicture("textures/entity/" + eyes + ".png"); eyesImage && !eyesImage->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImage, FilterMode::Nearest);
@@ -1360,13 +1361,27 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (const Texture2D* cracks = entityPicture(std::string("iron_golem/iron_golem_crackiness_") + level, false)) draw(vertices, *cracks, 1.0f, 1.0f, 1.0f);
     }
     if (loaded.eyesTexture) {  // EyesLayer: the same model again, unlit
-        if (!drawThroughPack(pack_, vertices, *loaded.eyesTexture, 1.0f, 1.0f, 1.0f, 1.0f, 15, 15, type.c_str(), false)) {
+        // A breeze's eyes are a model of their own (BreezeModel.createEyesLayer keeps only the head's "eyes" part): the head's eyes alone,
+        // in the head's place in the body.
+        std::vector<Vertex> eyeVertices;
+        if (type == "breeze") {
+            EntityPart eyesOnly = model;
+            eyesOnly.children.erase(std::remove_if(eyesOnly.children.begin(), eyesOnly.children.end(), [](const EntityPart& c) { return c.name != "head"; }),
+                                    eyesOnly.children.end());
+            if (EntityPart* head = eyesOnly.find("head")) {
+                head->children.erase(std::remove_if(head->children.begin(), head->children.end(), [](const EntityPart& c) { return c.name != "eyes"; }),
+                                     head->children.end());
+            }
+            collect(eyesOnly, Xf{}, entity, all, eyeVertices);
+        }
+        const std::vector<Vertex>& eyeList = type == "breeze" ? eyeVertices : vertices;
+        if (!eyeList.empty() && !drawThroughPack(pack_, eyeList, *loaded.eyesTexture, 1.0f, 1.0f, 1.0f, 1.0f, 15, 15, type.c_str(), false)) {
             bindShader();
             gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
             loaded.eyesTexture->bind(0);
             gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
-            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), gl::STREAM_DRAW);
-            gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices.size()));
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(eyeList.size() * sizeof(Vertex)), eyeList.data(), gl::STREAM_DRAW);
+            gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(eyeList.size()));
         }
     }
     if (!pose.markings.empty()) {  // HorseMarkingLayer
