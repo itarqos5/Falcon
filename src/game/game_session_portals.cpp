@@ -198,8 +198,12 @@ void GameSession::tickPortal() {
                     const double scale = target == 1 ? 1.0 / 8.0 : 8.0;
                     const double nx = std::clamp(player_.x * scale, -2.9999984e7, 2.9999984e7), nz = std::clamp(player_.z * scale, -2.9999984e7, 2.9999984e7);
                     portalCooldown_ = 10;  // (Entity.handlePortal: setPortalCooldown() before the teleport; ServerPlayer's delay is 10)
-                    travelTo(target, nx, std::clamp(player_.y, target == 1 ? 33.0 : static_cast<double>(kMinY) + 5.0, target == 1 ? 118.0 : 300.0), nz, true);
-                    playWorldSound("block.portal.travel", SoundSource::Players, 0.25f, randomFloat() * 0.4f + 0.8f);
+                    // NetherPortalBlock.getPortalDestination: with no portal near the far end, a spectator gets no new one built and does not travel.
+                    PortalFrame far;
+                    if (info_.gameType != 3 || findClosestPortal(nx, nz, target == 1 ? 16 : 128, far)) {
+                        travelTo(target, nx, std::clamp(player_.y, target == 1 ? 33.0 : static_cast<double>(kMinY) + 5.0, target == 1 ? 118.0 : 300.0), nz, true);
+                        playWorldSound("block.portal.travel", SoundSource::Players, 0.25f, randomFloat() * 0.4f + 0.8f);
+                    }
                 }
             }
         }
