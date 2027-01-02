@@ -271,10 +271,9 @@ void FluidSimulator::spread(const Level& level, const SetBlock& setBlock, const 
     const Block belowBlock = blockAt(level, below);
     const Water belowWater = fluidAt(belowBlock);
     if (lava_ && waterAt(belowBlock).water) {  // Lava that runs down onto water turns it to stone
-        if (setBlock(below.x, below.y, below.z, commonBlocks().stone)) {
-            ++changes;
-            if (fizz_) fizz_(below.x, below.y, below.z);
-        }
+        // (LavaFluid.spreadTo: only a water block, a LiquidBlock, becomes stone; a waterlogged block just fizzes)
+        if (blockRegistry().state(belowBlock).has(kStateLiquid) && setBlock(below.x, below.y, below.z, commonBlocks().stone)) ++changes;
+        if (fizz_) fizz_(below.x, below.y, below.z);  // (LavaFluid.fizz: the hiss, whatever the water was)
         return;
     }
     if (!(belowWater.water && belowWater.source) && canPassThroughWall(belowBlock) && canHoldFluid(belowBlock)) {
