@@ -2746,6 +2746,34 @@ struct MobBrain final : MobActs {
         return true;
     }
 
+    // HappyGhastAi.initIdleActivity: FollowTemptation(1.25, 3.0, true) over the happy ghast's tempt range (16 blocks, the TEMPT_RANGE attribute). What
+    // tempts it is the snowball (happy_ghast_food) and, for an adult, the sixteen harnesses (happy_ghast_tempt_items; a baby takes the snowball only).
+    // It walks after the held item at 1.25 and stops three blocks off. False when nothing tempts it, so the passive wander goes on as before.
+    bool happyGhastTempted() {
+        static const std::vector<Item> items = [] {
+            std::vector<Item> found;
+            for (const char* name : {"snowball", "white_harness", "orange_harness", "magenta_harness", "light_blue_harness", "yellow_harness", "lime_harness",
+                                     "pink_harness", "gray_harness", "light_gray_harness", "cyan_harness", "purple_harness", "blue_harness", "brown_harness",
+                                     "green_harness", "red_harness", "black_harness"}) {
+                if (const auto id = itemRegistry().find(name)) found.push_back(*id);
+            }
+            return found;
+        }();
+        if (m.baby() || m.tamed || m.mount.ridden || m.panic > 0 || distSq > 256.0) return false;
+        bool wanted = false;
+        for (const Item held : in.playerHolds) {
+            for (const Item food : items) wanted = wanted || held == food;
+        }
+        if (!wanted) return false;
+        lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        if (distSq > 9.0) {
+            walkToEntity(in.player[0], in.player[1], in.player[2], 1.25f);
+        } else {
+            stop();
+        }
+        return true;
+    }
+
     // BreedGoal.getFreePartner: the nearest of its kind that it can mate with and that is not running in a panic, within eight blocks.
     // PARTNER_TARGETING is non-combat, range 8.0, ignoring line of sight: distanceToSqr <= 64.0, measured from the mob's feet.
     Mob* freePartner() {
@@ -3881,6 +3909,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
+        else if (std::string_view(sp.id) == "happy_ghast" && brain.happyGhastTempted()) {}
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) tickDragon(m, in);
         else if (flies) brain.flyer();
