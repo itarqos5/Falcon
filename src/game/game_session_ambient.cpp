@@ -919,6 +919,31 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
             }
             break;
         }
+        case 2015:  // a dragon egg's teleport
+        case 2016:  // a shulker's teleport
+        case 2017:  // a chorus fruit's (TeleportRandomlyConsumeEffect)
+        case 2018: {  // an enderman's teleport
+            // BlockUtil.unpackDifferenceInPosition: `data` packs where it went as a difference from this block, each axis offset by its range (the
+            // egg's is 16, 8, 16; a shulker's 8, 8, 8; a chorus fruit's and an enderman's 127). The new place is the far end of the sweep.
+            const int range = type == 2016 ? 8 : type == 2015 ? 16 : 127, height = type == 2015 || type == 2016 ? 8 : 127;
+            const double tx = x + (((data >> 16) & 255) - range), ty = y + (((data >> 8) & 255) - height), tz = z + ((data & 255) - range);
+            for (int particle = 0; particle < 128; ++particle) {
+                const double along = static_cast<double>(randomFloat());
+                const float vx = (randomFloat() - 0.5f) * 0.2f, vy = (randomFloat() - 0.5f) * 0.2f, vz = (randomFloat() - 0.5f) * 0.2f;
+                if (type == 2018) {  // LevelEventHandler 2018: the enderman's box (0.6 wide, 2.9 tall) along the sweep
+                    const double px = tx + (x - tx) * along + (static_cast<double>(randomFloat()) - 0.5) * 0.6 * 2.0;
+                    const double py = ty + (y - ty) * along + static_cast<double>(randomFloat()) * 2.9;
+                    const double pz = tz + (z - tz) * along + (static_cast<double>(randomFloat()) - 0.5) * 0.6 * 2.0;
+                    particles_.spawnNamed("portal", px, py, pz, vx, vy, vz);
+                } else {  // LevelEventHandler.singleBlockTeleportationParticles: a block's jitter across the line
+                    const double px = tx + (x - tx) * along + (static_cast<double>(randomFloat()) - 0.5) + 0.5;
+                    const double py = ty + (y - ty) * along + static_cast<double>(randomFloat()) - 0.5;
+                    const double pz = tz + (z - tz) * along + (static_cast<double>(randomFloat()) - 0.5) + 0.5;
+                    particles_.spawnNamed("portal", px, py, pz, vx, vy, vz);
+                }
+            }
+            break;
+        }
         case 2006: {  // LevelEventHandler 2006 (PARTICLES_DRAGON_FIREBALL_SPLASH), from the block the fireball went off in: 200 breath particles, each at a
                       // random angle and a random distance out to 4, thrown up 0.01 to 0.51. The distance is the PowerParticleOption's power (the
                       // DragonBreathParticle.Provider calls Particle.setPower with it): it scales the speed the particle starts with.
