@@ -311,30 +311,31 @@ void testVillagers() {
         worker()->trader->offers[0].uses = worker()->trader->offers[0].maxUses;  // used up
         LCHECK(worker()->trader->offers[0].outOfStock());
         worker()->trader->lastRestock = 1200;
-        in.gameTime = 1300;  // (only 100 ticks later: too soon)
-        mobs.tick(in);
-        LCHECK(worker()->trader->offers[0].outOfStock());
-        in.gameTime = 3600;  // 2400 later: it restocks
-        worker()->trader->lastRestockDay = 0;  // (the same day as the world's clock inside these 3600 ticks)
-        mobs.tick(in);
+        // (the restock happens when a turn of work starts: at the job site, in the work hours, 300 ticks after the last look and on a coin's flip)
+        const auto work = [&](long long time) {
+            in.dayTime = 3000;
+            worker()->trader->workCheck = 0;
+            for (int tick = 0; tick < 100; ++tick) {
+                in.gameTime = time;
+                mobs.tick(in);
+            }
+        };
+        work(1300);  // the first of a day waits for nothing (allowedToRestock)
         LCHECK(!worker()->trader->offers[0].outOfStock());
         LCHECK(worker()->trader->restocksToday == 1);
-        // The second of the day needs another 2400 ticks ...
+        // The second of the day needs 2400 ticks after it ...
         worker()->trader->offers[0].uses = 1;
-        in.gameTime = 3700;
-        mobs.tick(in);
+        work(1400);
         LCHECK(worker()->trader->restocksToday == 1 && worker()->trader->offers[0].uses == 1);
-        in.gameTime = 3600 + 2400;
-        mobs.tick(in);
+        work(1300 + 2401);
         LCHECK(worker()->trader->restocksToday == 2 && worker()->trader->offers[0].uses == 0);
         // ... and a third has to wait for the next day.
         worker()->trader->offers[0].uses = 1;
-        in.gameTime = 3600 + 7200;
-        mobs.tick(in);
+        work(3700 + 7200);
         LCHECK(worker()->trader->restocksToday == 2 && worker()->trader->offers[0].uses == 1);
-        in.gameTime = 24000 + 100000;  // (a later day: the counter starts again, but the 2400 ticks of this offer's own clock are long past)
-        mobs.tick(in);
+        work(24000 + 100000);  // (a later day: the counter starts again, but the 2400 ticks of this offer's own clock are long past)
         LCHECK(worker()->trader->restocksToday == 1 && worker()->trader->offers[0].uses == 0);
+        in.dayTime = 0;
 
         // The block is gone: the villager loses the job and its offers (and takes it back when a workstation is put down again).
         level.setBlock(2, 0, 0, *stone);

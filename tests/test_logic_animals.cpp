@@ -139,7 +139,7 @@ void testAnimals() {
     MobsHost host;
     host.dropItem = [&dropped](ItemStack, double, double, double) { ++dropped; };
     host.addExperience = [&experience](int, double, double, double) { ++experience; };
-    host.rollTable = [](const std::string& table, const MobLoot&) { return std::vector<ItemStack>(table == "shearing/sheep" ? 1 : 0); };
+    host.rollTable = [](const std::string& table, const MobLoot&) { return std::vector<ItemStack>(table == "shearing/sheep" || table == "entities/cow" ? 1 : 0); };
     bool grazed = false;
     host.setBlock = [&grazed](int x, int y, int z, Block b) {
         if (x == 0 && y == -1 && z == 0 && std::string(blockRegistry().type(b).name) == "dirt") grazed = true;
