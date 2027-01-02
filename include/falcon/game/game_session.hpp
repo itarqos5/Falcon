@@ -1923,6 +1923,18 @@ private:
     bool dragonEggPlaced_ = false;                  // the egg of the first kill was put on the podium
     std::vector<int> dragonGatewayOrder_;           // the gateway ring indices not used yet (EnderDragonFight.gateways, shuffled)
     std::unique_ptr<Mobs> mobSim_;  // the mobs that live in this world (singleplayer)
+    // BellBlockEntity: a bell that is swinging or resonating (kept only while it does; not saved). The ring starts the swing, and a resonance starts when a
+    // raider is within 32 blocks after the bell has swung for five ticks; it then glows the raiders within 48 blocks.
+    struct BellRing {
+        int x = 0, y = 0, z = 0;
+        bool shaking = false;
+        int ticks = 0;  // how long the bell has swung (the swing ends at 50)
+        bool resonating = false;
+        int resonationTicks = 0;  // counts to 40, then the raiders glow and the resonance is over
+    };
+    std::vector<BellRing> bells_;
+    void ringBell(int x, int y, int z);  // BellBlock.onHit and BellBlockEntity.triggerEvent(1): the bell swings from now on
+    void tickBells();                    // BellBlockEntity.serverTick: the swing, the resonance and the glow of the raiders it hears
     int sinceAttack_ = 100;         // ticks since the player last swung at a mob (the attack cooldown)
     int spinTicks_ = 0;             // LivingEntity.autoSpinAttackTicks: a riptide spin left (20 at the launch)
     float spinDamage_ = 0.0f;       // LivingEntity.autoSpinAttackDmg: 8 for a riptide

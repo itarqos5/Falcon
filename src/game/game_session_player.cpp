@@ -474,6 +474,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ridingMobId_ >= 0) seatOnMob();
         if (horseMenuMobId_ >= 0) tickHorseMenu();
         if (ready_ && !remote_) tickPortal();
+        if (ready_ && !remote_) tickBells();  // (a bell that was rung swings, and resonates if a raider hears it: BellBlockEntity.serverTick)
         if (ready_ && !remote_) tickDragonFight();
         // The water that flows: its updates that are due this tick.
         if (!remote_) tickFluids();

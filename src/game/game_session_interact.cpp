@@ -202,6 +202,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
     // BellBlock.useWithoutItem: a hand on the side of the bell rings it (the top of a standing one and the posts do not).
     if (block == "bell" && handFree && hit.face != kDown && hit.face != kUp) {
         playWorldSound("block.bell.use", SoundSource::Blocks, 2.0f, 1.0f, &where);
+        if (!remote_) ringBell(x, y, z);  // (a server's bell swings on the server: its own ring and resonance come with the server's)
         addStat("custom/bell_ring");
         return true;
     }
@@ -375,6 +376,75 @@ void GameSession::growthParticles(int x, int y, int z, int count) {
         particles_.spawnNamed("happy_villager", x + 0.5 + (randomFloat() * 2.0 - 1.0) * spread, y + (wide ? 1.0 : static_cast<double>(randomFloat())),
                               z + 0.5 + (randomFloat() * 2.0 - 1.0) * spread, gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
     }
+}
+
+namespace {
+
+// The raiders of a raid (data/minecraft/tags/entity_type/raiders.json, EntityTypeTags.RAIDERS).
+bool isRaiderSpecies(std::string_view id) {
+    return id == "evoker" || id == "pillager" || id == "ravager" || id == "vindicator" || id == "illusioner" || id == "witch";
+}
+
+// BellBlockEntity.isRaiderWithinRange / areRaidersNearby: a living raider closer than `radius` to the centre of the bell (in all three dimensions).
+bool raiderNear(const Mob& m, double cx, double cy, double cz, double radius) {
+    if (m.dead() || !isRaiderSpecies(m.species->id)) return false;
+    const double dx = m.x - cx, dy = m.y - cy, dz = m.z - cz;
+    return dx * dx + dy * dy + dz * dz < radius * radius;
+}
+
+}  // namespace
+
+// BellBlockEntity.triggerEvent(1): a ring starts the swing from nothing, and a resonance that is running starts counting over.
+void GameSession::ringBell(int x, int y, int z) {
+    auto bell = std::find_if(bells_.begin(), bells_.end(), [&](const BellRing& b) { return b.x == x && b.y == y && b.z == z; });
+    if (bell == bells_.end()) {
+        BellRing fresh;
+        fresh.x = x;
+        fresh.y = y;
+        fresh.z = z;
+        bells_.push_back(fresh);
+        bell = bells_.end() - 1;
+    }
+    bell->shaking = true;
+    bell->ticks = 0;
+    bell->resonationTicks = 0;
+}
+
+// BellBlockEntity.tick (serverTick): the swing counts up for 50 ticks. From the fifth tick, with a raider within 32 blocks and no resonance yet, the bell
+// resonates (block.bell.resonate), and after 40 ticks of it the raiders within 48 blocks glow for 60 ticks. The game takes the raiders it hears from a
+// list made when the bell is rung; this looks at the mobs each tick, which is the same while the raiders stand still.
+void GameSession::tickBells() {
+    if (bells_.empty() || !mobSim_) return;
+    for (BellRing& bell : bells_) {
+        if (bell.shaking) bell.ticks++;
+        if (bell.ticks >= 50) {
+            bell.shaking = false;
+            bell.ticks = 0;
+        }
+        const double cx = bell.x + 0.5, cy = bell.y + 0.5, cz = bell.z + 0.5;
+        if (bell.ticks >= 5 && bell.resonationTicks == 0) {
+            const auto& mobs = mobSim_->mobs();
+            const bool heard = std::any_of(mobs.begin(), mobs.end(), [&](const Mob& m) { return raiderNear(m, cx, cy, cz, 32.0); });
+            if (heard) {
+                bell.resonating = true;
+                const std::array<double, 3> where = {cx, cy, cz};
+                playWorldSound("block.bell.resonate", SoundSource::Blocks, 1.0f, 1.0f, &where);
+            }
+        }
+        if (bell.resonating) {
+            if (bell.resonationTicks < 40) {
+                bell.resonationTicks++;
+            } else {
+                std::vector<int> glowing;  // (Mob.addEffect changes the list it reads, so the raiders are gathered first)
+                for (const Mob& m : mobSim_->mobs()) {
+                    if (raiderNear(m, cx, cy, cz, 48.0)) glowing.push_back(m.id);
+                }
+                for (const int id : glowing) mobSim_->addEffect(id, "glowing", 60, 0);
+                bell.resonating = false;
+            }
+        }
+    }
+    std::erase_if(bells_, [](const BellRing& b) { return !b.shaking && !b.resonating; });
 }
 
 }  // namespace falcon
