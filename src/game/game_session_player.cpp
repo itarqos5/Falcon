@@ -422,7 +422,10 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 }
                 if (player_.slidingDown) {
                     player_.slidingDown = false;
-                    if (randomInt(5) == 0) honeyBits(5);  // HoneyBlock.maybeDoSlideEffects: one tick in five, the slide's event
+                    // HoneyBlock.maybeDoSlideEffects: a living entity hears the slide one tick in five (its own roll), and the slide's particles are a second roll
+                    // of one in five (the server's event 53).
+                    if (randomInt(5) == 0) playWorldSound("block.honey_block.slide", SoundSource::Players, 1.0f, 1.0f);
+                    if (randomInt(5) == 0) honeyBits(5);
                     if (gameTime_ % 20 == 0) advancementEvent("slide_down_block", {}, {}, "honey_block");
                 }
                 // LivingEntity: on a climbable the player is on, that block is remembered; landing forgets it (checkFallDamage).
