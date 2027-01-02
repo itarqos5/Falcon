@@ -65,6 +65,7 @@ bool InGameScreen::keyPressed(int key, int mods) {
         // The inventory key opens the "E" screen of the game mode (not for a spectator, who has none).
         if (services_.session->ready() && services_.session->info().gameType != 3 && services_.session->keyIs("key.inventory", key)) {
             if (services_.session->openRiddenInventory()) return true;
+            services_.session->onInventoryOpened();  // (Minecraft.handleKeybinds: Tutorial.onOpenInventory, before the screen opens)
             if (services_.session->creative()) {
                 navigator_.push(std::make_unique<CreativeScreen>(navigator_, services_));
             } else {

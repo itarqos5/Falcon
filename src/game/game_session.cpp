@@ -404,6 +404,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     };  // (Player.drop: a click outside the menu throws it)
     menuPlayer.craftedHook = [this](const ItemStack& made) {  // ItemStack.onCraftedBy: Stats.ITEM_CRAFTED, by the count taken
         if (!remote_) addStat("crafted/" + made.type().name, made.count);
+        if (tutorial_) tutorial_->onGetItem(made);  // (the game's server sends the crafted stack into the inventory: ClientPacketListener.handleSetCursorItem, onGetItem)
         // RecipeCraftedTrigger for the decorated pot with a sherd on every side (a brick side is not one).
         if (!remote_ && made.type().name == "decorated_pot" && made.components.find("pot_decorations") != std::string::npos &&
             made.components.find("minecraft:brick\"") == std::string::npos) {
@@ -1500,6 +1501,7 @@ void GameSession::applyLook(bool active) {
     double dx = 0.0;
     double dy = 0.0;
     window_.takeCursorDelta(dx, dy);
+    if (tutorial_) tutorial_->onMouse(dx, dy);  // (MouseHandler.turnPlayer: the tutorial hears the mouse move before the player turns)
     if (pinnedPose_) return;
     // The game's sensitivity curve (MouseHandler.handleAccumulatedMovement): f = s * 0.6 + 0.2, the turn is f^3 * 8 times the
     // mouse movement, and Player::turn applies the 0.15 degrees: 0.5 ("Sensitivity: 100%") is 0.15 degrees per pixel.

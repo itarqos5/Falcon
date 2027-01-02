@@ -24,6 +24,7 @@
 #include "falcon/game/mod_player.hpp"
 #include "falcon/game/overlays.hpp"
 #include "falcon/game/advancement_toast.hpp"
+#include "falcon/game/tutorial.hpp"
 #include "falcon/game/survival_hud.hpp"
 #include "falcon/net/multiplayer_client.hpp"
 #include "falcon/game/world_sounds.hpp"
@@ -215,6 +216,7 @@ public:
     [[nodiscard]] const EnchantmentRegistry* loadedEnchantments() const { return enchantments_.get(); }
     [[nodiscard]] bool consumeContainerOpen() { return std::exchange(containerOpenRequested_, false); }
     bool openRiddenInventory();  // the inventory key on a tamed mount opens its window instead of the player's own
+    void onInventoryOpened();    // the inventory key opened the player's own inventory: the tutorial hears of it (game_session_tutorial.cpp)
     [[nodiscard]] bool consumeHorseOpen() { return std::exchange(horseOpenRequested_, false); }
     [[nodiscard]] HorseMenu* horseMenu() { return horseMenu_.get(); }
     [[nodiscard]] const std::string& horseMenuTitle() const { return horseMenuTitle_; }
@@ -624,6 +626,8 @@ private:
     // Runs the game ticks (20 a second) that `seconds` of real time are worth, at most 10 a frame like the game. `steering`:
     // the keys move the player; otherwise (a menu is open) the player only carries on with what they were doing.
     void tickPlayer(double seconds, bool steering);
+    Tutorial::Host tutorialHost();          // what the tutorial's steps ask of this session (game_session_tutorial.cpp)
+    void tickTutorial(const PlayerInput& input);
     void tickFovModifier();
     void pumpSkins();
     void openTestContainer();  // FALCON_TEST_CONTAINER=generic_9x3 (a test aid): a container with a few things in it, opened here  // skins that finished downloading become textures
@@ -2187,6 +2191,7 @@ private:
     // game's Gui does, so a title a mod puts up does not freeze behind the pause menu.
     Overlays overlays_;
     AdvancementToastQueue advancementToasts_;  // the cards for advancements made (game/advancement_toast.hpp)
+    std::unique_ptr<Tutorial> tutorial_;       // the tutorial's steps (game/tutorial.hpp), made on the first tick of the world
     RecipeBook recipeUnlocks_{2, 2};           // the recipes the inventory unlocks, kept apart from the book's own (checkRecipeUnlocks)
     RecipeBook::Stock recipeStock_;            // what the inventory held at the last check
     bool recipeToastsReady_ = false;           // the first look at a world only learns what is known: the game's login packet is not announced

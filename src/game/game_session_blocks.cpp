@@ -644,6 +644,11 @@ void GameSession::swingArm(bool offhand) {
 
 // MultiPlayerGameMode.stopDestroyBlock: a dig that is let go of before it is done is told to the server as aborted.
 void GameSession::stopDigging(bool abort) {
+    // MultiPlayerGameMode.stopDestroyBlock: a break that is given up is told to the tutorial at progress -1 (a break that finishes is not: it has no stop).
+    if (abort && digPos_ && tutorial_) {
+        const std::array<int, 3>& at = *digPos_;
+        tutorial_->onDestroyBlock(static_cast<std::size_t>(registry_->state(renderer_.level().block(at[0], at[1], at[2])).block), -1.0f);
+    }
     if (abort && digPos_ && remote_) remote_->sendDig(net::kActionAbortDestroy, (*digPos_)[0], (*digPos_)[1], (*digPos_)[2], digFace_);
     digPos_.reset();
     digProgress_ = 0.0f;
@@ -682,6 +687,8 @@ void GameSession::digSurvival(double dt, bool fresh) {
         if (registry_->type(block).name == "note_block") playNoteBlock(pos[0], pos[1], pos[2]);  // (NoteBlock.attack)
         lightRedstoneOre(pos[0], pos[1], pos[2]);
         if (remote_) remote_->sendDig(net::kActionStartDestroy, pos[0], pos[1], pos[2], digFace_);  // (also for a block that goes at once)
+        // (MultiPlayerGameMode.startDestroyBlock: the tutorial hears of the start at progress 0, even when the block goes at once)
+        if (tutorial_) tutorial_->onDestroyBlock(static_cast<std::size_t>(registry_->state(block).block), 0.0f);
         if (perTick(block) >= 1.0f) {
             breakBlockAt(pos[0], pos[1], pos[2], true);
             return;
@@ -700,6 +707,8 @@ void GameSession::digSurvival(double dt, bool fresh) {
             break;
         }
         digProgress_ += perTick(block);
+        // (MultiPlayerGameMode.continueDestroyBlock: the tutorial hears the progress, clamped to 0..1)
+        if (tutorial_) tutorial_->onDestroyBlock(static_cast<std::size_t>(registry_->state(block).block), std::min(std::max(digProgress_, 0.0f), 1.0f));
         if (digTicks_ % 4 == 0) {  // the hit sound, every fourth tick: quieter and lower than the break
             const std::array<double, 3> where = {pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5};
             const BlockType& type = registry_->type(block);
