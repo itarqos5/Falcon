@@ -72,17 +72,18 @@ void collectNames(const std::filesystem::path& base, const char* folder, const n
     if (json && json->contains("values")) collectNames(base, folder, (*json)["values"], out, depth + 1);
 }
 
-// An entity condition Falcon can check: nothing but the type.
-bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& condition, std::set<std::string>& out) {
+// An entity condition Falcon can check: nothing but the type. `adults`: "is_baby: false" is let through too, for an event that is only ever sent about grown ones.
+bool entityTypeOnly(const std::filesystem::path& base, const nlohmann::json& condition, std::set<std::string>& out, bool adults = false) {
     if (condition.is_array()) {
         for (const auto& c : condition) {
-            if (!entityTypeOnly(base, c, out)) return false;
+            if (!entityTypeOnly(base, c, out, adults)) return false;
         }
         return true;
     }
     if (!condition.is_object()) return false;
     const nlohmann::json& predicate = condition.contains("predicate") ? condition["predicate"] : condition;
     for (const auto& [key, value] : predicate.items()) {
+        if (adults && key == "minecraft:flags" && value == nlohmann::json{{"is_baby", false}}) continue;
         if (key != "minecraft:entity_type" && key != "type") return false;
         collectNames(base, "entity_type", value, out);
     }
@@ -163,10 +164,67 @@ bool locationOnly(const std::filesystem::path& base, const nlohmann::json& playe
     return !c.biomes.empty() || !c.dimension.empty() || c.hasY;
 }
 
+// A damage condition: what the blow came from directly (its entity type, and what that holds), how much was dealt (read as the event's
+// distance) and that a shield took it. The damage type's tags are not read: the direct entity the caller names already says which blow it was.
+bool damageOnly(const std::filesystem::path& base, const nlohmann::json& damage, AdvancementDef::Criterion& c) {
+    if (!damage.is_object()) return false;
+    for (const auto& [key, value] : damage.items()) {
+        if (key == "blocked") {
+            if (value != true) return false;
+        } else if (key == "dealt" && value.is_object()) {
+            c.horizontalMin = value.value("min", 0.0);
+        } else if (key == "type" && value.is_object()) {
+            for (const auto& [part, what] : value.items()) {
+                if (part == "tags") continue;
+                if (part != "direct_entity" || !what.is_object()) return false;
+                for (const auto& [field, names] : what.items()) {
+                    if (field == "minecraft:entity_type") collectNames(base, "entity_type", names, c.entities);
+                    else if (field == "minecraft:equipment" && names.contains("mainhand") && names["mainhand"].contains("items")) collectNames(base, "item", names["mainhand"]["items"], c.items);
+                    else return false;
+                }
+            }
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The player's side of a using_item, item_durability_changed or ride_entity_in_lava condition: what they ride, the dimension, what they look at.
+bool playerStateOnly(const std::filesystem::path& base, const nlohmann::json& player, AdvancementDef::Criterion& c) {
+    if (!player.is_object() || !player.contains("predicate") || !player["predicate"].is_object()) return false;
+    for (const auto& [key, value] : player["predicate"].items()) {
+        if (key == "minecraft:vehicle") {
+            if (!entityTypeOnly(base, value, c.entities)) return false;
+        } else if (key == "minecraft:location" && value.is_object() && value.size() == 1 && value.contains("dimension")) {
+            c.dimension = withoutNamespace(value["dimension"].get<std::string>());  // (the caller only sends the event where the game's data asks for it)
+        } else if (key == "minecraft:type_specific/player" && value.is_object() && value.size() == 1 && value.contains("looking_at")) {
+            if (!entityTypeOnly(base, value["looking_at"], c.entities)) return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 // What an event must be about, from a criterion's conditions.
 void readEventConditions(const std::filesystem::path& base, const nlohmann::json& conditions, AdvancementDef::Criterion& c) {
     for (const auto& [key, value] : conditions.items()) {
+        const bool piglinBarter = c.trigger == "minecraft:thrown_item_picked_up_by_entity" || c.trigger == "minecraft:player_interacted_with_entity";
         if (key == "entity" || key == "child") {
+            if (!entityTypeOnly(base, value, c.entities, piglinBarter)) c.unchecked = true;
+        } else if (key == "damage" && (c.trigger == "minecraft:player_hurt_entity" || c.trigger == "minecraft:entity_hurt_player")) {
+            if (!damageOnly(base, value, c)) c.unchecked = true;
+        } else if (key == "player" && (c.trigger == "minecraft:using_item" || c.trigger == "minecraft:item_durability_changed" || c.trigger == "minecraft:ride_entity_in_lava")) {
+            if (!playerStateOnly(base, value, c)) c.unchecked = true;
+        } else if (key == "player" && piglinBarter && value.dump().find("piglin_safe_armor") != std::string::npos) {
+            // (not in gold armour: the callers send nothing about a piglin while some is worn)
+        } else if (key == "bystander" && c.trigger == "minecraft:lightning_strike") {
+            if (!entityTypeOnly(base, value, c.entities)) c.unchecked = true;
+        } else if (key == "lightning" && c.trigger == "minecraft:lightning_strike") {  // set nothing on fire (the event's value); the 30 blocks are the caller's
+            c.levelMin = c.levelMax = 0;
+            c.hasLevel = true;
+        } else if (key == "cause" && c.trigger == "minecraft:fall_after_explosion") {
             if (!entityTypeOnly(base, value, c.entities)) c.unchecked = true;
         } else if (key == "item" && value.is_object() && value.size() == 1 && value.contains("items")) {
             collectNames(base, "item", value["items"], c.items);
@@ -188,7 +246,7 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
                     c.horizontalMin = distance["horizontal"]["min"].get<double>();
                 }
             }
-        } else if (key == "distance" && (c.trigger == "minecraft:levitation" || c.trigger == "minecraft:fall_from_height")) {  // LevitationTrigger, FallFromHeightTrigger: the height gained or fallen, and nothing else
+        } else if (key == "distance" && (c.trigger == "minecraft:levitation" || c.trigger == "minecraft:fall_from_height" || c.trigger == "minecraft:fall_after_explosion")) {  // LevitationTrigger, FallFromHeightTrigger, DistanceTrigger: the height gained or fallen, and nothing else
             if (!value.is_object() || value.size() != 1 || !value.contains("y") || !value["y"].is_object() || value["y"].size() != 1 || !value["y"].contains("min")) {
                 c.unchecked = true;
             } else {
@@ -204,7 +262,7 @@ void readEventConditions(const std::filesystem::path& base, const nlohmann::json
                 }
                 c.hasEffects = !c.effects.empty();
             }
-        } else if (key == "distance" && c.trigger == "minecraft:nether_travel") {  // NetherTravelTrigger: the horizontal distance, and nothing else
+        } else if (key == "distance" && (c.trigger == "minecraft:nether_travel" || c.trigger == "minecraft:ride_entity_in_lava")) {  // DistanceTrigger: the horizontal distance, and nothing else
             if (!value.is_object() || value.size() != 1 || !value.contains("horizontal") || !value["horizontal"].is_object() || value["horizontal"].size() != 1 ||
                 !value["horizontal"].contains("min")) {
                 c.unchecked = true;
