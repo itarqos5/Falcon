@@ -388,6 +388,15 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.lifetime = lifeOf(64.0);
         return true;
     }
+    if (name == "pause_mob_growth" || name == "reset_mob_growth") {  // SimpleVerticalParticle: a still mote that drifts at its speed, drops (pause) or rises (reset) 0.03 a tick, for 8 ticks
+        p.vx = xs;
+        p.vz = zs;
+        p.vy = ys + (name == "reset_mob_growth" ? 0.03 : -0.03);
+        p.size *= r() * 0.6f + 0.5f;
+        p.gameGravity = 0.0f;
+        p.lifetime = 8.0;
+        return true;
+    }
     if (name == "sulfur_bubbles") {  // SulfurBubbleParticle: rises (gravity -0.04), wiggles, grows from 0.02-0.04 to 0.15, and lasts until it is 3 blocks up or out of water
         p.vx = xs * 0.2 + static_cast<double>(signedR() * 0.02f);
         p.vy = 0.0;
