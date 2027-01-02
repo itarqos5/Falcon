@@ -647,6 +647,8 @@ struct MobsHost {
     // A mob the player's arrow killed: its species, whether the arrow came from a crossbow, every species that arrow has killed so far (KilledByArrowTrigger),
     // and how far it was from the player horizontally (the distance of sniper_duel).
     std::function<void(const std::string& species, bool crossbow, const std::vector<std::string>& victims, double distance)> arrowKill;
+    // A mob the player's fireball killed: its species, the fireball's entity type ("fireball", "small_fireball") and the distance from the player.
+    std::function<void(const std::string& species, const std::string& direct, double distance)> playerProjectileKill;
     // An arrow that came to rest in a block (any shooter): the block, for a wooden button there (ButtonBlock.entityInside).
     std::function<void(int x, int y, int z)> arrowInBlock;
     // The player's arrow hurt a mob for this much, and whether it was a spectral arrow (PlayerHurtEntityTrigger).

@@ -4862,6 +4862,11 @@ void Mobs::tickShots(const MobTick& in) {
                     const double reach = std::hypot(m.x - in.player[0], m.z - in.player[2]);  // (the player's position at the kill: the origin of a distance)
                     if (host_.arrowKill) host_.arrowKill(std::string(m.species->id), p.fromCrossbow, p.killed, reach);
                 }
+                if (landed && m.dead() && p.ownerId < 0 && (p.kind == Projectile::Kind::SmallFireball || p.kind == Projectile::Kind::LargeFireball) && host_.playerProjectileKill) {
+                    // (a fireball the player threw, or sent back, that leaves the mob dead is the player's kill, as an arrow is)
+                    const double reach = std::hypot(m.x - in.player[0], m.z - in.player[2]);
+                    host_.playerProjectileKill(std::string(m.species->id), p.kind == Projectile::Kind::LargeFireball ? "fireball" : "small_fireball", reach);
+                }
                 if (landed && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.playerArrowHurt) host_.playerArrowHurt(amount, p.spectral);
                 // SpectralArrow.doPostHurtEffects: a spectral arrow that hurt a living thing gives it the glowing effect for its 200 ticks (the outline).
                 if (landed && p.spectral && !m.dead()) addEffect(m.id, "glowing", 200, 0);

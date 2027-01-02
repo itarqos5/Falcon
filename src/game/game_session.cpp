@@ -942,6 +942,18 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 // PlayerKilledEntityTrigger: the arrow is the blow's direct entity, and the victim's distance from the player (sniper_duel).
                 if (advancementTree_) advancementTree_->happened(advancements_, "player_killed_entity", species, {}, {}, grant, {}, {}, {}, -1, reach, "arrow");
             };
+            mobHost.playerProjectileKill = [this](const std::string& species, const std::string& direct, double reach) {
+                // The same kill as an arrow's: the statistics, and player_killed_entity with the fireball as the blow's direct entity (return_to_sender).
+                if (remote_) return;
+                ++stats_["custom/mob_kills"];
+                ++stats_["killed/" + species];
+                if (advancementTree_) {
+                    advancementTree_->happened(advancements_, "player_killed_entity", species, {}, {}, [this](const AdvancementDef& d) {
+                        advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
+                        grantAdvancement(d.id);
+                    }, {}, {}, {}, -1, reach, direct);
+                }
+            };
             mobHost.arrowInBlock = [this](int x, int y, int z) {
                 if (redstone_) redstone_->arrowPress(x, y, z);
             };
