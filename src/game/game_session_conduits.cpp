@@ -57,8 +57,18 @@ void GameSession::conduitAttack(int x, int y, int z) {
         return m.inWater || rainsAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)));
     };
     int& target = conduitTargets_[{x, y, z}];
-    const Mob* found = target > 0 ? mobSim_->find(target) : nullptr;
-    if (found == nullptr || !prey(*found)) {
+    const Mob* found = nullptr;
+    if (target > 0) {
+        // ConduitBlockEntity.updateDestroyTarget: a kept target only has to be alive and within eight blocks of the conduit (its block
+        // position closer than 8.0), wet or not. When it is not, it is dropped and the next pick waits for the next tick.
+        found = mobSim_->find(target);
+        const bool kept = found != nullptr && !found->dead() && std::pow(std::floor(found->x) - x, 2) + std::pow(std::floor(found->y) - y, 2) +
+                                                                 std::pow(std::floor(found->z) - z, 2) < 64.0;
+        if (!kept) {
+            target = 0;
+            found = nullptr;
+        }
+    } else {
         std::vector<const Mob*> near;
         for (const Mob& m : mobSim_->mobs()) {
             if (prey(m)) near.push_back(&m);
