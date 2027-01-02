@@ -220,6 +220,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (wornName == "wolf_armor") bodyPicture = "armadillo_scute";
         else if (bodyPicture.empty()) bodyPicture = nautilusArmorMaterial(wornName);  // (a nautilus armour's picture folder: nautilus_body)
         if (bodyPicture.empty()) bodyPicture = llamaCarpetMaterial(wornName);
+        if (bodyPicture.empty() && wornName.ends_with("_harness")) bodyPicture = wornName;  // (a happy ghast's harness: its picture is named for the item)
         pose.bodyArmor = bodyPicture;
         if (wornName == "wolf_armor") pose.armorCracks = wolfArmorCracks(m.mount.bodyArmor.damage, m.mount.bodyArmor.maxDamage());  // (WolfArmorLayer.maybeRenderCracks)
         // RopesLayer: a happy ghast in a harness, with something on a lead to it (the lead is the mob's leashed flag here).

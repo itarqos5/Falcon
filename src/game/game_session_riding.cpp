@@ -49,6 +49,17 @@ bool GameSession::interactMount(int mobId, bool offhand) {
         boardMob(mobId);
         return true;
     }
+    // Equippable's body slot for a happy ghast (allowed entity: happy_ghast): any of the sixteen harnesses, on a grown one that wears none yet, with no
+    // taming in it. It comes before the boarding below, which a ghast would otherwise take as a pig does.
+    if (std::string_view(mob->species->id) == "happy_ghast" && !held.isEmpty() && held.type().name.ends_with("_harness") && !mob->baby() && mob->mount.bodyArmor.isEmpty()) {
+        mob->mount.bodyArmor = held;
+        mob->mount.bodyArmor.count = 1;
+        if (!creative()) {
+            held.shrink(1);
+            if (held.isEmpty()) held = ItemStack();
+        }
+        return true;
+    }
     if (!isHorseKind(mob->species->id)) {  // Pig.mobInteract, Strider.mobInteract: a saddled one carries whoever does not sneak
         if (!mob->mount.saddled || player_.sneaking) return false;
         boardMob(mobId);

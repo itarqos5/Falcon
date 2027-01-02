@@ -95,6 +95,7 @@ struct MobPose {
     bool angry = false;                 // a wolf that was provoked wears the angry picture, red eyes and all
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
+    bool ghastRopes = false;            // a happy ghast in a harness with a lead on it (HappyGhastRenderer's RopesLayer)
     bool ridden = false;                // with a rider: a saddled horse's reins show
     std::string coat, markings;         // a horse's or a llama's own picture, and what is painted over it (under textures/entity/, no ".png"); "" for the usual
     std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
@@ -245,6 +246,9 @@ private:
         std::unique_ptr<Texture2D> patchTexture;
         std::optional<EntityPart> saddle;  // the saddle's own model, over the body
         std::unique_ptr<Texture2D> saddleTexture;
+        std::optional<EntityPart> harness, ropes;  // a happy ghast's harness (SimpleEquipmentLayer) and its ropes (RopesLayer), for an adult
+        std::unique_ptr<Texture2D> ropesTexture;
+        std::map<std::string, std::unique_ptr<Texture2D>> harnessTextures;  // by the harness item's name ("red_harness"); null for one that cannot be read
         std::optional<EntityPart> bodyArmor;  // a horse's armour layer
         bool bodyArmorTried = false;
         std::array<std::unique_ptr<Texture2D>, 3> armorCrackTextures;  // WolfArmorLayer's low, medium and high crackiness pictures (null when unreadable)

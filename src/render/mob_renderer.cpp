@@ -731,6 +731,21 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
             entry.saddleTexture = std::make_unique<Texture2D>(*saddleImage, FilterMode::Nearest);
         }
     }
+    if (!baby && type == "happy_ghast") {  // HappyGhastRenderer: the harness over the body (SimpleEquipmentLayer, a picture by its colour) and the ropes (RopesLayer)
+        std::string harnessError, ropesError;
+        if (auto harness = loadEntityModel(dataDir_, "minecraft:happy_ghast_harness#main", harnessError)) entry.harness = std::move(*harness);
+        if (auto ropes = loadEntityModel(dataDir_, "minecraft:happy_ghast_ropes#main", ropesError)) entry.ropes = std::move(*ropes);
+        if (const auto ropesImage = readPicture("textures/entity/ghast/happy_ghast_ropes.png"); ropesImage && !ropesImage->empty()) {
+            entry.ropesTexture = std::make_unique<Texture2D>(*ropesImage, FilterMode::Nearest);
+        }
+        static const char* const kColours[16] = {"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                                                 "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
+        for (const char* colour : kColours) {
+            const std::string name = std::string(colour) + "_harness";
+            const auto picture = readPicture("textures/entity/equipment/happy_ghast_body/" + name + ".png");
+            entry.harnessTextures[name] = picture && !picture->empty() ? std::make_unique<Texture2D>(*picture, FilterMode::Nearest) : nullptr;
+        }
+    }
     if (type == "breeze") {  // the whirl under it is a second model with its own picture (BreezeWindLayer)
         std::string windError;
         auto wind = loadEntityModel(dataDir_, "minecraft:breeze#wind", windError);
@@ -1747,6 +1762,25 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         std::vector<Vertex> list;
         collect(saddle, Xf{}, entity, all, list);
         draw(list, *loaded.saddleTexture, 1.0f, 1.0f, 1.0f);
+    }
+    // SimpleEquipmentLayer (the body slot of a happy ghast): the harness, in the colour of the item worn (pose.bodyArmor is its name), and the ropes to
+    // the lead (RopesLayer: drawn when something is leashed to it, and it wears a harness).
+    if (type == "happy_ghast" && !pose.baby && loaded.harness && !pose.bodyArmor.empty() && !pose.invisible) {
+        const auto picture = loaded.harnessTextures.find(pose.bodyArmor);
+        if (picture != loaded.harnessTextures.end() && picture->second) {
+            EntityPart harness = *loaded.harness;
+            copyPose(harness, model);
+            std::vector<Vertex> list;
+            collect(harness, Xf{}, entity, all, list);
+            draw(list, *picture->second, 1.0f, 1.0f, 1.0f);
+        }
+    }
+    if (type == "happy_ghast" && pose.ghastRopes && !pose.baby && loaded.ropes && loaded.ropesTexture) {
+        EntityPart ropes = *loaded.ropes;
+        copyPose(ropes, model);
+        std::vector<Vertex> list;
+        collect(ropes, Xf{}, entity, all, list);
+        draw(list, *loaded.ropesTexture, 1.0f, 1.0f, 1.0f);
     }
     // SheepWoolUndercoatLayer: the fur is drawn whether or not the sheep is shorn, and only in a dye: an undyed sheep (DyeColor.WHITE) has none.
     if (loaded.undercoat && loaded.undercoatTexture && pose.woolUndercoat && !pose.invisible) {
