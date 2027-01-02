@@ -296,6 +296,11 @@ void BlockPhysics::soak(int x, int y, int z) {
     host_.setBlock(x, y, z, *wet);  // (first, so that the water it takes does not set it off again)
     for (const std::array<int, 3>& at : soaked) {
         const Block there = block(at[0], at[1], at[2]);
+        // SpongeBlock.removeWaterBreadthFirstSearch: kelp and seagrass are dropResources'd before they go, so their loot comes out.
+        const std::string& soakedName = registry_.type(there).name;
+        if (host_.drops && (soakedName == "kelp" || soakedName == "kelp_plant" || soakedName == "seagrass" || soakedName == "tall_seagrass")) {
+            for (const ItemStack& stack : host_.drops(there, 0.0f)) items_.spawn(stack, at[0] + 0.5, at[1] + 0.5, at[2] + 0.5, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
+        }
         // A waterlogged block dries; water, kelp and seagrass are gone.
         host_.setBlock(at[0], at[1], at[2], registry_.get(there, "waterlogged") == "true" ? registry_.with(there, "waterlogged", "false") : Block::Air);
     }
