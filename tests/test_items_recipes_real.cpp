@@ -300,7 +300,7 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
     const std::filesystem::path recipeDir = dataDir / "data" / "minecraft" / "recipe";
     CHECK(recipes->shaped().size() == countOccurrences(recipeDir, "\"minecraft:crafting_shaped\""));
     CHECK(recipes->shapeless().size() == countOccurrences(recipeDir, "\"minecraft:crafting_shapeless\""));
-    CHECK(recipes->transmute().size() + 1 == countOccurrences(recipeDir, "\"minecraft:crafting_transmute\""));  // (map_cloning has no fixed result)
+    CHECK(recipes->transmute().size() == countOccurrences(recipeDir, "\"minecraft:crafting_transmute\""));
     CHECK(recipes->tags().contains("planks") && recipes->tags().items("minecraft:planks").size() >= 12);
     // The brewing recipes in their own folder under it: a bottle and an ingredient make a bottle of another potion.
     CHECK(recipes->brewing().size() == countOccurrences(recipeDir / "brewing", "\"minecraft:brewing\""));
@@ -462,6 +462,18 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
         inv.item(0) = S("oak_log", 8);
         RecipeBook book(2, 2);
         book.refresh(inv);
+        // (a book lists only what is unlocked: everything is, here)
+        // (only the recipes asked about: a book with everything unlocked pages them out of sight)
+        const auto unlock = [](RecipeBook& in, const Inventory& stock, std::initializer_list<const char*> results) {
+            in.refresh(stock);  // (the recipes are read at the first refresh)
+            for (int i = 0; i < in.size(); ++i) {
+                for (const char* result : results) {
+                    if (in.recipe(i).result.item == itemNamed(result)) in.state().known.insert(in.recipe(i).id);
+                }
+            }
+            in.refresh(stock);
+        };
+        unlock(book, inv, {"oak_planks", "oak_wood"});
         const auto find = [](const RecipeBook& in, const char* item) {
             for (const RecipeBook::Button& button : in.buttons()) {
                 for (const int recipe : button.recipes) {
@@ -478,7 +490,7 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
         Inventory half;
         half.item(0) = S("blue_dye", 1);  // a magenta dye takes a red and a pink one too: listed, greyed out
         RecipeBook dyes(2, 2);
-        dyes.refresh(half);
+        unlock(dyes, half, {"magenta_dye"});
         const int magenta = find(dyes, "magenta_dye");
         CHECK(magenta >= 0 && !dyes.craftable(magenta));
         dyes.toggleFilter();

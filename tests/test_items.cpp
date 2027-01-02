@@ -479,7 +479,7 @@ void test_item_icons_real(const std::filesystem::path& assetsRoot, const std::sh
     for (const std::string& n : blankNames) std::printf("  BLANK picture: %s\n", n.c_str());
     CHECK(missing == 0 && blank == 0);
     CHECK(flat + block + standIn + emptyModel == static_cast<int>(items.size()) - 1);
-    CHECK(icons.kindOf(S("diamond_pickaxe")) == "flat" && icons.kindOf(S("stone")) == "block" && icons.kindOf(S("white_banner")) == "stand-in" && icons.kindOf(S("oak_stairs")) == "block");
+    CHECK(icons.kindOf(S("diamond_pickaxe")) == "flat" && icons.kindOf(S("stone")) == "block" && icons.kindOf(S("white_banner")) == "entity" && icons.kindOf(S("oak_stairs")) == "block");
     // Pictures made in the background are the same as the ones made at once.
     {
         ResourceManager again(assetsRoot);
