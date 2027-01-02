@@ -809,6 +809,10 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             eyeShatter(x, y, z);
             return;
         }
+        if (type == 2014) {  // LevelEventHandler 2014 (PARTICLES_DESTROY_BLOCK): the break particles of 2001 with no sound
+            spawnBlockBreakParticles(static_cast<Block>(data), x, y, z);
+            return;
+        }
         if (type != 2001) {
             levelEventParticles(type, x, y, z, data);
             return;
