@@ -161,16 +161,21 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         }
         if (EntityPart* body = model.find("body")) body->rotation[0] = flying * 0.78539816f;
         if (EntityPart* root = model.find("root")) root->offset[1] += std::cos(idleBobSpeed) * 0.25f * idleBob;
-        // (the arms' sway while it hovers: a fixed drop of 25 degrees, and the bob of 13.5 degrees either way, out and in)
-        const float armIdleBobAmount = 0.43633232f - std::cos(idleBobSpeed + 4.71238898f) * 3.1415927f * 0.075f * idleBob;
+        // holdingItemFactor: the arms raise while it holds an item (Allay.holdingItemAnimationTicks climbs to 5 over five ticks; the step here is
+        // taken at once, as the item is in the hand, since the allay's own timer is not kept). Not holding: 0, the arms as before.
+        const float holding = pose.mainHand.empty() ? 0.0f : 1.0f;
+        // (the arms' sway while it hovers: a fixed drop of 25 degrees, and the bob of 13.5 degrees either way, out and in; the bob fades as the arms go up)
+        const float armIdleBobAmount = 0.43633232f - std::cos(idleBobSpeed + 4.71238898f) * 3.1415927f * 0.075f * idleBob * (1.0f - holding);
+        // Mth.lerp(flying, -PI / 3, -1.134464): how far up the arms come when it flies, and the holding factor scales it
+        const float armFlyingRotX = holding * (-1.0471976f + flying * (-1.134464f + 1.0471976f));
         if (EntityPart* arm = model.find("left_arm")) {
-            arm->rotation[0] = 0.0f;
-            arm->rotation[1] = 0.0f;
+            arm->rotation[0] = armFlyingRotX;
+            arm->rotation[1] = -0.27925268f * holding;
             arm->rotation[2] = -armIdleBobAmount;
         }
         if (EntityPart* arm = model.find("right_arm")) {
-            arm->rotation[0] = 0.0f;
-            arm->rotation[1] = 0.0f;
+            arm->rotation[0] = armFlyingRotX;
+            arm->rotation[1] = 0.27925268f * holding;
             arm->rotation[2] = armIdleBobAmount;
         }
     } else if (type == "nautilus" || type == "zombie_nautilus") {  // NautilusModel.setupAnim: the body leans with the head, at most 10 degrees either way
