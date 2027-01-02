@@ -395,6 +395,10 @@ int Redstone::emitted(Block b, int x, int y, int z, int dir, bool direct) const 
             // RedstoneWallTorchBlock: the same (a wall torch hung from a ceiling is the case that matters, its `facing` being down).
             if (!isTrue(b, "lit")) return 0;
             return direct ? (dir == kD ? 15 : 0) : (faceOf(b) != dir ? 15 : 0);
+        case kLectern:
+            // LecternBlock.ownSignal: fifteen all round while its page-turn pulse lasts; getDirectSignal gives the strong one only up, to the block under it.
+            if (!isTrue(b, "powered")) return 0;
+            return direct ? (dir == kU ? 15 : 0) : 15;
         case kRepeater:
         case kObserver:
             return isTrue(b, "powered") && faceOf(b) == dir ? 15 : 0;
@@ -567,6 +571,7 @@ bool Redstone::connectsTo(Block b, int dir) const {
         case kCalibratedSculkSensor:
         case kLightningRod:
         case kJukebox:
+        case kLectern:
         case kTrappedChest: return dir >= 0;  // (isSignalSource: dust connects to what gives power of its own)
         // (a copper bulb is not one: it gives no signal at all, only an analog value to a comparator; and neither is a piece of string.)
         default: return false;
@@ -1241,6 +1246,15 @@ void Redstone::lightningStrike(int x, int y, int z) {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Work
+
+// LecternBlock.signalPageChange: POWERED goes on and the tick that takes it off is due in two ticks (LecternBlock.tick). The change goes through
+// setBlock, so the block under the lectern is told, as LecternBlock.updateBelow does.
+void Redstone::lecternPageChanged(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (kindOf(b) != kLectern) return;
+    host_.setBlock(x, y, z, registry_.with(b, "powered", "true"));
+    schedule(x, y, z, 2);
+}
 
 void Redstone::schedule(int x, int y, int z, int delay) {
     const std::array<int, 3> pos = {x, y, z};
@@ -1987,6 +2001,10 @@ void Redstone::evaluate(int x, int y, int z) {
 void Redstone::runScheduled(int x, int y, int z) {
     const Block b = block(x, y, z);
     switch (kindOf(b)) {
+        case kLectern:
+            // LecternBlock.tick: the two ticks of a page turn's pulse are over, and POWERED is let go.
+            if (isTrue(b, "powered")) host_.setBlock(x, y, z, registry_.with(b, "powered", "false"));
+            return;
         case kTorch:
         case kWallTorch: {
             const bool wall = kindOf(b) == kWallTorch;

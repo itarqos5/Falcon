@@ -1158,6 +1158,8 @@ void GameSession::turnLecternPage(int delta) {
     const int page = lecternPageTurned(storage->lectern.page, pages, delta);
     if (page == storage->lectern.page) return;
     storage->lectern.page = page;
+    // LecternBlockEntity.setPage -> LecternBlock.signalPageChange: the turn is a two-tick redstone pulse out of the lectern.
+    if (redstone_) redstone_->lecternPageChanged((*lecternPos_)[0], (*lecternPos_)[1], (*lecternPos_)[2]);
     showLecternPage();
     const std::array<double, 3> where = {(*lecternPos_)[0] + 0.5, (*lecternPos_)[1] + 0.5, (*lecternPos_)[2] + 0.5};
     playWorldSound("item.book.page_turn", SoundSource::Blocks, 1.0f, 1.0f, &where);
