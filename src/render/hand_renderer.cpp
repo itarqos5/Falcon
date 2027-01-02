@@ -793,12 +793,20 @@ static ItemModelProperties heldProperties(const ItemStack& stack, const HandFram
     if (stack.type().name == "compass") {
         properties.hasCompass = true;
         properties.lodestone = stack.lodestone.present;
-        double tx = frame.spawn[0], tz = frame.spawn[2];
-        if (properties.lodestone && stack.lodestone.dimension == frame.dimension) {
-            tx = static_cast<double>(stack.lodestone.x) + 0.5;
-            tz = static_cast<double>(stack.lodestone.z) + 0.5;
+        // CompassAngleState.calculate: a lodestone compass points at its lodestone only in that lodestone's dimension, and a plain one at the
+        // world spawn, which is in the Overworld. Anywhere else there is no valid target (isValidCompassTargetPos) and the needle spins.
+        const bool hasTarget = properties.lodestone ? stack.lodestone.dimension == frame.dimension : frame.dimension == 0;
+        if (hasTarget) {
+            double tx = frame.spawn[0], tz = frame.spawn[2];
+            if (properties.lodestone) {
+                tx = static_cast<double>(stack.lodestone.x) + 0.5;
+                tz = static_cast<double>(stack.lodestone.z) + 0.5;
+            }
+            properties.compassAngle = compassAngleFor(frame.player[0], frame.player[2], tx, tz, frame.yaw);
+        } else {
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            properties.compassAngle = static_cast<float>(std::fmod(seconds * 0.6, 1.0));
         }
-        properties.compassAngle = compassAngleFor(frame.player[0], frame.player[2], tx, tz, frame.yaw);
     }
     if (stack.type().name == "recovery_compass") {
         // CompassItem's "recovery" target: the last death, in this dimension; with nothing to point at the needle wanders.
