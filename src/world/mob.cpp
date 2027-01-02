@@ -3986,7 +3986,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     if (m.needsLook && in.biomeAt) {
         std::string biome;
         if (in.biomeAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)), biome)) {
-            rollLook(m, biome, [this](int bound) { return randomInt(bound); });
+            rollLook(m, biome, daycycle::moonPhase(in.dayTime) == 0, [this](int bound) { return randomInt(bound); });
             m.needsLook = false;
         }
     }
