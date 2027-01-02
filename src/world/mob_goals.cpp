@@ -820,7 +820,8 @@ bool tickGoals(MobActs& a) {
         }
     }
     // Rabbit, Fox and Ocelot.registerGoals' AvoidEntityGoals: from the player (unless they hold out its food), and from what preys on it.
-    if (id == "rabbit" || id == "fox" || id == "ocelot") {
+    // (A killer bunny, the EVIL variant, has none of these: RabbitAvoidEntityGoal.canUse is false for it. It is the hostile copy of the rabbit.)
+    if ((id == "rabbit" && m.species->kind != MobKind::Hostile) || id == "fox" || id == "ocelot") {
         // (Ocelot.registerGoals: its AvoidEntityGoal on Player is 16 blocks, at 0.8 and sprinting at 1.33; Cat's is the same.)
         const double wary = id == "rabbit" ? 8.0 : 16.0;
         const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
