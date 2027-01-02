@@ -304,7 +304,34 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
         }
         case kFire:
             if (randomInt(24) == 0) say("block.fire.ambient", 1.0f + randomFloat(), randomFloat() * 0.7f + 0.3f);
-            for (int i = 0; i < 3; ++i) put("large_smoke", x + r(), y + r() * 0.5 + 0.5, z + r());  // (fire standing on a block)
+            {  // BaseFireBlock.animateTick: with nothing under it that it could stand on, fire smokes from each flammable face; otherwise from its flames
+                const Block below = renderer_.level().block(x, y - 1, z);
+                const auto burns = [&](int bx, int by, int bz) {  // BaseFireBlock.canBurn: a block with ignite odds, not waterlogged
+                    const Block b = renderer_.level().block(bx, by, bz);
+                    return behaviours_ && registry_->get(b, "waterlogged") != "true" && behaviours_->igniteOdds(registry_->state(b).block) > 0;
+                };
+                const bool belowBurns = burns(x, y - 1, z);
+                if (!belowBurns && !registry_->state(below).has(kStateOpaqueCube)) {
+                    // (the faces: west, east, north, south, then above; two puffs for each flammable one)
+                    const auto smokeFrom = [&](int dx, int dy, int dz) {
+                        if (!burns(x + dx, y + dy, z + dz)) return;
+                        for (int i = 0; i < 2; ++i) {
+                            // (one draw per axis, in x, y, z order: the axis of the face is pushed to it, the others are random)
+                            const double px = dx == 0 ? x + r() : dx < 0 ? x + r() * 0.1 : x + 1 - r() * 0.1;
+                            const double py = dy == 0 ? y + r() : y + 1 - r() * 0.1;
+                            const double pz = dz == 0 ? z + r() : dz < 0 ? z + r() * 0.1 : z + 1 - r() * 0.1;
+                            put("large_smoke", px, py, pz);
+                        }
+                    };
+                    smokeFrom(-1, 0, 0);
+                    smokeFrom(1, 0, 0);
+                    smokeFrom(0, 0, -1);
+                    smokeFrom(0, 0, 1);
+                    smokeFrom(0, 1, 0);
+                } else {
+                    for (int i = 0; i < 3; ++i) put("large_smoke", x + r(), y + r() * 0.5 + 0.5, z + r());  // (fire standing on a block)
+                }
+            }
             break;
         case kEndRod:
             if (randomInt(5) == 0) {
