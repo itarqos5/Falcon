@@ -149,6 +149,8 @@ void GameSession::boardMob(int mobId) {
         redstone_->vibrate(static_cast<int>(std::floor(mob->x)), static_cast<int>(std::floor(mob->y)), static_cast<int>(std::floor(mob->z)),
                            vibration::entityMount);
     }
+    // (and a warden hears it: its listener tag has entity_mount, and the rider is the one who did it)
+    if (mobSim_ && !remote_) mobSim_->hearVibration(mob->x, mob->y, mob->z, true, survivalBars(), false);
     advancementEvent("started_riding");
     jumpRidingTicks_ = 0;
     jumpRidingScale_ = 0.0f;

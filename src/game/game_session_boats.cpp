@@ -156,6 +156,8 @@ void GameSession::boardLocalBoat(int id) {
         redstone_->vibrate(static_cast<int>(std::floor(boat->body.x)), static_cast<int>(std::floor(boat->body.y)), static_cast<int>(std::floor(boat->body.z)),
                            vibration::entityMount);
     }
+    // (and a warden hears it: its listener tag has entity_mount, and the rider is the one who did it)
+    if (mobSim_ && !remote_) mobSim_->hearVibration(boat->body.x, boat->body.y, boat->body.z, true, survivalBars(), false);
 }
 
 void GameSession::dismountLocalBoat() {

@@ -199,6 +199,8 @@ void GameSession::tickElytraWind() {
     if (player_.fallFlying && player_.fallFlyTicks > 0 && player_.fallFlyTicks % 10 == 0 && !remote_ && redstone_) {
         redstone_->vibrate(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)),
                            vibration::elytraGlide);
+        // (and a warden hears the glide: its listener tag has elytra_glide)
+        if (mobSim_) mobSim_->hearVibration(player_.x, player_.y, player_.z, true, survivalBars(), false);
     }
     if (player_.fallFlying && !elytraWasFlying_) {
         elytraWind_ = ElytraWind{};

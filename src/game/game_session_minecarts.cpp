@@ -208,6 +208,8 @@ void GameSession::boardLocalMinecart(int id) {
         redstone_->vibrate(static_cast<int>(std::floor(cart->body.x)), static_cast<int>(std::floor(cart->body.y)), static_cast<int>(std::floor(cart->body.z)),
                            vibration::entityMount);
     }
+    // (and a warden hears it: its listener tag has entity_mount, and the rider is the one who did it)
+    if (mobSim_ && !remote_) mobSim_->hearVibration(cart->body.x, cart->body.y, cart->body.z, true, survivalBars(), false);
 }
 
 void GameSession::dismountLocalMinecart() {
