@@ -37,6 +37,10 @@ bool tick(Weather& w, std::mt19937& random, bool cycle, bool skyLight) {
     if (skyLight && cycle) {
         if (w.clearWeatherTime > 0) {  // /weather clear asked for these ticks of clear sky: the cycle stands still for them
             --w.clearWeatherTime;
+            // ServerLevel.advanceWeatherCycle: the counters of a spell that is cut short are set to one tick left, so the cycle
+            // turns over as soon as the clear sky ends.
+            w.thunderTime = w.thundering ? 0 : 1;
+            w.rainTime = w.raining ? 0 : 1;
             w.raining = false;
             w.thundering = false;
         } else {
