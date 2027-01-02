@@ -520,7 +520,13 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
         const std::string& id = registry_->type(broken).name;
         wasmHost->blockBroken(x, y, z, id.find(':') == std::string::npos ? "minecraft:" + id : id);
     }
-    ++stats_["mined/" + registry_->type(broken).name];
+    // ServerPlayerGameMode.destroyBlock: Item.mineBlock runs for every survival break, and a tool in the hand counts its item as used (Stats.ITEM_USED).
+    // Block.playerDestroy (Stats.BLOCK_MINED, then the exhaustion and the drops) runs only when the hand is the right tool for the block.
+    if (survival) {
+        const ItemStack& held = inventory_.selectedItem();
+        if (!held.isEmpty() && held.type().isTool) addStat("used/" + held.type().name);
+        if (!mining_ || mining_->correctForDrops(held, broken)) ++stats_["mined/" + registry_->type(broken).name];
+    }
     if (survival) causeExhaustion(0.005f);  // (Player.destroyBlock's food exhaustion)
     {  // the break sound of the block, heard where it was (a fire put out hisses instead)
         const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
