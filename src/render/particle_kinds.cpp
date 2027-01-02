@@ -421,7 +421,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         }
         return true;
     }
-    if (name == "happy_villager" || name == "mycelium" || name == "composter") {  // SuspendedTownParticle
+    if (name == "happy_villager" || name == "mycelium" || name == "composter" || name == "egg_crack") {  // SuspendedTownParticle
         scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
         p.vx *= static_cast<double>(0.02f);
         p.vy *= static_cast<double>(0.02f);
