@@ -4859,7 +4859,8 @@ void Mobs::tickShots(const MobTick& in) {
                 if (landed && m.dead() && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow) {
                     // (a piercing arrow keeps every body it has killed: KilledByArrowTrigger gets that whole list)
                     p.killed.push_back(std::string(m.species->id));
-                    if (host_.arrowKill) host_.arrowKill(std::string(m.species->id), p.fromCrossbow, p.killed);
+                    const double reach = std::hypot(m.x - in.player[0], m.z - in.player[2]);  // (the player's position at the kill: the origin of a distance)
+                    if (host_.arrowKill) host_.arrowKill(std::string(m.species->id), p.fromCrossbow, p.killed, reach);
                 }
                 if (landed && p.ownerId < 0 && p.kind == Projectile::Kind::Arrow && host_.playerArrowHurt) host_.playerArrowHurt(amount, p.spectral);
                 // SpectralArrow.doPostHurtEffects: a spectral arrow that hurt a living thing gives it the glowing effect for its 200 ticks (the outline).

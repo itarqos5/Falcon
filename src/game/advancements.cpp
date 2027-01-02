@@ -213,7 +213,33 @@ bool playerStateOnly(const std::filesystem::path& base, const nlohmann::json& pl
 void readEventConditions(const std::filesystem::path& base, const nlohmann::json& conditions, AdvancementDef::Criterion& c) {
     for (const auto& [key, value] : conditions.items()) {
         const bool piglinBarter = c.trigger == "minecraft:thrown_item_picked_up_by_entity" || c.trigger == "minecraft:player_interacted_with_entity";
-        if (key == "entity" || key == "child") {
+        if (key == "entity" && c.trigger == "minecraft:player_killed_entity" && value.is_object() && value.contains("predicate") && value["predicate"].is_object() &&
+            value["predicate"].contains("minecraft:distance")) {
+            // The victim's distance from the player (its horizontal min), and its type. The distance is the player's at the kill (happened's distance).
+            const nlohmann::json& distance = value["predicate"]["minecraft:distance"];
+            if (!distance.is_object() || distance.size() != 1 || !distance.contains("horizontal") || !distance["horizontal"].is_object() ||
+                distance["horizontal"].size() != 1 || !distance["horizontal"].contains("min")) {
+                c.unchecked = true;
+            } else {
+                c.horizontalMin = distance["horizontal"]["min"].get<double>();
+                nlohmann::json typeOnly = value;
+                typeOnly["predicate"].erase("minecraft:distance");
+                if (!entityTypeOnly(base, typeOnly, c.entities)) c.unchecked = true;
+            }
+        } else if (key == "killing_blow" && c.trigger == "minecraft:player_killed_entity") {  // the blow: a projectile (direct_entity, and the is_projectile tag)
+            bool known = value.is_object() && !value.empty();
+            for (const auto& [part, what] : value.items()) {
+                if (part == "direct_entity" && what.is_object() && what.size() == 1 && what.contains("minecraft:entity_type")) {
+                    collectNames(base, "entity_type", what["minecraft:entity_type"], c.directs);
+                } else if (part == "tags" && what.is_array() && what.size() == 1 && what[0].is_object() && what[0].size() == 2 && what[0].value("expected", false) &&
+                           what[0].value("id", std::string()) == "#minecraft:is_projectile") {
+                    c.projectileBlow = true;
+                } else {
+                    known = false;
+                }
+            }
+            if (!known) c.unchecked = true;
+        } else if (key == "entity" || key == "child") {
             if (!entityTypeOnly(base, value, c.entities, piglinBarter)) c.unchecked = true;
         } else if (key == "damage" && (c.trigger == "minecraft:player_hurt_entity" || c.trigger == "minecraft:entity_hurt_player")) {
             if (!damageOnly(base, value, c)) c.unchecked = true;
@@ -580,7 +606,7 @@ void AdvancementTree::killedByArrow(std::set<std::string>& progress, const std::
 }
 
 void AdvancementTree::happened(std::set<std::string>& progress, const std::string& trigger, const std::string& entity, const std::string& item, const std::string& block,
-                               const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance) const {
+                               const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion, const std::string& recipe, const std::string& lootTable, int value, double distance, const std::string& direct) const {
     const std::string full = "minecraft:" + trigger;
     for (const AdvancementDef& d : defs_) {
         if (progress.count(d.id) != 0) continue;
@@ -597,6 +623,8 @@ void AdvancementTree::happened(std::set<std::string>& progress, const std::strin
             if (c.hasLevel && (value < c.levelMin || value > c.levelMax)) continue;
             if (c.horizontalMin > 0.0 && distance < c.horizontalMin) continue;
             if (c.verticalMin > 0.0 && distance < c.verticalMin) continue;
+            if (!c.directs.empty() && c.directs.count(direct) == 0) continue;  // killing_blow: the projectile that made the kill
+            if (c.projectileBlow && direct.empty()) continue;                 // (a blow that was no projectile's)
             changed = progress.insert(d.id + "#" + name).second || changed;
         }
         if (changed) complete(progress, d, onDone);

@@ -927,18 +927,20 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     addStat("custom/animals_bred");  // Animal.spawnChildFromBreeding: cause.awardStat(Stats.ANIMALS_BRED), once for the pair
                 }
             };
-            mobHost.arrowKill = [this](const std::string& species, bool crossbow, const std::vector<std::string>& victims) {
+            mobHost.arrowKill = [this](const std::string& species, bool crossbow, const std::vector<std::string>& victims, double reach) {
+                const auto grant = [this](const AdvancementDef& d) {
+                    advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
+                    grantAdvancement(d.id);
+                };
                 if (advancementTree_ && !remote_) {  // KilledByArrowTrigger: the victims this arrow has killed, and the weapon that fired it
-                    advancementTree_->killedByArrow(advancements_, victims, crossbow ? "crossbow" : "bow", [this](const AdvancementDef& d) {
-                        advancements_.erase(d.id);  // (grantAdvancement adds it again and tells the chat)
-                        grantAdvancement(d.id);
-                    });
+                    advancementTree_->killedByArrow(advancements_, victims, crossbow ? "crossbow" : "bow", grant);
                 }
                 // Mob.awardKillScore through LivingEntity.die: a player's arrow that kills counts like a blow (the kill statistics and player_killed_entity).
                 if (remote_) return;
                 ++stats_["custom/mob_kills"];
                 ++stats_["killed/" + species];
-                advancementEvent("player_killed_entity", species);
+                // PlayerKilledEntityTrigger: the arrow is the blow's direct entity, and the victim's distance from the player (sniper_duel).
+                if (advancementTree_) advancementTree_->happened(advancements_, "player_killed_entity", species, {}, {}, grant, {}, {}, {}, -1, reach, "arrow");
             };
             mobHost.arrowInBlock = [this](int x, int y, int z) {
                 if (redstone_) redstone_->arrowPress(x, y, z);

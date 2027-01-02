@@ -49,6 +49,8 @@ struct AdvancementDef {
         int levelMin = 0, levelMax = 0;  // recipe_crafted: the recipe ids it is about (a smithing trim's is its file's name; empty: any)
         std::vector<std::set<std::string>> victims;  // killed_by_arrow: one victim of each of these types, all different victims (empty: none asked)
         int uniqueTypes = 0;                         // killed_by_arrow: how many different types the victims are (0: not asked)
+        std::set<std::string> directs;               // killing_blow: the projectile that made the kill, by its entity type (empty: any)
+        bool projectileBlow = false;                 // killing_blow: the blow was a projectile's (the is_projectile tag)
         bool unchecked = false;                         // it asks for something Falcon cannot tell, so no event meets it
     };
     std::map<std::string, Criterion> criteria;
@@ -85,7 +87,7 @@ public:
     void evaluate(std::set<std::string>& progress, const AdvancementContext& context, const std::function<void(const AdvancementDef&)>& onDone) const;
     // Something happened in the game ("consume_item" of an "apple"): the criteria of that trigger which it satisfies are met.
     void happened(std::set<std::string>& progress, const std::string& trigger, const std::string& entity, const std::string& item, const std::string& block,
-                  const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0) const;
+                  const std::function<void(const AdvancementDef&)>& onDone, const std::string& potion = {}, const std::string& recipe = {}, const std::string& lootTable = {}, int value = -1, double distance = -1.0, const std::string& direct = {}) const;
     // A pair was bred (BredAnimalsTrigger): the child's species, and the species of each parent. Criteria that name a parent or a partner are met here only.
     void bred(std::set<std::string>& progress, const std::string& child, const std::string& parent, const std::string& partner,
               const std::function<void(const AdvancementDef&)>& onDone) const;

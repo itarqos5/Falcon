@@ -644,8 +644,9 @@ struct MobsHost {
     // A shot of the world's own (an arrow, a fireball) came to a block: the block, the face it struck (the six directions, see
     // world/redstone.hpp), where it struck it, and whether it was an arrow. What a target block answers a hit with (TargetBlock.onProjectileHit).
     std::function<void(int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning, const Projectile& shot)> projectileHitBlock;
-    // A mob the player's arrow killed: its species, whether the arrow came from a crossbow, and every species that arrow has killed so far (KilledByArrowTrigger).
-    std::function<void(const std::string& species, bool crossbow, const std::vector<std::string>& victims)> arrowKill;
+    // A mob the player's arrow killed: its species, whether the arrow came from a crossbow, every species that arrow has killed so far (KilledByArrowTrigger),
+    // and how far it was from the player horizontally (the distance of sniper_duel).
+    std::function<void(const std::string& species, bool crossbow, const std::vector<std::string>& victims, double distance)> arrowKill;
     // An arrow that came to rest in a block (any shooter): the block, for a wooden button there (ButtonBlock.entityInside).
     std::function<void(int x, int y, int z)> arrowInBlock;
     // The player's arrow hurt a mob for this much, and whether it was a spectral arrow (PlayerHurtEntityTrigger).
