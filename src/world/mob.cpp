@@ -3636,6 +3636,15 @@ struct MobBrain final : MobActs {
         const double speed = 1.6;
         mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
                    (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
+        // The bow's enchantments on the arrow (AbstractSkeleton.getArrow, the arrow's post-enchant modifiers): power adds to its damage, punch is
+        // its knockback, flame sets what it hits alight (the same data the player's arrows read).
+        if (mobs.enchantments_ != nullptr && !m.equipment[kMobHand].enchantments.empty()) {
+            const ItemStack& bow = m.equipment[kMobHand];
+            Projectile& arrow = mobs.shots_.back();
+            arrow.damage += enchantmentAttackBonus(bow, std::string_view(), *mobs.enchantments_);
+            arrow.knockback = enchantmentEffectValue(bow, "minecraft:knockback", *mobs.enchantments_);
+            arrow.flame = enchantmentLevel(bow, "minecraft:flame") > 0;
+        }
         // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
         if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
         if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
