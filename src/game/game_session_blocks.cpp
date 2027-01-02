@@ -340,6 +340,8 @@ void GameSession::attackMob(int id) {
             }
         }
     }
+    // PlayerHurtEntityTrigger: what the blow came from directly (the player, and the item in hand) and how much it dealt.
+    advancementEvent("player_hurt_entity", "player", inventory_.selectedItem().isEmpty() ? std::string() : inventory_.selectedItem().type().name, "", "", "", "", 0, result.damage);
     causeExhaustion(0.1f);
 }
 
