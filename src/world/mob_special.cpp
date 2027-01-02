@@ -658,25 +658,40 @@ void brute(MobActs& a) {
 bool camel(MobActs& a) {
     Mob& m = a.m;
     const bool wasSitting = m.stateTicks > 0;
-    if (m.hurtTime > 0 || m.inWater) m.stateTicks = -200;
+    // Camel.actuallyHurt and Camel.tick: standUpInstantly, when it is hit or a sitting camel is in water. Nothing plays and there is no standing-up
+    // pose: the pose time starts at 53 (resetLastPoseChangeTickToFullStand), and CamelAi.RandomSitting wants 400 ticks of pose time before a sit.
+    const bool instant = m.hurtTime > 0 || (m.inWater && wasSitting);
+    if (instant) {
+        m.stateTicks = -347;
+        m.animStart[kAnimCamelSit] = kAnimNotStarted;
+        m.animStart[kAnimCamelSitPose] = kAnimNotStarted;
+        m.animStart[kAnimCamelStandUp] = kAnimNotStarted;
+    } else if (wasSitting && m.mount.ridden && m.mount.ahead > 0.0f && m.animStart[kAnimCamelSit] == kAnimNotStarted) {
+        // Camel.travelRidden: a rider's forward key stands a camel that has finished sitting down (Camel.standUp: the stand sound, and a pose time
+        // that must reach 400 again before the next sit)
+        m.stateTicks = -400;
+        a.sound("entity.camel.stand", 1.0f, 1.0f);
+    }
     if (m.stateTicks > 0) {  // sitting
         --m.stateTicks;
         a.stop();
         a.lookAhead();
         if (m.stateTicks == 0) {
-            m.stateTicks = -200;
+            m.stateTicks = -400;  // (standUp resets the pose time, and RandomSitting needs 400 ticks of it)
             a.sound("entity.camel.stand", 1.0f, 1.0f);
         }
     } else if (m.stateTicks < 0) {
         ++m.stateTicks;
-    } else if (m.onGround && m.panic == 0 && a.randomInt(600) == 0) {
+    } else if (m.onGround && !m.inWater && !m.leashed && !m.mount.ridden && m.panic == 0 && a.randomInt(600) == 0) {
+        // CamelAi.RandomSitting.checkExtraStartConditions: in no water, not leashed, with no rider, on the ground, with room to sit
         m.stateTicks = 600 + a.randomInt(600);
         m.animStart[kAnimCamelSit] = m.age;  // Camel.setupAnimationStates: the sit down starts
         a.sound("entity.camel.sit", 1.0f, 1.0f);
     }
     // Camel.setupAnimationStates: the sit down lasts 40 ticks (CAMEL_SIT), then the sitting pose holds (CAMEL_SIT_POSE); getting up
-    // (CAMEL_STANDUP) lasts 52 ticks, and it starts when the camel stops sitting, whether it stood up or was hit.
-    if (wasSitting && m.stateTicks <= 0) {
+    // (CAMEL_STANDUP) lasts 52 ticks, and it starts when the camel stops sitting, whether it stood up or was hit (but not when it was
+    // stood up at once: standUpInstantly has no pose change to show).
+    if (wasSitting && m.stateTicks <= 0 && !instant) {
         m.animStart[kAnimCamelSit] = kAnimNotStarted;
         m.animStart[kAnimCamelSitPose] = kAnimNotStarted;
         m.animStart[kAnimCamelStandUp] = m.age;
