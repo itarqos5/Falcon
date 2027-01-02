@@ -3281,6 +3281,17 @@ struct MobBrain final : MobActs {
         }
     }
 
+    // EnderMan.isBeingStaredBy (isLookingAtMe with the 0.025 cone and a line of sight): the player's view is on its head.
+    bool beingStared() {
+        const double ddx = m.x - in.player[0], ddy = m.eyeY() - in.playerEyeY, ddz = m.z - in.player[2];
+        const double length = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+        if (length < 1.0e-6) return false;
+        const double yawRad = static_cast<double>(in.playerYaw) / static_cast<double>(kDegrees), pitchRad = static_cast<double>(in.playerPitch) / static_cast<double>(kDegrees);
+        const double lx = -std::sin(yawRad) * std::cos(pitchRad), ly = -std::sin(pitchRad), lz = std::cos(yawRad) * std::cos(pitchRad);
+        const double dot = (lx * ddx + ly * ddy + lz * ddz) / length;
+        return dot > 1.0 - 0.025 / length && canSeePlayer();
+    }
+
     // ---- who it hunts ----
     bool wantsPlayer() {
         if (!in.playerTargetable || in.difficulty == 0) return false;
@@ -3290,19 +3301,11 @@ struct MobBrain final : MobActs {
         if (m.angry > 0) return true;
         // PiglinAi.isWearingSafeArmor: a grown piglin goes for a player with no gold on them.
         if (std::string_view(sp().id) == "piglin") return !in.playerWearsGold && !m.baby() && distSq < 256.0 && (m.target != 0 || canSeePlayer());
-        if (has(kMobAngryWhenLookedAt)) {  // EnderMan.isLookingAtMe: the player's view is on its head and it can be seen
-            const double ddx = m.x - in.player[0], ddy = m.eyeY() - in.playerEyeY, ddz = m.z - in.player[2];
-            const double length = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-            if (length < 1.0e-6) return false;
-            const double yawRad = static_cast<double>(in.playerYaw) / static_cast<double>(kDegrees), pitchRad = static_cast<double>(in.playerPitch) / static_cast<double>(kDegrees);
-            const double lx = -std::sin(yawRad) * std::cos(pitchRad), ly = -std::sin(pitchRad), lz = std::cos(yawRad) * std::cos(pitchRad);
-            const double dot = (lx * ddx + ly * ddy + lz * ddz) / length;
-            if (dot > 1.0 - 0.025 / length && canSeePlayer()) {
-                if (mobs.host_.sound) mobs.host_.sound("entity.enderman.stare", m.x, m.eyeY(), m.z, 2.5f, 1.0f, true);
-                m.angry = 600;
-                return true;
-            }
-            return false;
+        if (has(kMobAngryWhenLookedAt)) {
+            if (!beingStared()) return false;
+            if (mobs.host_.sound) mobs.host_.sound("entity.enderman.stare", m.x, m.eyeY(), m.z, 2.5f, 1.0f, true);
+            m.angry = 600;
+            return true;
         }
         // PolarBear's PolarBearAttackPlayersGoal: a grown one with a cub beside it goes for a player who comes within eight blocks.
         if (std::string_view(sp().id) == "polar_bear" && !m.baby() && distSq < 64.0 &&
@@ -3750,16 +3753,16 @@ struct MobBrain final : MobActs {
     }
 
     void enderman(double dist) {
-        // EndermanLookForPlayerGoal.tick: stared at from close by, it steps away; far off, it appears beside the player.
-        if (++m.teleportTimer >= 30 && dist > 16.0 && wantsLookTeleport()) {
+        // EndermanLookForPlayerGoal.tick, with the player as its target: one who stares at it (isBeingStaredBy) from under four blocks makes it
+        // teleport, at once and every tick; otherwise, once it is over 16 blocks off, every 30 ticks it is teleported towards the player (teleportTime).
+        if (beingStared()) {
+            if (dist < 4.0) teleportRandom();
+            m.teleportTimer = 0;
+        } else if (dist > 16.0 && ++m.teleportTimer >= 30) {
             m.teleportTimer = 0;
             teleportNear(in.player[0], in.player[1], in.player[2]);
-        } else if (dist < 4.0 && m.teleportTimer > 40 && mobs.randomInt(30) == 0) {
-            m.teleportTimer = 0;
-            teleportRandom();
         }
     }
-    bool wantsLookTeleport() { return mobs.randomInt(3) == 0; }
 
     bool teleportTo(double x, double y, double z) {
         // EnderMan.teleport: down to the ground, in a place with room and no water.
