@@ -223,6 +223,7 @@ void ParticleSystem::refreshLight(Particle& particle) const {
         particle.sky = static_cast<std::uint8_t>(std::clamp(sky, 0, 15));
         particle.block = static_cast<std::uint8_t>(std::clamp(block, 0, 15));
     }
+    if (particle.blockLit) particle.block = 15;  // (withBlock(.., 15): the block light is never the world's for these)
 }
 
 void ParticleSystem::push(Particle particle) {

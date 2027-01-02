@@ -86,6 +86,7 @@ struct Particle {
     int layer = -1;
     std::uint8_t sky = 15, block = 0;  // the light of the block it is in (Particle.getLightColor)
     bool fullBright = false;           // drawn at its own brightness, whatever light is there (flame, lava, a spark)
+    bool blockLit = false;             // LightCoordsUtil.withBlock(.., 15): the block light is full whatever the world has there, the sky light is the world's
     bool collide = false;              // hasPhysics: lands on the blocks round it instead of falling through them (Particle.move)
     bool onGround = false;             // landed this tick (Particle.move: the fall was stopped going down); slows the flat axes by restDrag
     bool stoppedByCollision = false;   // Particle.move: a fall into a floor stopped short: it stays where it is from then on

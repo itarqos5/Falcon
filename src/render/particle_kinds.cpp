@@ -571,6 +571,24 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         p.motion = Motion::Snow;
         return true;
     }
+    if (name == "soul" || name == "sculk_soul") {  // EmissiveRisingParticle: RisingParticle's drift, scaled 1.5; the sculk soul is lit from within
+        scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
+        p.vx = p.vx * 0.01 + xs;
+        p.vy = p.vy * 0.01 + ys;
+        p.vz = p.vz * 0.01 + zs;
+        p.x = p.px = p.x + static_cast<double>((r() - r()) * 0.05f);
+        p.y = p.py = p.y + static_cast<double>((r() - r()) * 0.05f);
+        p.z = p.pz = p.z + static_cast<double>((r() - r()) * 0.05f);
+        p.lifetime = lifeOf(8.0) + 4.0;
+        p.size *= 1.5f;
+        p.drag = 0.96f;
+        p.lifeFrames = true;
+        if (name == "sculk_soul") {
+            p.blockLit = true;
+            p.block = 15;
+        }
+        return true;
+    }
     return false;
 }
 
