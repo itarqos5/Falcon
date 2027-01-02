@@ -1,7 +1,10 @@
 #include "falcon/world/trading.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/components.hpp"
+#include "falcon/world/dye.hpp"
 #include "falcon/world/enchantments.hpp"
+#include "falcon/world/potions.hpp"
 #include "falcon/world/item_registry.hpp"
 #include "falcon/world/maps.hpp"
 
@@ -128,6 +131,11 @@ const char* professionOfWorkstation(std::string_view blockName) {
     return "";
 }
 
+const char* villagerTypeName(int variant) {
+    static constexpr const char* kTypes[8] = {"plains", "desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"};
+    return kTypes[std::clamp(variant, 0, 7)];
+}
+
 bool isTradingProfession(std::string_view name) {
     // The professions of #minecraft:point_of_interest_type/acquirable_job_site (the 13 that have a job site; a nitwit and none have none).
     static constexpr std::string_view kProfessions[] = {"armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman", "fletcher",
@@ -167,7 +175,15 @@ std::shared_ptr<const TradeData> TradeData::loadFromGameData(const fs::path& dat
                 const auto wants = doc->find("wants");
                 const auto gives = doc->find("gives");
                 if (wants == doc->end() || gives == doc->end()) continue;
-                entry.offer.costA = stackOfId(items, idOf(*wants), countOf(*wants));
+                entry.price = countOf(*wants);
+                entry.offer.costA = stackOfId(items, idOf(*wants), std::max(1, entry.price));
+                entry.doublePriceTag = doc->value("double_trade_price_enchantments", std::string());
+                if (const auto condition = doc->find("merchant_predicate"); condition != doc->end()) {
+                    const json& variants = condition->value("/predicate/minecraft:predicates/minecraft:villager~1variant"_json_pointer, json::array());
+                    for (const json& variant : variants) {
+                        if (variant.is_string()) entry.villagerTypes.push_back(variant.get<std::string>().substr(variant.get<std::string>().find(':') + 1));
+                    }
+                }
                 if (const auto extra = doc->find("additional_wants"); extra != doc->end()) entry.offer.costB = stackOfId(items, idOf(*extra), countOf(*extra));
                 entry.offer.result = stackOfId(items, idOf(*gives), countOf(*gives));
                 // An offer of an item this game does not know would show an empty slot: leave it out. (A cost of no items at all — a librarian's book,
@@ -180,9 +196,7 @@ std::shared_ptr<const TradeData> TradeData::loadFromGameData(const fs::path& dat
                 entry.offer.xp = numberOr(*doc, "xp", 0);
                 entry.offer.priceMultiplier = numberOr(*doc, "reputation_discount", 0.0f);
                 entry.offer.rewardExp = true;
-                // The item modifiers: only an enchantment of levels is run here. The others (a treasure map, dyes, a potion, a stew effect) would
-                // change the given item into something this game does not make, so their offers are not made at all: the game's own "filtered"
-                // step at the end of the chain would discard them too.
+                // The item modifiers (VillagerTrade.givenItemModifier). An offer with one that is not run here is not made.
                 if (const auto modifiers = doc->find("given_item_modifier"); modifiers != doc->end()) {
                     const json list = modifiers->is_array() ? *modifiers : json::array({*modifiers});
                     for (const json& modifier : list) {
@@ -195,6 +209,39 @@ std::shared_ptr<const TradeData> TradeData::loadFromGameData(const fs::path& dat
                             const auto [lo, hi] = levels != modifier.end() ? intRange(*levels, 1) : std::pair<int, int>{1, 1};
                             entry.enchantMin = std::max(1, lo);
                             entry.enchantMax = std::max(entry.enchantMin, hi);
+                            entry.additionalCost = modifier.value("include_additional_cost_component", false);
+                        } else if (type == "minecraft:enchant_randomly") {
+                            entry.enchantTag = modifier.value("options", std::string());
+                            entry.enchantOnlyCompatible = modifier.value("only_compatible", true);
+                            entry.additionalCost = modifier.value("include_additional_cost_component", false);
+                        } else if (type == "minecraft:set_random_dyes") {
+                            const json count = modifier.value("number_of_dyes", json(1));
+                            const json inputs = count.is_number() ? json::array({count}) : count.value("inputs", json::array());
+                            for (const json& input : inputs) {
+                                if (input.is_number()) entry.dyes += input.get<int>();
+                                else if (input.is_object()) {
+                                    entry.extraDyes = input.value("n", 0);
+                                    entry.dyeChance = input.value("p", 0.0f);
+                                }
+                            }
+                        } else if (type == "minecraft:set_stew_effect") {
+                            for (const json& effect : modifier.value("effects", json::array())) {
+                                entry.stew.emplace_back(effect.value("type", std::string()), effect.value("duration", 8));
+                            }
+                        } else if (type == "minecraft:set_potion") {
+                            std::string potion = modifier.value("id", std::string());
+                            entry.potions.push_back(potion.substr(potion.find(':') + 1));
+                        } else if (type == "minecraft:set_random_potion") {
+                            std::string tag = modifier.value("options", std::string());
+                            tag = tag.substr(tag.find(':') + 1);
+                            if (const auto members = readJson(root / "tags" / "potion" / (tag + ".json")); members && members->is_object()) {
+                                for (const json& member : members->value("values", json::array())) {
+                                    if (!member.is_string()) continue;
+                                    const std::string potion = member.get<std::string>();
+                                    entry.potions.push_back(potion.substr(potion.find(':') + 1));
+                                }
+                            }
+                            entry.unsupported = entry.potions.empty();
                         } else if (type == "minecraft:exploration_map") {
                             // ExplorationMapFunction: the map is the nearest structure of the destination, made when the bought map is in the pack
                             // (GameSession::makeExplorationMap reads the marker). The icon's name comes without its namespace.
@@ -203,7 +250,7 @@ std::shared_ptr<const TradeData> TradeData::loadFromGameData(const fs::path& dat
                             entry.offer.result.components = explorationMapMarker(modifier.value("destination", std::string()), decoration,
                                                                                  modifier.value("zoom", 2), modifier.value("search_radius", 50));
                         } else {
-                            entry.unsupported = true;  // (an enchanted book is priced by its enchantment, which the data does not spell out: never free)
+                            entry.unsupported = true;
                         }
                     }
                 }
@@ -288,18 +335,60 @@ MerchantOffer TradeData::makeOffer(const Entry& entry, std::mt19937& random, con
     if (entry.unsupported) return MerchantOffer();
     MerchantOffer offer = entry.offer;
     offer.uses = 0;
+    const auto below = [&random](int bound) { return bound > 1 ? static_cast<int>(random() % static_cast<unsigned>(bound)) : 0; };
+    int extra = 0;  // ADDITIONAL_TRADE_COST
     if (entry.enchanted) {
         if (enchants == nullptr) return MerchantOffer();  // (the game's files have no enchantments: the item would not pass the filter)
-        const int level = entry.enchantMax > entry.enchantMin ? entry.enchantMin + static_cast<int>(random() % static_cast<unsigned>(entry.enchantMax - entry.enchantMin + 1)) : entry.enchantMin;
+        const int level = entry.enchantMin + below(entry.enchantMax - entry.enchantMin + 1);
         const auto rolled = rollEnchantments(level, offer.result.item, *enchants, random);
         if (rolled.empty()) return MerchantOffer();
         for (const AppliedEnchantment& e : rolled) applyEnchantment(offer.result, e.id, e.level);
+        if (entry.additionalCost) extra = level;
+    }
+    if (!entry.enchantTag.empty()) {  // EnchantRandomlyFunction: one enchantment of the options, at any of its levels
+        if (enchants == nullptr) return MerchantOffer();
+        const bool book = offer.result.type().name == "enchanted_book" || offer.result.type().name == "book";
+        std::vector<const EnchantmentDef*> fit;
+        for (const EnchantmentDef& def : enchants->all()) {
+            if (enchants->inTag(entry.enchantTag, def.id) && (book || !entry.enchantOnlyCompatible || def.supports(offer.result.item))) fit.push_back(&def);
+        }
+        if (fit.empty()) return MerchantOffer();
+        const EnchantmentDef& def = *fit[static_cast<std::size_t>(below(static_cast<int>(fit.size())))];
+        const int level = 1 + below(def.maxLevel);
+        applyEnchantment(offer.result, def.id, level);
+        if (entry.additionalCost) {
+            extra = 2 + below(5 + level * 10) + 3 * level;
+            if (!entry.doublePriceTag.empty() && enchants->inTag(entry.doublePriceTag, def.id)) extra *= 2;
+        }
+    }
+    // TradeCost.toItemCost: the data's count with the enchantment's on it, no more than a slot holds.
+    const int price = std::min(entry.price + extra, std::max(1, offer.costA.maxStackSize()));
+    if (price < 1) return MerchantOffer();
+    offer.costA.count = price;
+    if (entry.dyes > 0) {  // SetRandomDyesFunction
+        int count = entry.dyes;
+        for (int i = 0; i < entry.extraDyes; ++i) count += static_cast<float>(random() % 1000u) < entry.dyeChance * 1000.0f ? 1 : 0;
+        std::vector<std::uint32_t> colors;
+        for (int i = 0; i < count; ++i) colors.push_back(dye::kTextureColor[static_cast<std::size_t>(below(16))]);
+        const std::uint32_t mixed = dye::mix(colors);
+        offer.result.components = withComponent(offer.result.components, "dyed_color", std::to_string(mixed));
+        offer.result.tintColor = static_cast<int>(mixed);
+    }
+    if (!entry.stew.empty()) {  // SetStewEffectFunction: seconds, but an instantaneous effect's number is ticks
+        const auto& [effect, seconds] = entry.stew[static_cast<std::size_t>(below(static_cast<int>(entry.stew.size())))];
+        const int ticks = effect == "minecraft:saturation" ? seconds : seconds * 20;
+        offer.result.components = withComponent(offer.result.components, "suspicious_stew_effects", "[{duration:" + std::to_string(ticks) + ",id:\"" + effect + "\"}]");
+    }
+    if (!entry.potions.empty()) {
+        offer.result.potion = makePotionContents(entry.potions[static_cast<std::size_t>(below(static_cast<int>(entry.potions.size())))]);
+        if (!offer.result.potion.isEmpty()) offer.result.tintColor = offer.result.potion.color;
     }
     made = true;
     return offer;
 }
 
-std::vector<MerchantOffer> TradeData::rollOffers(const std::string& profession, int level, std::mt19937& random, const EnchantmentRegistry* enchants) const {
+std::vector<MerchantOffer> TradeData::rollOffers(const std::string& profession, int level, std::mt19937& random, const EnchantmentRegistry* enchants,
+                                                 std::string_view villagerType) const {
     std::vector<MerchantOffer> out;
     const auto it = sets_.find({profession, level});
     if (it == sets_.end()) return out;
@@ -312,6 +401,8 @@ std::vector<MerchantOffer> TradeData::rollOffers(const std::string& profession, 
         if (static_cast<int>(out.size()) >= amount) break;
         const auto entry = offers_.find(id);
         if (entry == offers_.end()) continue;  // (a tag that names an offer the files do not have)
+        const std::vector<std::string>& types = entry->second.villagerTypes;
+        if (!types.empty() && std::find(types.begin(), types.end(), villagerType) == types.end()) continue;
         bool made = false;
         MerchantOffer offer = makeOffer(entry->second, random, enchants, made);
         if (made) out.push_back(std::move(offer));
@@ -324,6 +415,7 @@ void TradeData::defineOffer(const std::string& id, const std::string& profession
     entry.id = id;
     entry.profession = profession;
     entry.level = level;
+    entry.price = offer.costA.count;
     entry.offer = std::move(offer);
     offers_[entry.id] = std::move(entry);
 }

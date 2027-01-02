@@ -183,8 +183,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (std::string_view(m.species->id) == "mannequin") mannequinSkin(m, pose);
         if (std::string_view(m.species->id) == "cushion") pose.bodyYaw += 180.0f;  // (its model is turned the other way about from a living one's)
         if (villagerKind) {
-            static constexpr std::array<const char*, 8> kTypes = {"plains", "desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"};
-            pose.villagerType = kTypes[static_cast<std::size_t>(std::clamp(m.variant, 0, 7))];
+            pose.villagerType = villagerTypeName(m.variant);
             if (m.trader) {
                 pose.profession = m.trader->profession;
                 pose.professionLevel = m.trader->level;

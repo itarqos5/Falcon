@@ -431,7 +431,7 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
             const std::string id = picked.value("type", std::string());
             const auto length = picked.find("duration");
             const int seconds = length != picked.end() ? sampleCount(*length, c) : 8;
-            stack.components = withComponent(stack.components, "suspicious_stew_effects", "[{duration:" + std::to_string(seconds * 20) + ",id:\"" + id + "\"}]");
+            stack.components = withComponent(stack.components, "suspicious_stew_effects", "[{duration:" + std::to_string(id == "minecraft:saturation" ? seconds : seconds * 20) + ",id:\"" + id + "\"}]");
         } else if (type == "set_ominous_bottle_amplifier") {
             if (const auto amplifier = m.find("amplifier"); amplifier != m.end()) {
                 stack.components = withComponent(stack.components, "ominous_bottle_amplifier", std::to_string(std::clamp(sampleCount(*amplifier, c), 0, 4)));

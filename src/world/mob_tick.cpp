@@ -2741,7 +2741,7 @@ bool Mobs::workstationClaimed(int selfId, const std::array<int, 3>& pos) const {
 // Villager.updateTrades: the offers of one level of its profession, drawn from the game's trade sets, added to the ones it already makes.
 bool Mobs::addTrades(Mob& m, int level, const MobTick& in) {
     if (in.trades == nullptr || !m.trader || m.trader->profession.empty()) return false;
-    std::vector<MerchantOffer> offers = in.trades->rollOffers(m.trader->profession, level, tradeRng_, in.enchantments);
+    std::vector<MerchantOffer> offers = in.trades->rollOffers(m.trader->profession, level, tradeRng_, in.enchantments, villagerTypeName(m.variant));
     if (offers.empty()) return false;
     m.trader->offers.insert(m.trader->offers.end(), std::make_move_iterator(offers.begin()), std::make_move_iterator(offers.end()));
     return true;

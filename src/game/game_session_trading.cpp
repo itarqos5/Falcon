@@ -226,7 +226,7 @@ void GameSession::takeVillagerTrade() {
         ++trader.level;
         // The new level brings the two offers of that level with it (Villager.updateTrades).
         if (tradeData_ != nullptr) {
-            const auto more = tradeData_->rollOffers(trader.profession, trader.level, tradeRandom_, enchantments());
+            const auto more = tradeData_->rollOffers(trader.profession, trader.level, tradeRandom_, enchantments(), villagerTypeName(mob->variant));
             trader.offers.insert(trader.offers.end(), more.begin(), more.end());
         }
     }
@@ -269,7 +269,7 @@ void GameSession::openTestVillager() {
         mob->trader->profession = profession;
         for (int each = 1; each <= level; ++each) {  // (the offers of every level it has reached, as Villager.updateTrades makes them)
             mob->trader->level = each;
-            const auto offers = tradeData_->rollOffers(profession, each, tradeRandom_, enchantments());
+            const auto offers = tradeData_->rollOffers(profession, each, tradeRandom_, enchantments(), villagerTypeName(mob->variant));
             mob->trader->offers.insert(mob->trader->offers.end(), offers.begin(), offers.end());
         }
         mob->trader->xp = level > 1 ? villagerNextLevelXp(level - 1) : 0;  // (enough for that level, and no more)

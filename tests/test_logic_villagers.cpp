@@ -203,6 +203,23 @@ void testVillagers() {
         const auto noEnchants = trades->rollOffers("librarian", 1, random, nullptr);
         LCHECK(noEnchants.size() == 2);
         for (const MerchantOffer& offer : noEnchants) LCHECK(offer.result.type().name != "enchanted_book");
+        // With them it is: priced by the enchantment (2 + rand(5 + 10 * level) + 3 * level, doubled for a treasure one) and a book beside.
+        bool soldBook = false, stew = false, tipped = false, dyed = false;
+        for (int i = 0; i < 60; ++i) {
+            for (const MerchantOffer& offer : trades->rollOffers("librarian", 1, random, enchantments.get())) {
+                if (offer.result.type().name != "enchanted_book") continue;
+                soldBook = true;
+                LCHECK(offer.result.enchantments.size() == 1 && offer.costB.type().name == "book" && offer.costA.count >= 5 && offer.costA.count <= 64);
+            }
+            for (const MerchantOffer& offer : trades->rollOffers("farmer", 4, random, enchantments.get())) {
+                stew = stew || offer.result.components.find("suspicious_stew_effects") != std::string::npos;
+            }
+            for (const MerchantOffer& offer : trades->rollOffers("fletcher", 5, random, enchantments.get())) tipped = tipped || !offer.result.potion.isEmpty();
+            for (const MerchantOffer& offer : trades->rollOffers("leatherworker", 1, random, enchantments.get())) {
+                dyed = dyed || offer.result.components.find("dyed_color") != std::string::npos;
+            }
+        }
+        LCHECK(soldBook && stew && tipped && dyed);
         // A master armorer's diamond armor comes enchanted: without the enchantment files it cannot be made, with them it is.
         const auto armoreWithEnchants = trades->rollOffers("armorer", 4, random, enchantments.get());
         LCHECK(!armoreWithEnchants.empty());

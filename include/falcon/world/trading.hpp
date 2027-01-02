@@ -60,6 +60,8 @@ inline constexpr int kVillagerLevelXp[5] = {0, 10, 70, 150, 250};
 // that is nobody's job site.
 [[nodiscard]] const char* professionOfWorkstation(std::string_view blockName);
 // Whether a name is one of the game's professions that trades (the 13 of the villager_profession tag that have a job site): "farmer", "armorer" ...
+// The biome type of a villager by its variant number ("plains", "desert", "snow" ...).
+[[nodiscard]] const char* villagerTypeName(int variant);
 [[nodiscard]] bool isTradingProfession(std::string_view name);
 
 // The offers of every profession and level, as the game's data writes them.
@@ -75,7 +77,8 @@ public:
     // What a villager of that profession and level draws: `amount` offers of the level's trade set, picked at random (no offer twice), each with its
     // costs, its uses and its price multiplier. `enchants` (may be null) rolls the enchantments of the offers that come enchanted; without it
     // those offers are not made (the game's filter would discard them).
-    [[nodiscard]] std::vector<MerchantOffer> rollOffers(const std::string& profession, int level, std::mt19937& random, const EnchantmentRegistry* enchants) const;
+    [[nodiscard]] std::vector<MerchantOffer> rollOffers(const std::string& profession, int level, std::mt19937& random, const EnchantmentRegistry* enchants,
+                                                        std::string_view villagerType = "plains") const;
     // Every offer of a profession and level that this game can make (for tests and for the count the trade set draws from).
     [[nodiscard]] std::vector<std::string> offerIds(const std::string& profession, int level) const;
     [[nodiscard]] std::size_t offerCount() const { return offers_.size(); }
@@ -92,6 +95,16 @@ private:
         // never made: the game's own filter would have discarded it).
         bool enchanted = false;
         int enchantMin = 0, enchantMax = 0;
+        std::string enchantTag;                  // enchant_randomly's options ("" for none)
+        bool enchantOnlyCompatible = false;
+        bool additionalCost = false;             // include_additional_cost_component: the enchantment adds to the price
+        std::string doublePriceTag;              // double_trade_price_enchantments
+        int price = 0;                           // wants.count as the data has it (a librarian's book asks 0 before its enchantment is priced)
+        int dyes = 0, extraDyes = 0;             // set_random_dyes: `dyes`, and `extraDyes` tries more at `dyeChance`
+        float dyeChance = 0.0f;
+        std::vector<std::pair<std::string, int>> stew;  // set_stew_effect: the effect and its seconds
+        std::vector<std::string> potions;        // set_potion / set_random_potion: one of these
+        std::vector<std::string> villagerTypes;  // merchant_predicate: the only villagers that offer it (empty: any)
         bool unsupported = false;
     };
     struct Set {
