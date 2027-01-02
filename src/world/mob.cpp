@@ -986,6 +986,14 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     if (type == "tropical_fish") m.variant = tropicalFishVariant([this](int bound) { return randomInt(bound); }, [this] { return random(); });
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     rollEquipment(m);
+    // Spider.finalizeSpawn: on Hard, a spider may come with a status effect that lasts for as long as it does. The chance is 0.1 times the special
+    // multiplier of the place, and the effect is speed (two in five), strength, regeneration or invisibility (one in five each). (A status effect
+    // is not saved with the world; strength and invisibility do nothing to a mob here yet.)
+    if (std::string_view(species->id) == "spider" && kitDifficulty_ == 3 && random() < 0.1f * difficultyAt(m.x, m.z).specialMultiplier()) {
+        const int selection = randomInt(5);
+        const char* effect = selection <= 1 ? "speed" : selection == 2 ? "strength" : selection == 3 ? "regeneration" : "invisibility";
+        m.effects.push_back({effect, std::numeric_limits<int>::max() / 2, 0});
+    }
     // Zombie.handleAttributes: every zombie draws a reinforcement chance under 0.1. Then, with the difficulty's special multiplier times 0.05, it is a
     // leader: 0.5 to 0.75 more chance, and its health multiplied by 2 to 5 (an ADD_MULTIPLIED_TOTAL of 1 to 4 on the base).
     if (type == "zombie" || type == "husk" || type == "drowned" || type == "zombie_villager" || type == "zombified_piglin") {
