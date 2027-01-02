@@ -178,6 +178,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         const bool villagerKind = std::string_view(m.species->id) == "villager" || std::string_view(m.species->id) == "zombie_villager";
         // A copper golem's picture is its weathering stage (CopperGolemOxidationLevels: copper, exposed, weathered, oxidized).
         pose.variant = villagerKind ? 0 : std::string_view(m.species->id) == "copper_golem" ? m.copperStage : m.variant;
+        pose.toast = std::string_view(m.species->id) == "rabbit" && m.customName == "Toast";  // (RabbitRenderer: a rabbit named Toast has its own picture)
         if (std::string_view(m.species->id) == "mannequin") mannequinSkin(m, pose);
         if (std::string_view(m.species->id) == "cushion") pose.bodyYaw += 180.0f;  // (its model is turned the other way about from a living one's)
         if (villagerKind) {
@@ -235,6 +236,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         for (std::size_t piece = 0; piece < 4; ++piece) {
             const ItemStack& armor = m.equipment[static_cast<std::size_t>(kMobHead) + piece];
             pose.armor[piece] = armor.isEmpty() ? std::string() : armor.type().name;
+            pose.armorTint[piece] = armor.isEmpty() ? -1 : armor.tintColor;  // (dyed leather: its dye, HumanoidArmorLayer)
             pose.armorTrim[piece] = armor.isEmpty() ? std::string() : ItemIcons::armorTrimKey(armor);  // (HumanoidArmorLayer: the trim over the piece)
             pose.armorGlint[piece] = !armor.isEmpty() && (!armor.enchantments.empty() || armor.type().glint);  // (ItemStack.hasFoil: enchanted, or a glint override)
         }
@@ -729,6 +731,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                 const ItemStack& worn = inventory_.item(kSlots[i]);
                 if (!worn.isEmpty() && worn.type().armorSlot != EquipSlot::None) {
                     pose.armor[i] = worn.type().name;
+                    pose.armorTint[i] = worn.tintColor;  // (dyed leather)
                     pose.armorTrim[i] = ItemIcons::armorTrimKey(worn);
                     pose.armorGlint[i] = !worn.enchantments.empty() || worn.type().glint;  // (ItemStack.hasFoil)
                 }
