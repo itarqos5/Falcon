@@ -174,6 +174,7 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
     (void)offhand;
     if (remote_ || mobSim_ == nullptr || crossbow.isEmpty() || !crossbow.charged) return false;
     advancementEvent("shot_crossbow", {}, "crossbow");
+    addStat("used/crossbow");  // CrossbowItem.performShooting: Stats.ITEM_USED for the crossbow that shot
     const ArrowHooks hooks = arrowHooks(crossbow);
     const int arrows = hooks.multishot > 0 ? 3 : 1;
     ItemStack arrow(crossbow.loadedItem, crossbow.loadedItem == Item::Air ? 0 : 1);
