@@ -4166,7 +4166,10 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 (void)brain.teleportRandom();
             }
         }
-        if ((sp.traits & kMobWaterBound) != 0) {
+        if (std::string_view(m.species->id) == "dolphin") {  // Dolphin.tick: wet skin lasts two minutes out of water and rain, then it dries out
+            if (m.inWater || rained) m.moistness = 2400;
+            else if (--m.moistness <= 0) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+        } else if ((sp.traits & kMobWaterBound) != 0) {
             if (m.inWater) {
                 m.air = 300;
             } else if (--m.air <= -20) {
@@ -5275,6 +5278,7 @@ NbtTag Mobs::mobTag(const Mob& m) const {
     if (std::string_view(m.species->id) == "fox" && m.foxSleeping) t.put("Sleeping", NbtTag::ofBool(true));  // (Fox.addAdditionalSaveData)
     // (Fox.addAdditionalSaveData's Trusted list: the player it trusts, kept as a flag here; without it a fox fed by a player forgets them on a reload)
     if (std::string_view(m.species->id) == "fox" && m.trustsPlayer) t.put("Trusted", NbtTag::ofBool(true));
+    if (std::string_view(m.species->id) == "dolphin") t.put("Moistness", NbtTag::ofInteger(NbtTag::Type::Int, m.moistness));  // (Dolphin.addAdditionalSaveData)
     // (Dolphin.addAdditionalSaveData: GotFish; the treasure it was sent to is kept with it, as the goal finds it once, when the fish is eaten)
     if (std::string_view(m.species->id) == "dolphin" && m.gotFish) {
         t.put("GotFish", NbtTag::ofBool(true));
@@ -5466,6 +5470,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
                 m->gotFish = true;
                 m->treasure = {static_cast<int>(t.getInt("TreasureX")), 0, static_cast<int>(t.getInt("TreasureZ"))};
             }
+            if (std::string_view(m->species->id) == "dolphin") m->moistness = static_cast<int>(t.getInt("Moistness", 2400));
             if (std::string_view(m->species->id) == "happy_ghast") m->ghastStill = static_cast<int>(t.getInt("still_timeout", 0));  // (HappyGhast.readAdditionalSaveData)
             if (std::string_view(m->species->id) == "panda") {
                 m->mainGene = static_cast<int>(t.getInt("MainGene"));
