@@ -3427,7 +3427,10 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         // Ambient sounds: LivingEntity ambient timer (one in a thousand a tick, once the counter is up).
         if (randomInt(1000) < m.ambientTimer++) {
             m.ambientTimer = -ambientSoundInterval(sp.id);
-            if (host_.sound) host_.sound(mobSoundEvent(m, "ambient"), m.x, m.y + 0.5, m.z, soundVolume(sp.id, m.size, m.baby()), voicePitch(sp.id, m.baby(), random() - random()), sp.kind != MobKind::Passive);
+            std::string ambient = mobSoundEvent(m, "ambient");
+            // Parrot.getAmbient: off peaceful, one ambient in a thousand is a copy of some creature's sound (a happy ghast's copy is silent).
+            if (std::string_view(sp.id) == "parrot" && in.difficulty != 0 && randomInt(1000) == 0) ambient = parrotMimicSound(randomInt(parrotMimicCount()));
+            if (host_.sound && !ambient.empty()) host_.sound(ambient, m.x, m.y + 0.5, m.z, soundVolume(sp.id, m.size, m.baby()), voicePitch(sp.id, m.baby(), random() - random()), sp.kind != MobKind::Passive);
         }
     }
 
