@@ -418,7 +418,7 @@ void wither(MobActs& a) {
         const double x = m.x + std::cos(yaw) * side, y = m.y + 3.0, z = m.z + std::sin(yaw) * side;
         const double tx = a.in.player[0] - x, ty = a.in.playerEyeY - y, tz = a.in.player[2] - z;
         const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
-        a.mobs.shoot(Projectile::Kind::WitherSkull, x, y, z, tx / length * 0.8, ty / length * 0.8, tz / length * 0.8, 8.0f, m.id);
+        a.mobs.shoot(Projectile::Kind::WitherSkull, x, y, z, tx / length * 0.1, ty / length * 0.1, tz / length * 0.1, 8.0f, m.id);
         a.sound("entity.wither.shoot", 3.0f, 1.0f);
     }
 }

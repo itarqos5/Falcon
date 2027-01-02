@@ -167,8 +167,10 @@ void GameSession::dispenseFrom(int x, int y, int z) {
         }
         case DispenseKind::Fireball:
             if (mobSim_ != nullptr) {
-                mobSim_->shoot(Projectile::Kind::SmallFireball, plan.position[0], plan.position[1], plan.position[2], plan.velocity[0], plan.velocity[1],
-                               plan.velocity[2], 5.0f, 0);
+                // (AbstractHurtingProjectile.assignDirectionalMovement: only the dispenser's direction is kept, at the speed a fireball starts with)
+                const double length = std::max(1.0e-6, std::sqrt(plan.velocity[0] * plan.velocity[0] + plan.velocity[1] * plan.velocity[1] + plan.velocity[2] * plan.velocity[2]));
+                mobSim_->shoot(Projectile::Kind::SmallFireball, plan.position[0], plan.position[1], plan.position[2], plan.velocity[0] / length * 0.1, plan.velocity[1] / length * 0.1,
+                               plan.velocity[2] / length * 0.1, 5.0f, 0);
             }
             held.shrink(1);
             break;

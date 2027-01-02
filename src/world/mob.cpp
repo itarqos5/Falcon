@@ -2917,7 +2917,7 @@ struct MobBrain final : MobActs {
                 m.shootCooldown = -40;
                 const double vx = in.player[0] - m.x, vy = in.player[1] + 1.0 - (m.y + static_cast<double>(m.height) / 2.0), vz = in.player[2] - m.z;
                 const double l = std::sqrt(vx * vx + vy * vy + vz * vz);
-                mobs.shoot(Projectile::Kind::LargeFireball, m.x, m.y + static_cast<double>(m.height) / 2.0, m.z, vx / l * 1.0, vy / l * 1.0, vz / l * 1.0, 6.0f, m.id);
+                mobs.shoot(Projectile::Kind::LargeFireball, m.x, m.y + static_cast<double>(m.height) / 2.0, m.z, vx / l * 0.1, vy / l * 0.1, vz / l * 0.1, 6.0f, m.id);
                 if (mobs.host_.sound) mobs.host_.sound("entity.ghast.shoot", m.x, m.y, m.z, 10.0f, 1.0f, true);
             }
         } else {  // blaze: volleys of three small fireballs, a few seconds apart
@@ -2931,9 +2931,12 @@ struct MobBrain final : MobActs {
             if (m.burst > 0 && --m.shootCooldown <= 0) {
                 m.shootCooldown = 6;
                 --m.burst;
-                const double vx = in.player[0] - m.x, vy = in.player[1] + 0.5 - (m.y + static_cast<double>(m.height) / 2.0), vz = in.player[2] - m.z;
-                const double l = std::sqrt(vx * vx + vy * vy + vz * vz);
-                mobs.shoot(Projectile::Kind::SmallFireball, m.x, m.y + static_cast<double>(m.height) * 0.6, m.z, vx / l * 0.9, vy / l * 0.9, vz / l * 0.9, 5.0f, m.id);
+                // Blaze.BlazeAttackGoal: the shot is thrown wide, the more the further off its target is (RandomSource.triangle).
+                const double spread = 2.297 * std::sqrt(dist) * 0.5;
+                const auto triangle = [&](double mean) { return mean + spread * static_cast<double>(mobs.random() - mobs.random()); };
+                const double vx = triangle(in.player[0] - m.x), vy = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - (m.y + static_cast<double>(m.height) / 2.0), vz = triangle(in.player[2] - m.z);
+                const double l = std::max(1.0e-6, std::sqrt(vx * vx + vy * vy + vz * vz));
+                mobs.shoot(Projectile::Kind::SmallFireball, m.x, m.y + static_cast<double>(m.height) / 2.0 + 0.5, m.z, vx / l * 0.1, vy / l * 0.1, vz / l * 0.1, 5.0f, m.id);
                 if (mobs.host_.sound) mobs.host_.sound("entity.blaze.shoot", m.x, m.y, m.z, 2.0f, (mobs.random() - mobs.random()) * 0.2f + 1.0f, true);
             }
         }
@@ -3643,6 +3646,15 @@ void Mobs::tickShots(const MobTick& in) {
             p.age = 0;
             p.vx = static_cast<double>(random()) * 0.2 - 0.1;
             p.vz = static_cast<double>(random()) * 0.2 - 0.1;
+        }
+        // AbstractHurtingProjectile.tick: a fireball or a skull gathers speed, a tenth of a block a tick more along its way, of which 0.95 is kept (0.8 in water).
+        if (p.kind == Projectile::Kind::SmallFireball || p.kind == Projectile::Kind::LargeFireball || p.kind == Projectile::Kind::DragonFireball ||
+            p.kind == Projectile::Kind::WitherSkull) {
+            if (const double speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz); speed > 1.0e-7) {
+                const double inertia = blockRegistry().state(level.block(fl(p.x), fl(p.y), fl(p.z))).has(kStateWater) ? 0.8 : 0.95;
+                const double gain = (speed + 0.1) * inertia / speed;
+                p.vx *= gain, p.vy *= gain, p.vz *= gain;
+            }
         }
         // Short steps, so a fast arrow does not jump through a wall, and one that hits stops at the face rather than a block or two short of it.
         bool hitBlock = false;
