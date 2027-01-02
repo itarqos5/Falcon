@@ -307,7 +307,7 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         }
         return true;
     }
-    if (name == "cherry_leaves" || name == "pale_oak_leaves" || name == "tinted_leaves") {  // FallingLeavesParticle
+    if (name == "cherry_leaves" || name == "pale_oak_leaves" || name == "tinted_leaves" || name == "red_poplar_leaves" || name == "orange_poplar_leaves" || name == "yellow_poplar_leaves") {  // FallingLeavesParticle (PoplarProvider: the pale oak's numbers)
         const bool cherry = name == "cherry_leaves";
         const float fall = cherry ? 0.25f : 0.07f;
         p.wind = cherry ? 2.0f : 10.0f;
