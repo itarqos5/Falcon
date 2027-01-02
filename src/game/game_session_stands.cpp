@@ -145,17 +145,29 @@ void GameSession::hitLocalStand(int id) {
     if (it == localStands_.end() || info_.gameType == 2) return;
     const int bx = static_cast<int>(std::floor(it->x)), by = static_cast<int>(std::floor(it->y)), bz = static_cast<int>(std::floor(it->z));
     const std::array<double, 3> where = {bx + 0.5, by + 0.5, bz + 0.5};
+    // ArmorStand.showBreakingParticles: ten splinters of oak planks from two thirds of the way up.
+    const auto splinters = [&] {
+        const float layer = static_cast<float>(models_.layerFor("block/oak_planks"));
+        std::normal_distribution<double> spread(0.0, 1.0);
+        const double height = (it->flags & 1) != 0 ? 0.9875 : 1.975;
+        for (int i = 0; i < 10; ++i) {
+            particles_.spawnTerrainBit(it->x + spread(rng_) * 0.125, it->y + height * 2.0 / 3.0 + spread(rng_) * height * 0.25, it->z + spread(rng_) * 0.125,
+                                       spread(rng_) * 0.05, spread(rng_) * 0.05, spread(rng_) * 0.05, static_cast<int>(layer), 0xFFFFFF);
+        }
+    };
     if (creative()) {
         playWorldSound("entity.armor_stand.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        splinters();
         localStands_.erase(it);
         return;
     }
     if (gameTime() - it->lastHit > 5) {
         it->lastHit = gameTime();
-        playWorldSound("entity.armor_stand.hit", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        playWorldSound("entity.armor_stand.hit", SoundSource::Neutral, 0.3f, 1.0f, &where);
         return;
     }
     playWorldSound("entity.armor_stand.break", SoundSource::Neutral, 1.0f, 1.0f, &where);
+    splinters();
     if (gameRuleOn("entity_drops")) {
         if (const auto stand = itemRegistry().find("armor_stand"); stand && *stand != Item::Air) {
             itemEntities_.spawn(ItemStack(*stand, 1), where[0], where[1], where[2], (randomFloat() - 0.5) * 0.2, 0.1, (randomFloat() - 0.5) * 0.2, 10, randomFloat() * 6.2831855f);
