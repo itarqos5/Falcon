@@ -458,6 +458,13 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
         }
         return b;
     }
+    // FrogspawnBlock.canSurvive (mayPlaceOn): water (fluid tag supports_frogspawn) under it and no fluid above. Without that it is gone
+    // (updateShape gives air, no drops).
+    if (registry_.type(index).name == "frogspawn") {
+        const bool waterBelow = registry_.state(at(x, y - 1, z)).has(kStateWater);
+        const bool fluidAbove = registry_.state(at(x, y + 1, z)).has(kStateLiquid);
+        if (!waterBelow || fluidAbove) return Block::Air;
+    }
     if (const std::string& name = registry_.type(index).name; name == "chorus_plant" || name == "chorus_flower") return chorusShape(b, x, y, z, at);
     // PointedDripstoneBlock: a length with nothing to stand on breaks; a stalactite with nothing to hang from falls two ticks later.
     if (registry_.type(index).name == "pointed_dripstone") {
