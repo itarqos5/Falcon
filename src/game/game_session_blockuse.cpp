@@ -533,7 +533,8 @@ bool GameSession::teleportDragonEgg(int x, int y, int z) {
     if (registry_->type(egg).name != "dragon_egg" || remote_) return false;
     for (int attempt = 0; attempt < 1000; ++attempt) {
         const int nx = x + randomInt(16) - randomInt(16), ny = y + randomInt(8) - randomInt(8), nz = z + randomInt(16) - randomInt(16);
-        if (ny < kMinY || ny >= kMaxY || !renderer_.level().isLoaded(nx, nz) || !registry_->isAir(renderer_.level().block(nx, ny, nz))) continue;
+        if (ny < kMinY || ny >= kMaxY || !renderer_.level().isLoaded(nx, nz) || !registry_->isAir(renderer_.level().block(nx, ny, nz)) ||
+            registry_->isAir(renderer_.level().block(nx, ny - 1, nz))) continue;  // (something under it: it is not sent over the void)
         for (int i = 0; i < 128; ++i) {  // a trail of portal sparks between the two places
             const double t = i / 127.0;
             particles_.spawnNamed("portal", nx + (x - nx) * t + randomFloat(), ny + (y - ny) * t + randomFloat() - 0.5, nz + (z - nz) * t + randomFloat(),
