@@ -833,8 +833,14 @@ void setSnifferState(Mob& m, SnifferMind::State state) {
     s.state = state;
     s.stateAge = 0;
     for (const ModelAnim slot : {kAnimSnifferDig, kAnimSnifferSniff, kAnimSnifferRise, kAnimSnifferHappy, kAnimSnifferScent}) m.animStart[slot] = kAnimNotStarted;
-    if (state == SnifferMind::State::Digging) m.animStart[kAnimSnifferDig] = m.age;
-    if (state == SnifferMind::State::Rising) m.animStart[kAnimSnifferRise] = m.age;
+    switch (state) {
+        case SnifferMind::State::Digging: m.animStart[kAnimSnifferDig] = m.age; break;
+        case SnifferMind::State::Rising: m.animStart[kAnimSnifferRise] = m.age; break;
+        case SnifferMind::State::FeelingHappy: m.animStart[kAnimSnifferHappy] = m.age; break;
+        case SnifferMind::State::Scenting: m.animStart[kAnimSnifferScent] = m.age; break;
+        case SnifferMind::State::Sniffing: m.animStart[kAnimSnifferSniff] = m.age; break;
+        default: break;  // Idling and Searching have no animation of their own
+    }
 }
 
 // Sniffer.resetSniffing: the dig and its place are given up, and it is idle again (AnimalPanic and a dig that did not run its course).
@@ -880,7 +886,8 @@ void storeSnifferExplored(Mob& m) {
 // Sniffer and SnifferAi (the DIG activity): it noses the ground now and then and digs for a seed. The dig lasts 160 to 180 ticks, the seed comes up
 // 120 ticks in (Sniffer.onDiggingStart, dropSeed), and a dig that runs its course sends it up for 40 ticks (FinishedDigging: RISING), stores the place,
 // and makes it happy. The cooldown of 9600 ticks starts then (Digging.stop). A dig that the conditions stop is given up at once. The search for the
-// place (SnifferAi.Searching, and the sniff before it) is not here yet: for now it digs where it stands.
+// place (SnifferAi.Searching, a walk to a spot it has smelled) is not here yet: for now it digs where it stands. The scent and sniff of SnifferAi's
+// idle moves are here, and so is the happiness after a dig.
 bool sniffer(MobActs& a) {
     Mob& m = a.m;
     SnifferMind& s = m.sniffer;
@@ -921,7 +928,42 @@ bool sniffer(MobActs& a) {
             a.stop();
             a.lookAhead();
             return true;
+        case SnifferMind::State::FeelingHappy:
+            // FeelingHappy(40, 100): it is happy for that long after a dig, then SNIFFER_HAPPY is erased (FeelingHappy.stop).
+            if (s.stateAge >= s.stateLength) {
+                s.happy = false;
+                setSnifferState(m, SnifferMind::State::Idling);
+                return false;
+            }
+            a.stop();
+            return true;
+        case SnifferMind::State::Scenting:
+            // Scenting(40, 80): it sniffs the air where it stands, then goes back to idling.
+            if (s.stateAge >= s.stateLength) {
+                setSnifferState(m, SnifferMind::State::Idling);
+                return false;
+            }
+            a.stop();
+            a.lookAhead();
+            return true;
+        case SnifferMind::State::Sniffing:
+            // Sniffing(40, 80): it keeps its head up while it can sniff (canStillUse: canSniff), and ends when the time is up.
+            if (s.stateAge >= s.stateLength || !snifferCanSniff(a)) {
+                setSnifferState(m, SnifferMind::State::Idling);
+                return false;
+            }
+            a.stop();
+            a.lookAhead();
+            return true;
         case SnifferMind::State::Idling:
+            // FeelingHappy starts first once a dig has been finished (SNIFFER_HAPPY).
+            if (s.happy) {
+                s.stateLength = 40 + a.randomInt(61);
+                setSnifferState(m, SnifferMind::State::FeelingHappy);
+                a.sound("entity.sniffer.happy", 1.0f, 1.0f);
+                a.stop();
+                return true;
+            }
             // The DIG activity starts once it may sniff and its cooldown has run out. Until the sniff is ported, it picks its place here, at random.
             if (s.cooldown <= 0 && snifferCanDig(a) && a.randomInt(2400) == 0) {
                 s.digging = true;
@@ -930,6 +972,20 @@ bool sniffer(MobActs& a) {
                 setSnifferState(m, SnifferMind::State::Digging);
                 a.stop();
                 a.lookAhead();
+                return true;
+            }
+            // SnifferAi's RunOne gives Scenting and Sniffing a weight of 1 each out of 8 (the walk, look, stroll and pause are the generic brain's).
+            // Falcon's idle moves are not RunOne yet, so a sniff starts about once in 300 ticks while it may sniff, which is a guess at that rate.
+            if (!m.baby() && s.cooldown <= 0 && snifferCanSniff(a) && a.randomInt(300) == 0) {
+                s.stateLength = 40 + a.randomInt(41);
+                if (a.randomInt(2) == 0) {
+                    setSnifferState(m, SnifferMind::State::Scenting);
+                    a.sound("entity.sniffer.scenting", 1.0f, m.baby() ? 1.3f : 1.0f);
+                } else {
+                    setSnifferState(m, SnifferMind::State::Sniffing);
+                    a.sound("entity.sniffer.sniffing", 1.0f, 1.0f);
+                }
+                a.stop();
                 return true;
             }
             return false;
