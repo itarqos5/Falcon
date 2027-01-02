@@ -590,6 +590,105 @@ static bool pandaGoals(MobActs& a) {
     return false;
 }
 
+// Zombie.ZombieAttackTurtleEggGoal, a RemoveBlockGoal (priority 4, so only with no target). Its MoveToBlockGoal searches for a turtle egg with air on
+// and over it, 24 blocks across and three up, in the game's ring order (MoveToBlockGoal.findNearestBlock). It walks to within 1.14 blocks of the
+// egg's top, and there bounces on it: a rise of 0.3 the tick after it arrives, then a fall of 0.3 every second tick. The egg breaks after 60 ticks
+// (the zombie's sounds: ZOMBIE_DESTROY_EGG every sixth of those ticks, then TURTLE_EGG_BREAK). Nothing found: the next search is in 100 to 200
+// ticks (reducedTickDelay of 200 + nextInt(200)); one found: the next in 10 (reducedTickDelay(20)). Returns true while it runs.
+static bool zombieEggs(MobActs& a) {
+    Mob& m = a.m;
+    Mob::EggStomp& g = m.eggStomp;
+    const BlockRegistry& registry = blockRegistry();
+    const auto eggAt = [&](int x, int y, int z) { return std::string_view(registry.type(a.level.block(x, y, z)).name) == "turtle_egg"; };
+    // TurtleEggBlock.isValidTarget, the RemoveBlockGoal's: an egg, with air above it and above that.
+    const auto valid = [&](const std::array<int, 3>& s) {
+        return eggAt(s[0], s[1], s[2]) && registry.isAir(a.level.block(s[0], s[1] + 1, s[2])) && registry.isAir(a.level.block(s[0], s[1] + 2, s[2]));
+    };
+    // MoveToBlockGoal.canContinueToUse.
+    if (g.running && !(g.tryTicks >= -g.maxStay && g.tryTicks <= 1200 && valid(*g.spot))) {
+        g.running = false;  // (stop: the mob's fall distance is reset, so that the stomp does not count as a fall)
+        m.fallDistance = 1.0;
+    }
+    if (!g.running) {
+        if (!a.in.mobGriefing) return false;  // (canUse: the mobGriefing rule)
+        if (g.nextStart > 0) {
+            --g.nextStart;
+            return false;
+        }
+        // MoveToBlockGoal.findNearestBlock: the rings round the mob, nearest first, the height order 0, 1, -1, 2, -2, 3, -3 of the game.
+        std::array<int, 3> found{};
+        bool have = false;
+        const int mx = floorCell(m.x), my = floorCell(m.y), mz = floorCell(m.z);
+        for (int y = 0; y <= 3 && !have; y = y > 0 ? -y : 1 - y) {
+            for (int r = 0; r < 24 && !have; ++r) {
+                for (int x = 0; x <= r && !have; x = x > 0 ? -x : 1 - x) {
+                    for (int z = x < r && x > -r ? r : 0; z <= r && !have; z = z > 0 ? -z : 1 - z) {
+                        const int bx = mx + x, by = my + y - 1, bz = mz + z;
+                        if (valid({bx, by, bz})) {
+                            found = {bx, by, bz};
+                            have = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (!have) {
+            g.nextStart = (200 + a.randomInt(200) + 1) / 2;  // (reducedTickDelay: half, rounded up)
+            return false;
+        }
+        g.nextStart = 10;  // (canUse: reducedTickDelay(20))
+        // RemoveBlockGoal.start and MoveToBlockGoal.start: walk to it, the stay is 1200 to 2400 ticks.
+        g.spot = found;
+        g.running = true;
+        g.tryTicks = 0;
+        g.maxStay = a.randomInt(a.randomInt(1200) + 1200) + 1200;
+        g.sinceReached = 0;
+        a.walkTo(found[0] + 0.5, found[1] + 1.0, found[2] + 0.5, 1.0f);
+    }
+    // MoveToBlockGoal.tick: the egg's top centre (1.5 above its floor) is within 1.14 blocks of the feet, or else it walks on (re-pathed every 40 tries).
+    const std::array<int, 3> s = *g.spot;
+    const double dx = s[0] + 0.5 - m.x, dy = s[1] + 1.5 - m.y, dz = s[2] + 0.5 - m.z;
+    if (dx * dx + dy * dy + dz * dz >= 1.14 * 1.14) {
+        g.reached = false;
+        ++g.tryTicks;
+        if (g.tryTicks % 40 == 0) a.walkTo(s[0] + 0.5, s[1] + 1.0, s[2] + 0.5, 1.0f);
+    } else {
+        g.reached = true;
+        --g.tryTicks;
+    }
+    // RemoveBlockGoal.tick: the egg it stands by is the one at its feet, or else the one under it, west, east, north, south, or two below.
+    if (g.reached) {
+        const int fx = floorCell(m.x), fy = floorCell(m.y), fz = floorCell(m.z);
+        const std::array<std::array<int, 3>, 6> cells{{{fx, fy, fz}, {fx, fy - 1, fz}, {fx - 1, fy, fz}, {fx + 1, fy, fz}, {fx, fy, fz - 1}, {fx, fy, fz + 1}}};
+        std::array<int, 3> eat{};
+        bool hasEgg = false;
+        for (const auto& c : cells) {
+            if (eggAt(c[0], c[1], c[2])) {
+                eat = c;
+                hasEgg = true;
+                break;
+            }
+        }
+        if (!hasEgg && eggAt(fx, fy - 2, fz)) {
+            eat = {fx, fy - 2, fz};
+            hasEgg = true;
+        }
+        if (hasEgg) {
+            if (g.sinceReached > 0) m.vy = 0.3;
+            if (g.sinceReached % 2 == 0) {
+                m.vy = -0.3;
+                if (g.sinceReached % 6 == 0) a.sound("entity.zombie.destroy_egg", 0.5f, 0.9f + a.random() * 0.2f);
+            }
+            if (g.sinceReached > 60) {
+                a.setBlock(eat[0], eat[1], eat[2], Block::Air);
+                a.sound("entity.turtle.egg_break", 0.7f, 0.9f + a.random() * 0.2f);
+            }
+            ++g.sinceReached;
+        }
+    }
+    return true;
+}
+
 // The nearest block the test takes, within eight blocks across and four up of the mob, by Manhattan distance (the sensors' findBlocksInBoxByManhattanDistance
 // (8, 4): PiglinSpecificSensor.findNearestRepellent, HoglinSpecificSensor.findNearestRepellent).
 template <typename Repels> static bool nearestBlock(MobActs& a, const Mob& m, std::array<int, 3>& at, Repels repels) {
@@ -812,6 +911,8 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // Zombie.registerGoals: ZombieAttackTurtleEggGoal (priority 4), below the attack it makes on a player or a villager, so it runs only with no target.
+    if ((id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager") && m.target == 0 && zombieEggs(a)) return true;
     // IronGolem.registerGoals: it goes for any monster but a creeper, and its blow (7.5 to 21.5) throws what it hits into the air.
     if (id == "iron_golem" && m.target == 0) {
         if (Mob* foe = nearest(a, 16.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile && std::string_view(o.species->id) != "creeper" && (o.species->traits & (kMobDragon | kMobCrystal)) == 0; })) {

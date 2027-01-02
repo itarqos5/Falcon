@@ -493,6 +493,18 @@ struct Mob {
     bool goingHome = false;
     std::optional<std::array<int, 3>> travelPos;
     TurtleMove turtleEgg, turtleWater, turtleHomeMove;  // (turtleHomeMove: the going-home goal's tries and stuck flag)
+    // Zombie.ZombieAttackTurtleEggGoal (a RemoveBlockGoal, a MoveToBlockGoal underneath): the egg it walks to (spot), the ticks to its next search,
+    // the running state, the tries on the way, the ticks it may stay, and the ticks since it reached the egg (the stomp, and the break after 60).
+    struct EggStomp {
+        std::optional<std::array<int, 3>> spot;
+        int nextStart = 0;
+        bool running = false;
+        int tryTicks = 0;
+        int maxStay = 0;
+        bool reached = false;
+        int sinceReached = 0;
+    };
+    EggStomp eggStomp;
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
