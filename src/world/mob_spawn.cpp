@@ -283,7 +283,7 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                     const bool swamp = biome.ends_with("swamp") && gy > 50 && gy < 70 && random() < surfaceSlimeChance(in.dayTime) && block <= randomInt(8);
                     const bool deep = gy < 40 && randomInt(10) == 0 && isSlimeChunk(chunkOf(gx), chunkOf(gz), worldSeed_);
                     if (!swamp && !deep) continue;
-                } else if (block > 0 || effective > randomInt(32) || effective > randomInt(8)) {  // (the sky's light against a random 0-31 first, then the light test against 0-7)
+                } else if (block > 0 || sky > randomInt(32) || effective > randomInt(8)) {  // (Monster.isDarkEnoughToSpawn: the raw sky light, not darkened, against a random 0-31 first; then the light test against 0-7, darkened)
                     continue;
                 }
             } else if (in.dimension == 2 && block > 7) {
