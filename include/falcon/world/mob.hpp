@@ -639,6 +639,7 @@ struct MobTick {
     float playerWidth = 0.6f, playerHeight = 1.8f;
     bool playerTargetable = false;   // alive, in survival or adventure
     bool playerWearsGold = false;    // any piece of gold armour: a piglin lets them be
+    bool playerWearsGazeDisguise = false;  // a carved pumpkin on the head (the gaze_disguise_equipment tag): an active creaking does not freeze for them
     double playerVisibility = 1.0;   // Player.getVisibilityPercent's invisible part (0.7 times the armour's cover when invisible): the range a mob notices them at
     bool playerSleeping = false;     // the player is lying in a bed
     bool playerSneaking = false;     // the player is sneaking (Entity.isDiscrete): a sleeping fox does not wake for a sneaking player

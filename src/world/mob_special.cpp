@@ -1165,6 +1165,21 @@ bool silverfish(MobActs& a) {
     return false;
 }
 
+// LivingEntity.isLookingAtMe as Creaking.checkCanMove asks it: the creaking is the one looked at, the player's sight cone is 0.5 wide (a dot above
+// 0.5 with the unit direction to the creaking, no distance scaling), and it is tried at three heights on the creaking: its eyes, its middle and the
+// point between. The line of sight is the creaking's own (canSeePlayer), not the game's clip from each height.
+bool creakingLookedAt(const MobActs& a, const Mob& m) {
+    const double yaw = static_cast<double>(a.in.playerYaw / kDegrees), pitch = static_cast<double>(a.in.playerPitch / kDegrees);
+    const double lookX = -std::sin(yaw) * std::cos(pitch), lookY = -std::sin(pitch), lookZ = std::cos(yaw) * std::cos(pitch);
+    const double heights[] = {m.eyeY(), m.y + 0.5, (m.eyeY() + m.y) / 2.0};
+    for (const double height : heights) {
+        const double x = m.x - a.in.player[0], y = height - a.in.playerEyeY, z = m.z - a.in.player[2];
+        const double length = std::sqrt(x * x + y * y + z * z);
+        if (length > 1.0e-9 && (lookX * x + lookY * y + lookZ * z) / length > 0.5 && a.canSeePlayer()) return true;
+    }
+    return false;
+}
+
 // Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
 void creaking(MobActs& a) {
     Mob& m = a.m;
@@ -1172,26 +1187,36 @@ void creaking(MobActs& a) {
     // Creaking.customServerAiStep: the attack state runs 15 ticks from a strike, the flinch 8 ticks from a blow taken while heart-bound
     if (m.animStart[kAnimCreakingAttack] != kAnimNotStarted && m.age - m.animStart[kAnimCreakingAttack] >= 15) m.animStart[kAnimCreakingAttack] = kAnimNotStarted;
     if (m.animStart[kAnimCreakingInvulnerable] != kAnimNotStarted && m.age - m.animStart[kAnimCreakingInvulnerable] >= 8) m.animStart[kAnimCreakingInvulnerable] = kAnimNotStarted;
-    const double range = static_cast<double>(m.species->follow);
-    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
-    m.target = hunting ? 1 : 0;
-    if (!hunting) {
-        a.wander();
-        return;
+    // NEAREST_PLAYERS: a player within sixteen blocks who may be attacked (a creaking is not in peaceful)
+    const bool potential = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0;
+    const bool wasActive = m.target != 0;  // ATTACK_TARGET: it is active (Creaking.isActive)
+    bool frozen = false;
+    // Creaking.checkCanMove: a player looking at it freezes it while it is active; an inactive one is woken by a look from within twelve blocks
+    // (activate), and that tick it is frozen too. An active one is not frozen for a player wearing a carved pumpkin (PLAYER_NOT_WEARING_DISGUISE_ITEM).
+    if (potential && (!wasActive || !a.in.playerWearsGazeDisguise) && creakingLookedAt(a, m)) {
+        if (wasActive) {
+            frozen = true;
+        } else if (a.distSq < 12.0 * 12.0) {
+            m.target = 1;  // Creaking.activate: it hunts the player from now on
+            a.sound("entity.creaking.activate", 1.0f, 1.0f);
+            frozen = true;
+        }
     }
-    const double x = m.x - a.in.player[0], y = m.y + 1.5 - a.in.playerEyeY, z = m.z - a.in.player[2];
-    const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
-    const double yaw = static_cast<double>(a.in.playerYaw / kDegrees), pitch = static_cast<double>(a.in.playerPitch / kDegrees);
-    const double dot = (-std::sin(yaw) * std::cos(pitch) * x - std::sin(pitch) * y + std::cos(yaw) * std::cos(pitch) * z) / length;
-    const bool watched = dot > 0.5 && length < 24.0 && a.canSeePlayer();
-    if (watched) {
-        if (m.action == 0.0f) a.sound("entity.creaking.freeze", 1.0f, 1.0f);
-        m.action = 1.0f;
+    if (!potential && wasActive) {  // Creaking.deactivate: no player is near enough for it to hunt
+        m.target = 0;
+        a.sound("entity.creaking.deactivate", 1.0f, 1.0f);
+    }
+    if (frozen && m.action == 0.0f) a.sound("entity.creaking.freeze", 1.0f, 1.0f);  // (stopInPlace and CREAKING_FREEZE)
+    if (!frozen && m.action != 0.0f) a.sound("entity.creaking.unfreeze", 1.0f, 1.0f);
+    m.action = frozen ? 1.0f : 0.0f;  // (the renderer's walk stops while this is 1)
+    if (frozen) {
         a.stop();
         return;
     }
-    if (m.action != 0.0f) a.sound("entity.creaking.unfreeze", 1.0f, 1.0f);
-    m.action = 0.0f;
+    if (m.target == 0) {
+        a.wander();
+        return;
+    }
     a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
     a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
     if (a.distSq < 4.0 && m.attackCooldown <= 0) {
