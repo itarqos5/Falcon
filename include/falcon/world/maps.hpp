@@ -112,8 +112,8 @@ public:
     [[nodiscard]] MapData* create(int dimension, int centerX, int centerZ, int scale = 0);
     // The id a new map would get (what a lockstone of a test may want to know), or -1 when the world is full.
     [[nodiscard]] int nextId() const;
-    // CartographyTableMenu's zoom: a new map one scale further out, the old picture kept in the middle of it (each old pixel becomes
-    // 2 x 2) and the rest unexplored. Null when the map is at kMaxMapScale or the dimension is full.
+    // CartographyTableMenu's zoom: a new, blank map one scale further out, at the same place (MapItem.scaleMap makes it fresh, so the
+    // picture is drawn again as the player holds it). Null when the map is at kMaxMapScale or the dimension is full.
     [[nodiscard]] MapData* zoomed(const MapData& source);
     // MapItem.lockMap: a new map with the same place, scale and picture, which is locked. The map it copies is left as it was, so the
     // copies of that map that were not put in the cartography table stay unlocked. Null when the dimension is full.
@@ -140,7 +140,7 @@ private:
 enum class CartographyOperation : std::uint8_t {
     None,   // the two slots make nothing
     Clone,  // a filled map and an empty map: a second copy of the same map (the two grow together, as one picture is the world's)
-    Zoom,   // a filled map and paper: the same place one scale further out, a new map with the old picture in the middle of it
+    Zoom,   // a filled map and paper: the same place one scale further out, a new map (blank, as the game makes it)
     Lock,   // a filled map and a glass pane: a locked copy of the map, which can never be zoomed again
 };
 

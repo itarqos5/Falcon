@@ -153,11 +153,10 @@ void testMapsAndBooks() {
         // A copy: the same map id, so both copies show (and grow) one picture.
         const CartographyResult copy = cartographyResult(held, item("map"), store);
         LCHECK(copy.operation == CartographyOperation::Clone);
-        LCHECK(copy.result.type().name == "filled_map" && copy.result.count == 1 && copy.result.mapId == map->id);
+        LCHECK(copy.result.type().name == "filled_map" && copy.result.count == 2 && copy.result.mapId == map->id);  // (copyWithCount(2))
         LCHECK(store.size() == 1);  // (a copy makes no new map data)
 
-        // A zoom: a new map, one scale further out, so the area the old one covered is the middle half of the new picture at half the
-        // resolution (the north-west pixel of each 2 x 2 of the old one), and the ring around it is blank.
+        // A zoom: a new, blank map one scale further out at the same place (MapItem.scaleMap makes it fresh, not a copy of the picture).
         const CartographyResult zoom = cartographyResult(held, item("paper"), store);
         LCHECK(zoom.operation == CartographyOperation::Zoom);
         map = store.find(held.mapId);  // (the zoom's new entry may have moved the store's list)
@@ -166,14 +165,8 @@ void testMapsAndBooks() {
         LCHECK(zoom.result.mapId != map->id);
         const MapData* scaled = store.find(zoom.result.mapId);
         LCHECK(scaled != nullptr && scaled->scale == 1 && scaled->centerX == map->centerX);
-        LCHECK(scaled->exploredPixels() == 64 * 64 / 4);  // (the middle 64 x 64, one pixel for each 2 x 2 of the old picture)
-        LCHECK(scaled->at(kMapPixels / 4, kMapPixels / 4) == map->at(0, 0));
-        LCHECK(scaled->at(kMapPixels / 4 + 1, kMapPixels / 4) == map->at(2, 0));  // (the next old column two along, not the same pixel twice)
-        LCHECK(scaled->at(kMapPixels / 4, kMapPixels / 4 + 1) == map->at(0, 2));
-        LCHECK(scaled->colourAt(kMapPixels / 4, kMapPixels / 4) == map->colourAt(0, 0));
-        LCHECK(scaled->at(0, 0) == 0);  // (the ring around it is for the player to explore)
-        LCHECK(scaled->colourAt(0, 0) == 0);
-        LCHECK(scaled->at(kMapPixels - 1, kMapPixels - 1) == 0);  // (and so is everything past the middle half)
+        LCHECK(scaled->exploredPixels() == 0);  // (blank until the player holds it)
+        LCHECK(scaled->colourAt(kMapPixels / 4, kMapPixels / 4) == 0);
         // Every pixel of the whole picture is in bounds both ways round: a map set and read at its last pixel, and off it, is safe.
         {
             MapData probe;
@@ -194,7 +187,17 @@ void testMapsAndBooks() {
         if (map != nullptr) map->locked = true;
         LCHECK(cartographyResult(held, item("paper"), store).operation == CartographyOperation::None);
         LCHECK(cartographyResult(held, item("map"), store).operation == CartographyOperation::Clone);
-        LCHECK(cartographyResult(held, item("glass_pane"), store).operation == CartographyOperation::Lock);
+        LCHECK(cartographyResult(held, item("glass_pane"), store).operation == CartographyOperation::None);  // (already locked: nothing to lock)
+        // A map that is not locked can be, and the lock is a locked copy with an id of its own (the map it copies stays as it was).
+        if (map != nullptr) map->locked = false;
+        const std::size_t before = store.size();
+        const CartographyResult lock = cartographyResult(held, item("glass_pane"), store);
+        LCHECK(lock.operation == CartographyOperation::Lock);
+        LCHECK(lock.result.mapId != held.mapId && store.size() == before + 1);
+        map = store.find(held.mapId);
+        LCHECK(map != nullptr && !map->locked);
+        const MapData* lockedCopy = store.find(lock.result.mapId);
+        LCHECK(lockedCopy != nullptr && lockedCopy->locked && lockedCopy->scale == map->scale);
         // A map at the last scale cannot be zoomed either.
         if (map != nullptr) {
             map->locked = false;

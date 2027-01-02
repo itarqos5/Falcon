@@ -147,19 +147,9 @@ MapData* MapStore::create(int dimension, int centerX, int centerZ, int scale) {
 MapData* MapStore::zoomed(const MapData& source) {
     if (source.scale >= kMaxMapScale) return nullptr;
     const MapData old = source;  // (a copy: making the new map may move the list the old one is in)
-    MapData* map = create(old.dimension, old.centerX, old.centerZ, old.scale + 1);
-    if (map == nullptr) return nullptr;
-    // (the palette copies over with the pixels, so the same picture keeps the same bytes)
-    map->palette = old.palette;
-    constexpr int quarter = kMapPixels / 4;
-    for (int z = 0; z < quarter; ++z) {
-        for (int x = 0; x < quarter; ++x) {
-            const std::uint8_t value = old.at(x * 2, z * 2);  // (x * 2 <= kMapPixels - 2: the old picture is read in bounds)
-            if (value == kUnexplored) continue;
-            map->set(quarter + x, quarter + z, value);  // (quarter + x <= kMapPixels / 2 - 1: written in bounds)
-        }
-    }
-    return map;
+    // MapItem.scaleMap: MapItemSavedData.scaled() is createFresh, a blank map one scale out, not a copy of the picture. It fills in as the
+    // player holds it and walks about, as any new map does.
+    return create(old.dimension, old.centerX, old.centerZ, old.scale + 1);
 }
 
 MapData* MapStore::locked(const MapData& source) {
