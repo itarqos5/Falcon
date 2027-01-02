@@ -204,6 +204,17 @@ void GameSession::updateLoomResult() {
     }
     if (menu->loomSelected < 0) loomPattern_.clear();
     const BannerPattern* pattern = loomPattern_.empty() ? nullptr : data->bannerPattern(loomPattern_);
+    // LoomMenu.slotsChanged: a banner with six layers gets no seventh, and the selection goes with it (selectedBannerPatternIndex -1); the list stays.
+    if (pattern != nullptr) {
+        const std::string& components = menu->slot(0).getItem().components;
+        std::size_t layers = 0;
+        for (std::size_t at = components.find("\"pattern\":"); at != std::string::npos; at = components.find("\"pattern\":", at + 10)) ++layers;
+        if (layers >= 6) {
+            loomPattern_.clear();
+            menu->loomSelected = -1;
+            pattern = nullptr;
+        }
+    }
     const std::optional<LoomResult> made = pattern != nullptr ? loomResult(menu->slot(0).getItem(), menu->slot(1).getItem(), *pattern, itemRegistry()) : std::nullopt;
     if (made) {
         menu->setLoomResult(made->stack, services_.language.get(made->nameKey));
