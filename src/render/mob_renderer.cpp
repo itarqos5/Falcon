@@ -1311,6 +1311,11 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                     at = mul(at, translation({0.046875, -0.15625, 0.078125}));
                     column(at, hands->right);
                 }
+            } else if (type == "skeleton" || type == "stray" || type == "bogged" || type == "parched" || type == "wither_skeleton") {
+                // SkeletonModel.translateToHand: the right arm's pivot is a pixel further out (part.x += 1) for the item, then its own transform
+                EntityPart arm = *rightArm;
+                arm.offset[0] += 1.0f;
+                column(mul(root, partTransform(arm)), hands->right);
             } else {
                 column(mul(root, partTransform(*rightArm)), hands->right);
             }
