@@ -180,4 +180,37 @@ void GameSession::stopUnderwaterAdditions() {
     }
 }
 
+// LocalPlayer.onSyncedDataUpdated starts ElytraOnPlayerSoundInstance the tick the wings open (fall flying turns on). Its tick: it stops once the
+// glide is over and a second has gone by; its volume is the square of the speed over four (clamped), silent for the first second, then fading
+// in over the second after; above 0.8 the pitch rises with the volume.
+void GameSession::tickElytraWind() {
+    if (player_.fallFlying && !elytraWasFlying_) {
+        elytraWind_ = ElytraWind{};
+        elytraWind_.active = true;
+        if (const std::uint64_t voice = services_.sounds.startLoop("item.elytra.flying", SoundSource::Players, 0.1f, 1.0f, 0.0f); voice != 0) {
+            elytraWind_.voice = voice;
+        }
+    }
+    elytraWasFlying_ = player_.fallFlying;
+    if (!elytraWind_.active) return;
+
+    ++elytraWind_.time;
+    if (elytraWind_.time > 20 && !player_.fallFlying) {
+        if (elytraWind_.voice != 0) services_.sounds.fadeOutLoop(elytraWind_.voice, 0.0f);
+        elytraWind_ = ElytraWind{};
+        return;
+    }
+    if (elytraWind_.voice == 0) return;  // (the sound was silent when it started: nothing to set)
+
+    const double speedSq = player_.vx * player_.vx + player_.vy * player_.vy + player_.vz * player_.vz;
+    float volume = speedSq >= 1.0e-7 ? std::clamp(static_cast<float>(speedSq) / 4.0f, 0.0f, 1.0f) : 0.0f;
+    if (elytraWind_.time < 20) {
+        volume = 0.0f;
+    } else if (elytraWind_.time < 40) {
+        volume *= static_cast<float>(elytraWind_.time - 20) / 20.0f;
+    }
+    const float pitch = volume > 0.8f ? 1.0f + (volume - 0.8f) : 1.0f;
+    services_.sounds.setLoop(elytraWind_.voice, volume, pitch);
+}
+
 }  // namespace falcon

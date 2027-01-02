@@ -605,6 +605,8 @@ private:
     void tickUnderwaterSounds();
     // The underwater additions (UnderLiquidSubSound) stop as soon as the eyes are out of the water.
     void stopUnderwaterAdditions();
+    // ElytraOnPlayerSoundInstance.tick: the glide's wind, louder the faster the player flies (game_session_music.cpp).
+    void tickElytraWind();
     void footsteps(bool sneakKey);
     void fallDamage(int damage);
     void splash(double vx, double vy, double vz);
@@ -1822,6 +1824,15 @@ private:
         int fade = 0;
     };
     std::vector<UnderwaterLoop> underwaterLoops_;
+    // ElytraOnPlayerSoundInstance: the wind of the local player's glide, from the tick the wings open until the glide has been over for a second
+    // (not saved).
+    struct ElytraWind {
+        bool active = false;
+        std::uint64_t voice = 0;
+        int time = 0;
+    };
+    ElytraWind elytraWind_;
+    bool elytraWasFlying_ = false;
     Arrival arrival_;
     int portalTicks_ = 0;
     float portalOverlay_ = 0.0f, portalOverlayO_ = 0.0f;

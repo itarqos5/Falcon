@@ -997,6 +997,7 @@ GameSession::~GameSession() {
     // The underwater loop and its additions end with the world (the sounds outlive the session, and a loop would go on for ever).
     for (const UnderwaterLoop& loop : underwaterLoops_) services_.sounds.fadeOutLoop(loop.voice, 0.0f);
     stopUnderwaterAdditions();
+    if (elytraWind_.voice != 0) services_.sounds.fadeOutLoop(elytraWind_.voice, 0.0f);  // (the glide's wind too)
     save();
     finishSaving();  // (save() returns early in some cases: an autosave may still be writing)
 }
