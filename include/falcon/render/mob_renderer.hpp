@@ -1,5 +1,7 @@
 #pragma once
 
+#include "falcon/assets/image.hpp"
+#include "falcon/world/dragon.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/texture.hpp"
@@ -39,6 +41,13 @@ struct MobPose {
     float hurt = 0.0f;   // 0..1: how red the mob is from a blow (it fades in half a second)
     float death = 0.0f;  // ticks since it died (0: alive): it falls over on its side
     float flapTime = 0.0f;  // the Ender Dragon's wing beat (EnderDragon.flapTime, eased from oFlapTime)
+    // The dragon's pose is read out of where it has been (EnderDragonRenderState): the record and the part of a tick to read it at, whether it is
+    // perched, or landing or taking off (and then how far off the podium is, squared), and how long it has been dying.
+    const DragonFlightHistory* flight = nullptr;
+    float flightPartial = 0.0f;
+    bool dragonSitting = false, dragonLanding = false;
+    double eggDistanceSq = 0.0;
+    float dragonDeathTime = 0.0f;
     float chickenFlap = 0.0f, chickenFlapSpeed = 0.0f;  // a chicken's wing beat: its phase and how far the wings are out (ChickenRenderState.flap, flapSpeed)
     int eatTick = 0;          // a sheep's Sheep.eatAnimationTick: 40 when a graze starts, run down to 0 (its head dips while above 0)
     bool sitting = false;     // a tamed wolf (or cat) told to sit (TamableAnimal.sitting): WolfModel.setSittingPose takes over its body and legs
@@ -186,6 +195,11 @@ private:
         std::unique_ptr<Texture2D> outerTexture;  // its own picture, when it is not the body's (a breeze's wind)
         std::optional<EntityPart> clothes;  // a drowned's, stray's or bogged's outer layer, or a villager's model without its hat
         std::unique_ptr<Texture2D> clothesTexture, eyesTexture;  // eyesTexture: an enderman's, spider's or phantom's eyes, drawn fully lit
+        // The dying dragon falls to pieces: its picture with the pixels gone that dragon_exploding.png marks for that far into its death
+        // (the entityCutoutDissolve render type), made again as it goes on.
+        Image dissolveBase, dissolveMask;
+        std::unique_ptr<Texture2D> dissolve;
+        int dissolveStep = -1;
         std::optional<EntityPart> small;  // an armor stand's small model
         std::optional<EntityPart> charge;  // a charged creeper's second skin (CreeperPowerLayer)
         std::unique_ptr<Texture2D> chargeTexture;

@@ -180,6 +180,16 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.action = m.action;
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;
+        if (dragon && m.dragonState) {
+            pose.flight = &m.dragonState->history;
+            pose.flightPartial = m.dead() ? 0.0f : partial;
+            pose.dragonSitting = dragonSits(m.dragonPhase);
+            pose.dragonLanding = m.dragonPhase == kDragonLanding || m.dragonPhase == kDragonTakeoff;
+            const double eggY = static_cast<double>(exitPortalY_ >= 0 ? exitPortalY_ + 4 : 68) + 0.5;
+            const double ex = 0.5 - m.x, ey = eggY - m.y, ez = 0.5 - m.z;
+            pose.eggDistanceSq = ex * ex + ey * ey + ez * ez;
+            pose.dragonDeathTime = m.dead() && m.deathTime > 0 ? static_cast<float>(m.deathTime) + partial : 0.0f;
+        }
         pose.chickenFlap = m.oFlap + (m.flap - m.oFlap) * partial;
         pose.chickenFlapSpeed = m.oFlapSpeed + (m.flapSpeed - m.oFlapSpeed) * partial;
         pose.eatTick = m.eatAnimTick;

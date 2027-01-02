@@ -177,6 +177,87 @@ const MobSpec* specOf(const std::string& type) {
     return nullptr;
 }
 
+// EnderDragonModel.setupAnim: the wings, jaw and legs move with the flap time; the neck, head and tail are laid out segment by segment along the
+// path it has flown.
+void poseDragon(EntityPart& model, const MobPose& pose) {
+    constexpr float kRad = kPi / 180.0f;
+    const DragonFlightHistory& flight = *pose.flight;
+    const auto history = [&](int delay) { return flight.get(delay, pose.flightPartial); };
+    const auto wrap = [](float degrees) { return static_cast<float>(std::remainder(static_cast<double>(degrees), 360.0)); };
+    const auto headPartOffset = [&](int part, const DragonFlightHistory::Sample& body, const DragonFlightHistory::Sample& point) {
+        // EnderDragonRenderState.getHeadPartYOffset
+        if (pose.dragonLanding) return static_cast<float>(static_cast<double>(part) / std::max(pose.eggDistanceSq / 4.0, 1.0));
+        if (pose.dragonSitting) return static_cast<float>(part);
+        if (part == 6) return 0.0f;
+        return static_cast<float>(point.y - body.y);
+    };
+    const auto rotate = [&model](const char* name, float x) {
+        if (EntityPart* part = model.find(name)) part->rotation[0] = x;
+    };
+    const float flap = pose.flapTime * 2.0f * kPi;
+    rotate("jaw", (std::sin(flap) + 1.0f) * 0.2f);
+    float bounce = std::sin(flap - 1.0f) + 1.0f;
+    bounce = (bounce * bounce + bounce * 2.0f) * 0.05f;
+    model.offset[1] = (bounce - 2.0f) * 16.0f;
+    model.offset[2] = -48.0f;
+    model.rotation[0] = bounce * 2.0f * kRad;
+
+    DragonFlightHistory::Sample start = history(6);
+    const float turn = wrap(history(5).yRot - history(10).yRot);
+    const float rot = wrap(history(5).yRot + turn / 2.0f);
+    const auto layOut = [&](EntityPart& part, float x, float y, float z) {
+        part.offset = {x, y, z};
+    };
+    float x = 0.0f, y = 20.0f, z = -12.0f;  // (neck0's own place)
+    for (int i = 0; i < 5; ++i) {
+        const DragonFlightHistory::Sample point = history(5 - i);
+        const float yRot = wrap(point.yRot - start.yRot) * kRad * 1.5f;
+        const float xRot = std::cos(static_cast<float>(i) * 0.45f + flap) * 0.15f + headPartOffset(i, start, point) * kRad * 1.5f * 5.0f;
+        if (EntityPart* neck = model.find("neck" + std::to_string(i))) {
+            neck->rotation = {xRot, yRot, -wrap(point.yRot - rot) * kRad * 1.5f};
+            layOut(*neck, x, y, z);
+        }
+        x -= std::sin(yRot) * std::cos(xRot) * 10.0f;
+        y += std::sin(xRot) * 10.0f;
+        z -= std::cos(yRot) * std::cos(xRot) * 10.0f;
+    }
+    const DragonFlightHistory::Sample current = history(0);
+    if (EntityPart* head = model.find("head")) {
+        layOut(*head, x, y, z);
+        head->rotation = {wrap(headPartOffset(6, start, current)) * kRad * 1.5f * 5.0f, wrap(current.yRot - start.yRot) * kRad, -wrap(current.yRot - rot) * kRad};
+    }
+    if (EntityPart* body = model.find("body")) body->rotation[2] = -turn * 1.5f * kRad;
+    const float wingX = 0.125f - std::cos(flap) * 0.2f, wingZ = -(std::sin(flap) + 0.125f) * 0.8f, tip = (std::sin(flap + 2.0f) + 0.5f) * 0.75f;
+    if (EntityPart* part = model.find("left_wing")) part->rotation = {wingX, -0.25f, wingZ};
+    if (EntityPart* part = model.find("left_wing_tip")) part->rotation[2] = tip;
+    if (EntityPart* part = model.find("right_wing")) part->rotation = {wingX, 0.25f, -wingZ};
+    if (EntityPart* part = model.find("right_wing_tip")) part->rotation[2] = -tip;
+    for (const std::string side : {"left_", "right_"}) {
+        rotate((side + "hind_leg").c_str(), 1.0f + bounce * 0.1f);
+        rotate((side + "hind_leg_tip").c_str(), 0.5f + bounce * 0.1f);
+        rotate((side + "hind_foot").c_str(), 0.75f + bounce * 0.1f);
+        rotate((side + "front_leg").c_str(), 1.3f + bounce * 0.1f);
+        rotate((side + "front_leg_tip").c_str(), -0.5f - bounce * 0.1f);
+        rotate((side + "front_foot").c_str(), 0.75f + bounce * 0.1f);
+    }
+    float tailXRot = 0.0f;
+    x = 0.0f, y = 10.0f, z = 60.0f;  // (tail0's own place)
+    start = history(11);
+    for (int i = 0; i < 12; ++i) {
+        const DragonFlightHistory::Sample point = history(12 + i);
+        tailXRot += std::sin(static_cast<float>(i) * 0.45f + flap) * 0.05f;
+        const float yRot = (wrap(point.yRot - start.yRot) * 1.5f + 180.0f) * kRad;
+        const float xRot = tailXRot + static_cast<float>(point.y - start.y) * kRad * 1.5f * 5.0f;
+        if (EntityPart* tail = model.find("tail" + std::to_string(i))) {
+            tail->rotation = {xRot, yRot, wrap(point.yRot - rot) * kRad * 1.5f};
+            layOut(*tail, x, y, z);
+        }
+        y += std::sin(xRot) * 10.0f;
+        z -= std::cos(yRot) * std::cos(xRot) * 10.0f;
+        x -= std::sin(yRot) * std::cos(xRot) * 10.0f;
+    }
+}
+
 // The pictures of the types that come in several looks.
 std::string variantPicture(const std::string& type, int variant, const char* usual) {
     if (type == "axolotl") {
@@ -559,6 +640,13 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
         const std::string collarPath = "textures/entity/" + type + "/" + type + "_collar" + (baby ? "_baby" : "") + ".png";
         if (auto image2 = readPicture(collarPath); image2 && !image2->empty()) entry.collarTexture = std::make_unique<Texture2D>(*image2, FilterMode::Nearest);
     }
+    if (type == "ender_dragon") {
+        auto base = readPicture("textures/entity/enderdragon/dragon.png"), mask = readPicture("textures/entity/enderdragon/dragon_exploding.png");
+        if (base && mask && base->width == mask->width && base->height == mask->height) {
+            entry.dissolveBase = std::move(*base);
+            entry.dissolveMask = std::move(*mask);
+        }
+    }
     if (type == "sheep") {  // the fleece: a second model with its own (grey) picture, which is coloured by the sheep's dye
         std::string woolError;
         const std::string woolPicture = baby ? "textures/entity/sheep/sheep_wool_baby.png" : "textures/entity/sheep/sheep_wool.png";
@@ -648,7 +736,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     }
     const std::string eyes = type == "enderman" ? "enderman/enderman_eyes"
                              : type == "spider" || type == "cave_spider" ? "spider/spider_eyes"
-                             : type == "phantom" ? "phantom/phantom_eyes" : "";
+                             : type == "phantom" ? "phantom/phantom_eyes" : type == "ender_dragon" ? "enderdragon/dragon_eyes" : "";
     if (!eyes.empty()) {
         if (const auto eyesImage = readPicture("textures/entity/" + eyes + ".png"); eyesImage && !eyesImage->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImage, FilterMode::Nearest);
@@ -685,19 +773,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             head->rotation[0] = pose.headPitch * kDegrees;
         }
     }
-    if (loaded.kind == 'D') {  // EnderDragonModel.setupAnim: f is the flap time in turns; the wings beat, the jaw opens with it
-        const float f = pose.flapTime * 2.0f * kPi;
-        const float xr = 0.125f - std::cos(f) * 0.2f, wing = -(std::sin(f) + 0.125f) * 0.8f, tip = (std::sin(f + 2.0f) + 0.5f) * 0.75f;
-        if (EntityPart* part = model.find("left_wing")) part->rotation = {xr, -0.25f, wing};
-        if (EntityPart* part = model.find("left_wing_tip")) part->rotation[2] = tip;
-        if (EntityPart* part = model.find("right_wing")) part->rotation = {xr, 0.25f, -wing};
-        if (EntityPart* part = model.find("right_wing_tip")) part->rotation[2] = -tip;
-        if (EntityPart* part = model.find("head")) part->rotation[0] = pose.headPitch * kDegrees * 0.5f;
-        if (EntityPart* part = model.find("jaw")) part->rotation[0] = (std::sin(f) + 1.0f) * 0.2f;
-        for (int i = 0; i < 12; ++i) {  // the tail sways, the neck follows the head
-            if (EntityPart* part = model.find(("tail" + std::to_string(i)).c_str())) part->rotation[1] = std::sin(f * 0.5f - static_cast<float>(i) * 0.4f) * 0.08f;
-        }
-    }
+    if (loaded.kind == 'D' && pose.flight != nullptr) poseDragon(model, pose);
     if (loaded.kind == 'C') {  // EndCrystalModel.setupAnim: the base keeps its place; the glasses turn about Y, and about the diagonal (a third of a turn), and the outer one bobs on the base
         const double age = pose.ageTicks;
         const double f = age * 3.0;                                                              // (the game's f: ageInTicks * 3, degrees)
@@ -1035,6 +1111,11 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     } else if (loaded.kind == 'A') {  // ArrowRenderer: turned about Y (the yaw less a quarter turn) and tilted about Z (the pitch, up being positive): its length is along its flight
         entity = mul(rotY((static_cast<double>(pose.bodyYaw) - 90.0) * static_cast<double>(kDegrees)), rotZ(static_cast<double>(pose.headPitch) * static_cast<double>(kDegrees)));
         if (type == "llama_spit") entity = mul(translation({0.0, 0.15, 0.0}), entity);  // LlamaSpitRenderer: lifted 0.15 before it is turned
+    } else if (loaded.kind == 'D' && pose.flight != nullptr) {  // EnderDragonRenderer.submit: turned to where it headed seven ticks ago, pitched with its climb
+        const float heading = pose.flight->get(7, pose.flightPartial).yRot;
+        const float climb = static_cast<float>(pose.flight->get(5, pose.flightPartial).y - pose.flight->get(10, pose.flightPartial).y);
+        entity = mul(translation({0.0, 0.0, 1.0}), mul(scaling({-1.0, -1.0, 1.0}), translation({0.0, -1.501, 0.0})));
+        entity = mul(rotY(-static_cast<double>(heading) * static_cast<double>(kDegrees)), mul(rotX(static_cast<double>(climb) * 10.0 * static_cast<double>(kDegrees)), entity));
     } else if (loaded.kind == 'C') {  // EndCrystalRenderer.submit: the model twice its size, half a block down (not a living entity's mirrored, dropped space)
         entity = mul(scaling({2.0, 2.0, 2.0}), translation({0.0, -0.5, 0.0}));
     } else {  // LivingEntityRenderer: turned about Y, the model's y-down mirrored space flipped, dropped by 1.501 (and the size of the type)
@@ -1173,7 +1254,21 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     const Texture2D& skin = coat != nullptr ? *coat : pose.skin != nullptr ? *pose.skin : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : pose.angry && loaded.angryTexture ? *loaded.angryTexture : *loaded.texture;
     // TropicalFishRenderer.getModelTint: the whole body takes the base colour (the game's TEXTURE_TINT_COLORS, which are kAnimalDyes' colours).
     const std::uint32_t tint = type == "tropical_fish" ? kAnimalDyes[(pose.variant >> 16) & 0xF].color : 0xFFFFFFu;
-    draw(vertices, skin, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f, static_cast<float>(tint & 0xFFu) / 255.0f);
+    const Texture2D* body = &skin;
+    if (pose.dragonDeathTime > 0.0f && !loaded.dissolveBase.empty()) {
+        const float gone = std::min(pose.dragonDeathTime / 200.0f, 1.0f);
+        const int step = static_cast<int>(gone * 100.0f);
+        if (step != loaded.dissolveStep) {
+            loaded.dissolveStep = step;
+            Image image = loaded.dissolveBase;
+            for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
+                if (static_cast<float>(loaded.dissolveMask.rgba[i]) <= gone * 255.0f) image.rgba[i] = 0;
+            }
+            loaded.dissolve = std::make_unique<Texture2D>(image, FilterMode::Nearest);
+        }
+        body = loaded.dissolve.get();
+    }
+    draw(vertices, *body, static_cast<float>((tint >> 16) & 0xFFu) / 255.0f, static_cast<float>((tint >> 8) & 0xFFu) / 255.0f, static_cast<float>(tint & 0xFFu) / 255.0f);
     if (loaded.pattern && loaded.patternTexture) {  // TropicalFishPatternLayer: the pattern over the body, in the pattern colour (coloredCutoutModelCopyLayerRender)
         EntityPart layer = *loaded.pattern;
         copyPose(layer, model);
